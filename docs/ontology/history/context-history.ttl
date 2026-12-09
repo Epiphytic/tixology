@@ -1,0 +1,979 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:agentTurnUpdates a tx:Decision ;
+    rdfs:label "Propose one authenticated turn update for agent integrations" ;
+    rdfs:comment "Bind updates to the originating claim, deduplicate turn delivery, retry pending updates on transient failures, and require explicit state transitions. Suggest a project display name from the hostname and directory and persist the selection." ;
+    tx:affects tx:cli,
+        tx:cliLocalInit,
+        tx:memory,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#agent-integrations-and-project-naming> ;
+    tx:recordedIn tx:agentTicketWorkflowDesign .
+
+tx:agentWorkflowWakeups a tx:Decision ;
+    rdfs:label "Propose authorized watch wakeups and signed state transitions" ;
+    rdfs:comment "Subscribe for readiness changes, recheck authoritative state after subscription and reconnect, and restrict notifications to current privileges. Keep transitions on the authenticated request path and verify single-winner behavior across hosts." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#approach-and-verification>,
+        <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#event-driven-workers> ;
+    tx:recordedIn tx:agentTicketWorkflowDesign .
+
+tx:bindTicketEditDecisionToReview a tx:Decision ;
+    rdfs:label "Bind an explicit ticket-edit approval decision to a reviewed proposal and signer" ;
+    rdfs:comment "The independent reviewer inspects the full signed proposal and supplies the digest of the reviewed version. Keep the decision, origin, project and reviewer public key with the exact proposal ID in the private receipt. Retain digests and attempt metadata without proposal bodies or raw diagnostics. Resume requires the same signing identity and a fresh authorized exact-ID proposal read. The receipt records whether the service reviewer matches the recorded decision, and preserves verified readback across later ticket edits." ;
+    tx:affects tx:recoverReviewedTicketEdit,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/integrations/agent-turn/scripts/review-apply.py>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/qa/test_review_apply.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs> ;
+    tx:recordedIn tx:reviewedTicketEditRecoveryChange .
+
+tx:boundRetainedWorkApprovalRetry a tx:Decision ;
+    rdfs:label "Retry one retained-work conflict after signed completion checks" ;
+    rdfs:comment "Persist the attempt before sending it and record a matching retained-work 409 separately from the proposal outcome. Require the same pending proposal digest, current reviewer scope, completed ticket status and unchanged base version before one retry. Bound waiting and approval attempts across restarts. Reconcile ambiguous attempts by exact-ID read and verify approved edits independently against the reported revision and signed ticket contents. At the reviewed trial head a05b016, scoped proposal 7f4c84f returned one retained-work 409 and remained pending while the ticket was claimed. After signed completion of work revision 1, one retry recorded approval at ticket version 2. Independent reviewer and proposer readbacks matched the proposed description." ;
+    tx:affects tx:recoverReviewedTicketEdit,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/integrations/agent-turn/scripts/review-apply.py>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/qa/review_apply_local.py>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/qa/test_review_apply.py>,
+        commit:a05b0162b2a46a5d78db8f8de9f90a48007753f5,
+        <https://github.com/Epiphytic/tixology/pull/37>,
+        <https://tix.dev.epiphytic.org/projects/tixology/proposals/7f4c84fd6b2882de99c91e171117031df952b3b9118464cea0237b7f898128aa>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/observe-review-apply-conflict/turns?after=94> ;
+    tx:recordedIn tx:reviewedTicketEditRecoveryChange .
+
+tx:boundedSelection a tx:Decision ;
+    rdfs:label "Select context with per-root layer and depth" ;
+    rdfs:comment "Traverse the authorized graph from independent project, task or role roots, preserving the layer metadata and the direction of visible edges omitted at the boundary." ;
+    tx:affects tx:authority,
+        tx:context ;
+    tx:evidence commit:1a85fc267fb9130f3a77fb807cfba941bdf26a22 ;
+    tx:recordedIn tx:pr5 .
+
+tx:committedWatches a tx:Decision ;
+    rdfs:label "Publish committed task transitions through authorized watches" ;
+    rdfs:comment "Check read grants at delivery and use hibernatable Durable Object sockets. Define reconnection as a fresh subscription followed by status refresh so the socket can deliver live changes without replaying historical events." ;
+    tx:affects tx:authority,
+        tx:tasks,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/350f3eb621990224d5258327af637557bd7fe758/docs/watches.md> ;
+    tx:recordedIn tx:pr7 .
+
+tx:configuredNativePoolReviewerSetupChange a tx:PullRequest ;
+    rdfs:label "Enroll the designated monitor during configured reviewer setup" ;
+    rdfs:comment "Independent review of f3eb3ef found that setup could complete with an empty reviewer directory. The installed listener then stopped because the repository-proposer file was absent. Phase setup now checks the repository proposer public key before it writes files.",
+        "The coordinator recorded signed dev reads under the independent reviewer identity. Proposal 325661f7 was approved. Proposal 10f144e1 was pending with an evidence deferral. The canary for a new assessment after an evidence or authorization change remains pending.",
+        "The first candidate supplied the operator patch and a separate monitor enrollment command. Phase setup now applies the listener patch and adds the designated monitor to the reviewer configuration in the same command." ;
+    tx:affects tx:nativePoolTixProposalRecheck,
+        tx:phasedCoordinatorGuidance,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:7147292af61a4017d96875486fc2b3f9f4e887e3,
+        commit:ae6019ff3be4a0a5da53760700fd6b8fc78ae261,
+        <https://github.com/Epiphytic/tixology/pull/137/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1243> ;
+    tx:follows tx:nativePoolTixProposalRecheckChange ;
+    tx:mergeCommit commit:a2582182ad9a642e028adfcc0958f5ba3a19b622 ;
+    tx:mergedAt "2026-12-09T13:31:24Z"^^xsd:dateTime ;
+    tx:number 137 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/137> ;
+    tx:verification "Set NATIVE_POOL_LISTENER_SOURCE to the path of the operational listener source. Run python3 -B -m unittest qa.test_native_pool_phase_setup. The test checks enrollment on first installation, the monitor scope and a repeated installation. It also checks that a patch failure keeps the installed listener and reviewer configuration.",
+        "The setup tests check that a missing or invalid repository proposer public key prevents changes. They start the installed listener with a stop marker in the disposable reviewer directory. The start event confirms startup without a signed watch.",
+        "Three setup tests and seven reviewer intake tests passed against the operational listener preimage. The disposable startup check exits at its stop marker. A signed same-process dev reassessment after a relevant change remains a separate qualification." ;
+    tx:workItem "reviewer-retry-deferred-intake" .
+
+tx:continueOnlyAfterVerifiedCompletion a tx:Decision ;
+    rdfs:label "Fence worker continuation on acknowledged ticket completion" ;
+    rdfs:comment "Prepared completion, accepted delivery and completed server status gate the next claim in a fresh process. Retain incomplete bindings and remove completed task state. A pointer-only worker finished two tickets in separate Claude sessions in 19.34 s. Twelve adapter tests passed. Real Codex, Claude and Antigravity exercised delivery. SQLite and workerd each passed 52 shared cases and interactive review." ;
+    tx:affects tx:hostTurnHooks,
+        tx:supervisedWorkerLoop,
+        tx:verification,
+        tx:workerCredentialLifecycle,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        commit:d91037c670d225f55fb166d980186ff585e5d625 ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:deriveCanonicalProjectName a tx:Decision ;
+    rdfs:label "Derive and persist a canonical project ID at local initialization" ;
+    rdfs:comment "Derive a human-recognizable default from the hostname and trailing directory components, normalize it for the existing project ID grammar and shorten long names with a content digest. Preserve an explicit project override and save the resolved value in local client configuration." ;
+    tx:affects tx:cli,
+        tx:cliLocalInit ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs> ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:documentPurposeForPeopleAndAgents a tx:Decision ;
+    rdfs:label "Use separate entry points for people and agents" ;
+    rdfs:comment "Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation." ;
+    tx:affects tx:projectPurpose,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/pull/56/files> ;
+    tx:recordedIn tx:documentContinuousDeliveryPurposeChange .
+
+tx:exactSearchScopes a tx:Decision ;
+    rdfs:label "Use exact scope tokens and validate indexed paths" ;
+    rdfs:comment "Filter FTS matches with exact scope terms and check each indexed path against the live row because a database restore can reassign implicit row IDs." ;
+    tx:affects tx:authority,
+        tx:memory ;
+    tx:evidence commit:b739a3e322cf923462fc747f7e1fc5112e53ebf7 ;
+    tx:recordedIn tx:pr6 .
+
+tx:fitRepositoryGraphEnvelope a tx:Decision ;
+    rdfs:label "Keep repository Turtle graphs within the signed import envelope" ;
+    rdfs:comment "Use a fixed GitHub base and relative evidence IRIs for repeated repository paths. The parser resolves the same absolute evidence and capability IRIs while shortening the signed JSON input. Validate RDF-set equivalence and round-trip all three graphs through the real native SQLite and local workerd import and Turtle export endpoints." ;
+    tx:affects tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:groundAgentsAtEachClaim a tx:Decision ;
+    rdfs:label "Use each claim to ground agents in current authorized project intent" ;
+    rdfs:comment "Current scoped intake lets a worker revisit accepted project knowledge with each claim while retaining pinned execution context. Use visibility checks when grounding agents in linked intent and when discovering intersecting work. Record active-tix intersection discovery as a product goal until intake implements it." ;
+    tx:affects tx:claimContext,
+        tx:currentOntologyIntake,
+        tx:projectPurpose ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/intent-at-intake.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> ;
+    tx:recordedIn tx:documentContinuousDeliveryPurposeChange .
+
+tx:immutableMemory a tx:Decision ;
+    rdfs:label "Append immutable decisions and expose scoped timelines" ;
+    rdfs:comment "Record timestamped historical entries and links to affected nodes so prior decisions remain available under the project's authorization rules." ;
+    tx:affects tx:authority,
+        tx:memory ;
+    tx:evidence commit:66df2660d0edf64c80d70367eab3e9af35e3a3ae ;
+    tx:recordedIn tx:pr6 .
+
+tx:independentHistoryCap a tx:Decision ;
+    rdfs:label "Cap attached history independently of structural depth" ;
+    rdfs:comment "Limit historical attachments separately from graph traversal so callers can bound memory while retaining selected structural relationships." ;
+    tx:affects tx:context,
+        tx:memory ;
+    tx:evidence commit:ba1be214bc4a278850023078b390cc36a9d90cc7 ;
+    tx:recordedIn tx:pr6 .
+
+tx:jwtProofs a tx:Decision ;
+    rdfs:label "Bind JWT mutations to the agent and request" ;
+    rdfs:comment "Verify pinned ES256 access tokens locally and derive project-specific principals. Require a request-bound DPoP proof for writes so an unbound token cannot mutate, then apply the common grant model." ;
+    tx:affects tx:authority,
+        tx:release ;
+    tx:evidence commit:ba3cf6b23c58cd73a244aa34b718b9e6fe377724 ;
+    tx:recordedIn tx:pr8 .
+
+tx:letTheProposalReviewerStopItsTools a tx:Decision ;
+    rdfs:label "Give the proposal reviewer time to stop its tools" ;
+    rdfs:comment "Send SIGTERM to the reviewer process group first. Give the reviewer time to stop its tools. Then send SIGKILL to that group and set a time limit for the wait for the reviewer process. Close the pipes without waiting for more output. Keep the original timeout when a group signal fails because the group is missing or the operating system denies the signal.",
+        "Use signals only for the original reviewer process group. A tool in another group can continue if the reviewer does not stop it." ;
+    tx:affects tx:nativePoolProposalReviewTimeout,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-review-timeout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_proposal_review_timeout.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1755> ;
+    tx:recordedIn tx:nativePoolProposalReviewTimeoutChange ;
+    tx:supersedes tx:stopOnlyTheProposalReviewerGroup .
+
+tx:nativeIdleExpiry a tx:Decision ;
+    rdfs:label "Expire native JWT watches while idle" ;
+    rdfs:comment "Close idle watches on access-token expiry and reject ambiguous authorization headers. Credential expiry takes effect without waiting for a matching task update." ;
+    tx:affects tx:authority,
+        tx:watches ;
+    tx:evidence commit:f7184244cf333dc71c5e8b7cc70490ce2c1b4a49 ;
+    tx:recordedIn tx:pr8 .
+
+tx:planAtomicRdfPublication a tx:Decision ;
+    rdfs:label "Plan atomic publication of source-owned assertions" ;
+    rdfs:comment "Stage a candidate in the project database, validate its scope and base version, and expose accepted changes and their audit evidence in one transaction. Build indexed revisions in bounded resumable steps and preserve independent source ownership. Keep history sources append-only and require a current authorization and validation generation at publication. Qualify reviewed publication, revocation, conflicts and interruption." ;
+    tx:affects tx:authority,
+        tx:rdfImports,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md> ;
+    tx:recordedIn tx:linkedRdfPublicationPlan .
+
+tx:planDepthLimitedRdfRetrieval a tx:Decision ;
+    rdfs:label "Plan bounded retrieval of linked entities by depth" ;
+    rdfs:comment "Treat a project root as an entry point into linked entities. Filter traversal by relation and current read authority, bound depth and pagination, and preserve the graph revision across pages. Keep external targets as references. Bound adjacency and qualify equivalent public page boundaries in graphs differing only in hidden edges, cycles and concurrent publication on SQLite and local workerd." ;
+    tx:affects tx:claimContext,
+        tx:context,
+        tx:currentOntologyIntake,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md> ;
+    tx:recordedIn tx:linkedRdfPublicationPlan .
+
+tx:planRepeatableRdfUpload a tx:Decision ;
+    rdfs:label "Plan deterministic resumable uploads of complete RDF triples" ;
+    rdfs:comment "Parse Turtle in document scope, preserve blank nodes across parts, and bind retryable parts to their order and digests. The upload identity addresses a transfer. Source graph equality still requires equivalent RDF even when statement order or blank node labels change." ;
+    tx:affects tx:cli,
+        tx:imports,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md> ;
+    tx:recordedIn tx:linkedRdfPublicationPlan .
+
+tx:profileClaimAndContext a tx:Decision ;
+    rdfs:label "Measure authenticated claim and bounded context workloads" ;
+    rdfs:comment "python3 qa/profile.py --tasks --samples 100 over 101 ready tickets measured p50/p95 of 1.723/1.884 ms on SQLite and 4.114/5.880 ms on workerd. Apple Silicon measured 1.79/1.97 and 3.79/5.37 ms respectively. Both hosts paged 128 specs in seven pages (~92 ms), and 2,048 specs in 103 pages (1.61–1.71 s). Set TIXOLOGY_TEST_URL and run cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture." ;
+    tx:affects tx:claimContext,
+        tx:queue,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#agent-workflow-verification>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:profileRoadmapExecution a tx:Decision ;
+    rdfs:label "Profile the roadmap from its first phase through retrospective" ;
+    rdfs:comment "First build CLI diagnostics and profiling. Refresh the local plugin and verify tracing from this repository before implementation. Correlate calls, durations, outcomes, tasks and host-visible prompt inputs. Document capture gaps and report bottlenecks, coverage and follow-up work after the last phase." ;
+    tx:affects tx:agentWorkflows,
+        tx:cli,
+        tx:hostTurnHooks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#p-instrument-the-cli-and-activate-the-plugin-before-phase-0>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#v-review-the-execution-data-and-prioritize-improvements>,
+        <https://github.com/Epiphytic/tixology/pull/24/files> ;
+    tx:recordedIn tx:externalReferencePlan .
+
+tx:proposeExternalRecordReferences a tx:Decision ;
+    rdfs:label "Propose common external references and scoped context" ;
+    rdfs:comment "Use one origin-owned reference representation across RDF, API and CLI with a typed relation, absolute target and label. Retain Geas passage version, selector and digest where applicable. Imports can attach references only to their source-owned subjects. Targets remain unfetched. Page references from the last acknowledged ticket revision and pinned project context under current read authority. Plan round-trip, pinned passage and zero-fetch checks on SQLite and local workerd." ;
+    tx:affects tx:claimContext,
+        tx:context,
+        tx:edges,
+        tx:nodes,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references> ;
+    tx:recordedIn tx:externalReferencePlan .
+
+tx:proposeOutboundGitHubMirror a tx:Decision ;
+    rdfs:label "Propose an optional outbound GitHub ontology mirror" ;
+    rdfs:comment "Queue accepted revisions transactionally under an authorized binding. Publish ordered Git commits outside the write path, pausing on authority loss or divergence. An optional container cache can use a local volume or hydrate from immutable R2 bundles. Keep checkpoints in Tixology. Test nonblocking writes and cache recovery on SQLite and local workerd." ;
+    tx:affects tx:claimedTicketRevisions,
+        tx:operations,
+        tx:rdfImports,
+        tx:runtime,
+        tx:tasks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#optional-github-ontology-mirror> ;
+    tx:recordedIn tx:externalReferencePlan .
+
+tx:provisionedIdentityLifecycle a tx:Decision ;
+    rdfs:label "Separate provisioned worker credentials from server authority" ;
+    rdfs:comment "Retry provisioning with the same operation, keychain key and server digest. Pin handoff pointers to public keys and retain project origin and ID for cold start. Reject mismatched pointers. The keystore fixture covers handoff, startup, revocation, abandoned launches and unmanaged signers. Collect managed keys and tokens only when no live registered process or lease protects them. Bound heartbeats renew deadlines. Issuers revoke through signed grant ancestry." ;
+    tx:affects tx:leaseRecovery,
+        tx:signingProfiles,
+        tx:subagentProvisioning,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        commit:0f37f8a1e05cb3342e41df83e32d2f7201c8a821,
+        commit:40caf3678498e297eb47b74bce83496b311a27bc,
+        commit:4769654fb6f696b434aa96bcfa7b03029468c22d,
+        commit:4863462b58315f06331c016edf060ece50ef1647,
+        commit:81309e9b9b821f0898915a25af00b67410a57d1e,
+        commit:bef21a0a58ba490f8ba34df15beb4c6eb757e10d ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:readOnlyExport a tx:Decision ;
+    rdfs:label "Read native exports without reserving the writer slot" ;
+    rdfs:comment "Use a read transaction for native graph exports so a read-only operation does not reserve SQLite's writer slot." ;
+    tx:affects tx:context,
+        tx:runtime ;
+    tx:evidence commit:423086ea6cfb49c2b9f54f3a2a6e3aaabf468759 ;
+    tx:recordedIn tx:pr5 .
+
+tx:recordClaimBoundHostTurns a tx:Decision ;
+    rdfs:label "Use one authenticated update protocol for three host integrations" ;
+    rdfs:comment "Use the host's documented turn hook to deliver a signer-bound comment and optional explicit state. Save the outbox alongside its public claim reference and keep the lease token in the OS credential store. Deduplicate against the original signed update after acknowledgement. Retain retryable items and show rejections. Require explicit state for completion." ;
+    tx:affects tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        commit:e71c93d3e27a622534d3968dbc0ab8a8073c70be ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:releaseAcceptance a tx:Decision ;
+    rdfs:label "Close release verification after dual-host acceptance and review" ;
+    rdfs:comment "Exercise the end-to-end delegation contract, idle expiry, proof replay and native snapshot restore, and compare measured release artifacts with the initial runtime baseline." ;
+    tx:affects tx:authority,
+        tx:release,
+        tx:runtime,
+        tx:watches ;
+    tx:evidence commit:4a906d9ae449cd3de74a0ebf34e234136e34755c,
+        commit:65cc5fdcfccd61516c0bec0d9db01785d16135f3,
+        commit:b4b624596e75536450da7d42d1c5c93de3d252ee ;
+    tx:recordedIn tx:pr8 .
+
+tx:reportLastPendingApprovalBeforeRetry a tx:Decision ;
+    rdfs:label "Report a pending observation when the retained-work wait stops before the retry" ;
+    rdfs:comment "Check for signals between sleeps of at most 50 milliseconds during approval backoff. Keep the general inspection guidance when a read shows a changed target, base version or proposal intent, or an invalid proposal identity, proposer or task status. Use the same guidance if a read shows the proposal is no longer pending and the CLI cannot confirm the outcome.",
+        "Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Tell the reviewer to run a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, confirm its outcome by signed proposal readback." ;
+    tx:affects tx:cliApprovalRecovery,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/approval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/approval/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_recovery.py> ;
+    tx:follows tx:verifyNativeApprovalBeforeRetry ;
+    tx:recordedIn tx:pendingApprovalWaitChange .
+
+tx:resumeAuthorizedAgentClaims a tx:Decision ;
+    rdfs:label "Propose resuming an authorized claim before selecting new work" ;
+    rdfs:comment "Serialize claim and resume, favor the oldest live authorized claim with a ticket ID tiebreaker, and deliver scoped context with bounded, paginated traversal of authorized specification references." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:context,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#claim-and-resume> ;
+    tx:recordedIn tx:agentTicketWorkflowDesign .
+
+tx:reuseLiveLeaseIncarnation a tx:Decision ;
+    rdfs:label "Resume a signer's original live lease" ;
+    rdfs:comment "Serialize resume with new claims on both runtimes. Keep the same lease incarnation, token and deadline on resume. Sort by original claim time and ticket ID. Paginate current authorized context without embedding lease credentials in context cursors or exposing protected RDF references. Recheck the task, claim and scope when continuing the traversal." ;
+    tx:affects tx:claimContext,
+        tx:claimResume,
+        tx:leaseRecovery,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        commit:568779c54de1094dace59ae12a6b45bde4088d84,
+        commit:cb54b4aa717c9bca932ab84243160fad3a51a0a7 ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:reviewUsesScopedActions a tx:Decision ;
+    rdfs:label "Authorize suggestion and review independently of direct edits" ;
+    rdfs:comment "New action bits preserve existing grant meanings. Read plus suggest permits typed proposals. Review requires scoped approve or write on every target, current proposer authority, and a different reviewer. Commit mutation and outcome atomically. Show actionable proposals in the queue and immutable results in scoped history. Queue approved follow-ups." ;
+    tx:affects tx:agentWorkflows,
+        tx:delegation,
+        tx:deploymentAuthority,
+        tx:memory,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
+        commit:64ed84d167caf710a512ad53e8144c833d1a9241,
+        commit:7f1c6204e7798615f9e9fcf2c8f84bbcf0f4c929,
+        commit:f76ec2a173719b808335fdde339c15dc14420438 ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:scopedImportBoundaries a tx:Decision ;
+    rdfs:label "Propose transactional branch authorization and lifecycle checks" ;
+    rdfs:comment "Check destination writes and endpoint reads even on skips. Filter unreadable RDF terms in every position and Beads dependencies per reference. Atomically verify authority, revisions, lifecycle and leases for changes. Preserve source completion times. Notify watchers on committed changes. Both hosts use one signed fixture." ;
+    tx:affects tx:authority,
+        tx:context,
+        tx:runtime,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#acceptance>,
+        <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#boundaries-and-lifecycle>,
+        <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#protocol-and-matching-decisions> ;
+    tx:recordedIn tx:pr10 .
+
+tx:scopedImportConflicts a tx:Decision ;
+    rdfs:label "Propose explicit conflict policies for differing imported content" ;
+    rdfs:comment "Skip equivalents without moving baseline or timestamp. Ordinary imports conflict on change. Explicit policies trust import, existing state or later effective timestamp. Explicit sync proposes latest; tied or unknown times conflict on different records." ;
+    tx:affects tx:cli,
+        tx:runtime,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#conflict-resolution> ;
+    tx:recordedIn tx:pr10 .
+
+tx:scopedImportIdentity a tx:Decision ;
+    rdfs:label "Propose stable source bindings for RDF and Beads imports" ;
+    rdfs:comment "Bind sources to project, source ID and destination. Compare RDF by isomorphism. Decode Beads fields, lifecycle and dependencies directly. Reconcile only supplied dependency lists and preserve independent edges. Separate per-source RDF assertions and reject native ID/path collisions." ;
+    tx:affects tx:context,
+        tx:runtime,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#identity-and-records> ;
+    tx:recordedIn tx:pr10 .
+
+tx:scopedSubagentProfiles a tx:Decision ;
+    rdfs:label "Propose scoped provisioning and explicit identity handoff" ;
+    rdfs:comment "Provision assigned children and queue workers with grants constrained by the issuing chain. Allow privileges without onward delegation, support revocation, and require retry-safe provisioning. Select child signing identities through explicit CLI, environment or workspace profile references and verify the expected public identity." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:delegation,
+        tx:signingProfiles,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#subagents-and-identity> ;
+    tx:recordedIn tx:agentTicketWorkflowDesign .
+
+tx:scopedSuggestionReview a tx:Decision ;
+    rdfs:label "Propose scoped review of versioned suggestions" ;
+    rdfs:comment "Give authorized reviewers independent approval authority with no direct mutation privilege from approval alone. Forbid self-approval, revalidate scope and base revision at application, and record the review and mutation atomically and idempotently." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:memory,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#suggestions-and-review> ;
+    tx:recordedIn tx:agentTicketWorkflowDesign .
+
+tx:sharedProjection a tx:Decision ;
+    rdfs:label "Preserve boundary direction across three formats" ;
+    rdfs:comment "Represent the same graph in JSON-LD, YAML and Turtle. Verify structural and explicit relationships and boundary directions across output formats." ;
+    tx:affects tx:context ;
+    tx:evidence commit:402f8ad35fc3365dbf87888ec8c8b2df37bc4930 ;
+    tx:recordedIn tx:pr5 .
+
+tx:useSeparateDashboardViewer a tx:Decision ;
+    rdfs:label "Use a separate read-scoped dashboard viewer" ;
+    rdfs:comment "Use a provisioned reader identity or a dedicated OIDC bearer profile. Pin the project and its readable subtree. Keep viewer credentials in the CLI process. Give the browser a local session and return only authorized dashboard fields." ;
+    tx:affects tx:agentWorkflows,
+        tx:localAgentActivityDashboard ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs> ;
+    tx:recordedIn tx:localAgentActivityDashboardChange .
+
+tx:useTixAsDomainNoun a tx:Decision ;
+    rdfs:label "Use tix for one work record or several" ;
+    rdfs:comment "Use tix in human-facing prose for the Tixology record. Keep wire names such as /tasks, task_id and the task tree, CLI names such as next-task, and source-system terminology. Provide explicit anchors for renamed headings with existing fragment identifiers." ;
+    tx:affects tx:cli,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:specification,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#watch-task-status>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#agent-task-loop>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/watches.md#watching-task-status>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#recover-a-ticket-edit-approval> ;
+    tx:recordedIn tx:tixTerminologyChange .
+
+tx:verifyAgentWorkflowPaths a tx:Decision ;
+    rdfs:label "Exercise the workflow on both runtimes and with actual agent host launches" ;
+    rdfs:comment "Exercise signed contracts on SQLite and local workerd, real Codex, Claude and Antigravity turn hooks, and disposable macOS Keychain and Linux Secret Service collection. Linux release checks run on Epiphytic runners. Fresh Codex and Claude sessions proposed and reviewed a scoped change. A separate worker claimed the follow-up. The check rollup was empty at reconciliation." ;
+    tx:affects tx:agentWorkflows,
+        tx:hostTurnHooks,
+        tx:verification,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        commit:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
+        commit:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
+        commit:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897 ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:verifyClaimsBeforeShowingDashboardPendingReports a tx:Decision ;
+    rdfs:label "Check live claim authority before showing pending reports" ;
+    rdfs:comment "Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read." ;
+    tx:affects tx:localAgentActivityDashboard,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/local.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs> ;
+    tx:recordedIn tx:localAgentActivityDashboardChange .
+
+tx:watchCloseCodes a tx:Decision ;
+    rdfs:label "Close denied watches and distinguish lag" ;
+    rdfs:comment "Use code 4003 for denied access and 4013 for native subscribers that fall behind their bounded queue, giving reconnecting clients a distinct reason to refresh." ;
+    tx:affects tx:authority,
+        tx:watches ;
+    tx:evidence commit:90caadb063f4a8d32f8e192ffc274a21503e3198 ;
+    tx:recordedIn tx:pr7 .
+
+tx:webSocketsRecheckWorkflowState a tx:Decision ;
+    rdfs:label "Use WebSockets to prompt fresh authorized queue requests" ;
+    rdfs:comment "Connect before checking for work, refresh on reconnect and use commit-derived queue notifications as hints. Scope each task signal to current authority and emit generic approval wakeups for authorized reviewers. Keep claim and proposal transitions on signed requests. Test competing workers and resumption under the same signer, and exercise readiness after dependency completion and lease expiry." ;
+    tx:affects tx:queue,
+        tx:reviewedProposals,
+        tx:verification,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs>,
+        commit:3c3cf1fc9b5201a4a35a8989894a34e59bbc8790,
+        commit:5a30a5eab092c6aad9589cbdff2ffb53a9679552 ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation .
+
+tx:workerIdleExpiry a tx:Decision ;
+    rdfs:label "Expire Worker JWT watches through the shared alarm" ;
+    rdfs:comment "Schedule credential expiry alongside lease deadlines, including across hibernation, so idle sockets do not outlive their JWT credentials when no task change occurs." ;
+    tx:affects tx:authority,
+        tx:runtime,
+        tx:watches ;
+    tx:evidence commit:23abf37a03157eecc77a4a0d82607ea2f68da674,
+        commit:cde1b7ced19f1f0137fc553977377a7975d024bc ;
+    tx:recordedIn tx:pr8 .
+
+tx:pendingApprovalWaitChange a tx:PullRequest ;
+    rdfs:label "fix(cli): explain how to resume a pending approval" ;
+    rdfs:comment "After Claude reviewed 91bef73, the approval wait began to check for signals during backoff. The late SIGINT fixture failed the 500-millisecond limit before the fix. The revised fixture passed on native SQLite and local workerd. It sends SIGINT after the fifth target read and checks exit 3 within 500 milliseconds. The fixture checks that timeout and SIGINT each leave the proposal pending after only the first approval POST. The success case still checks one retry and the exact version 2 receipt.",
+        "On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. The integrations record the confirmed merges of PRs 58 and 64.",
+        "PR 62 targets main.",
+        "The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd." ;
+    tx:affects tx:cliApprovalRecovery,
+        tx:repositoryOntologies,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/approval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/approval/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:1937db8f33879dc4fa22aac4906bdd3ee6c434bc,
+        commit:2204d7e5658f3257155a2f962b1fef64a2c1162d,
+        commit:3056f781d121789098a718f9028770c7f05f3820,
+        commit:91bef7353f0a210b9962579abe94da55b5f55011,
+        <https://github.com/Epiphytic/tixology/pull/55>,
+        <https://github.com/Epiphytic/tixology/pull/60>,
+        <https://github.com/Epiphytic/tixology/pull/62>,
+        <https://github.com/Epiphytic/tixology/pull/64> ;
+    tx:follows tx:cliTransientRecoveryChange ;
+    tx:mergeCommit commit:dd54f6ac172bfca98e21465dd2267ef5ac902f7b ;
+    tx:mergedAt "2026-12-07T12:05:09Z"^^xsd:dateTime ;
+    tx:number 62 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/62> .
+
+tx:stopOnlyTheProposalReviewerGroup a tx:Decision ;
+    rdfs:label "Use a separate process group for each proposal review" ;
+    rdfs:comment "The first patch sent SIGKILL to the reviewer process group and waited for the reviewer process. It closed the pipes at timeout. It used the independent reviewer verdict for an approval." ;
+    tx:affects tx:nativePoolProposalReviewTimeout,
+        tx:reviewedProposals ;
+    tx:evidence commit:539218c431130a5520296ea1939cfa7b711d6dd8,
+        <https://github.com/Epiphytic/tixology/pull/160/files> ;
+    tx:recordedIn tx:nativePoolProposalReviewTimeoutChange .
+
+tx:tixTerminologyChange a tx:PullRequest ;
+    rdfs:label "docs: standardize tix terminology" ;
+    rdfs:comment "Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It reconciles PR 35 with the merge on the starting main revision and reflects the merges of PRs 36 and 37 in the affected specification comments." ;
+    tx:affects tx:agentWorkflows,
+        tx:beadsImports,
+        tx:claimedTicketRevisions,
+        tx:cli,
+        tx:federatedPools,
+        tx:gitScopedIdentities,
+        tx:historyEntries,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:scopedSecretManagement,
+        tx:search,
+        tx:specification,
+        tx:taskActionEvidence,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:3b6406d2cadf086249fa956e4e2e6e511633c5c5,
+        commit:59d7d68d921b2fba41af7ccdee0c50212043849f,
+        commit:88c3c35f8ebb7683d8de187892e5a3e19726de42,
+        <https://github.com/Epiphytic/tixology/pull/35>,
+        <https://github.com/Epiphytic/tixology/pull/36>,
+        <https://github.com/Epiphytic/tixology/pull/37>,
+        <https://github.com/Epiphytic/tixology/pull/42>,
+        <https://github.com/Epiphytic/tixology/pull/42/files> ;
+    tx:mergeCommit commit:59d7d68d921b2fba41af7ccdee0c50212043849f ;
+    tx:mergedAt "2026-12-06T05:30:37Z"^^xsd:dateTime ;
+    tx:number 42 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/42> .
+
+tx:documentContinuousDeliveryPurposeChange a tx:PullRequest ;
+    rdfs:label "docs: explain evolving intent at tix intake" ;
+    rdfs:comment "Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52." ;
+    tx:affects tx:currentOntologyIntake,
+        tx:projectPurpose,
+        tx:repositoryOntologies,
+        tx:specification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/intent-at-intake.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/51>,
+        <https://github.com/Epiphytic/tixology/pull/52>,
+        <https://github.com/Epiphytic/tixology/pull/56>,
+        <https://github.com/Epiphytic/tixology/pull/56/files> ;
+    tx:mergeCommit commit:bd738168d8e03eeaddd7aa78012aa574efbe2cef ;
+    tx:mergedAt "2026-12-07T05:46:27Z"^^xsd:dateTime ;
+    tx:number 56 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/56> ;
+    tx:workItem "document-continuous-delivery-purpose" .
+
+tx:localAgentActivityDashboardChange a tx:PullRequest ;
+    rdfs:label "feat(cli): add the local agent activity dashboard" ;
+    rdfs:comment "Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.",
+        "The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd." ;
+    tx:affects tx:agentWorkflows,
+        tx:localAgentActivityDashboard,
+        tx:repositoryOntologies,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#open-the-local-dashboard>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#local-dashboard>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        commit:52a055f3dea4bccccc2939331ba5dc110b639e47,
+        commit:94417c5d5cae18a999ad21f3bf573f25f01f8011,
+        commit:d31ed792af4a2433110401c7a207eefa8fbf4b21,
+        <https://github.com/Epiphytic/tixology/pull/58>,
+        <https://github.com/Epiphytic/tixology/pull/64> ;
+    tx:follows tx:agentActivityPlan,
+        tx:boundFileActivityChange,
+        tx:boundGitActivityChange,
+        tx:boundHostActivityChange,
+        tx:taskActionEvidencePr ;
+    tx:mergeCommit commit:9e592d52769b7a58a651250b6defaf9375a493b8 ;
+    tx:mergedAt "2026-12-07T10:04:01Z"^^xsd:dateTime ;
+    tx:number 64 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/64> ;
+    tx:workItem "agent-activity-dashboard-dashboard" .
+
+tx:nativePoolProposalReviewTimeoutChange a tx:PullRequest ;
+    rdfs:label "fix(pool): retire timed-out proposal reviewer process groups" ;
+    rdfs:comment "Signed parent report 1742 gives evidence of two review timeouts and a tool process that continued after the review ended. The independent test showed that a child process answered a new challenge after a timeout.",
+        "Signed review 1756 showed a Claude Bash tool that stayed active in another process group after SIGKILL. In a separate test, Claude stopped its tool after SIGTERM. The review also found that macOS can return EPERM for a group with only a zombie leader.",
+        "Signed update 1759 records a test of commit 539218c4 with a disposable Claude tool. The test shortened the review timeout after it found the Bash child process. The child process and an unrelated process continued after SIGKILL to the reviewer process group.",
+        "The repository holds the installer and disposable fixtures. The predecessor assess function has SHA-256 e9f49721cd71093064f0402d83420bd276a9cd2927f18b963ea49c413fbbb217. The coordinator owns qualification of the installed listener." ;
+    tx:affects tx:nativePoolProposalReviewTimeout,
+        tx:repositoryOntologies,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-review-timeout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-timeout.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/native-pool/review-timeout-predecessor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_proposal_review_timeout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:539218c431130a5520296ea1939cfa7b711d6dd8,
+        <https://github.com/Epiphytic/tixology/pull/160/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1741>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1742>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1753>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1756>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1763> ;
+    tx:follows tx:nativePoolTixProposalRecheckChange ;
+    tx:number 160 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/160> ;
+    tx:verification "After the failed 539218c4 canary, signed update 1764 verified corrected source 5fee5414 on a private copy of the real listener. Eight tests passed in 14.358 seconds. With the same actual Claude CLI and Bash canary, the attributable Bash child exited after the timeout and the unrelated decoy survived. The staged listener SHA-256 was 71f3ac7ef90712fd75aa3f3c2932a761b0ec99935f21fe4ae42aa6557fea714c. The live listener had not been updated at this qualification.",
+        "Five disposable cases passed on the first staged listener. They covered the predecessor child, the same-group child, later independent verdicts, idempotent reinstall and unknown source. The later real-tool canary showed that a child outside the group could survive this first patch.",
+        "On the first staged listener, the independent Claude CLI returned a valid approve verdict in 10.69 seconds. The test made no signed decision. The installed listener still requires deployment and an operational test.",
+        "Run NATIVE_POOL_LISTENER=\"$BASELINE_LISTENER\" python3 -B -m unittest qa.test_proposal_review_timeout -v with the supported listener source. The fixture checks both proposal roles. It checks that a timeout causes no approval or decision write. It then gives the listener a valid verdict and checks its approval.",
+        "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
+        "The tests check that the reviewer stops a tool in a different process group after SIGTERM. They check that SIGKILL stops a reviewer that ignores SIGTERM. They also check that EPERM from a group signal preserves the timeout while a child process outside the group holds a pipe." ;
+    tx:workItem "pool-review-timeout-child-custody" .
+
+tx:reviewedTicketEditRecoveryChange a tx:PullRequest ;
+    rdfs:label "fix(plugin): recover reviewed ticket edits after retained work" ;
+    rdfs:comment "PR 39 targets feat/build32-monitor. This change adds and documents a ticket-edit approval helper with an explicit review digest, restartable private receipts and bounded recovery for the retained-work conflict observed during PR 37. It adds policy fixtures to the unit target and a signed retained-work exercise for disposable native SQLite and local workerd. It also reconciles both repository ontologies and checks the still-open PR 36 and PR 37 records against GitHub and their bases." ;
+    tx:affects tx:recoverReviewedTicketEdit,
+        tx:repositoryOntologies,
+        tx:reviewedProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/integrations/agent-turn/README.md#recover-a-ticket-edit-approval>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/integrations/agent-turn/scripts/review-apply.py>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/qa/review_apply_local.py>,
+        <https://github.com/Epiphytic/tixology/blob/cfa6827c98685e144e372edd26986772bc773e55/qa/test_review_apply.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:cfa6827c98685e144e372edd26986772bc773e55,
+        <https://github.com/Epiphytic/tixology/pull/37>,
+        <https://github.com/Epiphytic/tixology/pull/39>,
+        <https://github.com/Epiphytic/tixology/pull/39/files> ;
+    tx:follows tx:scopedBuildObservationChange ;
+    tx:mergeCommit commit:d9f44c976e299540f6bda68ce30ceb4de5ef3d5c ;
+    tx:mergedAt "2026-12-06T04:42:07Z"^^xsd:dateTime ;
+    tx:number 39 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/39> ;
+    tx:workItem "observe-review-apply-conflict" .
+
+tx:scopedKnowledgePlan a tx:PullRequest ;
+    rdfs:label "docs: plan scoped knowledge graphs and custom schemas" ;
+    rdfs:comment "Proposes source-owned assertions, permission-filtered traversal and versioned project shapes. Geas remains authoritative for accepted research snapshots. Includes cross-host fixtures and a profiling plan." ;
+    tx:affects tx:claimContext,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:search ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md>,
+        <https://github.com/Epiphytic/tixology/pull/21/files> ;
+    tx:follows tx:claimedRevisionsAndSecretsImplementation ;
+    tx:mergeCommit commit:49f57ad84442774cd7dc6e110ff5e06183376c35 ;
+    tx:mergedAt "2026-12-04T15:50:09Z"^^xsd:dateTime ;
+    tx:number 21 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/21> .
+
+tx:linkedRdfPublicationPlan a tx:PullRequest ;
+    rdfs:label "docs: plan resumable RDF publication and linked retrieval" ;
+    rdfs:comment "Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes proposed in PR 38 and qualify the checked-in history, specification and Geas fixtures. PR 38 later closed without merging. Reconciles the recorded merges of PRs 41 and 43." ;
+    tx:affects tx:cli,
+        tx:context,
+        tx:currentOntologyIntake,
+        tx:imports,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:reviewedProposals,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/38>,
+        <https://github.com/Epiphytic/tixology/pull/41>,
+        <https://github.com/Epiphytic/tixology/pull/43>,
+        <https://github.com/Epiphytic/tixology/pull/44>,
+        <https://github.com/Epiphytic/tixology/pull/44/files> ;
+    tx:follows tx:externalReferencePlan,
+        tx:freshTixIntakeChange,
+        tx:scopedKnowledgePlan ;
+    tx:mergeCommit commit:9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9 ;
+    tx:mergedAt "2026-12-06T06:28:32Z"^^xsd:dateTime ;
+    tx:number 44 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/44> ;
+    tx:workItem "verify-rdf-ingress-and-growth" .
+
+tx:pr10 a tx:PullRequest ;
+    rdfs:label "Specify scoped RDF and Beads imports with conflict policies" ;
+    rdfs:comment "Proposes signed POST /imports for branch-scoped import and explicit task sync on both hosts, with stable source bindings, conflict policies, transactional authorization and shared acceptance criteria. Reconciles the linked repository ontologies for the proposal." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:context,
+        tx:imports,
+        tx:repositoryOntologies,
+        tx:runtime,
+        tx:specification,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> ;
+    tx:follows tx:pr9 ;
+    tx:mergeCommit commit:1118c20baf06c02a19efdcd4e6a4b9ff4ed3608c ;
+    tx:mergedAt "2026-12-03T17:41:53Z"^^xsd:dateTime ;
+    tx:number 10 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/10> .
+
+tx:pr7 a tx:PullRequest ;
+    rdfs:label "Stream authorized task status over hibernatable WebSockets" ;
+    rdfs:comment "Adds authorized task and branch watches with commit-only delivery through native and hibernatable Worker sockets." ;
+    tx:affects tx:authority,
+        tx:tasks,
+        tx:watches ;
+    tx:follows tx:pr6 ;
+    tx:mergeCommit commit:fe4d290d798d3ee60fb349c91ea2533c2216eda9 ;
+    tx:mergedAt "2026-12-03T07:31:47Z"^^xsd:dateTime ;
+    tx:number 7 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/7> ;
+    tx:workItem "tixology-b1c" .
+
+tx:externalReferencePlan a tx:PullRequest ;
+    rdfs:label "feat(cli): profile agent execution and preflight unattended signing" ;
+    rdfs:comment "Plans Geas, revisions, references, retrieval, schemas, context, edits and optional GitHub mirroring. Each phase requires tests and review, then both tracks verify both hosts. Records PR 20 merge." ;
+    tx:affects tx:claimContext,
+        tx:claimedTicketRevisions,
+        tx:context,
+        tx:edges,
+        tx:nodes,
+        tx:operations,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:search,
+        tx:tasks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#whole-project-roadmap>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/24/files> ;
+    tx:follows tx:federatedAuthPlan,
+        tx:scopedKnowledgePlan ;
+    tx:mergeCommit commit:c4a7f382ea1c1a2018f99abc07227384921fb2a0 ;
+    tx:mergedAt "2026-12-06T01:19:28Z"^^xsd:dateTime ;
+    tx:number 24 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/24> ;
+    tx:workItem "tixology-7he",
+        "tixology-7o4",
+        "tixology-profile-first",
+        "tixology-profile-review" .
+
+tx:pr5 a tx:PullRequest ;
+    rdfs:label "Export layered authorized graph context as JSON-LD, YAML and Turtle" ;
+    rdfs:comment "Adds bounded whole-forest, subtree and layered neighborhood selection with visible edge boundaries and JSON-LD, YAML and Turtle serialization." ;
+    tx:affects tx:authority,
+        tx:context ;
+    tx:follows tx:pr4 ;
+    tx:mergeCommit commit:4d9e1fb6cff56701776344a9ab3fbbd2612ae3ba ;
+    tx:mergedAt "2026-12-03T07:08:16Z"^^xsd:dateTime ;
+    tx:number 5 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/5> ;
+    tx:workItem "tixology-0zw" .
+
+tx:pr6 a tx:PullRequest ;
+    rdfs:label "Add scoped project memory and immutable decision history" ;
+    rdfs:comment "Adds FTS5 search, immutable scoped timelines, independently bounded export history and shared schema upgrades." ;
+    tx:affects tx:context,
+        tx:memory,
+        tx:runtime ;
+    tx:follows tx:pr5 ;
+    tx:mergeCommit commit:68e73f75d248f9241554f02b32c7b5f41a501933 ;
+    tx:mergedAt "2026-12-03T07:18:12Z"^^xsd:dateTime ;
+    tx:number 6 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/6> ;
+    tx:workItem "tixology-cnl" .
+
+tx:pr8 a tx:PullRequest ;
+    rdfs:label "Release the task graph with JWT delegation and verified restore" ;
+    rdfs:comment "Closes dual-host release acceptance with a delegated spec approval fixture, proof-bound writes, idle credential expiry, backup and restore checks, and operations guidance." ;
+    tx:affects tx:authority,
+        tx:release,
+        tx:runtime,
+        tx:watches ;
+    tx:follows tx:pr7 ;
+    tx:mergeCommit commit:e1f76a6fbadc48587a7daf08c7a50f6c9d70c793 ;
+    tx:mergedAt "2026-12-03T07:48:42Z"^^xsd:dateTime ;
+    tx:number 8 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/8> ;
+    tx:workItem "tixology-gx4" .
+
+tx:agentTicketWorkflowDesign a tx:PullRequest ;
+    rdfs:label "docs: design delegated agent ticket workflows" ;
+    rdfs:comment "Proposes agent claim and resume, scoped subagent provisioning, reviewed suggestions, event-driven claim and approvals, turn updates and project naming. Tracks implementation phases in Beads and reconciles the repository graphs, including the merge metadata for pull request 15. Closed as superseded by pull request 17." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:cliLocalInit,
+        tx:context,
+        tx:delegation,
+        tx:memory,
+        tx:repositoryOntologies,
+        tx:signingProfiles,
+        tx:specification,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:closedAt "2026-12-04T08:01:47Z"^^xsd:dateTime ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/16/files> ;
+    tx:follows tx:orgRunnerFleet ;
+    tx:number 16 ;
+    tx:state "closed" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/16> ;
+    tx:workItem "tixology-7o6",
+        "tixology-7o6.1",
+        "tixology-7o6.2",
+        "tixology-7o6.3",
+        "tixology-7o6.4",
+        "tixology-7o6.5",
+        "tixology-7o6.6",
+        "tixology-7o6.7" .
+
+tx:agentTicketWorkflowImplementation a tx:PullRequest ;
+    rdfs:label "feat: add scoped agent workflows and worker credential cleanup" ;
+    rdfs:comment "Implements predetermined ticket assignment and dynamic worker pools, same-signer claim recovery, scoped RDF and ticket review, authenticated queue wakeups, Nostr worker provisioning and revocation, project-name derivation, authenticated end-of-turn updates, and a supervisor for fresh headless worker sessions. The CLI tracks disposable credentials and preserves renewed claims through collection. This change also records its own specification, history and verification evidence." ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:claimContext,
+        tx:claimResume,
+        tx:cli,
+        tx:cliLocalInit,
+        tx:context,
+        tx:delegation,
+        tx:deploymentAuthority,
+        tx:handoff,
+        tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:memory,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:reviewedProposals,
+        tx:signingProfiles,
+        tx:specification,
+        tx:subagentProvisioning,
+        tx:supervisedWorkerLoop,
+        tx:tasks,
+        tx:verification,
+        tx:watchRecovery,
+        tx:watches,
+        tx:workerCredentialLifecycle,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:28eec477971d998a65510c32f570661f3b3849f9,
+        <https://github.com/Epiphytic/tixology/pull/17/files> ;
+    tx:follows tx:agentTicketWorkflowDesign,
+        tx:orgRunnerFleet ;
+    tx:mergeCommit commit:de971852e4650a34cf3354b497b5d805ae641c16 ;
+    tx:mergedAt "2026-12-04T04:15:44Z"^^xsd:dateTime ;
+    tx:number 17 ;
+    tx:state "merged" ;
+    tx:supersedes tx:agentTicketWorkflowDesign ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/17> ;
+    tx:workItem "tixology-7o6",
+        "tixology-7o6.1",
+        "tixology-7o6.2",
+        "tixology-7o6.3",
+        "tixology-7o6.4",
+        "tixology-7o6.5",
+        "tixology-7o6.6",
+        "tixology-7o6.7",
+        "tixology-7o6.8" .
+

@@ -1,0 +1,577 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:aggregateObservedAgentExecution a tx:Decision ;
+    rdfs:label "Summarize retained observations and report gaps" ;
+    rdfs:comment "Retained events cannot reconstruct total activity." ;
+    tx:affects tx:executionTraceReports,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> ;
+    tx:recordedIn tx:phasePExecutionProfiler .
+
+tx:anchorLinuxFileActivityWatches a tx:Decision ;
+    rdfs:label "Register Linux directory watches from open descriptors" ;
+    rdfs:comment "Open child directories relative to their parent descriptors without following symlinks. Register each watch through its descriptor. Check that the path still identifies the same directory before and after registration and when processing an event. Remove moved or invalid watches to prevent reporting outside paths under their former worktree names. Skip a fixed list of build and private directory names during traversal and directory event processing to keep watch slots available. Match these names without regard to ASCII case. Report a gap for a child that disappears or becomes a non-directory during registration. Keep reporting unavailable coverage until the watcher restarts if the root watch is lost, registration reaches a limit, or an error prevents Git metadata checks on a watched directory. Other errors when opening or registering a child also cause persistent incomplete coverage. After inotify reports overflow, remove old worktree watches and rebuild from the original root descriptor if it is still available at the worktree path. A failed rebuild also causes persistent incomplete coverage." ;
+    tx:affects tx:boundFileActivity ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py> ;
+    tx:recordedIn tx:boundFileActivityChange .
+
+tx:applyCurrentRepositoryReviewerPolicy a tx:Decision ;
+    rdfs:label "Use a preferred reviewer and record review evidence" ;
+    rdfs:comment "Prefer agy with Neon for the plan and implementation phases. Claude Code with Opus also satisfies review. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision and findings. The current review, resolved blocking findings and passing required tests govern the authorization to merge the exact reviewed head." ;
+    tx:affects tx:reviewedPullRequestIntegration,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/674df9de216c52d3b243a6c48b446a96f9a484ba/AGENTS.md#build-and-review-preferences>,
+        commit:674df9de216c52d3b243a6c48b446a96f9a484ba ;
+    tx:recordedIn tx:codexHookUpgradeChange ;
+    tx:supersedes tx:authorizeReviewedPullRequestMerge,
+        tx:implementationReviewWorkflow .
+
+tx:batchEligibleFileChangesWithinRun a tx:Decision ;
+    rdfs:label "Apply path rules and batch eligible file changes within one run" ;
+    rdfs:comment "Check the endpoints of a rename separately so that an eligible endpoint can remain in the batch. Preserve path spelling and apply Git ignore and private path rules before delivery. Set limits on pending observations and outgoing batches. Cut the pending window before hook-driven completion and at launcher exit. Keep the original run and claim generation for delivery and replay. Retry one pending outbox write before later writes. Use coverage gaps for overlap, overflow, incomplete fences and loss of observations across a watcher restart or an unobserved exit." ;
+    tx:affects tx:boundFileActivity,
+        tx:boundHostActivity,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
+    tx:recordedIn tx:boundFileActivityChange .
+
+tx:boundCodexCommandActivityChange a tx:PullRequest ;
+    rdfs:label "feat(agent-turn): publish completed Codex commands with signed coverage" ;
+    rdfs:comment "Package archive SHA-256 digests for this replay were 24b955bbea0e0454c6e22851e24910ed0097a8964df8da3a6f63808cd39bfa49 for the predecessor and f550c6c73cf8f4391469808aa8f4cd9e457644709bd5891ff430fbbc4f1c985b for the corrected source.",
+        "The corrected collector accounts for broken stdout and shutdown timeout under the original run identity before run_end. Unit and launcher checks are included in Make and the hosted workflows.",
+        "Use the signed action outbox to deliver command events from a bound Codex run. Remove command arguments before a local write. Keep each event under its original run and claim. This change includes the specification and history updates." ;
+    tx:affects tx:boundCodexCommandActivity,
+        tx:boundHostActivity,
+        tx:repositoryOntologies,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/command_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_command_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:24e0a63ad244ff3b7666db56a84369539daf5ebf,
+        commit:40f261f9de7c6d1be74ee7b4bcefe46be664af8f,
+        commit:6ecc4815c7c8b13cff7963ce6ed0c57e0b3d0d08,
+        commit:bbb825994b2dd98cfde777bab8d976470d4c9a6e,
+        <https://github.com/Epiphytic/tixology/pull/147/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-delivery> ;
+    tx:follows tx:taskCommandExecutionHistoryChange ;
+    tx:number 147 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/147> ;
+    tx:verification "An installed plugin upgrade fixture exercises 0.13.4 to 0.13.5. The original two-host qualification ran four launches on native SQLite and four on local workerd, checked 13 signed rows per host and preserved the 650-byte stdout sample. The fixture reads command history, latest and action records through the signed CLI.",
+        "Installed 0.13.5 ran genuine codex exec --json against native SQLite and local workerd. Each host recorded three signed redacted commands with collection enabled, zero with the setting unset or empty, and 2,073 stdout bytes per mode. The earlier Linux run failed on a missing isolated Codex home. The fixture creates that directory before launch. The separate 0.13.4 to 0.13.5 upgrades retained the predecessor outbox and rejected a stale generation.",
+        "On exact 40f261f9 the standalone command-activity suite passed 11 tests after reproducing the missing isolated Codex home. Git archives of the corrected package and its predecessor were installed on both native SQLite and workerd. Each verified 3/0/0 signed commands for enabled/unset/empty collection and 2,073 stdout bytes, plus 13 upgrade records, 650 fixture stdout bytes, lost-receipt replay and rejection of a late command from the stale generation.",
+        "On the integrated PR 123 service, the earlier loopback Responses fixture returned a numeric response id and the real installed Codex client rejected it. Giving the response a string id restored the tested path. The 0.13.4 to 0.13.5 installed upgrade produced 13 signed records per host and retained 650 stdout bytes in each fixture run. Enabled, unset and empty collection produced three, zero and zero signed commands with 2,073 stdout bytes in every mode on native SQLite and local workerd. Both hosts verified late-command fencing and lost-receipt replay. The adapter suite passed 117 tests.",
+        "Run python3 qa/agent_activity.py --live CLI --native-server SERVER --installed-plugin PLUGIN native worker to check delivery with the installed collector and signed CLI. The fixture passed on native SQLite and local Workerd. Codex reported exit code 143 after a direct SIGTERM. The fixture verified replay of an accepted command with a lost receipt after an outbox restart and a claim change. The service rejected a new command from the earlier claim.",
+        "Run python3 qa/test_command_activity.py to check collection and redaction with synthetic JSONL events. Run python3 qa/agent_turn.py to check launcher behavior with collection enabled and disabled. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.",
+        "The measured run processed 1,125,565 input bytes in 11.694 seconds. It stored 4,096 command records and one coverage gap. The SQLite database used 2,064,384 bytes." ;
+    tx:workItem "dashboard-command-history-delivery" .
+
+tx:deliverBoundIntakeAtHostStartup a tx:Decision ;
+    rdfs:label "Deliver the assembled context through each host startup interface" ;
+    rdfs:comment "Deliver the full payload through Codex SessionStart additional context, an Antigravity SessionStart ephemeral message, or a private Claude Code appended system prompt file. The startup hook records the host session or conversation ID with the private binding and a digest of the pinned rules and current intake. Require an exact matching receipt and a matching refreshed digest for a manual same-lease resume. Start a fresh host session when that snapshot changes and for each supervised tix. Require the per-launch startup marker for Stop delivery and acceptance of a successful host exit. The adapter fixture exercises a host that exits without running the intake hook." ;
+    tx:affects tx:boundHostIntake,
+        tx:hostTurnHooks,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
+    tx:recordedIn tx:freshTixIntakeChange .
+
+tx:includeBoundedIntakeWithClaim a tx:Decision ;
+    rdfs:label "Include the bounded live intake page with the claim" ;
+    rdfs:comment "Build the live first page alongside the revision-pinned context when direct claim-next and claim responses include claim context. Return intake_route for signed continuation through intake.next_cursor. When the live traversal returns 422, embed its error body in intake and preserve the lease and pinned context. The signed regression exercises the fallback with 17 readable ontology bindings." ;
+    tx:affects tx:claimContext,
+        tx:claimResume,
+        tx:currentOntologyIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/qa/tests/agent_context.rs> ;
+    tx:recordedIn tx:freshTixIntakeChange .
+
+tx:observeEnrolledGitWithoutChangingHooks a tx:Decision ;
+    rdfs:label "Observe enrolled Git commands without editing hook configuration" ;
+    rdfs:comment "Use a private executable in the host PATH and dispatch the original Git command. Collect allowlisted fields in the existing bounded outbox under the original run. Batch consecutive observations by kind within 48 KiB and 128 events and check every event receipt in submission order. Preserve configured Git hooks and command output and status when collection is unavailable." ;
+    tx:affects tx:boundGitActivity,
+        tx:boundHostActivity ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/git_activity_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py> ;
+    tx:recordedIn tx:boundGitActivityChange .
+
+tx:ordinaryWorkerHandoffReleaseChange a tx:PullRequest ;
+    rdfs:label "fix(workflow): release ordinary builders on acknowledged role handoff" ;
+    rdfs:comment "Activity completion requires the final file and Git observations to be durably enqueued before role release. The supervisor distinguishes persisted coverage gaps from lost enqueue acknowledgements.",
+        "Allow a clean host to advance after direct CLI completion when the signed revision shows the exact bound generation and signer, and signed task status shows completion. Read the effective revision so an acknowledged same-claim revision change remains eligible. Require its revision to be at least the original claim revision. Preserve unaccepted informational updates in a private completed-claim archive. A failed host exit or unaccepted state change retains the original binding.",
+        "Require local CLI and signed service protocol support before preparing release. After a remote receipt readback, the exact bridge replay must succeed before another claim so the old local lease custody is retired. A proven stale operation with no receipt preserves its evidence in quarantine and stops the current invocation.",
+        "Restore the historical task watch view and remove schema 45 review tables before replaying the shared upgrade fixture. The existing schema 44 cleanup still runs.",
+        "The new handoff path separates preparation from release. The supervisor arms the exact release after clean exit and acknowledged delivery. The service records the checkpoint, lease release and replay while retaining separate independent review and merge closeout authority. A private shared bundle can make the exact Git evidence available on another host.",
+        "The retained-claim review path records readiness for the exact artifact but leaves the original builder claim active. The new ordinary handoff gives the supervisor a separate release condition for review or an evidenced hold." ;
+    tx:affects tx:claimantArtifactReviewReadiness,
+        tx:claimedTicketRevisions,
+        tx:hostTurnHooks,
+        tx:migrations,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_capabilities.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/detached_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/git_activity_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0045_detached_claim_review.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:3023e9d,
+        commit:3211c37a17005fdd6b6401d5e93f3dd228c24337,
+        <https://github.com/Epiphytic/tixology/pull/89/files> ;
+    tx:follows tx:phasedProjectWorkerDefaultChange,
+        tx:poolClaimantHandoffChange ;
+    tx:mergeCommit commit:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af ;
+    tx:mergedAt "2026-12-08T20:02:00Z"^^xsd:dateTime ;
+    tx:number 89 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/89> ;
+    tx:verification "Before the fix, the real CLI and native host accepted review-ready, yet agent-launch retained the binding and stopped because it had no acknowledged completion. No second host started in that sequence.",
+        "Run bash qa/ordinary-handoff.sh CLI NATIVE_SERVER in a disposable Linux Secret Service. The fixture uses the real CLI, scoped signer, hook, launcher and both disposable hosts. It exercises review, hold, unclean exit and restart after a committed response was lost. The signed API fixture also checks old lease rejection, independent closeout, review expiry, role queue scope, a second page retrieved using the returned canonical cursor, legacy readiness, loss of receipt access after role revocation, a new independent acquisition after reviewer revocation, and revoked hold recovery.",
+        "The CLI regression checks local capability discovery without configuration and checks the command shape. Focused launcher fixtures cover mixed versions, acknowledged bridge replay before dispatch, definitive stale quarantine, ambiguous errors and startup with a downgraded CLI. The last two cases preserve the armed operation. The downgraded CLI sends no release and starts no next claim.",
+        "The Codex discovery fixture found six missing handler status messages before the label change. The updated fixture passed both tests and verifies a distinct Tix label on each handler.",
+        "The Native upgrade regression failed until the fixture removed the schema 45 review objects. The repaired fixture is shared with local workerd.",
+        "The file and Git activity fixtures reproduced a successful host-finish result after terminal SQLite enqueue failures. The file fixture injects one failure followed by successful retry and two consecutive failures. The Git fixture injects a failed final sample write. With the fix, the native-watcher file suite passed 24 cases, the Git suite 13, the activity suite 12 and the agent-turn suite 78.",
+        "The integrated Linux regression passed five legacy cases and six detached cases on both native SQLite and local workerd. On each host, clean review and hold advanced to the second task, process death before release retained the first claim and left the second open, and restart after a committed response was lost recovered the receipt and completed the second task.",
+        "The signed ordinary handoff fixture tests direct completion with no Stop, a rejected informational Stop, same-claim completion of a newer revision, a different claim generation that completes the tix, and process death followed by supervisor restart. It checks the successor status, retained evidence, and completion generation." .
+
+tx:qualifyObservedPromptInputs a tx:Decision ;
+    rdfs:label "Correlate submitted text and mark opaque provider inputs" ;
+    rdfs:comment "Public hooks see submissions before model delivery." ;
+    tx:affects tx:agentTraceInputs,
+        tx:hostTurnHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/probe_agent_hooks.py> ;
+    tx:recordedIn tx:phasePExecutionProfiler .
+
+tx:qualifySyntheticHostDelivery a tx:Decision ;
+    rdfs:label "Qualify projection of synthetic host inputs before testing live delivery" ;
+    rdfs:comment "Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host." ;
+    tx:affects tx:agentTraceInputs,
+        tx:hostDeliveryQualification,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#p-instrument-the-cli-and-activate-the-plugin-before-phase-0>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_delivery_contract.py> ;
+    tx:recordedIn tx:hostDeliveryContractPr .
+
+tx:readCurrentOntologyWithPinnedExecutionRules a tx:Decision ;
+    rdfs:label "Read current ontology while retaining acknowledged execution rules" ;
+    rdfs:comment "Use the claim signer to page current authorized knowledge at startup and to retrieve rules for the effective revision. Read the effective assignment by revision for manual launches and use the matching claim assignment in the supervisor. Bind the live view to the claim and effective revision and require a fresh traversal when the cursor becomes stale. Compare the readable-branch digest within and across the two context views and stop startup if it changes. Assemble current project ontology and source versions, specifications and relevant decisions with the effective assignment and readable pinned rules. Cap the serialized payload at 192 KiB and exclude the lease token, secret catalog and historical graph snapshots." ;
+    tx:affects tx:boundHostIntake,
+        tx:claimContext,
+        tx:claimedTicketRevisions,
+        tx:currentOntologyIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
+    tx:recordedIn tx:freshTixIntakeChange .
+
+tx:renewOnlyOriginalAttachedClaim a tx:Decision ;
+    rdfs:label "Keep lease renewal tied to the attached child and its original claim" ;
+    rdfs:comment "Use the existing signer session and a private snapshot of the launch binding for bounded heartbeat requests. Stop renewal on observed exit, binding mismatch or rejection. Retry transient failures within a bounded window. Share the Stop hook delivery lock and let an in-flight request settle within its budget. Isolate the heartbeat subprocess from attached terminal interrupts while preserving its time budget. Keep the renewal outcome and observed exit status for review with signed tix status. Keep explicit completion and acknowledgement as the gates for successful handoff." ;
+    tx:affects tx:boundHostLeaseRenewal,
+        tx:signingSession,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/lease_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
+    tx:recordedIn tx:boundHostLeaseRenewalChange .
+
+tx:retainAgentActivityDashboardRolloutLimits a tx:Decision ;
+    rdfs:label "Keep the existing repository-only rollout limits" ;
+    rdfs:comment "Keep the rollout within the Tixology DEV repository. Keep three worker slots and the 10-second file timer." ;
+    tx:affects tx:agentActivityDashboardQualification ;
+    tx:evidence <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> ;
+    tx:recordedIn tx:agentActivityDashboardQualificationChange .
+
+tx:sampleGitHeadAndSharedRefsSeparately a tx:Decision ;
+    rdfs:label "Sample worktree HEAD and shared refs separately" ;
+    rdfs:comment "Use local observer locks and a presence registry that changes whenever an observed run joins or exits. Suppress shared refs during repository overlap and HEAD during worktree overlap. Drop samples that cross a presence change, reset baselines after ambiguous intervals and report an unattributed gap. Report HEAD target changes independently of object IDs. Mark shared heads, tags and notes with explicit repository scope and omit the worktree HEAD. Exclude remote-tracking refs and names containing an at sign from local capture. Represent interrupted or bounded capture with coverage gaps. Close a continuing observation gap on recovery or at the final sample. Join the sampler before that final sample and before ending the host run. Recover separately from failed outbox writes by clearing baselines and recording the lost interval after SQLite writes resume. Scope identifies where a ref was sampled. External Git activity in another checkout can yield an independent observation there. A Git change between samples may lose intermediate states." ;
+    tx:affects tx:boundGitActivity,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/git_activity_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs> ;
+    tx:recordedIn tx:boundGitActivityChange .
+
+tx:scopeExecutionEvidenceLocally a tx:Decision ;
+    rdfs:label "Bound private trace retention and export" ;
+    rdfs:comment "Atomically checkpoint private batches and mark overrun gaps." ;
+    tx:affects tx:cli,
+        tx:executionTraces ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_archive.py> ;
+    tx:recordedIn tx:phasePExecutionProfiler .
+
+tx:agentActivityDashboardQualificationChange a tx:PullRequest ;
+    rdfs:label "docs(ontology): record agent activity dashboard qualification" ;
+    rdfs:comment "Independent Claude Opus review accepted the phase 6 evidence. The paired Codex and Claude Code checks used distinct scoped claims and worktrees on disposable SQLite. The checks used agent-turn versions 0.11.0, 0.12.0 and 0.13.0. The 0.12.0 check used the slot plugin binary with a different outer session binary. The signed records retain earlier gaps in automatic Stop receipts and one Git ref update.",
+        "This graph update also records the verified merge commits and times for pull requests 91 and 102." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:boundFileActivity,
+        tx:boundGitActivity,
+        tx:boundHostActivity,
+        tx:localAgentActivityDashboard,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:327452a1201f2b150980ff0cfc8359e4903e9440,
+        <https://github.com/Epiphytic/tixology/pull/111/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1011>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1023>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=587> ;
+    tx:follows tx:boundFileActivityChange,
+        tx:boundGitActivityChange,
+        tx:boundHostActivityChange,
+        tx:localAgentActivityDashboardChange,
+        tx:taskActionEvidencePr ;
+    tx:mergeCommit commit:1227f99ddbaf4a43e6b15884173de2d8580c4a07 ;
+    tx:mergedAt "2026-12-09T00:36:39Z"^^xsd:dateTime ;
+    tx:number 111 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/111> ;
+    tx:verification "The collector comparison used three paired runs with 20 Git status measurements per run. The loads were idle, 50 paced writes and a burst of 2,000 files.",
+        "The same-signer Codex handoff took 1,222.50 ms from the first file write to the second signed claim. Each file appeared once under its original generation. After service and collector restart, the pending batch drained 228.68 ms after the service was ready. Replay kept its original cursor and action count.",
+        "The scoped viewer followed the phase to the claimed tix and its worktree. It showed the accepted comment, observed commit and file paths. Signed DEV reads confirmed activity in the existing repository-only rollout." ;
+    tx:workItem "agent-activity-dashboard-qualification" .
+
+tx:boundHostLeaseRenewalChange a tx:PullRequest ;
+    rdfs:label "fix(agent-turn): keep bound leases alive while workers run" ;
+    rdfs:comment "Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57." ;
+    tx:affects tx:boundHostLeaseRenewal,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:signingSession,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/lease_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:6a37fbdc4f4b77226e9f14597bbc8f192efc5032,
+        commit:bd738168d8e03eeaddd7aa78012aa574efbe2cef,
+        commit:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63,
+        <https://github.com/Epiphytic/tixology/pull/51>,
+        <https://github.com/Epiphytic/tixology/pull/52>,
+        <https://github.com/Epiphytic/tixology/pull/54>,
+        <https://github.com/Epiphytic/tixology/pull/54/files>,
+        <https://github.com/Epiphytic/tixology/pull/56>,
+        <https://github.com/Epiphytic/tixology/pull/57> ;
+    tx:follows tx:boundHostActivityChange ;
+    tx:mergeCommit commit:6a37fbdc4f4b77226e9f14597bbc8f192efc5032 ;
+    tx:mergedAt "2026-12-07T05:54:39Z"^^xsd:dateTime ;
+    tx:number 54 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/54> .
+
+tx:codexHookUpgradeChange a tx:PullRequest ;
+    rdfs:label "feat(install): handle Codex hook trust during upgrades" ;
+    rdfs:comment "The reviewer guidance prefers agy with Neon and also accepts Claude Code with Opus. Use one reviewer in auto mode with access to run tests and record the reviewer, model, revision and findings. The head-conditional merge policy refers to this guidance.",
+        "Use the installed Codex hook status to distinguish enabled agent-turn hooks awaiting a user review. Leave trust changes in the Codex /hooks interface. Keep plugin installation explicit and perform it only after the CLI has been verified and installed. Verify the marketplace and installed copy against the Git tree identified by the verified CLI release commit before trusting the combined installation result. Recheck the complete hook manifest after optional interactive review or on a separate status check." ;
+    tx:affects tx:cliInstaller,
+        tx:codexHookUpgradeReview,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:reviewedPullRequestIntegration,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#build-and-review-preferences>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#install>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        commit:3c353b8a80ccd9c8ee486742689c7ba6e0b47489,
+        commit:674df9de216c52d3b243a6c48b446a96f9a484ba,
+        commit:68e4d75d654627e44812c5da65de567f2c291949,
+        <https://github.com/Epiphytic/tixology/pull/93>,
+        <https://github.com/Epiphytic/tixology/pull/93/files> ;
+    tx:mergeCommit commit:bc0ef489490837d8acaa1f841e089d801e4e0769 ;
+    tx:mergedAt "2026-12-08T17:13:19Z"^^xsd:dateTime ;
+    tx:number 93 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/93> ;
+    tx:verification "Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The isolated installer fixture checks attestation before Codex invocation, reports changed hooks without changing trust, stays quiet for trusted or absent hooks on a CLI-only upgrade, reports unknown readiness when Codex cannot answer, rejects changed or symlinked marketplace files and stale or changed plugin copies, and checks pending and trusted outcomes after an interactive terminal review. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the reconciled graphs." .
+
+tx:hostDeliveryContractPr a tx:PullRequest ;
+    rdfs:label "test(profiling): qualify host prompt delivery evidence" ;
+    rdfs:comment "Adds a synthetic in-memory host input projection, seven tests and a reproducible benchmark. Independent Claude review ran the tests and measured five runs of 10,000 events at 78–80 ms and 5,900,000 encoded bytes per run. The live assembled-delivery gate remains open." ;
+    tx:affects tx:agentTraceInputs,
+        tx:hostDeliveryQualification,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_delivery_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_delivery_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:c83fa977b88cc670806aeef863d98728ddceb6e6,
+        <https://github.com/Epiphytic/tixology/pull/33/files> ;
+    tx:follows tx:phasePExecutionProfiler ;
+    tx:mergeCommit commit:af2adca13c1c1488c0d458a404017c1ae3b6ff2d ;
+    tx:mergedAt "2026-12-06T04:42:36Z"^^xsd:dateTime ;
+    tx:number 33 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/33> ;
+    tx:workItem "phase-p-host",
+        "phase-p-host-delivery-contract",
+        "tixology-profile-first" .
+
+tx:poolClaimantHandoffChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): lease independent review of claim readiness" ;
+    rdfs:comment "A claimant can send signed readiness for an exact artifact after checking current status and intake. An identical payload derives the same turn ID. The receipt must match the requested task, claim and turn. The claimant can read back a disposition for the current binding. The observer counts well-formed claim-bound progress alongside ordinary comments. Schema 40 adds structured readiness with a single insert fenced by the current lease and effective revision. Schemas 41 and 42 store independent review, exclusive timed reviewer acquisitions and one-use completion evidence. The signer attests the merge commit from outside the relay." ;
+    tx:affects tx:claimantArtifactReviewReadiness,
+        tx:hostTurnHooks,
+        tx:migrations,
+        tx:observeScopedBuildActivity,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/build-observer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0040_pool_review_readiness.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0041_task_claim_review.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0042_task_claim_review_acquisitions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/claim_review_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_build_observer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_claim_review_ready.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py>,
+        commit:274e01fdbd3038ae98744fc5981d91a1343ce94f,
+        commit:d758945c0fc22979c5ff7930d645c07b9545dcac,
+        <https://github.com/Epiphytic/tixology/pull/84>,
+        <https://github.com/Epiphytic/tixology/pull/84/files> ;
+    tx:follows tx:poolWorkerdInspectorIsolationChange ;
+    tx:mergeCommit commit:7575a02996045798cd12669df475e1678e544396 ;
+    tx:mergedAt "2026-12-07T20:12:20Z"^^xsd:dateTime ;
+    tx:number 84 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/84> ;
+    tx:verification "Run python3 -m unittest discover -s qa -p test_claim_review_ready.py. The command fixture checks exact replay from a new process, stale generation and signed readback for the bound claim. Run python3 qa/test_build_observer.py to check the progress count and pagination. The signed agent context fixture checks generation, revision, readback, retry and outdated readiness. The claim review fixture checks independent acquisition, expiry, decision replay, exact completion and refusal of a new claimant or a later claim of the same signer using a prior claim decision. The signed hook fixture checks a lost response, retry and review readback through acceptance on disposable hosts. The workflow qualification uses the current migration inventory when exercising restoration and upgrade of older packages." .
+
+tx:agentActivityPlan a tx:PullRequest ;
+    rdfs:label "docs: plan the agent activity dashboard and worktree evidence" ;
+    tx:affects tx:executionTraces,
+        tx:hostTurnHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md>,
+        <https://github.com/Epiphytic/tixology/pull/30/files> ;
+    tx:mergeCommit commit:ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007 ;
+    tx:mergedAt "2026-12-06T02:02:27Z"^^xsd:dateTime ;
+    tx:number 30 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/30> ;
+    tx:workItem "agent-activity-dashboard" .
+
+tx:boundFileActivityChange a tx:PullRequest ;
+    rdfs:label "feat(agent-turn): batch worktree file activity" ;
+    rdfs:comment "At b1e5fd0, five Rust unit tests, five native integration tests and 21 Python fixtures with the native watcher passed on Linux. The native integration fixture and 21 Python fixtures with the native watcher passed on macOS. The new Linux integration tests check that moving the worktree root away and back reports persistent incomplete coverage. They also check that a mixed-case target directory with 600 child directories leaves enough watch slots to report a source file change. A Python fixture checks that the persistent gap is reported in later windows.",
+        "Implements phase 4 of the agent activity dashboard plan on base e8ceffc. Adds a native watcher, bounded path batching and a flush before hook-driven completion and at launcher exit. Linux tests exercise directory replacement before registration, events from a directory moved outside the worktree, the directory watch limit and removal of stale watches after overflow. The shared native fixture exercises notification delivery, symlink exclusion and flush order on Linux and macOS. Python fixtures exercise path rules, batching, fences, overlap, restart and handoff. The signed activity fixture passed on native SQLite and local workerd. Each host returned the receipt for the accepted file batch on replay and rejected the pending file batch and exit under the superseded claim generation. The first append left the tix status unchanged. Updates both repository graphs and records the merge of PR 57.",
+        "The local-outbox profile in qa/file_activity.py used workloads of 0, 50 and 2,000 files on Linux and macOS. In those runs, each host kept 0, 50 and 496 changes, respectively. At 2,000 files, each host wrote four file batches. The overflow gaps counted 3,024 dropped observations on Linux and 2,058 on macOS." ;
+    tx:affects tx:boundFileActivity,
+        tx:boundHostActivity,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#4-batch-file-activity>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-file-activity>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:862fccaea5e1e0eb8e42f1d2377900af62bc4321,
+        commit:b1e5fd02b93e01082c1f94f10ed80608ce5028c4,
+        commit:ca6381c17168ea3fe25262deb6bd0e0b462445cc,
+        commit:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63,
+        <https://github.com/Epiphytic/tixology/pull/57>,
+        <https://github.com/Epiphytic/tixology/pull/60>,
+        <https://github.com/Epiphytic/tixology/pull/60/files> ;
+    tx:follows tx:agentActivityPlan,
+        tx:boundHostActivityChange,
+        tx:taskActionEvidencePr ;
+    tx:mergeCommit commit:3056f781d121789098a718f9028770c7f05f3820 ;
+    tx:mergedAt "2026-12-07T06:25:09Z"^^xsd:dateTime ;
+    tx:number 60 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/60> ;
+    tx:workItem "agent-activity-dashboard-file-batches" .
+
+tx:boundGitActivityChange a tx:PullRequest ;
+    rdfs:label "feat(actions): record Git activity for bound host runs" ;
+    rdfs:comment "Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49." ;
+    tx:affects tx:boundGitActivity,
+        tx:boundHostActivity,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#3-capture-git-evidence>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-git-activity>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/git_activity_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:42ac9c5473184e868dacae59fd39d85c709fe1df,
+        commit:8b74606411de2fb2808deecb572e2db5408a2dab,
+        <https://github.com/Epiphytic/tixology/pull/49>,
+        <https://github.com/Epiphytic/tixology/pull/52>,
+        <https://github.com/Epiphytic/tixology/pull/52/files> ;
+    tx:follows tx:agentActivityPlan,
+        tx:boundHostActivityChange ;
+    tx:mergeCommit commit:8b74606411de2fb2808deecb572e2db5408a2dab ;
+    tx:mergedAt "2026-12-06T08:24:03Z"^^xsd:dateTime ;
+    tx:number 52 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/52> .
+
+tx:freshTixIntakeChange a tx:PullRequest ;
+    rdfs:label "feat(plugin): refresh authorized ontology at tix intake" ;
+    rdfs:comment "Developed on feat/fresh-tix-intake from 59d7d68. The change adds a signed current intake route, assembles model-visible context on bound startup, gates explicit manual resume on a startup receipt, and reconciles both repository ontology graphs. The local follow-up embeds the current first page in direct claim responses. Signed QA verifies the route and refreshed intake on lease resumption and the fresh first page on reacquisition. At 17 readable project ontology bindings it checks that the intake route returns 422 and that the resumed claim returns the same error body while retaining its claim ID and pinned context. The signed suite also exercises live ontology updates, pinned rules, revocation and stale cursors. The qa/agent_turn.py fixtures exercise host payload delivery, same-claim resume, changed snapshot and cross-claim rejection, and refusal to launch after failed intake. The PR reports that a real Codex CLI sent the marker and assignment in its first request to a local provider and that a real Claude Code process returned the marker with all tools disabled. Antigravity startup evidence comes from the adapter fixture." ;
+    tx:affects tx:boundHostIntake,
+        tx:claimContext,
+        tx:claimResume,
+        tx:currentOntologyIntake,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b89aae704a39aa777e230c591d28181c53b3649d/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:59d7d68d921b2fba41af7ccdee0c50212043849f,
+        commit:6e4b99784fc9d676db0047c7c1e5e9d65e470a16,
+        commit:b89aae704a39aa777e230c591d28181c53b3649d,
+        commit:cc8ae7a5548976050fd66685071166b9dba1b147,
+        commit:fb7d363014d925859bc8af6432bba00c3fefd210,
+        <https://github.com/Epiphytic/tixology/pull/43>,
+        <https://github.com/Epiphytic/tixology/pull/43/files> ;
+    tx:follows tx:tixTerminologyChange ;
+    tx:mergeCommit commit:58aee621324f66667dcd9d75fa985a611c3dfafe ;
+    tx:mergedAt "2026-12-06T06:01:48Z"^^xsd:dateTime ;
+    tx:number 43 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/43> .
+
+tx:phasePExecutionProfiler a tx:PullRequest ;
+    rdfs:label "feat(cli): profile agent execution in scoped worktrees" ;
+    rdfs:comment "Codex Sol and Claude verify exact submissions across revisions and one completion each. Verified 4,600 archive records and interruption at 4,300. Counts help/version, upgrades JWT and compacts Turtle." ;
+    tx:affects tx:agentTraceInputs,
+        tx:cli,
+        tx:executionTraceReports,
+        tx:executionTraces,
+        tx:hostTurnHooks,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_trace_archive.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py>,
+        commit:48d55a8,
+        <https://github.com/Epiphytic/tixology/pull/28/files> ;
+    tx:follows tx:externalReferencePlan,
+        tx:gitScopedIdentityPr ;
+    tx:mergeCommit commit:4bfe2315caed2c66c842944b17d006c20eb33871 ;
+    tx:mergedAt "2026-12-06T01:14:53Z"^^xsd:dateTime ;
+    tx:number 28 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/28> ;
+    tx:workItem "phase-p-ontologies",
+        "phase-p-ontology-wire-size",
+        "tixology-profile-first" .
+

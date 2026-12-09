@@ -1,0 +1,207 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:boundClaimCanonicalTempChange a tx:PullRequest ;
+    rdfs:label "test(qa): run bound claim checks under symlinked temporary roots" ;
+    rdfs:comment "The signed bound-claim fixture resolves its own temporary directory before setting its XDG config and state roots. The normal workflow runner deliberately supplies a directory alias. This changes the fixture and keeps the CLI directory checks intact." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowRoleStartupIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        commit:e0e4d341fce0c2dbbb62197bbcb2675cecf9eb40,
+        <https://github.com/Epiphytic/tixology/pull/148/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/qa-bound-claim-canonical-temp/turns?after=1520> ;
+    tx:mergeCommit commit:4a2aeca1dc3c62b91f5f641040a0789a695add2c ;
+    tx:mergedAt "2026-12-09T13:49:04Z"^^xsd:dateTime ;
+    tx:number 148 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/148> ;
+    tx:verification "The standalone fixture previously failed trace enable with ENOTDIR on native SQLite and local workerd when the temporary directory had a symlink component. Both passed after canonicalization. Both hosts completed the full workflow with ordinary and aliased roots. Direct CLI use with a symlinked config still failed with ENOTDIR without creating state or config." ;
+    tx:workItem "qa-bound-claim-canonical-temp" .
+
+tx:documentPhasedCoordinatorRolePlacement a tx:Decision ;
+    rdfs:label "Place coordination per phase and implementation per claimed tix" ;
+    rdfs:comment "Give each phase one coordinator and each implementation tix a fresh session with scoped authority. Share suggestion approvers, independent code reviewers and per-branch integrators by default, with dedicated roles where queue load, scope or expertise warrants them. Preserve separate approval and code review decisions and record handoff evidence so another coordinator can resume. Trial the procedure with one operator-managed worker slot and measure intake, handoff and review costs." ;
+    tx:affects tx:agentWorkflows,
+        tx:phasedCoordinatorGuidance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach> ;
+    tx:recordedIn tx:phasedCoordinatorDocumentation .
+
+tx:nativePoolSupervisorTimeoutIncidentChange a tx:Change ;
+    rdfs:label "Record the dev supervisor status timeout investigation" ;
+    rdfs:comment "On December 8, 2026, the guardian recorded supervisor exits and signed open status. The evidence leaves the cause of the slow responses and the exact timed-out call in each process unknown.",
+        "Pool sequence 959 confirms that the readback child completed. The supervisor incident was still awaiting review.",
+        "Sequence 947 records later signed status. Stack integration and W2a had claims under later generations. Dashboard qualification was held.",
+        "Sequence 948 records the documentation candidate and nine passes in the existing guardian fixture. Sequence 953 records the later check of the same signed claim states.",
+        "The investigation proposes retry limits for signed status reads while the original lease is active. The proposal keeps the claim generation and worktree checks. A runtime change requires approval of its source scope and independent review." ;
+    tx:affects tx:leaseRecovery,
+        tx:lostTixInvestigation,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-supervisor-recovery.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:1abc02dcfb8080edfbd5b338b06b13e5b6a44044,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=821>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=946>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=947>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837> ;
+    tx:follows tx:lostTixInvestigationChange,
+        tx:retainedReviewClaimsEvidenceChange ;
+    tx:recordedIn tx:retainedReviewClaimsEvidenceChange ;
+    tx:verification "Read the cited signed status and turns. Run the repository ontology test. Runtime qualification requires a signed dev handoff." ;
+    tx:workItem "pool-supervisor-timeout-reopened-20261208" .
+
+tx:phasedProjectWorkerDefaultChange a tx:PullRequest ;
+    rdfs:label "feat(agent-turn): default phased builders to scoped project workers" ;
+    rdfs:comment "Use a shared project builder pool as the default in the phased coordinator guide. Give each slot a stable provisioning operation and a private identity pointer. Keep dedicated subtree placement for isolation and preserve independent review and integration roles." ;
+    tx:affects tx:agentWorkflows,
+        tx:phasedCoordinatorGuidance,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/phased-worker.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:22903260cea5b3076007f675faf3c559f9e8f0e3,
+        commit:63480f17ac6b81a4c176cc9b3c32efc43996b941,
+        <https://github.com/Epiphytic/tixology/pull/87>,
+        <https://github.com/Epiphytic/tixology/pull/87/files> ;
+    tx:mergeCommit commit:94f7cbe2cb5d4454b81088385f118e8bb3532e48 ;
+    tx:mergedAt "2026-12-07T21:11:54Z"^^xsd:dateTime ;
+    tx:number 87 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/87> ;
+    tx:verification "Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recording CLI fixture checks exact grant arguments, retry of the same operation, propagation of the CLI exit status and rejection of invalid invocation arguments, a relative pointer path, explicit worker identity selections and a relative CLI override. It checks use of the absolute CLI override. The Makefile unit target runs the fixture." .
+
+tx:slot1DetachedReplayEvidenceChange a tx:Change ;
+    rdfs:label "Record the unacknowledged slot 1 detached hold replay" ;
+    rdfs:comment "On December 8, 2026, the slot 1 launcher reported an unacknowledged revision 2 hold. The signed read in sequence 945 shows the original generation and a null detached review state. The exact receipt lookup returned HTTP 404.",
+        "Sequence 852 records HTTP 409 for a separate SQLite regression. The HTTP status of the live write is unknown. The original changes_requested decision remains in effect." ;
+    tx:affects tx:lostTixInvestigation,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/slot1-detached-replay-evidence.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:097ac8aa2306f25f46489d398437ce4ccc75daf8,
+        <https://github.com/Epiphytic/tixology/pull/101>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=0>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=944>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696> ;
+    tx:follows tx:lostTixInvestigationChange,
+        tx:ordinaryWorkerHandoffReleaseChange,
+        tx:retainedReviewClaimsEvidenceChange ;
+    tx:recordedIn tx:retainedReviewClaimsEvidenceChange ;
+    tx:verification "Use the cited signed status and turns to check the active generation, review decision and hold authority. Run the repository ontology test." ;
+    tx:workItem "pool-slot1-detached-replay-unacknowledged-20261208" .
+
+tx:phasedCoordinatorDocumentation a tx:PullRequest ;
+    rdfs:label "docs: describe the phased coordinator approach" ;
+    rdfs:comment "Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merges of PRs 45 and 46." ;
+    tx:affects tx:agentWorkflows,
+        tx:phasedCoordinatorGuidance,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
+        <https://github.com/Epiphytic/tixology/pull/45>,
+        <https://github.com/Epiphytic/tixology/pull/46>,
+        <https://github.com/Epiphytic/tixology/pull/47>,
+        <https://github.com/Epiphytic/tixology/pull/47/files> ;
+    tx:mergeCommit commit:8242776e7b663b719afe5e6ed00188758b31b1ea ;
+    tx:mergedAt "2026-12-06T07:40:40Z"^^xsd:dateTime ;
+    tx:number 47 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/47> .
+
+tx:lostTixInvestigationChange a tx:PullRequest ;
+    rdfs:label "docs(workflow): investigate each lost tix" ;
+    rdfs:comment "Require a dev investigation for each lost tix. Recover the tix through the authorized workflow and preserve the worker changes. Reconstruct the failure from redacted evidence. Reproduce it in a handoff fixture, correct it, and verify one effect on replay. Close after independent review, passing tests and a verified dev handoff.",
+        "Use the hourly check to compare signed receipts and observed worker activity across all required roles. Apply the incident rule to each new loss and dispatch eligible work within the phase limit." ;
+    tx:affects tx:agentWorkflows,
+        tx:lostTixInvestigation,
+        tx:phasedCoordinatorGuidance,
+        tx:repositoryOntologies,
+        tx:workflowPluginQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#recover-a-lost-tix>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:1d44dffaa84d00fd7021ed941f6836b1ad589428,
+        <https://github.com/Epiphytic/tixology/pull/99>,
+        <https://github.com/Epiphytic/tixology/pull/99/files> ;
+    tx:follows tx:ordinaryWorkerHandoffReleaseChange,
+        tx:reviewedWorkflowQueueRecoveryChange ;
+    tx:mergeCommit commit:6bbed39041de509d16f893e0babb465ca441377f ;
+    tx:mergedAt "2026-12-08T20:23:57Z"^^xsd:dateTime ;
+    tx:number 99 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/99> ;
+    tx:verification "The source is the repository procedure. Its closure criteria require tests and a verified dev handoff for each investigation." .
+
+tx:retainedReviewClaimsEvidenceChange a tx:PullRequest ;
+    rdfs:label "docs(workflow): reconcile signed receipts for retained pool claims" ;
+    rdfs:comment "On December 8, 2026, the signed dashboard hold released slot 3. The claim contention tix completed. The stack integration and W2a leases kept their original generations.",
+        "Sequence 919 records a separate routing gap after a signed release. The coordinator restored independent roles for the exact released generation and verified the signed review.",
+        "The 22:00 UTC host check showed no builders for slots 1 and 2. At 22:04 UTC, the coordinator verified a productive slot 3 worker.",
+        "The signed review records show changes requested for stack integration and deferral for W2a. The status reads confirm claim state. Host activity requires separate evidence.",
+        "This change records the merged states, merge commits and merge times of PR 91 and PR 102." ;
+    tx:affects tx:claimantArtifactReviewReadiness,
+        tx:lostTixInvestigation,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:phasedCoordinatorGuidance,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/retained-review-claims.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:5c0e76c49014cdc856e85e37b5816404ad98b530,
+        commit:95c202698e47e02581babfb342031d3539df195c,
+        commit:9f6d591ddacf146575cec80525a6c6fccb9f4076,
+        commit:f49e6f2f9fadccc7892d2176916ddbf39efd7c79,
+        <https://github.com/Epiphytic/tixology/pull/102>,
+        <https://github.com/Epiphytic/tixology/pull/109/files>,
+        <https://github.com/Epiphytic/tixology/pull/89>,
+        <https://github.com/Epiphytic/tixology/pull/90>,
+        <https://github.com/Epiphytic/tixology/pull/91>,
+        <https://github.com/Epiphytic/tixology/pull/98>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/deterministic-race-lease-conformance/turns?after=784>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=787>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=821>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=877>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=901>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696> ;
+    tx:follows tx:lostTixInvestigationChange,
+        tx:optionalBeadsSyncChange,
+        tx:ordinaryWorkerHandoffReleaseChange,
+        tx:workflowRoleStartupIntakeChange ;
+    tx:mergeCommit commit:9c01c979d917fda1c04cbd561d1493fb2124d429 ;
+    tx:mergedAt "2026-12-09T00:37:27Z"^^xsd:dateTime ;
+    tx:number 109 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/109> ;
+    tx:verification "Read the cited signed status and turns. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
+        "The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence." ;
+    tx:workItem "pool-capacity-retained-review-claims" .
+

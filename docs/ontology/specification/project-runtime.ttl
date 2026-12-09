@@ -1,0 +1,218 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:agentActivityDashboardActionApiPlan rdfs:label "A1 action evidence plan (agent-activity-dashboard-action-api)" ;
+    rdfs:comment "PR #30, decisions 1 and 2: planned signed run registration, generation-bound atomic action appends and read-scoped replay and paging. Planned limits are 64 KiB, 128 events, 100 per page, 25 MiB per tix and 256 MiB per project, with 90-day expiry, purge and cursor resync. This describes planned behavior; qualification on SQLite and workerd is pending." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#1-record-actions-against-a-claim>,
+        <https://github.com/Epiphytic/tixology/pull/30> .
+
+tx:edges a tx:Capability ;
+    rdfs:label "Directed typed edges" ;
+    rdfs:comment "POST /edges creates depends_on, references or records relations. The caller needs mutation authority at the source and read authority at the target. References confer no access. Dependencies connect distinct tix and cannot create transitive cycles. A leased tix needs an explicit revision to add a dependency. Completed tix may gain only completed dependencies. An accepted claim revision that adds an unfinished dependency releases the lease until the tix is ready again. Records edges originate in history. The records links of typed history entries are fixed by the original append. A native write can independently own an imported dependency, so a later import can retract its ownership without removing the native edge." ;
+    rdfs:seeAlso tx:proposeExternalRecordReferences ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql> ;
+    tx:partOf tx:runtime ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
+
+tx:migrations a tx:Capability ;
+    rdfs:label "Transactional schema migration" ;
+    rdfs:comment "At preview.10 qualification, default builds on both hosts installed schema 35. Signed upgrades from schema 26 to 35 preserved preview.1 builder evidence. Signed upgrades from schema 27 to 35 preserved preview.2 artifact review evidence.",
+        "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds tix state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tix to sources, tracks revision times and the provenance of dependencies and native tix completion. Version 7 adds project deployment grant depth and projection state. Version 8 persists the project’s progress through outstanding deployment revocations and the affected grant recipients needed for lease reconciliation. Version 9 adds proposals and independent suggest and approve action bits while preserving existing explicit grants. Version 10 records claim order, turn updates and provisioned grants, and tracks changes that affect claim context and queue notifications. Versions 11 and 12 store claim revisions and scoped secret routing. Version 13 adds indexed pool bindings and audit records. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades.",
+        "Signed upgrades to schema 36 preserve the exact preview.1 builder lease and artifact submission receipts from schema 26 and the exact preview.2 ontology and technical review receipts from schema 27. The saved artifacts and scoped workflow status also stay the same on both hosts.",
+        "The integrated draft uses version 17 for workflow packages and tix pins, version 18 for transition receipts and version 19 for the enrollment issuer and grant bindings. Version 20 stores immutable builder artifacts linked to transition receipts. If a workflow-only draft database at version 16 through 19 has the workflow pin table and has no priority index, migration adds priority and applies only the remaining migrations. The upgrade keeps existing pins and artifacts. An upgrade from the released priority schema keeps existing priority values. Version 21 adds the stage designation for each artifact review grant.",
+        "Version 16 adds task priority with a default of 100 for existing nodes and a priority and path index for open tix.",
+        "Version 24 adds a pin migration generation with a default of zero and an append-only migration receipt table. The receipt insert and the pin update occur in the same SQL statement. Existing pins and their transition receipts survive the upgrade.",
+        "Version 25 adds an optional link from the migration receipt to the original intake receipt. The insert guard checks the permitted state, receipt count, source transition and revision. It requires the source digest to match the current pin or its immediately preceding migration link. The transition receipt insert guard rejects replacement on either the task and transition key or the task, actor and operation key. The upgrade keeps generation-zero pins and existing migration receipts.",
+        "Version 26 adds append-only workflow attempts, builder role lease claims, attempt artifacts and attempt receipts. Both hosts install the schema in default builds. Upgrade from version 25 preserves existing pins, transition receipts and artifacts. An attempt-bearing pin can advance only through its matching attempt receipt.",
+        "Version 27 adds independent reviewer leases and approval receipts. It preserves the signed builder evidence from version 26.",
+        "Version 28 adds rework grant bindings, enrollment receipts and one-shot pin application records. It preserves the exact signed builder and reviewer evidence from versions 26 and 27. Both hosts install version 28 in default builds.",
+        "Version 29 adds immutable integration targets, role designations, maintainer authorizations, integrator leases and integration receipts. The exact receipt advances the preview.4 pin with a one-shot marker in the same statement. Both hosts install the storage schema in default builds. Integration storage uses bounded compound queries compatible with local workerd.",
+        "Version 30 adds independent hold designations, immutable builder holds, checkpoints, resolutions and resumes, and an indexed current hold projection. Both hosts install the schema in default builds. Opt-in maintenance writes due expiry resolutions in bounded batches. The signed schema 29 upgrade fixture preserves the exact preview.4 integration receipt and pin.",
+        "Version 31 adds immutable task authorization designations, requests and decisions. Both hosts install the schema in default builds. An intake receipt applies the exact preview.6 pin change in the same SQL statement. The signed upgrade from version 30 preserves the exact preview.5 pin and its hold receipt.",
+        "Version 32 adds immutable build starts and artifact dispatch receipts. Both hosts install the schema in default builds. For the exact preview.7 pin, commit requires the matching start and applies the artifact-committed pin change. Dispatch records the next stage and its one-shot application in the same transaction. The signed upgrade from version 31 preserves preview.6 authorization evidence.",
+        "Version 33 stores typed single-parent integration evidence and applies its one-shot closeout-ready pin move in the same statement. Both hosts install the schema in default builds. Upgrades from schema 32 preserve classic receipts and active builder attempts.",
+        "Version 34 stores immutable terminal closeout receipts and applies the preview.9 pin move and ordinary tix completion in the same SQL statement. Both hosts install the schema in default builds. The signed upgrade from version 33 preserves the exact preview.8 integration receipt and leaves its tix open at closeout-ready.",
+        "Version 35 stores immutable changed-head invalidations and separate replacement bindings and enrollments for the exact preview.10 pin. The receipt insert applies the pin change and the application record in the same SQL statement. The signed upgrade from version 34 preserves the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness.",
+        "Version 36 records the owning phase and its acceptance with the frozen integration target for an explicitly accepted preview.11 child. Storage guards keep the containing phase membership and the recorded acceptance fixed. Phase progress can still change. Both hosts install schema 36 in default builds. The signed upgrade from version 35 preserves the exact preview.10 invalidation receipt and standalone target.",
+        "Version 37 adds immutable phase progress epochs, coverage reviewer designations and coverage receipts. Both hosts install this schema in default builds. The upgrade starts each existing phase at epoch 1 and preserves its progress. The header and all child records of a coverage receipt commit together. The signed upgrade from schema 36 preserves the exact preview.11 closeout receipt and its use as coverage evidence.",
+        "Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.",
+        "Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.",
+        "Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.",
+        "Version 45 adds ordinary detached review checkpoints and operation receipts. Both hosts install the schema and project the checkpoint in signed task status and watch. The shared historical upgrade fixture restores the previous watch view and removes review storage before replay.",
+        "Version 47 adds the command history index. Version 48 adds the RDF stage mode, the explicit operation and the transfer lookup indexes. Version 49 recalculates the reservation of each open RDF upload with the begin formula. The part count excludes the bytes of a nonempty base IRI. Version 50 limits the deadline of each open RDF upload to 24 hours after the upgrade and indexes retired index revisions for collection.",
+        "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database.",
+        "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result." ;
+    rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
+        tx:immutableRdfRevisionIndex,
+        tx:orderPriorityAndWorkflowMigrations,
+        tx:stagedRdfValidation,
+        tx:workflowArtifactReview,
+        tx:workflowBuilderDirectWakePreview,
+        tx:workflowBuilderReadyPreview,
+        tx:workflowBuilderRoleLeasePreview,
+        tx:workflowChangedHeadPreview,
+        tx:workflowHandoffNotifications,
+        tx:workflowPhaseChildPreview,
+        tx:workflowPhaseCoveragePreview,
+        tx:workflowPinMigration,
+        tx:workflowProjectPackageAdmission,
+        tx:workflowReworkRoleLeasePreview,
+        tx:workflowRuntimePinning,
+        tx:workflowTerminalCloseoutPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/migrations/0035_workflow_changed_head_rework.sql>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/migrations/0036_workflow_phase_child_integration.sql>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/migrations/0037_workflow_phase_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/migrations/0021_workflow_review_authority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_history.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_search.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0005_watch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0007_deployment_projection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0008_deployment_sync.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0009_proposals.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0011_claim_revisions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0012_secret_routing.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0013_federated_pools.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0017_workflow_packages.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0018_workflow_transition_receipts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0019_workflow_enrollment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0020_workflow_artifacts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0024_workflow_pin_migrations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0025_workflow_reviewed_pin_migrations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0026_workflow_role_leases.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0027_workflow_review_role_leases.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0028_workflow_rework_attempts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0029_workflow_task_integration.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0030_workflow_builder_holds.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0031_workflow_task_authorization.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0032_workflow_build_dispatch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0033_workflow_single_parent_integration.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0039_workflow_builder_direct_wake.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0040_pool_review_readiness.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0041_task_claim_review.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0042_task_claim_review_acquisitions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0043_workflow_task_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0045_detached_claim_review.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0047_command_execution_index.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0048_rdf_transfer_identity.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0049_rdf_stage_reservations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:partOf tx:runtime ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/tests/workflow_role_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/domain/tests/workflow_integration_storage/phase_child.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/tests/workflow_role_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/workflow_phase_child_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/workflow_role_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/tests/workflow_integration_storage/phase_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/workflow_phase_coverage_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/phase_acceptance_upgrade.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_build_dispatch_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_builder_direct_wake_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_hold_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_integration_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_review_role_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_rework_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_role_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_task_authorization_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_role_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_dispatch_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_builder_direct_wake_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_notification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_hold_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_integration_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_squash_integration_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_task_authorization_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
+
+tx:nodes a tx:Capability ;
+    rdfs:label "Immutable node identity and versioned content" ;
+    rdfs:comment "Creating or reading a task node exposes its top-level priority. Authorized priority-only updates use the current expected_version and increment the node version independently of any work revision.",
+        "POST /nodes creates a unique ID and canonical path, a title and an optional JSON document. GET /nodes/{id} returns ID, path, title, tree, document and version when readable. PUT or PATCH /nodes/{id} updates title or document and leaves the path immutable. Ordinary edits require expected_version. Claimed edits require the tix revision and follow the claim contract. A stale version or duplicate ID or path returns 409. A write-only update returns just ID and version. Generic history nodes are append-only. Reads of imported tix documents omit dependency metadata for unreadable targets. IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. Paths use leading and trailing slashes, the task, spec or history tree and lowercase ASCII segments, up to 1,024 bytes. Titles contain non-whitespace text without control characters, up to 512 UTF-8 bytes." ;
+    rdfs:seeAlso tx:proposeExternalRecordReferences,
+        tx:taskPriority ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> ;
+    tx:partOf tx:runtime ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
+
+tx:projectPurpose a tx:Capability ;
+    rdfs:label "Continuous software delivery through evolving project intent" ;
+    rdfs:comment "At each claim, read the authorized intent and decisions linked to the tix. Check available evidence of active tix that share a dependency, feature or interface and use those relationships to identify changes and coordinate. Record decisions and submit ontology changes through the scoped project workflow so later agents can see accepted intent.",
+        "Tix stands for tickets. Its sound also refers to the ticks of a clock. Teams can change an interface or a decision in the time between two claims. Each claim lets the worker read the current project information. The plan calls for tests with 2, 20, 200 and 2,000 agents.",
+        "Tixology records what the software is meant to do, why decisions were made and how features and work relate. Each claim is an opportunity to ground the agent in the latest accepted project intent relevant to the tix and visible under current grants. The current intake contract supplies scoped ontology, specifications, rules and relevant decisions alongside pinned execution context. A product goal is to identify other authorized active tix that share a dependency, feature or interface during intake." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>,
+        tx:claimContext,
+        tx:currentOntologyIntake,
+        tx:repositoryOntologies,
+        tx:reviewedProposals ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/intent-at-intake.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:localWorkerdFixtureIsolation a tx:Capability ;
+    rdfs:label "Separate inspector bindings for concurrent local Workerd fixtures" ;
+    rdfs:comment "Each local test harness launch asks workerd to allocate an inspector proxy port at bind time. Concurrent Wrangler fixtures with separate state directories can serve HTTP requests independently. Restarting one fixture leaves the other running. Stopping either session closes its HTTP listener.",
+        "The make runtime target runs the overlapping fixture check." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/80/files>,
+        tx:poolWorkerdInspectorIsolationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> ;
+    tx:partOf tx:runtime ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
+
+tx:runtime a tx:Capability ;
+    rdfs:label "Project runtimes and forest" ;
+    rdfs:comment "A shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
+    rdfs:seeAlso tx:localWorkerdFixtureIsolation,
+        tx:proposeOutboundGitHubMirror ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs> .
+

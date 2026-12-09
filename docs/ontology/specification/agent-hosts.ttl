@@ -1,0 +1,230 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:agentTraceInputs a tx:Capability ;
+    rdfs:label "Observed agent host inputs" ;
+    rdfs:comment "Codex and Claude Code hooks retain submitted user text before delivery. Pseudonymous run, session and turn IDs join public tix and claim references. Retries preserve correlation. Launchers can supply a revision. Opaque context and duplicate callbacks mark gaps. Prompts stay local." ;
+    rdfs:seeAlso tx:executionTraces,
+        tx:hostDeliveryQualification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/probe_agent_hooks.py> .
+
+tx:acceptedTurnOutboxSelectorRecovery a tx:Capability ;
+    rdfs:label "Read accepted turn outboxes after a broker selector change" ;
+    rdfs:comment "Each outbox row must be an accepted informational Stop. The command checks the saved payload and the signed receipt for the tix, claim, signer, turn ID and comment. It reads each necessary receipt page. A missing or different receipt makes the status command fail. An empty outbox, a pending or rejected delivery, a state change, a completion request or an armed handoff also prevents recovery. The command keeps the saved selector and payloads.",
+        "Each signed call gets the smaller of its recovery limit and the remaining part of a 25 s total limit. The worker loop stops the status command after 30 s. After refetching hinted candidate pages, the command scans at most 1000 further pages. A timeout or the page limit makes the status command fail without a change to the outbox.",
+        "The command can keep a private local hint with the next page cursor and the page of each matched receipt. A digest of the binding, the retained turn IDs and the saved payloads identifies the hint. A later status command reads each hinted page again with the signer. Only a matching receipt in a page that the command reads is accepted. If the hint does not lead to every receipt, the scan starts again from the first page. When verifying already matched pages consumes the entire time budget, repeated calls cannot advance. The binding and journal remain available for recovery.",
+        "The command ignores a hint that is malformed, larger than 64 KiB, identified by a different digest or not a private regular file of the current user. It does not follow a symbolic link or block on a FIFO. It replaces or removes only a missing hint or a private regular file of the current user. A failure to write or remove the hint does not change the result. A successful status command and worker cleanup each attempt to remove the private regular hint.",
+        "The status command can read a retained named-profile outbox through an identity pointer for the same signer. The saved outbox binding must match the project, tix and claim in the retained binding file. The command checks the signing session for the bound signer, origin and project. Signed intake must show the same project, tix and claim. Signed task status must show the claimed tix with the same signer and generation before and after these reads." ;
+    rdfs:seeAlso tx:acceptedTurnOutboxSelectorRecoveryChange,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:retainedOutboxReconciliationBudgetChange,
+        tx:signingSession,
+        tx:supervisedWorkerLoop ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/tix_command.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn_binding.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/26978c72c7ee8492ef65fed46e6b2c9c0b840108/qa/agent_turn.py#L444>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
+
+tx:boundCodexCommandActivity a tx:Capability ;
+    rdfs:label "Record completed commands from a bound Codex run" ;
+    rdfs:comment "A broken stdout relay or a close timeout attempts to record a coverage gap for the originating run before run_end. The gap uses observed bounds and counts an unread tail as one unavailable interval. If the gap cannot be saved, the end-of-run outcome is unknown.",
+        "Set TIXOLOGY_DEBUG_COMMAND_HISTORY=1 to collect command events during a bound Codex launch. The collector reads item.completed events for command_execution items from the JSONL output of codex exec --json. It passes the original output to the caller. With collection disabled, the launcher uses the original standard output path.",
+        "The collector processes JSONL lines of up to 1 MiB. It tries one local write per distinct command item with valid fields, up to 4,096 items per launch. Unavailable outcomes, oversized lines and local write failures can cause coverage gaps.",
+        "The collector uses a program label from a fixed list when available. It removes command arguments before it writes an event to the local action outbox. It keeps environment data and command output out of the event. The event gives the reported exit code or signal. The collector keeps a positive exit code as an exit code. It uses the local observation time for completed_at_ms and omits duration_ms.",
+        "The installed command fixture upgrades the fixed pre-telemetry 0.13.4 package to a newer candidate whose two manifests agree. It checks retained claim binding and command activity through the installed launcher.",
+        "The installed-launch verification uses a local Responses provider and a real Codex client. It checks command counts and identical stdout bytes for enabled, unset and empty collection against SQLite and workerd.",
+        "The signed action outbox sends the event through the Tix CLI. After an outage or restart, it can retry an event already in the outbox under its originating run and claim. Events that did not reach the outbox before an interruption can be lost. The server can return the first receipt for an exact retry after a claim change. The server rejects a new append from a superseded claim. The local outbox keeps the rejected event with its undelivered status under the original run." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/147/files>,
+        tx:boundCodexCommandActivityChange,
+        tx:taskCommandExecutionHistory ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/action_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#collect-codex-command-history>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/command_activity.py> ;
+    tx:partOf tx:boundHostActivity ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_command_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
+
+tx:boundFileActivity a tx:Capability ;
+    rdfs:label "Batch worktree file observations during bound host runs" ;
+    rdfs:comment "A bound Codex or Claude Code launch monitors the enrolled worktree with inotify on Linux or FSEvents on macOS. The launcher reports the effective batch interval when collection starts. The Git repository setting tixology.fileBatchSeconds has priority over the user-global setting. The default is 10 seconds. An effective setting must be an integer from 1 through 300. An invalid setting disables file collection for that launch. The launcher records an unavailable coverage gap if the outbox accepts the write.",
+        "Before hook-driven completion and at launcher exit, the collector requests a bounded native fence and flushes observations under their original run and claim generation. The signed outbox uses the existing action API for delivery and replay. A change in run presence or overlapping runs can cause an unattributed coverage gap in place of path operations. An incomplete fence, unmatched rename or worktree replacement can cause an unavailable coverage gap. The collector retains one pending flush in memory when an outbox write fails. It retries that write before it writes a subsequent flush. After a running watcher fails, the collector tries to start it again after five seconds under the same run. It records the unobserved interval when collection continues. A later launch can record a restart gap when the prior run has no observed exit.",
+        "On Linux, inotify uses open directory descriptors to register up to 512 worktree directories. The watcher opens each child directory relative to its parent descriptor without following symlinks. It checks the directory device and inode before and after registration and when it processes notifications. During traversal and directory event processing, it ignores child directory names on a fixed list of build and private directories, such as target, node_modules and .ssh. The name match ignores ASCII case. These directories and their descendants use no watch slots. The collector still applies the full path and Git ignore rules.",
+        "The Linux watcher removes watches for a moved or invalid directory and its descendants. Eligible directory arrivals and removals can cause an unavailable coverage gap for the current window. File changes can occur before the watcher registers a new directory. A NotFound or NotADirectory error when the watcher opens or registers a child also causes an unavailable gap for the current window. Other errors in that operation mark coverage incomplete. Loss of the worktree root watch, errors when checking a watched directory for Git metadata, and the directory count or path length limit also mark coverage incomplete. If the inotify queue overflows, the watcher reports overflow and removes the old worktree watches. It rebuilds from the open descriptor for the original root if the root still identifies the same directory at its path. A failed rebuild marks coverage incomplete. The collector reports an unavailable gap in each window after it receives the incomplete coverage signal. This continues until the watcher restarts.",
+        "The collector combines file creates, modifications, deletions and renames by repository-relative path. It keeps the spelling of each eligible path and checks each rename endpoint separately. It applies Git ignore and private path rules when the window fills and before it writes a batch. It opens ancestor directories relative to open directory descriptors without following symlinks. It excludes nested Git checkouts and reports an unavailable coverage gap for missing ancestors. File batches contain path operations only. The collector keeps a rename followed by deletion. When FSEvents omits the rename direction, the collector records an unavailable coverage gap and can report a surviving eligible path as modified.",
+        "The native helper queue holds up to 256 observations before it reports dropped observations as overflow. A batch window holds up to 512 observations and 256 KiB of serialized observations. The collector checks path exclusions up to four times when a window fills. Each file batch contains up to 128 changes and approximately 32 KiB of change data. A window without eligible changes produces no file batch." ;
+    rdfs:seeAlso tx:boundFileActivityChange,
+        tx:taskActionEvidence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-file-activity>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py> ;
+    tx:partOf tx:boundHostActivity ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
+
+tx:boundGitActivity a tx:Capability ;
+    rdfs:label "Observe Git commands and ref changes during bound host runs" ;
+    rdfs:comment "A bound Codex or Claude Code host receives a private session-local Git shim. The shim runs the original command with its ordinary arguments, output, exit status and hook configuration. Enrolled command evidence contains an allowlisted operation or other, outcome, elapsed milliseconds and available current ref and HEAD. Command arguments, commit messages, author identities and remote URLs are omitted. Git still runs with its ordinary output and exit status if the collector cannot load. The host queues observations under its original activity binding and delivers through the signed action outbox. Consecutive observations of one kind are batched within 48 KiB and 128 events. The outbox accepts a batch receipt only when it contains a valid cursor for every submitted event ID in order.",
+        "A bounded sampler compares Git snapshots during the run, waiting 500 ms between worktree HEAD samples and normal shared-ref samples. It checks at most 4,096 shared refs, retries shared sampling after five seconds when over that cap and records at most 128 changes per sample. Worktree HEAD observations carry worktree scope and retain changed symbolic branch targets even at the same object ID. Shared ref observations carry repository scope and contain old and new object IDs without a worktree HEAD. The collector samples shared heads, tags and notes, and excludes names containing an at sign and refs outside those namespaces. Local run presence limits shared-ref evidence to intervals with one observed run in the repository and worktree HEAD evidence to intervals with one observed run in that worktree. The sampler checks presence before and after reading Git, discards a sample that crosses a run join or exit, and resumes from a fresh baseline after ambiguous intervals. A transient nested launch invalidates the old baseline even when it starts and ends between polls. Commit and author timestamps are separate from observation time when available. Scope identifies the repository or worktree where a ref was sampled. External Git operations, including commands targeting another checkout, can produce independent scoped ref observations when the change persists until a sample. An external read or an intermediate change reversed between samples can leave no evidence. Independent ref snapshots carry no causal link to a command. Coverage gaps describe unavailable capture, ambiguous attribution, interrupted observation and bounded sampling. A continuing observation failure closes with a coverage interval when observation recovers or the final sample runs. Shutdown joins the sampler and takes its final sample before recording the end of the host run. After a sampled observation cannot be queued because of outbox contention, the next successful write records the unavailable interval and sampling resumes from a fresh baseline." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/52>,
+        tx:boundGitActivityChange,
+        tx:taskActionEvidence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-git-activity>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/git_activity_capture.py> ;
+    tx:partOf tx:boundHostActivity ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs> .
+
+tx:boundHostLeaseRenewal a tx:Capability ;
+    rdfs:label "Renew the original claim while its bound host is attached" ;
+    rdfs:comment "After successful attachment, the launcher can periodically renew the original claim while the child process is alive, even when the host produces no hook events. Each request has a bounded duration and uses the pinned signer and captured launch binding. Its subprocess runs in a separate session from the attached terminal. Renewal stops on observed process exit, a missing or changed binding, or a rejected renewal. Transient renewal failures can be retried within a bounded window. Stop hook delivery and renewal use the same local lock, and a renewal in flight on exit gets its remaining budget to settle.",
+        "The launcher records the original binding, renewal outcome and observed exit status in a private local record for review. The record excludes lease tokens and raw service diagnostics. Completion still requires explicit authorization for that binding and the acknowledged revision. The supervised loop consults the acknowledged completion and signed service status before cleaning up and starting another host." ;
+    rdfs:seeAlso tx:boundHostLeaseRenewalChange,
+        tx:signingSession,
+        tx:supervisedWorkerLoop ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#keep-a-bound-worker-lease-alive>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/lease_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
+
+tx:claimantArtifactReviewReadiness a tx:Capability ;
+    rdfs:label "Send exact build evidence from a current claim" ;
+    rdfs:comment "A signer with task read and approve authority, distinct from the claimant, can acquire the exact current artifact, claimant, generation and revision for review for up to 900 seconds. The acquisition is exclusive while current. The signer records a disposition with that acquisition generation before expiry. Acceptance includes an attested merge commit and verification evidence. An exact repeat returns the saved decision. After changes requested, a successor must use a new artifact head. A deferred artifact can be submitted again with fresh readiness evidence and a new turn ID. Completion of a tix with structured readiness requires a current, accepted, unconsumed decision. A different generation cannot use a prior claim decision. Successful completion records consumption.",
+        "After an explicit detached hold records a retained-claim changes-requested disposition, both review paths reject the rejected head at that work revision. The disposition remains readable under its original binding.",
+        "The review-ready command takes a full Git commit ID and verification text under a private turn binding. It checks the local context and compares a signed status and intake with the signer, project, claim, generation and acknowledged tix revision. The command sends a signed in-progress turn update containing the commit and verification text. An identical request derives the same turn ID. The command succeeds only when the returned receipt matches the current claim and requested turn. The relay admits new structured readiness in the same statement that checks the lease owner, lease token, expiry, claim generation and effective revision. A task reserves each structured turn ID for one such update. The signed turn list returns the artifact head, generation and revision for structured readiness. Ordinary turn updates keep their existing response. The review-status command makes a signed read for the readiness turn ID. It verifies the returned signer, task, claim, generation and current status before returning the disposition." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/84/files>,
+        tx:boundHostIntake,
+        tx:continuousOntologyReview,
+        tx:nativePoolSubmittedArtifactReview,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:poolClaimantHandoffChange,
+        tx:retainedReviewClaimsEvidenceChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0040_pool_review_readiness.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0041_task_claim_review.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0042_task_claim_review_acquisitions.sql> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/claim_review_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_claim_review_ready.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_receipt_incident.rs> .
+
+tx:boundHostIntake a tx:Capability ;
+    rdfs:label "Supply current authorized context at bound host startup" ;
+    rdfs:comment "Bound manual and supervised launches assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.",
+        "For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker." ;
+    rdfs:seeAlso tx:currentOntologyIntake,
+        tx:detachedReviewFeedbackIntake,
+        tx:freshTixIntakeChange,
+        tx:resumableRdfPublication,
+        tx:supervisedWorkerLoop,
+        tx:workflowRoleStartupIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
+
+tx:boundHostActivity a tx:Capability ;
+    rdfs:label "Record claim-bound Codex and Claude Code run activity" ;
+    rdfs:comment "A bound launch in Git, including a supervised launch, queues registration and a start observation under a fresh run ID before spawning the host. Signed delivery starts after spawn, sends registration first and reuses the preflighted signing session. The launcher checks the selected signer against the private turn binding. Claim bindings include generation, origin and signer when the server supplies a claim generation. Each run keeps its original origin, signer, project, tix, claim generation and opaque worktree ID across retries and handoff. Older turn bindings without activity fields retain their turn behavior.",
+        "A private marker in the Git metadata directory ties a random worktree ID to that directory. Enrollment and local resolution ignore inherited Git environment overrides, so attribution follows the selected checkout. Moving a linked worktree preserves its ID, and a copied checkout or recreated worktree gets a fresh ID. The service receives the opaque ID for the worktree. Checkout paths and filesystem identifiers stay local. Removing a worktree leaves separately stored evidence subject to its retention rules.",
+        "A user-owned SQLite outbox outside Git caps the database at 16 MiB per worktree and prunes observations after seven days when maintained. At the admission threshold it can reclaim closed runs whose queued records are all accepted. If space is still unavailable, missed launches remain visible locally as an aggregate under their original origin, signer, project, tix and claim generation. A later admitted run with the same binding can send the count and interval as a coverage gap. Pending writes replay in queue insertion order with their original event IDs and bodies. Receipt checks distinguish accepted delivery, pending delivery and terminal rejection with a local reason. The read-only local activity command shows last observation times, outcomes, delivery states and overflow under the original claim generation. Background delivery scans other worktree outboxes at most once every 30 seconds per host run, within the remaining delivery budget and under the original delivery scope.",
+        "The completion hook verifies the active signer and attempts to flush pending activity for the run before releasing the claim, within two seconds and the remaining turn delivery budget. Shutdown queues an end only when it observes process exit, allowing a bounded SQLite busy wait to preserve exit evidence through brief write lock contention, and gives delivery a bounded attempt. A missing exit leaves the last observation and an unknown outcome. After completion or reassignment, a newly submitted end fenced by the service stays undelivered in the local timeline under its original run. If registration was terminally rejected, a later observed end stays undelivered with the same rejection reason. An exact accepted retry can still recover its receipt under current read access. Accepted activity is readable through tix actions list." ;
+    rdfs:seeAlso tx:boundCodexCommandActivity,
+        tx:boundFileActivity,
+        tx:boundGitActivity,
+        tx:boundHostActivityChange,
+        tx:cliReleasePublication,
+        tx:signingSession,
+        tx:supervisedWorkerLoop,
+        tx:taskActionEvidence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-host-runs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn_binding.py> ;
+    tx:partOf tx:hostTurnHooks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
+
+tx:hostTurnHooks a tx:Capability ;
+    rdfs:label "Claim-bound turn updates from agent host hooks" ;
+    rdfs:comment "After the outbox records an accepted completion, the hook runs credential cleanup within the time that remains before the shared deadline. If the deadline has already expired or the cleanup command times out, the hook reports that credential cleanup is pending. The accepted delivery stays in the outbox and an explicit retry skips that delivery.",
+        "Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.",
+        "If delivery stops before local acknowledgement, explicit retry sends the same pending payload. Explicit retry skips a locally acknowledged delivery.",
+        "POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.",
+        "The delivery test holds the lock until it observes a private contention count. It checks one accepted delivery and one recovered contention for both immediate and delayed hook startup. The wait for startup and observation is bounded separately from the hook recovery deadline.",
+        "The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start." ;
+    rdfs:seeAlso tx:acceptedTurnOutboxSelectorRecovery,
+        tx:boundHostActivity,
+        tx:boundHostIntake,
+        tx:boundHostLeaseRenewal,
+        tx:claimantArtifactReviewReadiness,
+        tx:codexHookUpgradeReview,
+        tx:managedCodexHookPreflight,
+        tx:profileRoadmapExecution,
+        tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/integrations/agent-turn/scripts/tix_command.py>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/integrations/agent-turn/scripts/trace_context.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+

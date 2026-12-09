@@ -1,0 +1,127 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:agentActivityDashboardQualification a tx:Capability ;
+    rdfs:label "Agent activity dashboard qualification" ;
+    rdfs:comment "Use separate scoped claims and worktrees to check Codex and Claude Code activity. Check the accepted comment, commit and file paths in the dashboard with a separate read-only viewer. Check that each file batch stays with its original claim generation when the worker changes tasks before the file timer expires. After service and collector restart, check that a pending batch is sent and that a replay returns its original cursor." ;
+    rdfs:seeAlso tx:agentActivityDashboardQualificationChange,
+        tx:boundFileActivity,
+        tx:boundGitActivity,
+        tx:boundHostActivity,
+        tx:localAgentActivityDashboard,
+        tx:taskActionEvidence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/file_activity.py> ;
+    tx:partOf tx:agentWorkflows ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/file_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
+
+tx:dashboardCommandHistoryDisplay a tx:Capability ;
+    rdfs:label "Display completed command history for authorized tix" ;
+    rdfs:comment "Each visible phase row reads the latest eligible command for its tix. An empty successful read and an unavailable read have separate displays.",
+        "Selecting an older command page keeps the tix timeline. While the visible dashboard is current, its periodic read starts about five seconds after the preceding read completes. A status change can trigger an earlier read.",
+        "The phase view requests signed task status with ?include=latest-command. After the task read permission check, the service supplies latest_command_execution with an entry or an explicit null entry. Ordinary status retains its previous fields. When an older service omits the enrichment, the dashboard reads latest separately. Only an ambiguous 404 triggers another scoped status check. The signed client propagates a source 401 to the projection; the dashboard view responds with HTTP 503 and clears displayed evidence. A source 403 conceals the tix as 404. Successful or unavailable command results retain the original authorized status.",
+        "The selected tix shows up to 20 completed command executions per history page. Older commands advance with the signed service cursor. Newest commands returns to the first page. The display identifies expired or unavailable pages separately from an empty successful page.",
+        "The signed history read requests 20 rows. Only an expired cursor response identified as action_resync offers the newest-page recovery. Older services and denied reads expose command history as unavailable. The latest command applies the server receipt clock rule, while pages can retain historical command times beyond that bound." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/146/files>,
+        tx:dashboardCommandHistoryDisplayChange,
+        tx:taskCommandExecutionHistory ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/dashboard.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/dashboard.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs> ;
+    tx:partOf tx:localAgentActivityDashboard ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/command_history_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
+
+tx:localAgentActivityDashboard a tx:Capability ;
+    rdfs:label "Local agent activity dashboard" ;
+    rdfs:comment "A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.",
+        "Run tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.",
+        "The phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read." ;
+    rdfs:seeAlso tx:agentActivityDashboardQualification,
+        tx:boundFileActivity,
+        tx:boundGitActivity,
+        tx:boundHostActivity,
+        tx:cli,
+        tx:dashboardCommandHistoryDisplay,
+        tx:taskActionEvidence,
+        tx:taskCommandExecutionHistory,
+        tx:watches ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#open-the-local-dashboard>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/dashboard.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/invalidation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/local.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs> ;
+    tx:partOf tx:agentWorkflows ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018> .
+
+tx:taskActionEvidence a tx:Capability ;
+    rdfs:label "Claim-bound recording and replay of tix action evidence" ;
+    rdfs:comment "Signed run registration binds the reporter and current tix claim generation. An atomic append accepts 1 to 128 allowlisted versioned events and fences new events with the current claim and its live grant. An exact accepted retry returns its original receipt under current authentication and tix read access, even after reassignment. A conflicting retry fails. The read API and CLI page by server insertion order, up to 100 actions at a time, with independent opaque cursors for views scoped to the whole tix or filtered by run. A supplied cursor that is expired, unknown or outside the selected scope requires resync. The operator can purge with tix write access. Evidence is bounded by a 64 KiB request ceiling, 25 MiB per tix, 256 MiB per project and a 90-day retention window. Native timers and Worker alarms reclaim expired rows without relying on request traffic.",
+        "The version 1 Git ref update payload accepts an optional scope. Worktree scope requires HEAD. Repository scope requires a named ref and omits the worktree HEAD. Existing payloads without scope remain valid. The payload allows optional old_target and new_target fields for a HEAD observation. Each supplied target must be a valid refs/heads/ name. A ref observation can describe a symbolic target change while the object IDs stay the same or are absent. The payload carries separate commit and author times when supplied." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/35>,
+        tx:agentActivityDashboardActionApiPlan,
+        tx:boundFileActivity,
+        tx:boundGitActivity,
+        tx:boundHostActivity,
+        tx:taskCommandExecutionHistory ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/action_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0015_task_actions.sql> ;
+    tx:partOf tx:agentWorkflows ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs> .
+
+tx:taskCommandExecutionHistory a tx:Capability ;
+    rdfs:label "Read the named command execution graph for a tix" ;
+    rdfs:comment "For a new command event, the completion time may be at most (server receipt time in whole seconds + 300) times 1,000 milliseconds. The boundary is inclusive. Exact replay returns the original receipt, including for an older stored event, while conflicting replay fails.",
+        "Register a signed action run for the current tix claim. Append a version 1 command_execution event with POST /tasks/{id}/actions. Supply display text in command. Supply the completion time in completed_at_ms as Unix epoch milliseconds. Supply either exit_code or signal. Supply duration_ms when available. Remove secrets from the display text before submission. Use 1 to 1,024 bytes of UTF-8 text that has at least one non-whitespace character. The server refuses control characters, line separators and bidirectional formatting characters in the display text.",
+        "Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.",
+        "The latest endpoint excludes historical executions whose completion time exceeded that limit at their original receipt. History pages retain the original records and order. The latest graph can therefore differ from the first history entry or be empty if every retained entry exceeds the limit.",
+        "The server stores each distinct execution under its event ID and registered run ID. The run records the originating claim generation. With current tix read access, the original reporter can submit an exact retry to get its first receipt. A retry with different content fails. New appends require the original reporter and current claim generation. The action evidence limits, expiration and purge also apply to command executions.",
+        "Use GET /tasks/{id}/command-executions to read pages. Set limit to a number from 1 through 20. The default is 20. Use GET /tasks/{id}/command-executions/latest to read at most one execution. Both routes require current tix read access. The graph field contains the JSON-LD context and named graph urn:tixology:command-executions:{project}:{tix}. Each execution has type CommandExecution. Each execution IRI adds its run ID and event ID to the graph IRI. History sorts by decreasing completion time. For equal completion times, the most recently stored execution comes first." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/112>,
+        tx:boundCodexCommandActivity,
+        tx:dashboardCommandHistoryDisplay,
+        tx:localAgentActivityDashboard,
+        tx:taskCommandExecutionHistoryChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0047_command_execution_index.sql> ;
+    tx:partOf tx:taskActionEvidence ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/command_history_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
+

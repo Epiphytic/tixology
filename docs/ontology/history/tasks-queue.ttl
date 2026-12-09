@@ -1,0 +1,366 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:deterministicClaimConformanceChange a tx:PullRequest ;
+    rdfs:label "test(tasks): separate claim contention from lease expiry" ;
+    rdfs:comment "Separate signed claim contention from expiration in the shared host fixture. Request a 300-second lease in each of eight concurrent attempts by two signers. For expiration, wait for signed status to report open, then reclaim with the same signer to test the generation fence. Limit diagnostics to the fixture signer index, response status, generation and expiry." ;
+    tx:affects tx:leaseRecovery,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:tasks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        commit:1f8f929f9932014895c6f9d347d4ccbd3466b032,
+        <https://github.com/Epiphytic/tixology/pull/98>,
+        <https://github.com/Epiphytic/tixology/pull/98/files> ;
+    tx:mergeCommit commit:068c0e13bb50f7934a58311c54f9e80b76a8f728 ;
+    tx:mergedAt "2026-12-08T20:10:15Z"^^xsd:dateTime ;
+    tx:number 98 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/98> ;
+    tx:verification "Run the locked tasks conformance suite against disposable Native SQLite and local workerd hosts. All six cases passed on each host. The contention case returned one HTTP 200 and seven HTTP 409 responses with signed status matching the winning lease. Both hosts returned HTTP 409 for the old token before and after same-signer reclaim. The current token completed the tix." ;
+    tx:workItem "deterministic-race-lease-conformance" .
+
+tx:documentPhaseDependencyReview a tx:Decision ;
+    rdfs:label "Document dependency review before parallel dispatch" ;
+    rdfs:comment "Use current CLI reads and the authorized graph to identify independent work, directional prerequisite proposals and a justified worker count. Send scope and graph changes through the ordinary approval workflow." ;
+    tx:affects tx:agentWorkflows,
+        tx:cli,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/pull/31/files> ;
+    tx:recordedIn tx:workflowHandoffPlan .
+
+tx:preserveApprovedActionEvidencePlan a tx:Decision ;
+    rdfs:label "Retain the independently approved A1 design assertions" ;
+    rdfs:comment "The signed review of proposal 9b7652b6895bbe1136966743d55d13c5ad52ab304ceda79be65a235f1658d822 was approved by reviewer public signer 68e939a39ccf for proposer public signer 61dd151d8109. The receipt records version 5 of source specification at /spec/repository/. Preserve the five approved design assertions and link the delivered capability separately." ;
+    tx:affects tx:agentWorkflows,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/pull/30/files>,
+        <https://github.com/Epiphytic/tixology/pull/35/files>,
+        <https://tix.dev.epiphytic.org/history/proposals/outcomes> ;
+    tx:recordedIn tx:taskActionEvidencePr .
+
+tx:proposeAcceptedPhaseGates a tx:Decision ;
+    rdfs:label "Propose acceptance and inherited phase prerequisites" ;
+    rdfs:comment "Audit acceptance separately from claiming. Require verified integration by default and permit a per-edge authorized exception for an exact reviewed revision. Reject cycles and invalidate a stale exception for future claims while notifying affected claimants." ;
+    rdfs:seeAlso tx:enforceVerifiedPhaseRelease ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:queue,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#1-persist-acceptance-and-phase-gates> ;
+    tx:recordedIn tx:workflowHandoffPlan .
+
+tx:proposeBoundedPhaseScheduling a tx:Decision ;
+    rdfs:label "Propose acceptance ordering under a phase lease limit" ;
+    rdfs:comment "Rank eligible work by started phase, acceptance time and stable path. Reserve the stage and applicable enclosing phase slots atomically for build, review and integration leases. Idle listeners use no capacity." ;
+    tx:affects tx:agentWorkflows,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#3-schedule-inside-bounded-phase-capacity> ;
+    tx:recordedIn tx:workflowHandoffPlan .
+
+tx:proposeStageDispatch a tx:Decision ;
+    rdfs:label "Propose scoped stage watches and standby workers" ;
+    rdfs:comment "Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd." ;
+    tx:affects tx:agentWorkflows,
+        tx:hostTurnHooks,
+        tx:queue,
+        tx:supervisedWorkerLoop,
+        tx:verification,
+        tx:watches,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#4-dispatch-workers-and-supervise-queues>,
+        <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#5-qualify-and-roll-out> ;
+    tx:recordedIn tx:workflowHandoffPlan .
+
+tx:proposeValidatedWorkflowPackages a tx:Decision ;
+    rdfs:label "Propose immutable workflow digests and server-authorized transitions" ;
+    rdfs:comment "Describe finite states, roles, events, guards, evidence and registered operations in validated Turtle. Bind accepted tix to a workflow digest and require the server to verify scope, phase gates, lease generation, revision and independent review for each transition. Require deterministic and bounded evaluation. Qualify equivalent Turtle and event replay on SQLite and local workerd." ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:handoff,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2a-describe-workflow-options-as-versioned-tixology-plugins> ;
+    tx:recordedIn tx:workflowOntologyHandoffsPlan .
+
+tx:proposeWorkflowPackageConsent a tx:Decision ;
+    rdfs:label "Propose explicit consent for workflow package updates" ;
+    rdfs:comment "Distribute an attested catalog for offline use. Automatic activation requires revocable user consent, and broader permissions, effects, publisher changes or incompatible rules require fresh consent. Separate user installation from scoped project activation. Existing tix retain their digests unless an authorized migration preserves evidence or requires re-review." ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2b-install-select-and-update-workflow-packages-with-user-consent> ;
+    tx:recordedIn tx:workflowOntologyHandoffsPlan .
+
+tx:rankEligibleTixByNumericPriority a tx:Decision ;
+    rdfs:label "Rank eligible new tix by priority and canonical path" ;
+    rdfs:comment "Use a separate bounded integer with a shared default of 100 for new and existing tix. Keep document metadata intact. Rank eligible new tix from highest priority to lowest and break ties by canonical path. Use the same order for ready paging and new claims, while resuming a current signer’s eligible live claim first. Use a node version to fence priority-only updates without altering the live lease or pinning the priority into a work revision." ;
+    tx:affects tx:claimResume,
+        tx:queue,
+        tx:taskPriority ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs> ;
+    tx:recordedIn tx:taskPriorityChange .
+
+tx:requireRootReadForTerminalQueueEvidence a tx:Decision ;
+    rdfs:label "Require root READ for whole-project completion evidence" ;
+    rdfs:comment "Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion." ;
+    tx:affects tx:authority,
+        tx:taskQueueCompletionSummary ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        commit:87a12f80c4c503cda4151672b512adbe39ad8615 ;
+    tx:recordedIn tx:taskQueueCompletionSummaryChange .
+
+tx:proposeDurableRoleHandoffs a tx:Decision ;
+    rdfs:label "Propose recovery at each role handoff" ;
+    rdfs:comment "Record the stage, exact revision and retrievable patch atomically with lease release and an event. Separate build, review and integration authority. Recover expired leases to their stage queue and verify the remote PR and merge SHA before retrying integration." ;
+    rdfs:seeAlso tx:proposeWorkflowMergeReconciliation ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:handoff,
+        tx:leaseRecovery,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2-make-handoffs-durable>,
+        <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence> ;
+    tx:recordedIn tx:workflowHandoffPlan .
+
+tx:proposeWorkflowMergeReconciliation a tx:Decision ;
+    rdfs:label "Propose verified integration and closeout of covered tix" ;
+    rdfs:comment "Use the official reviewed-build package stages for ready, watch and claim. Record the artifact and reviewed head with the handoff. Verify that the approved change reached the intended target before closing the tix and releasing dependents. Reconcile from a durable cursor. Use a scoped, audited covered by relation to settle fully covered tix once after verified completion of the covering revision. The plan uses the W1 and stacked A1 handoffs and the proposed settlement of transparent-cli-approval-recovery by cli-transient-recovery as regression cases. It calls for comparison of allowed actions across supported host adapters." ;
+    rdfs:seeAlso tx:enforceVerifiedPhaseRelease,
+        tx:proposeDurableRoleHandoffs ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:handoff,
+        tx:phaseAcceptanceGates,
+        tx:queue,
+        tx:verification,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,
+        <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2d-reconcile-merges-and-work-covered-by-another-ticket>,
+        <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#5-qualify-and-roll-out>,
+        <https://github.com/Epiphytic/tixology/pull/34>,
+        <https://github.com/Epiphytic/tixology/pull/35>,
+        <https://github.com/Epiphytic/tixology/pull/40> ;
+    tx:recordedIn tx:workflowOntologyHandoffsPlan .
+
+tx:taskActionEvidencePr a tx:PullRequest ;
+    rdfs:label "feat(actions): record claim-bound task actions" ;
+    rdfs:comment "Implements the A1 task action API and read CLI with claim-generation fencing, idempotent receipts, scoped replay, bounded retention and explicit purge. At f9e7161, 12 domain checks, 9 native unit checks, 33 native integration checks and six signed HTTP checks on each of native SQLite and local workerd passed. In the signed profile, 999 records in 10 batches took 351.87 ms on native and 268.42 ms on workerd. Paging at seven rows took 2.13 s on native and 2.15 s on workerd for 143 pages. At the 25 MiB task limit, 427 batches of 61,335 bytes took 10.56 s on native and 9.70 s on workerd. The focused workerd idle purge check passed." ;
+    tx:affects tx:agentWorkflows,
+        tx:cli,
+        tx:migrations,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence,
+        tx:tasks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0015_task_actions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:6f14e6cc14b3e775530bec87c37619d7feb1e2d4,
+        commit:f9e7161b477bb0830e0f92857565914054ff3600,
+        <https://github.com/Epiphytic/tixology/pull/35/files> ;
+    tx:follows tx:agentActivityPlan ;
+    tx:mergeCommit commit:88c3c35f8ebb7683d8de187892e5a3e19726de42 ;
+    tx:mergedAt "2026-12-06T04:52:56Z"^^xsd:dateTime ;
+    tx:number 35 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/35> ;
+    tx:workItem "agent-activity-dashboard-action-api" .
+
+tx:taskPriorityChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): prioritize eligible tix" ;
+    rdfs:comment "Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and preserves the confirmed merge records for PRs 51, 52, 54, 56 and 57." ;
+    tx:affects tx:handoff,
+        tx:migrations,
+        tx:nodes,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:taskPriority,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        commit:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff,
+        commit:6a37fbdc4f4b77226e9f14597bbc8f192efc5032,
+        commit:8b74606411de2fb2808deecb572e2db5408a2dab,
+        commit:8ef4312715e43cfdfe403ea23f01e822b0cdf8c4,
+        commit:bd738168d8e03eeaddd7aa78012aa574efbe2cef,
+        commit:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63,
+        <https://github.com/Epiphytic/tixology/pull/51>,
+        <https://github.com/Epiphytic/tixology/pull/52>,
+        <https://github.com/Epiphytic/tixology/pull/54>,
+        <https://github.com/Epiphytic/tixology/pull/55>,
+        <https://github.com/Epiphytic/tixology/pull/55/files>,
+        <https://github.com/Epiphytic/tixology/pull/56>,
+        <https://github.com/Epiphytic/tixology/pull/57> ;
+    tx:mergeCommit commit:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0 ;
+    tx:mergedAt "2026-12-07T06:11:25Z"^^xsd:dateTime ;
+    tx:number 55 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/55> .
+
+tx:taskQueueCompletionSummaryChange a tx:PullRequest ;
+    rdfs:label "feat(domain): report project-wide ticket completion under signed read authority" ;
+    rdfs:comment "In a dev forest export, the hourly build check found eleven top-level /task/<id>/ nodes and no node at /task/. An empty signed ready list and a subtree proof could not show that all tix were complete. The shared domain adds GET /tasks/queue-summary. The server counts all nodes below /task/ and their recorded completions in the request transaction.",
+        "PR 120 merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.",
+        "PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.",
+        "The tests do not cover READ authority through a pool binding or an expired grant. The authority check uses the same live grant query for these cases." ;
+    tx:affects tx:authority,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:taskQueueCompletionSummary,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_queue_summary.rs>,
+        commit:87a12f80c4c503cda4151672b512adbe39ad8615,
+        commit:dd364f68b651d88397f98970a25145b39d4de4d2,
+        <https://github.com/Epiphytic/tixology/pull/120/files> ;
+    tx:follows tx:workflowLifecycleQualificationChange ;
+    tx:mergeCommit commit:c310f7682c6ab5c2085eb095a8db5b83de6af74c ;
+    tx:mergedAt "2026-12-09T09:06:20Z"^^xsd:dateTime ;
+    tx:number 120 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/120> ;
+    tx:verification "Against native SQLite and local workerd at dd364f6, the three task_queue_summary tests failed with 404 route not found. With the change, cargo test --locked --manifest-path qa/Cargo.toml --test task_queue_summary passed all three tests on each host.",
+        "On dev, the signed queue-summary route returned HTTP 404 before deployment. At the verified Wasm deployment of c310f76, the active project began serving the new route after about five minutes. The signed read returned scope /task/, total 214, completed 152 and remaining 62.",
+        "One native tix and 512 imported Beads tix gave total 513 and completed 512. After the last imported tix completed, the read returned scope /task/, total 513, completed 513 and remaining 0. The median of 10 signed reads was 21.3 ms on the native debug build and 12.7 ms on local workerd.",
+        "The tests make sure that grants on every existing top-level task root return 403 without counts. A delegated /task/ READ grant returns counts. The same signed request returns 403 after revocation of the ancestor grant. With an empty ready list, five tix in two roots gave total 5, completed 1 and remaining 4. Open, claimed, held and awaiting_review tix stayed in remaining. A /spec/ node was not counted." .
+
+tx:enforceVerifiedPhaseRelease a tx:Decision ;
+    rdfs:label "Release phase dependencies on verified integration or an exact reviewed exception" ;
+    rdfs:comment "Task-root approval can designate a live scoped grant for workflow administration. A consumer-scoped administrator can override one prerequisite at an exact review-approved producer revision. The public progress API cannot assert verified integration. The domain adapter expects authenticated, independently verified merge evidence from its caller, while host integration and target-branch verification remain later work." ;
+    tx:affects tx:authority,
+        tx:phaseAcceptanceGates,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_acceptance.rs>,
+        commit:915880338c5b0b8af064a22b59108e64d884f5c9,
+        commit:dc50ced58409f66e6e72811b98fab9d10211a064,
+        <https://github.com/Epiphytic/tixology/pull/34/files> ;
+    tx:recordedIn tx:phaseAcceptanceGatesPr .
+
+tx:phaseAcceptanceGatesPr a tx:PullRequest ;
+    rdfs:label "feat(workflow): persist phase acceptance and inherited gates" ;
+    rdfs:comment "Delivers the first workflow handoff slice: persisted acceptance, inherited phase prerequisites, audited revision-bound exceptions and stale-claim notices. After review fixes, domain tests recorded 90 passes and 2 ignored, and seven root schema tests passed. The focused suite recorded 29 passes and 1 ignored on each of native SQLite and local workerd, including eight phase acceptance cases. The separate repository graph round trip was excluded after HTTP 413 with the unchanged base ontology inputs and request limit. The full local Worker suite passed at f84ef1e, including version 14 migration rollback and acceptance. At implementation checkpoint dc50ced, the profile command python3 qa/profile.py --phase-acceptance --samples 100 used 300 blocked and 101 released tasks, 100 measured claims and ready pages, and four timed 100-task batches on each host. Native p50/p95 in milliseconds were 2.700/2.928 for claim-next, 1.075/1.238 for ready pages and 2.035/2.174 for acceptance. Workerd p50/p95 were 4.543/5.593, 2.888/3.568 and 11.406/12.120 respectively." ;
+    tx:affects tx:authority,
+        tx:migrations,
+        tx:phaseAcceptanceGates,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0014_phase_acceptance.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:915880338c5b0b8af064a22b59108e64d884f5c9,
+        commit:dc50ced58409f66e6e72811b98fab9d10211a064,
+        commit:f84ef1ec91897d4710481ee6f18b098b4a4bcc75,
+        <https://github.com/Epiphytic/tixology/pull/34/files> ;
+    tx:follows tx:workflowHandoffPlan ;
+    tx:mergeCommit commit:c82e604d497a379e36d9d49d2b2709cb5f161cea ;
+    tx:mergedAt "2026-12-06T04:42:41Z"^^xsd:dateTime ;
+    tx:number 34 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/34> ;
+    tx:workItem "tixology-knf.1",
+        "workflow-handoffs-1" .
+
+tx:workflowOntologyHandoffsPlan a tx:PullRequest ;
+    rdfs:label "docs(workflow): plan ontology-driven handoffs and verified closeout" ;
+    rdfs:comment "Expands proposed workflow slice W2 into validated workflow packages, user-consented distribution, durable role handoffs and verified reconciliation. The checked-in Beads record documents that W1 was verified on main at the PR 34 merge and the live W1 tix was completed. Its recorded closeout precedes W2 package validation, consent, handoffs and reconciliation in that order. Bounded scheduling, stage dispatch and rollout follow in sequence. Cross-host replay and host-adapter qualification are planned before generic claimers enter managed queues. PR 41 delivers the plan and tracking updates." ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:cli,
+        tx:handoff,
+        tx:leaseRecovery,
+        tx:phaseAcceptanceGates,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:verification,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:c82e604d497a379e36d9d49d2b2709cb5f161cea,
+        commit:ca75ad526b61284d32a2a9cba82d231255f6ffe3,
+        <https://github.com/Epiphytic/tixology/pull/34>,
+        <https://github.com/Epiphytic/tixology/pull/41/files> ;
+    tx:follows tx:phaseAcceptanceGatesPr,
+        tx:workflowHandoffPlan ;
+    tx:mergeCommit commit:654e1b06790ba1dfa5949da2fd167ac1bd893d80 ;
+    tx:mergedAt "2026-12-06T06:00:56Z"^^xsd:dateTime ;
+    tx:number 41 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/41> ;
+    tx:workItem "tixology-knf.2.1",
+        "tixology-knf.2.2",
+        "tixology-knf.2.3",
+        "tixology-knf.2.4" .
+
+tx:workflowHandoffPlan a tx:PullRequest ;
+    rdfs:label "docs: plan durable workflow handoffs and guide parallel dispatch" ;
+    rdfs:comment "Plans acceptance and phase gates, durable role handoffs, bounded phase scheduling and observable worker dispatch. Adds dependency-review guidance for the existing CLI and reconciles both repository graphs." ;
+    tx:affects tx:agentWorkflows,
+        tx:authority,
+        tx:cli,
+        tx:handoff,
+        tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop,
+        tx:tasks,
+        tx:verification,
+        tx:watches,
+        tx:workflowQueueWatches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>,
+        <https://github.com/Epiphytic/tixology/blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/31/files> ;
+    tx:follows tx:externalReferencePlan ;
+    tx:mergeCommit commit:345c141bb8945f35504bfd7faffca33a8fbab0dc ;
+    tx:mergedAt "2026-12-06T02:37:50Z"^^xsd:dateTime ;
+    tx:number 31 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/31> .
+

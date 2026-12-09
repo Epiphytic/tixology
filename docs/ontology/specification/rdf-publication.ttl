@@ -1,0 +1,234 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:beadsImports a tx:Capability ;
+    rdfs:label "Beads tix materialization and dependency ownership" ;
+    rdfs:comment "Import a single issue, an issue array or an issue-per-line JSONL file under the task tree. Each request accepts up to 512 issues and 2,048 dependency entries and rejects duplicate JSON object keys. Match an external issue ID within its project, destination and source. Derive its opaque native ID with a namespace-separated SHA-256 digest over the length-prefixed identity tuple and place it directly below the destination. Unrelated ID or path collisions return 409. Preserve issue fields and dependency metadata, materialize blocking dependencies, and retain the original completion timestamp alongside the scheduler's second-precision completion time. Missing issues leave existing tix in place. An explicit dependency list replaces that issue's imported links, and omission preserves them. Native edges retain independent provenance. Resolve same-source issues before exact native tix IDs, check target visibility and filter dependency metadata on reads and exports. If that filter removes dependencies, any displayed dependency_count reflects the visible entries. Actual writes require no active lease on the affected tix and preserve dependency readiness and acyclicity. For a natively completed tix, a closed Beads revision can update source fields and retain its own closed_at while the scheduler keeps the native completion time. An import that would apply an open source revision to a natively completed tix returns 409." ;
+    rdfs:seeAlso tx:outboundBeadsSync,
+        tx:workflowLegacyFencing ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+
+tx:importConflicts a tx:Capability ;
+    rdfs:label "Import conflict policies and revision clocks" ;
+    rdfs:comment "Compare the candidate to current importable fields. Beads compares the native title and lifecycle alongside source attributes, separately from source revision metadata and the copy of the title in the raw document. Create missing records and skip equal records under every policy. Ordinary imports default to conflict_on_change. Beads sync defaults to last_updated and explicit policies override both defaults. trust_import applies the candidate and trust_tixology keeps the current record. last_updated uses the later offset-aware revision timestamp at microsecond precision and rejects different content with tied or unknown times. A skip preserves the existing baseline and timestamp. Native edits to imported fields record the host revision time. Conflicts report the authorized record ID and reason." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+
+tx:geasProjectionQualification a tx:Capability ;
+    rdfs:label "Signed qualification of a pinned Geas topic" ;
+    rdfs:comment "At 2,048 statements, the direct import and CLI both accept the graph. At 2,049 distinct statements, the direct route returns HTTP 413. The CLI stages the graph and exports all 2,049 triples. Both entry points accept 256 distinct blank nodes and reject 257.",
+        "Build the public Geas fluoridation fixture from a pinned Git revision and a fixed clock. Compare the export and source digests with the fixture manifest. Follow both claims to their source versions and check the exact quote and digest against each immutable evidence record. Reject a quote with multiple matches, including overlapping matches, or a quote that differs from the evidence record.",
+        "Send the same signed import, replay and export requests through the native SQLite and local workerd handlers. Replay equivalent compact Turtle against the source created from the original serialization. Check the skipped receipt and confirm that export still returns version 1. Compare the exported graphs with the original graph. Measure the JSON request, expanded graph and source blobs separately. Check the request, triple, expanded-byte, blank-node and local-reference limits. Confirm that a rejected replacement leaves the prior source version available." ;
+    rdfs:seeAlso tx:geasProjectionQualificationChange,
+        tx:resumableRdfPublication,
+        tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-workerd.capnp>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-workerd.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas-native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas_qualification.py> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/geas-projection-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-fluoridation.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_geas_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:rdfPublicationPreflightV1 a tx:Capability ;
+    rdfs:label "Local Turtle publication preflight and part replay" ;
+    rdfs:comment "Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index, checks the SHA-256 of each read against that manifest entry and rejects changed bytes. Offline preflight verifies all spooled parts before printing its result. A fresh process supplied the same input bytes and base reproduces the manifest and the ordered packed part bytes. Ordinary imports preflight locally before choosing the signed legacy or staged path. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits." ;
+    rdfs:seeAlso tx:orderedRdfPackingV1,
+        tx:rdfImports ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs> ;
+    tx:partOf tx:deterministicTurtleEncoding ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:stagedRdfValidation a tx:Capability ;
+    rdfs:label "Validate a staged RDF source before publication" ;
+    rdfs:comment "Commit requires completed validation for the current generation. It checks current authorization, the source version, the upload parts and the conflict policy. If the generation changes or the validation expires, validate the upload again. On a source revision change, one transaction makes the new revision, audit record and receipt available. The archive record stores the actor, event ID and project publication sequence. A no-op commit or exact replay does not create another publication record. Staged proposal submission remains unavailable. Repeating the same commit event gives the same receipt while the source version stays current. Readers see the current source until commit.",
+        "Readers use the current deployment projection to check read authority. A deployment revocation applies to reads of previously published assertions.",
+        "The capability response has publication.validation set to generation-v1. After all parts arrive, send POST imports/rdf-stage/{id}/advance until the response has validated=true. The project database stores validation progress. If the CLI finds the same upload again, it continues validation.",
+        "The normal validation slice uses at most 256 assertions and 48 KiB of assertion input. A previously stored legacy statement can exceed that byte threshold. The validator reads the statement across bounded advances and parses the complete statement once assembled. Equal named assertions get the same integer key. One comparison slice reads at most 128 sorted keys from each source. It compares the blank-node components as multisets. Validation indexes blank-node incidence in durable scratch rows. A bounded cursor walks those rows across advances, including when one connected component exceeds a slice. A call can consume at most 1,024 matching steps. It persists the search frontier when another call is needed. The total matching budget and import limits still apply before publication.",
+        "The project validation generation increases when grants, revoked keys or pool bindings change. It also increases when the deployment projection, local node identities, local node paths or active sources change. Each change and its generation increase are in the same transaction. Stage progress keeps the same generation. Validation expires at the earliest applicable grant or credential deadline.",
+        "Validation checks incoming assertions and current assertions that the publication can remove. A local subject must be in the destination. The signer must have write authority for a specification subject or append authority for a history subject. The signer must have read authority for each local IRI in a subject, predicate, object or literal datatype." ;
+    rdfs:seeAlso tx:deploymentAuthority,
+        tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:stagedRdfValidationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/blank.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/blank/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0055_rdf_validation_generation.sql> ;
+    tx:partOf tx:resumableRdfPublication ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_multipart.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority/rdf_validation_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/rdf_validation_generation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publisher_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_validation_fence.py> .
+
+tx:deterministicTurtleEncoding a tx:Capability ;
+    rdfs:label "Document-scoped Turtle encoding for CLI imports" ;
+    rdfs:comment "The CLI preflights each UTF-8 Turtle document before sending it. Relative IRIs require an absolute base supplied by the document or by --base. Base and prefix directives take effect in order. With --base the CLI sends resolved N-Triples in the signed Turtle import envelope. With a self-contained document and no flag it sends the original text. The envelope limit is 64 KiB. The v1 codec emits one UTF-8 N-Triples statement per parser emission, ending each with LF. It numbers blank nodes _:b0, _:b1 and so on at first encounter, including anonymous nodes and collection cells. Literal encoding uses fixed escapes, lowercase language tags and preserves numeric lexical forms. Duplicate statements count toward the statement and encoded-byte limits. The signed legacy import allows up to 2,048 statements and 256 distinct blank nodes. The first parse or limit error terminates the stream. A separate helper computes SHA-256 over the original input bytes." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        tx:cli,
+        tx:orderedRdfPackingV1,
+        tx:rdfPublicationPreflightV1 ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf.rs> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_v1.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:immutableRdfRevisionIndex a tx:Capability ;
+    rdfs:label "Immutable RDF source revisions and restartable assertion indexing" ;
+    rdfs:comment "A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.",
+        "An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.",
+        "Schema 46 stores ordered N-Triples parts by source revision. It shares identical content bytes within the project and scopes blank labels to each revision. The assertion index records subject, predicate and object with an inverse index by object and predicate. A complete staged index can become the source revision in the same transaction as publication.",
+        "Staged validation compares the two revisions before commit. It reads the current source from its index, retained parts or legacy source document. If a duplicate assertion occurs in more than one part, the assertion index records the lowest part number for any part arrival order.",
+        "The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope." ;
+    rdfs:seeAlso tx:immutableRdfRevisionIndexChange,
+        tx:migrations,
+        tx:resumableRdfPublication,
+        tx:semanticRdfRevisionComparisonChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_backfill.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0046_rdf_revision_index.sql> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+
+tx:imports a tx:Capability ;
+    rdfs:label "Branch-scoped RDF and Beads imports" ;
+    rdfs:comment "Signed POST /imports takes a canonical destination, a stable source ID, a format (turtle or beads), and a UTF-8 content string. The caller may select a conflict policy, enable Beads sync, or supply an RDF updated_at timestamp as applicable. Authorization and changes run in the same project transaction. The request body limit is 64 KiB. Success returns 200 with created, updated and skipped counts. Malformed input returns 400, denied destination access returns 403, a missing or unreadable reference returns 404, conflicts return 409 and processing limits return 413. A rejected batch rolls back all records." ;
+    rdfs:seeAlso tx:linkedRdfPublicationPlan ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+
+tx:orderedRdfPackingV1 a tx:Capability ;
+    rdfs:label "Greedy RDF publication packing and ordered manifest v1" ;
+    rdfs:comment "Pack the emitted UTF-8 N-Triples greedily into parts of at most 256 statements and 48 KiB each. Keep statements intact and preserve document-wide blank labels, emission order and duplicates. The binary manifest starts with ASCII TIXRDF11, including one ASCII digit each for format and profile. It records the exact length and UTF-8 bytes of the external base, with zero length for an absent base, followed by the part count. In order, each entry records its byte length, statement count and 32 raw SHA-256 digest bytes over the part body. Integers use unsigned big-endian 32-bit encoding. Caps of 4,096 base bytes and 1,280 parts yield a maximum 55,312-byte raw manifest under the 64 KiB request cap. Part bodies have ceilings of 60 MiB and 327,680 statements, and the whole document can use at most 256 distinct blank nodes. The manifest carries content metadata only. The decoder checks the header, lengths, counts and the external base. Part verification is separate." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs> ;
+    tx:partOf tx:deterministicTurtleEncoding ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_packing.rs> .
+
+tx:resumableRdfPublication a tx:Capability ;
+    rdfs:label "Publish large Turtle sources in resumable signed parts" ;
+    rdfs:comment "An open upload has an idle deadline of 24 hours. A successful begin retry, a new authorized part or POST imports/rdf-stage/{id}/advance renews the deadline. A status read and an exact part replay do not renew it. A part, advance or commit request for an open upload returns HTTP 409 when the source version changed, and the deadline does not change. A committed receipt has a separate deadline of seven days. The advance route requires the same scope as other stage mutations. It returns transfer progress and can continue validation. Stage progress keeps the current source version. Callers outside the scope receive HTTP 404. Abort expires the upload and retires its index revision. A reissued grant can restore access to an upload that was hidden after revocation.",
+        "Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. An exact replay of a signed part returns the current status and does not write the part again. The replay returns HTTP 409 if that part is still missing. A signed part request has a route-specific ingress limit of 49,152 bytes. Both hosts return HTTP 413 for a larger part request before dispatch. Other project requests keep the limit of 65,536 bytes.",
+        "Begin accepts mode publish or proposal. The default is publish. A proposal stage for a specification requires suggest authority instead of write authority. Commit of a proposal stage returns HTTP 409, because staged proposal submission is not available.",
+        "Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.",
+        "Each principal can have four open uploads. Each project can have sixteen open uploads and at most 1,024 stage records, including receipts. Begin reserves the declared part bytes, 128 bytes for each part, the stored metadata and 512 bytes. A reservation above 64 MiB returns HTTP 413. Begin returns HTTP 429 when a count limit is full or the project reservation would exceed 256 MiB. An automatic open upload is obsolete when its expected source version differs from the current source version. Obsolete uploads do not use an open-upload slot for any principal. Aborted, expired and obsolete uploads keep their reservation until collection deletes them. A retry of the same transfer can resume at quota. The publication limits include 2,048 local specification links.",
+        "From schema 50, native host maintenance and the workerd Durable Object alarm schedule the next stage deadline. Begin and each collection batch mark at most 16 obsolete uploads as expired. Each collection batch deletes at most 80 legacy part rows and 24 stage records. It marks the index revisions of those stages for collection and sweeps retired index rows in bounded batches. Part content that a live upload shares stays available. Uploads created before schema 48 can be rediscovered and committed after the upgrade.",
+        "GET imports/rdf-stage returns the protocol rdf-stage-v1 and the publication limits of 64 parts, 2 MiB, 8,192 statements and 2,048 local specification links. It also returns the transfer reservation limits and the wire limits of the lowercase hexadecimal manifest. The begin body limit of 65,536 bytes gives an upper bound of 817 parts and 40,157,184 data bytes for one transfer.",
+        "Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, mode, destination, source, policy, update time, expected source version and exact publication input. An explicit operation also binds its operation name. A retry of the same operation with a different expected source version returns HTTP 409. Each new upload gets a random ID. An upload that is revoked, unreadable or outside the caller scope returns the same HTTP 404 response as a missing upload. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.",
+        "The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.",
+        "The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries." ;
+    rdfs:seeAlso tx:boundHostIntake,
+        tx:boundedRdfStagingChange,
+        tx:currentOntologyIntake,
+        tx:immutableRdfRevisionIndex,
+        tx:orderedRdfPackingV1,
+        tx:repositoryHistorySnapshots,
+        tx:resumableRdfPublicationChange,
+        tx:stagedRdfValidation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#read-a-staged-repository-ontology>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/read-ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0044_rdf_staged_publications.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0048_rdf_transfer_identity.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0049_rdf_stage_reservations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_multipart.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+
+tx:rdfImports a tx:Capability ;
+    rdfs:label "Source-owned RDF assertions and scoped Turtle export" ;
+    rdfs:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 weighted search steps. The CLI validates the document before submitting a signed Turtle import.",
+        "The service skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        tx:deterministicTurtleEncoding,
+        tx:geasProjectionQualification,
+        tx:immutableRdfRevisionIndex,
+        tx:planAtomicRdfPublication,
+        tx:planRepeatableRdfUpload,
+        tx:proposeExternalRecordReferences,
+        tx:proposeOutboundGitHubMirror,
+        tx:resumableRdfPublication,
+        tx:scopedKnowledgePlan,
+        tx:semanticRdfRevisionComparisonChange,
+        tx:stagedRdfValidation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+

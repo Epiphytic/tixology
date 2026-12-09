@@ -1,0 +1,730 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:cliFederatedProfiles a tx:Capability ;
+    rdfs:label "Interactive OIDC and SPIFFE workload profiles" ;
+    rdfs:comment "An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client, checks at_hash when present and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token and resource requests use separate proof forms. A qualifying resource nonce challenge retries once with a fresh proof, including watch upgrades. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets. OIDC discovery and key reads can retry transient failures. A grant exchange retries a verified pre-send connection failure within the recovery budget. One explicit DPoP nonce challenge permits a fresh proof even when the recovery budget is zero. An ambiguous authorization-code or refresh-token exchange returns an uncertain outcome and directs the caller to log in again. Before submitting a refresh, the CLI persists a flag under the serialized profile lock. A flagged profile cannot submit another refresh until the flag is cleared after storing a replacement session, after a definite exchange failure, or by login or logout. Credential profile and inventory locks wait under the caller budget and try once at zero. JWT-SVID and X.509-SVID acquisition retry transient Workload API connection, unavailable and deadline failures under the recovery window. Configuration, authority and invalid credential responses stop acquisition. The CLI checks the returned identity and applicable audience before use. Workload API recovery applies only to fetching credentials." ;
+    rdfs:seeAlso tx:recoveryReports,
+        tx:workerCredentialLifecycle ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/oidc.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/federation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/workload_tls.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:partOf tx:signingProfiles ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/oidc.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/federation_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
+
+tx:cliHttpRecovery a tx:Capability ;
+    rdfs:label "Bounded HTTP interruption recovery" ;
+    rdfs:comment "The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables transient replay. An explicit OIDC DPoP nonce challenge still permits one protocol continuation. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous writes, authorized generic receipt observation can check current state but cannot prove that the write committed. The CLI preserves exit 3 and does not replay the write. A first retained-work HTTP 409 on a direct tix PUT returns an error. Archived tix revisions do not reconcile ambiguous CLI writes. A native approval can follow its own bounded recovery path." ;
+    rdfs:seeAlso tx:claimResume,
+        tx:claimedTicketRevisions,
+        tx:cliApprovalRecovery,
+        tx:recoveryReports ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/main.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry/scenarios.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/recovery_budget.rs> .
+
+tx:cliLocalInit a tx:Capability ;
+    rdfs:label "Initialize a local client outside a checkout" ;
+    rdfs:comment "The init and init local commands resolve the local client configuration under an absolute XDG_CONFIG_HOME or ~/.config. They default to a loopback origin and derive a project name from the hostname and up to two final directory components when no project is supplied. The derived name uses hyphens as separators and follows the existing project ID grammar. They validate user overrides and save the resolved origin and project for later commands. They create or reuse an OS-backed signing profile and remember its name, or use existing environment credentials without saving a profile name or credentials. The command prints the signing public key or local server configuration and the bootstrap next step. The client configuration file is private. Starting a service and bootstrapping its project require separate commands." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs> .
+
+tx:cliWatchRecovery a tx:Capability ;
+    rdfs:label "Bounded watch reconnects" ;
+    rdfs:comment "Direct CLI watches reopen on eligible upgrade, transport and service failures, including close code 1001, within a default 15-second outage window. A connection that immediately fails after upgrading carries the same deadline forward. The outage resets after a valid event or a stable idle interval. A healthy idle watch stays subscribed. A normal close ends the direct watch and an authority rejection, including close code 4003, stops recovery. The CLI emits JSON lines for live events. Refresh tix or branch state to account for missed events after reconnecting." ;
+    rdfs:seeAlso tx:recoveryReports,
+        tx:watchRecovery,
+        tx:watches,
+        tx:workflowQueueWatches ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/watch_runtime.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/watch_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/http.rs> .
+
+tx:cliWorkflowBuilderHoldPreview a tx:Capability ;
+    rdfs:label "Sign scoped builder hold actions and retrieve a stored checkpoint" ;
+    rdfs:comment "The opt-in CLI supports workflow hold-authority and workflow hold request, ack, resume and checkpoint. Mutations bind explicit task, attempt, revision, grant and operation scope as applicable. Acknowledgement accepts a checkpoint JSON file or an explicit no-progress choice. A current task reader can retrieve the stored patch through the exact hold checkpoint route. The inherited CLI approval and request-changes commands also recognize exact preview.5." ;
+    rdfs:seeAlso tx:cliWorkflowReview,
+        tx:w2cBuilderHoldPreviewChange,
+        tx:workflowBuilderHoldPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_hold_preview.py> .
+
+tx:cliWorkflowPhaseCoveragePreview a tx:Capability ;
+    rdfs:label "Sign and read declared phase child coverage" ;
+    rdfs:comment "The nondefault workflow-role-preview feature adds tix workflow phase-coverage with designate, scope, attest and receipt. Attest takes the exact phase revision and epoch, the designated grant, an operation key and a JSON manifest. The CLI accepts a regular manifest file of up to 64 KiB. It checks the types and identifiers, accepts 1 to 32 distinct child tix and sorts the records by task ID before signing the request." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/76/files>,
+        tx:pr76,
+        tx:w2cDeclaredPhaseCoveragePreviewChange,
+        tx:workflowPhaseCoveragePreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/cli/src/workflow_phase_coverage.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/workflow_phase_coverage_preview.py> .
+
+tx:cliWorkflowTaskAuthorizationPreview a tx:Capability ;
+    rdfs:label "Sign requests and decisions for the pre-intake authorization fixture" ;
+    rdfs:comment "The opt-in CLI supports tix workflow task-authorization designate, request and decide. The caller selects the exact tix and grant. Request and decide also take the effective work revision and a caller-supplied operation key. A replacement request identifies the previous request and any previous decision. A decision identifies the request event and generation. The signer attests the body that identifies its role and exact revision. The server checks live authority and applies the workflow contract. Reuse the same key and inputs to recover a stored request or decision after a lost reply." ;
+    rdfs:seeAlso tx:cliWorkflowStatus,
+        tx:w2cTaskAuthorizationPreviewChange,
+        tx:workflowTaskAuthorizationPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_task_authorization.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_task_authorization.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_task_authorization_preview.py> .
+
+tx:executionTraces a tx:Capability ;
+    rdfs:label "Private execution traces" ;
+    rdfs:comment "Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. The local bound-claim capability probe leaves the event count unchanged. A bound assignment read records task context without adding a claim or resume event. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge." ;
+    rdfs:seeAlso tx:workflowRoleStartupIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_archive.py> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_trace_archive.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
+
+tx:gitScopedIdentities a tx:Capability ;
+    rdfs:label "Repository and linked worktree signing identities" ;
+    rdfs:comment "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. The --task scope permits read, write, claim and suggest on the named tix subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. Resuming pending worktree enrollment checks live access and rejects revoked grants. The agent-turn worktree-setup skill guides supervisor enrollment." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+
+tx:secretDelivery a tx:Capability ;
+    rdfs:label "Claim-bound credential delivery and local custody" ;
+    rdfs:comment "An authenticated WebSocket relays signed NIP-44 v2 deliveries bound to worker, lease, reference, manager checkout, request and expiry. A trusted local Turtle recipe controls fixed issuance and optional provider retirement. The ledger stores binding metadata and outcomes. Authorized prefetch can satisfy a later fetch. Retry reuses a request ID and avoids reissuing uncertain non-idempotent operations. The process-bound local session keeps ciphertext in RAM and checks authority and both generations before plaintext release to a child consumer. Environment bundles require explicit variable allowlists. It compares whole bundles by the earlier of credential and delivery expiry, selecting the later usable expiry and keeping the existing bundle on a tie. Expiry, shutdown or loss of authority blocks use. Revoke a discarded credential only with provider confirmation that it differs from the retained credential. Failed issuance preserves handles shared with a live delivery. The local worker broker client retries transient connection acquisition before sending the capability and action. An interrupted exchange returns an error without automatically resending the action." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/secrets_runtime/worker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/session/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/relay.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/relay.rs> ;
+    tx:partOf tx:workerCredentialLifecycle ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/secrets_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/secret_event.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret_session.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
+
+tx:signingSession a tx:Capability ;
+    rdfs:label "Preflight Nostr credentials for a command" ;
+    rdfs:comment "Session run requires origin and project and preflights a native Nostr signer and any bound lease. macOS --no-prompt disables dialogs. Inherited signing access expires at command exit. Invalid access fails closed. A fresh session can recover a saved managed lease after the prior session exits, if the same signer and project can load the token for the bound claim before expiry. It rejects expired or mismatched lease records. New tokens for other sessions stay in memory. The CLI checks the private Unix endpoint and retries transient connection acquisition. A failure during request or response framing ends the exchange without replay." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/82/files>,
+        tx:poolLeaseKeyLifetimeChange,
+        tx:workerCredentialLifecycle ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/session/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py> ;
+    tx:partOf tx:signingProfiles ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh> .
+
+tx:siteSetup a tx:Capability ;
+    rdfs:label "Named-site setup and initial epoch provisioning" ;
+    rdfs:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Authenticated cf discovers the account and most-specific active zones and issues account tokens. Onboarding saves settings privately, verifies the provisioning token scoped to Workers Scripts Write and configured zone routes, and probes the bucket-scoped R2 credential before delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. During fresh deployment verification, a 404 or a DNS or TLS provisioning failure can be retried within the recovery window. Ordinary authority status treats 404 as terminal. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
+    tx:partOf tx:cloudflareSites ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_discover.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
+
+tx:cliReleasePublication a tx:Capability ;
+    rdfs:label "Versioned, attested CLI releases from pull request merges" ;
+    rdfs:comment "A main-branch push triggers the workflow for that SHA. Release eligibility requires a GitHub-confirmed pull request merge at the push tip and a net change to a shipped CLI build input. Version selection retries while merge metadata is still indexing and fails visibly if GitHub does not confirm it. The active main ruleset requires pull requests and prohibits non-fast-forward updates and deletion. Version selection calculates the next version from the 0.1.0 seed or a prior published stable tag on main. File-level matches include the compiled CLI, local dependencies and embedded inputs. Changes to compiler setup or the binary build recipe also qualify. On eligible pull requests, release checks build the locked tix target and fail when its Cargo dependency file lists a repository-tracked input missing from the selector. Only a qualifying PR consumes a version increment, including when its original release workflow awaits a retry. Within it the highest increment among its merged commit messages wins. Documentation, ontologies, test-only files, host-only code and publication-only changes alone skip the binary builds and release. An Angular feature increments the minor version, an incompatible change marker increments the major version, and other changes increment the patch version. The epiphytic-ci runner group builds the locked tix binary with that version for x86-64 and ARM64 macOS and GNU/Linux. The Linux builds use Ubuntu 22.04 containers to retain the glibc 2.35 baseline. Apple Silicon builds both macOS architectures and verifies the Mach-O slice. The Intel version smoke test runs when Rosetta is available. Publication requires GitHub build attestations for every binary, an exact tag-to-commit match, and a draft with the complete checked asset set. Retries preserve published assets. GitHub publishes the build attestations for the public repository.",
+        "The CLI release selector includes crates/workflow/packages as a build input. A net change to either embedded Turtle file qualifies under the existing release rules." ;
+    rdfs:seeAlso tx:boundHostActivityChange,
+        tx:officialWorkflowSourceInventory,
+        tx:stackIntegrationEvidenceVerification,
+        tx:w2bInitialSourceInventoryChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
+        <https://github.com/Epiphytic/tixology/rules/28706046> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> .
+
+tx:cliWorkflowBuildDispatchPreview a tx:Capability ;
+    rdfs:label "Sign builder start and committed artifact dispatch" ;
+    rdfs:comment "The opt-in CLI supports tix workflow build start and tix workflow build dispatch. Both commands take the tix, attempt, work revision, selected grant and caller-chosen operation key. Start takes the exact active builder lease generation and event ID. Dispatch takes the committed artifact event ID and patch SHA-256. The CLI signs the preview.7 request with the corresponding expected state and displays the server receipt. Reuse the same input and operation key to recover the receipt after a lost reply. Default CLI builds omit these commands.",
+        "The start command accepts --expected-sequence with a positive integer. The CLI adds expected_sequence to the signed request when the option is present." ;
+    rdfs:seeAlso tx:cliWorkflowReview,
+        tx:cliWorkflowStatus,
+        tx:w2cBuildDispatchPreviewChange,
+        tx:workflowBuildDispatchPreview,
+        tx:workflowBuildStartSequence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_build.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_dispatch_preview.py> .
+
+tx:cliWorkflowPhaseChildPreview a tx:Capability ;
+    rdfs:label "Sign acceptance and reviewed integration for a phase child" ;
+    rdfs:comment "For the exact preview.11 digest, tix workflow accept TASK takes --digest, --enrollment-issuer, --github-repository, --github-repository-id and --target-ref. Use --owning-phase to name the nearest containing phase of a child tix. This phase must already be accepted. Omit that option for a standalone tix. The CLI checks the target before it signs the request.",
+        "Integration inspect and invalidate-head use the preview.11 digest from the exact attempt context. Inspection reads the observed PR. Invalidation signs the changed-head attestation.",
+        "The build start, dispatch and artifact review commands accept the exact preview.11 digest. Integration authorize and record use the single-parent evidence contract. Record verifies local Git objects and uses read-only provider observations. Closeout accepts the exact digest with --workflow-digest. Repeating the exact record or closeout request with live authority can recover the saved receipt." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/75/files>,
+        tx:cliWorkflowChangedHeadPreview,
+        tx:cliWorkflowSingleParentIntegrationPreview,
+        tx:cliWorkflowTerminalCloseoutPreview,
+        tx:w2cPhaseChildPreviewChange,
+        tx:workflowPhaseChildPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/src/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/src/workflow_integration/observation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cliWorkflowIntegrationPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/tests/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/workflow_phase_child_preview.py> .
+
+tx:cliWorkflowPinMigration a tx:Capability ;
+    rdfs:label "Signed CLI request for workflow pin migration" ;
+    rdfs:comment "Run tix workflow migrate ID --from-digest SHA256 --to-digest SHA256 --work-revision N --state IRI --migration-generation N --activation-generation N --operation-key KEY. Read the current pin, revision, state and migration generation with tix workflow status ID. Use generation zero if pin_migration_generation is absent. Read the target digest and generation with tix workflow activations. The CLI signs the task route and sends the same state as the expected and target states.",
+        "The CLI sends the mutation once. If the outcome is unknown, the CLI exits with code 3. To recover the receipt, repeat the same command against the same project and task with the same signer and all original arguments." ;
+    rdfs:seeAlso tx:cliWorkflowProjectActivation,
+        tx:cliWorkflowStatus,
+        tx:w2bInitialSourceInventoryChange,
+        tx:workflowPinMigration ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_activation.rs> .
+
+tx:cliWorkflowValidation a tx:Capability ;
+    rdfs:label "Validate a workflow package offline" ;
+    rdfs:comment "Run tix workflow validate FILE with a local Turtle file or use a hyphen for standard input. The command reads bounded UTF-8 input without project credentials and returns JSON with id (the workflow IRI), version, initial (the initial state IRI) and digest (lowercase hexadecimal) on success. Invalid input produces a nonzero exit." ;
+    rdfs:seeAlso tx:workflowPackageValidation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/workflow/README.md> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/cli/tests/workflow.rs> .
+
+tx:codexMarketplaceRefPinQualification a tx:Capability ;
+    rdfs:label "Test of a temporary Codex marketplace ref" ;
+    rdfs:comment "After the original host exits, the test removes the added copy. It removes the temporary ref from the test configuration. A normal startup installs the new release. After native hook review, a fresh session completes Stop and PostToolUse.",
+        "On Codex CLI 0.174.0, an unpinned startup removes the original plugin directory. An explicit marketplace upgrade also removes the directory. In both cases, the original Stop and PostToolUse hooks return errors because the plugin directory is missing.",
+        "The --marketplace-pin test uses a temporary Codex home for each case. It registers a Git marketplace that reads a local test repository. Its model provider uses a loopback connection. The test compares plugin bytes and executable modes with the source Git revisions.",
+        "With a ref that matches the installed marketplace revision, the test requires a successful Git lookup at each startup. The first startup keeps the original plugin directory. The test then adds a copy of the new release to the cache. A second startup keeps both plugin directories. The original turn completes Stop and PostToolUse." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/140/files>,
+        tx:codexMarketplaceRefPinQualificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#native-codex-plugin-upgrades>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py> ;
+    tx:partOf tx:codexHookUpgradeReview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_hook_upgrade.py> .
+
+tx:devTestDeployment a tx:Capability ;
+    rdfs:label "Authorization for dev test deployments" ;
+    rdfs:comment "The maintainer authorizes agents to deploy any release or reviewed main revision to dev for testing and to run scoped canaries without further authorization. Use the repository Terraform workflow with the dev profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Production deployments require separate explicit authorization." ;
+    rdfs:seeAlso tx:authorizeDevTestDeployments ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#deploy-to-dev-for-testing>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh> ;
+    tx:partOf tx:cloudflareSites ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:operations a tx:Capability ;
+    rdfs:label "Local backup and Worker deployment" ;
+    rdfs:comment "Native filenames use the lowercase SHA-256 of the exact project ID and .sqlite3. The operations guide covers online SQLite backup, fresh-directory restore and integrity checks. The Worker uses the PROJECTS SQLite binding and disables public previews. Operators apply Terraform locally for dev and prod and choose the checkout or release. The CLI release workflow only publishes binaries. Cold-root recovery rotates the deployed public trust anchor and requires fresh grants. Backup and restore include the deployment ledger, whose history must be compatible with the project’s observed authority revision. Cloudflare point-in-time restore runs on deployed objects only." ;
+    rdfs:seeAlso tx:proposeOutboundGitHubMirror ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/wrangler.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
+
+tx:pullRequestReleaseCheckConcurrency a tx:Capability ;
+    rdfs:label "Concurrency for pull request release checks" ;
+    rdfs:comment "A rerun uses a separate group with its original run ID and its attempt number. GitHub uses the revision from the original run for the rerun.",
+        "Release checks use the pull request number to group first attempts. A new first attempt in the group can cancel an earlier queued or active run. First attempts for other pull requests use different groups." ;
+    rdfs:seeAlso tx:cliReleasePublication ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:cliInstaller a tx:Capability ;
+    rdfs:label "Attestation-verified CLI installation and upgrades" ;
+    rdfs:comment "After both installation steps succeed, setup runs the help probe on the installed tix from / with empty standard input. Setup suppresses the probe diagnostics. The probe must succeed and show both Usage: tix workflow catalog upgrade and --preview. If the probe fails or a marker is absent, setup skips the catalog update without an upgrade warning and completes installation. If attestation or executable replacement fails, setup runs neither the probe nor the update.",
+        "Download the root setup.sh from the public main branch and run it with authenticated GitHub CLI access to fetch the latest stable vMAJOR.MINOR.PATCH release and select the matching tix target on x86-64 or ARM64 macOS or GNU/Linux. The installer resolves the Git tag to its commit using the GitHub API. Verification requires an attestation for the downloaded bytes from this repository's release.yml on refs/heads/main, with a source digest equal to that tag's commit, issued by GitHub Actions OIDC. The installer requires the verifying certificate to identify a self-hosted runner. The release workflow routes jobs to the Epiphytic runner group. After verification, the installer installs the tixology alias and replaces tix. The default destination is the user's ~/.local/bin and TIX_INSTALL_DIR overrides it. A missing or rejected attestation leaves an existing executable in place.",
+        "The optional Codex plugin installation does a check of the copy in the version directory of the native Codex cache. Setup accepts the configured Codex home path and its resolved path for this check.",
+        "When the probe succeeds with both markers, setup runs tix workflow catalog upgrade from / with empty standard input and uses the configuration of the account that runs setup. Both calls run from / to avoid diagnostics from the caller’s checkout. The command applies the existing offline consent and compatibility checks. If the command fails, setup keeps the verified CLI, returns success and prints a warning with the offline retry command tix workflow catalog upgrade." ;
+    rdfs:seeAlso tx:cliWorkflowCatalogConsent,
+        tx:codexHookUpgradeReview,
+        tx:codexPluginActiveSessionDeferral,
+        tx:w2bInitialSourceInventoryChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
+
+tx:cliWorkflowCatalogConsent a tx:Capability ;
+    rdfs:label "Approve and install compatible bundled workflow updates" ;
+    rdfs:comment "After local tix init saves client configuration, the CLI offers consent when standard input and standard error are terminals and no consent record exists. The prompt shows the publisher and each bundled IRI, version and digest. An explicit Yes enables consent. An explicit No records declined status. The default is No. Empty or invalid input, end of input and unattended setup leave absent consent unset. An explicit consent action that finishes while the prompt is open takes precedence.",
+        "An update requires enabled consent and an installed official baseline with the exact recorded IRI, version, package digest, engine and vocabulary. The candidate must match the baseline engine, vocabulary and contract digest. A new workflow IRI, a contract change or an unavailable exact baseline cannot authorize an update. Review the bundle and use the explicit catalog commands to restore or approve a baseline.",
+        "Interactive local setup attempts compatible updates when consent is enabled. It reports update skips and errors as warnings. The prompt and update step apply only to default local tix init. The attested release installer also attempts the same offline update after verified CLI replacement. Project activation requires a separate signed request to the server. Migration of existing tix pins remains pending. Local updates preserve project selections.",
+        "Run tix workflow catalog consent inspect, enable or revoke offline. These commands return JSON. Inspect reports absent consent without creating files. Enable records each baseline from the installed CLI bundle in tixology/workflow-catalog-consent.json under the user configuration directory. Each baseline records the exact workflow IRI, version, package digest, engine version and vocabulary. Enable can record consent before the baseline package is in the catalog. Revoke records revoked status and clears the baselines. The format 1 record identifies Epiphytic/tixology and the installed CLI bundle. It has a 32 KiB limit and uses locked atomic replacement.",
+        "Run tix workflow catalog upgrade --preview for a read-only JSON report. Run tix workflow catalog upgrade to install eligible versions from the installed CLI bundle. The report gives the baseline and candidate versions and package digests, contract equality when known, consent eligibility, status and skip reason.",
+        "Upgrade takes the catalog write lock before the consent write lock. It checks the catalog and consent again with both locks held. It adds all eligible versions in one atomic catalog replacement. It preserves all existing versions. A batch over capacity preserves the previous catalog. Preview reports the entry-count limit. The catalog writer also enforces the serialized size limit." ;
+    rdfs:seeAlso tx:cliInstaller,
+        tx:cliWorkflowProjectChoice,
+        tx:officialWorkflowSourceInventory,
+        tx:w2bInitialSourceInventoryChange,
+        tx:workflowPackageValidation,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog/consent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/README.md#approve-compatible-updates> ;
+    tx:partOf tx:cliWorkflowCatalog ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog/consent_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/tests/workflow_package.rs> .
+
+tx:cliWorkflowChangedHeadPreview a tx:Capability ;
+    rdfs:label "Inspect integration and sign an exact changed-head observation" ;
+    rdfs:comment "The build start, dispatch and artifact review commands accept the exact preview.10 digest. Authorize and record use the single-parent contract for that pin. Closeout accepts the exact preview.10 digest with --workflow-digest or reads it from the accepted workflow pin.",
+        "The opt-in tix workflow integration inspect TASK command takes --attempt, --grant, --pr and --authorization-event. It uses the scoped integrator context for the exact preview.10 pin. It reads the authorized provider PR and reports open_unchanged, open_changed or merged_record_required. Inspection makes no relay writes and issues no receipt. If inspection reports a merge after the old lease expires, a designated independent integrator can claim the next generation and use the record command with the existing authorization. Record verifies the actual local Git objects, the single parent, the reviewed tree and target tip ancestry before signing the result.",
+        "The tix workflow integration invalidate-head TASK command uses the exact maintainer grant, attempt, PR and authorization event. It also takes --observed-head and --operation-key. On an exact receipt lookup hit it returns the saved receipt without a provider call. On a receipt miss it reads the provider, checks the exact changed head and sends one signed invalidation request. The CLI reads GitHub metadata and writes workflow evidence to the relay. It makes no hosted Git writes. External branch protection and historical merge controls are outside the attestation." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/74/files>,
+        tx:cliWorkflowSingleParentIntegrationPreview,
+        tx:w2cChangedHeadPreviewChange,
+        tx:workflowChangedHeadPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/observation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cliWorkflowIntegrationPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py> .
+
+tx:cliWorkflowProjectPackageAdmission a tx:Capability ;
+    rdfs:label "Signed CLI requests for project package admission" ;
+    rdfs:comment "If the reply is lost, the CLI reports an unknown outcome with exit code 3. Repeat admission with the same canonical package and current project administrator authority to recover the first receipt. Use tix workflow activate with the digest from the receipt to permit new explicit pins.",
+        "Run tix workflow packages admit FILE with a project administrator identity. Use - to read UTF-8 Turtle from standard input. The CLI validates up to 128 KiB of source and calculates the canonical digest. It signs the exact project route and encoded JSON body. It rejects a body over 64 KiB before sending the request." ;
+    rdfs:seeAlso tx:cliWorkflowProjectActivation,
+        tx:w2bInitialSourceInventoryChange,
+        tx:workflowProjectPackageAdmission ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/crates/workflow/README.md#admit-a-package-to-a-project> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/qa/tests/workflow_activation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/crates/cli/tests/http.rs> .
+
+tx:cliWorkflowTerminalCloseoutPreview a tx:Capability ;
+    rdfs:label "Sign closeout for an exact attempt and integration result" ;
+    rdfs:comment "The authorize and record commands use the existing single-parent evidence contract for the preview.9 pin. The build start, dispatch and artifact review commands also accept the exact preview.9 digest. Artifact review supports approval and change requests for the exact attempt. The build commands still default to preview.7.",
+        "The opt-in CLI accepts tix workflow integration closeout TASK with --attempt, --grant, --operation-key, --work-revision, --integration-event and --merge-commit. Before signing, it checks the identifiers, a positive attempt and revision, and lowercase hexadecimal event and commit IDs of 64 and 40 characters. When --workflow-digest is omitted, the command reads the accepted digest with signed GET /tasks/{id}/workflow. It sends no closeout request if this read fails or does not return the digest of preview.9, preview.10 or preview.11. An explicit supported digest skips discovery. The signed POST carries the selected digest and supplied evidence. The relay checks the exact pin, revision and stored integration receipt. Repeat the same command with the same signing identity and live grant to recover the receipt." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/73/files>,
+        <https://github.com/Epiphytic/tixology/pull/81/files>,
+        tx:cliWorkflowSingleParentIntegrationPreview,
+        tx:poolCloseoutPinChange,
+        tx:w2cTerminalCloseoutPreviewChange,
+        tx:workflowTerminalCloseoutPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cliWorkflowIntegrationPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_phase_child_preview.py> .
+
+tx:cloudflareSites a tx:Capability ;
+    rdfs:label "Separate named Cloudflare Worker sites" ;
+    rdfs:comment "The wrapper builds a locked Worker bundle and keeps its work files under an absolute STATE_DIR outside the checkout. Terraform keeps per-site state in a private R2 S3 backend with lockfiles. Migration guards the backup path before conditional upload and verifies remote bytes before retaining a backup and marking local state migrated. Each site has a distinct hostname and Worker, its own SQLite Project Durable Object, a DNS zone and cold public key. Legacy JWT and public federated trust are optional. Signatures bind the site's HTTPS origin. Terraform protects Workers from replacement and deletion. Subdomains and previews are disabled. Site updates use operator-approved local Terraform plans." ;
+    rdfs:seeAlso tx:devTestDeployment ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md#cloudflare-worker> ;
+    tx:partOf tx:operations ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py> .
+
+tx:codexPluginActiveSessionDeferral a tx:Capability ;
+    rdfs:label "Deferral of Codex plugin replacement during an active session" ;
+    rdfs:comment "Exit the Codex session before you run setup again. Review the new hooks in a fresh Codex session when Codex requests review.",
+        "If a Codex process has such a file open, setup stops with a diagnostic before it changes the installation. Setup also stops if it cannot do the check.",
+        "If the agent-turn@tixology cache path exists, setup uses lsof to find open files in the resolved Codex home. A symbolic link to the Codex home gives the same resolved path. This check uses Codex processes that belong to the account that runs setup.",
+        "Native Codex sessions can start during setup because they do not use the installer lock. Keep other Codex sessions that use this Codex home closed during the installation.",
+        "Setup locks the resolved Codex home before it downloads the release. A second setup process for that home stops with a diagnostic. After release verification, setup checks for active Codex sessions again immediately before it registers the marketplace.",
+        "The --installer test starts native Codex sessions with temporary homes. It checks that setup keeps the original cache and hook trust during deferral. The original hooks must complete. After those sessions exit, the test retries setup and checks the replacement hooks after native review." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/131/files>,
+        tx:codexPluginActiveSessionDeferralChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
+    tx:partOf tx:codexHookUpgradeReview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#native-codex-plugin-upgrades>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
+
+tx:cliWorkflowCatalog a tx:Capability ;
+    rdfs:label "Manage the user-global workflow catalog offline" ;
+    rdfs:comment "Add reads bounded UTF-8 input and parses the Turtle before it creates the catalog directory or takes the write lock. It records local provenance. The workflow IRI must be outside the reserved prefixes https://tixology.dev/workflows/ and https://tixology.dev/workflow/. The first prefix covers bundled and unbundled official workflow IRIs. The second prefix covers all engine namespace versions. The CLI also checks these prefixes when it reads a stored local entry.",
+        "Catalog commands return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.",
+        "Install and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.",
+        "Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.",
+        "Install, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.",
+        "Local setup checks the origin, project and profile before it creates a catalog. Named site setup checks the target origin and the existing cold-root binding before it creates a catalog. If one of these checks fails, the CLI does not create a catalog.",
+        "Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, this initial installation step leaves it unchanged and does not take the catalog write lock. Interactive local setup can later add compatible versions with consent.",
+        "Run tix workflow catalog install to add the bundled workflow versions. Run tix workflow catalog add FILE to add one local Turtle package. Use - in place of FILE to read from standard input. Run tix workflow catalog inspect to read the catalog. These commands run without authentication, a project connection or network access. The catalog path is tixology/workflow-catalog.json under an absolute XDG_CONFIG_HOME, or under .config in an absolute HOME.",
+        "The CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list." ;
+    rdfs:seeAlso tx:agentWorkflows,
+        tx:cliWorkflowCatalogConsent,
+        tx:cliWorkflowProjectChoice,
+        tx:officialWorkflowSourceInventory,
+        tx:w2bInitialSourceInventoryChange,
+        tx:workflowPackageValidation,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/init.rs#L198-L232>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/scoped_init.rs#L115-L155>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/workflow_catalog.rs#L182-L204>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/workflow_catalog.rs#L220-L254>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/workflow/README.md#workflow-catalog>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/src/main.rs#L1011-L1056>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/src/workflow_catalog.rs#L151-L220>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/src/workflow_catalog.rs#L18-L125>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/src/workflow_catalog.rs#L272-L330>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/workflow/README.md#author-a-package>,
+        <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/crates/cli/src/scoped_init.rs#L119-L137>,
+        <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/crates/cli/src/setup.rs#L102-L113>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/init.rs#L113-L124>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/main.rs#L1042-L1053>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/main.rs#L142-L151>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/main.rs#L469-L480>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/setup/config.rs#L144-L170>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/workflow_catalog.rs#L120-L180>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/workflow_catalog.rs#L18-L33>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/workflow_catalog.rs#L182-L217>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/workflow_catalog.rs#L220-L266>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/src/workflow_catalog.rs#L43-L114>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/workflow/README.md#workflow-catalog>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/workflow/src/lib.rs#L14-L23>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/workflow/src/lib.rs#L500-L504> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/tests/workflow_catalog.rs#L231-L292>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/tests/workflow_catalog.rs#L294-L351>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/tests/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/tests/workflow_catalog.rs#L401-L569>,
+        <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/crates/cli/tests/workflow_catalog.rs#L353-L399>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L10-L22>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L121-L154>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L156-L209>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L211-L229>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L38-L77>,
+        <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/cli/tests/workflow_catalog.rs#L79-L119> .
+
+tx:cliWorkflowProjectActivation a tx:Capability ;
+    rdfs:label "Signed CLI requests for workflow activation and explicit acceptance" ;
+    rdfs:comment "Run tix workflow accept ID --digest SHA256 to send workflow_digest in the signed POST /projects/{project}/tasks/ID/accept request. Use --enrollment-issuer PRINCIPAL to include an issuer. The CLI uses the enrolled worktree identity unless the caller selects a different signer. These commands use the supplied digest independently of the local catalog.",
+        "Run tix workflow activations to list project activations. Run tix workflow activate IRI --digest SHA256 --expected-generation N --operation-key KEY to activate a qualified built-in package or a package admitted to that project. Run tix workflow deactivate IRI --expected-generation N --operation-key KEY to send a null digest. These commands sign the exact method, project route and request body for GET or POST /projects/{project}/workflow/activations.",
+        "The CLI sends each activation or explicit acceptance mutation once. A lost reply can leave the outcome unknown. The CLI reports an unknown outcome with exit code 3. To recover an activation receipt, repeat the same command with the same signer, generation and operation key. Use activations to read the current generation." ;
+    rdfs:seeAlso tx:cliWorkflowProjectChoice,
+        tx:cliWorkflowProjectPackageAdmission,
+        tx:cliWorkflowStatus,
+        tx:w2bInitialSourceInventoryChange,
+        tx:workflowProjectActivation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/workflow/README.md#manage-project-workflow-activations> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/qa/tests/workflow_activation.rs> .
+
+tx:cliWorkflowProjectChoice a tx:Capability ;
+    rdfs:label "Choose an installed workflow version for a local project" ;
+    rdfs:comment "Both commands check installed versions and canonical digests only for the target project. Selected returns a nonzero exit if a selection in that project refers to a missing version or a different digest. Select can replace a stale selection with an installed version of the same workflow IRI in that project. It checks the resulting selections before it writes. After the loss of a catalog entry, other projects can still read and write their valid selections.",
+        "Install, add and upgrade preserve existing preferences. Select an earlier installed version to restore that local preference. Server authority controls project activation and existing tix pins.",
+        "Reads and writes have a 1 MiB preferences limit. Select writes a changed preference by atomic replacement. A repeated selection leaves the file unchanged.",
+        "Run tix workflow catalog select IRI VERSION to select an installed version for the target project. Run tix workflow catalog selected to read its selections without a write. Both commands require an installed catalog and run without a signer or a service request. When the catalog is absent, both return a nonzero exit and create no catalog or preferences file.",
+        "Select checks that the requested version is installed before it takes the preferences write lock. It reads the preferences before it reads the catalog again. Selected reads the preferences and the catalog in the same order without taking the preferences write lock. Both commands check the file type, schema, format version, canonical origins, project IDs and unique keys for the full preferences file.",
+        "The CLI stores format version 1 preferences in tixology/workflow-preferences.json in the same configuration directory as the catalog. Each canonical origin, project ID and workflow IRI can have one selection. It contains the installed version and canonical digest. Both commands return JSON with scope set to local, the canonical origin, the project ID and a selections array for that project. Each item has iri, version and digest. A project without a selection has an empty array.",
+        "Use the enrolled checkout binding when it is available. An unenrolled linked worktree uses its primary checkout binding when available. The CLI rejects explicit or environment target values that conflict with the binding. Without a binding, supply both --origin and --project or their environment equivalents. Named site selection is unavailable. Equivalent origins use the same canonical origin." ;
+    rdfs:seeAlso tx:w2bInitialSourceInventoryChange,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/main.rs#L1049-L1053>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/scope_config.rs#L156-L166>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/scope_config.rs#L294-L310>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/workflow_catalog/preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/workflow/README.md#select-a-version-for-a-project>,
+        <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/cli/src/workflow_catalog/preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/workflow/README.md#select-a-version-for-a-project> ;
+    tx:partOf tx:cliWorkflowCatalog ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/tests/workflow_preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/tests/workflow_preferences.rs#L243-L338>,
+        <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/cli/tests/workflow_preferences.rs#L427-L461> .
+
+tx:cliWorkflowReview a tx:Capability ;
+    rdfs:label "Verify the local Git patch before signing an artifact review" ;
+    rdfs:comment "After verification, the CLI uses configured project authentication to submit the exact pinned digest, state, work revision and review attestation. A scoped server receipt records the result.",
+        "Approval and --request-changes also accept the exact preview.6 digest when the stored artifact matches the requested attempt. The task authorization decision is separate from the artifact review attestation.",
+        "Run tix workflow review TASK ontology or tix workflow review TASK technical with --artifact, --operation-key and --findings. Use --repo to specify a trusted local Git repository. The technical command also needs --ontology-event from the ontology approval receipt. The CLI retrieves the artifact by tix and digest under current read authority. It checks the tix, byte count, 32 KiB patch limit and SHA-256. It requires each full object ID to identify an exact local Git commit.",
+        "The CLI regenerates the binary Git diff with full index lines and compares the bytes. It also accepts an exact match with the earlier abbreviated index format. Use matching Git versions and patch-affecting repository settings. The command disables replacement objects, lazy fetch, external diff and text conversion. It bounds the comparison output to the retrieved patch length plus one byte. A failed comparison prevents signing. Verification reads the local Git objects without applying the patch or changing the checkout. Keep the reviewer signer, Git executable and repository under custody independent of the builder.",
+        "The opt-in review CLI accepts the exact preview.7 digest for approval and request changes. The server requires the applied dispatch for the matching artifact before review.",
+        "Use the opt-in CLI and --request-changes to reject an artifact under the exact preview.3 pin. Supply the same attempt-scoped inputs and, for technical review, the exact ontology approval event. The CLI verifies correspondence to the exact commits in the local Git repository before it signs either review outcome. The default CLI rejects --request-changes.",
+        "With the nondefault workflow-role-preview feature, supply --attempt, --enrollment-event, --review-grant and --lease-generation together for a preview.2 approval. Use the exact inputs of the claimed reviewer lease. The CLI checks the attempt and exact preview.2 digest on the downloaded artifact. It verifies the exact local Git diff before signing the attempt-scoped review request. The technical command also binds --ontology-event to that artifact. The default CLI rejects the preview flags." ;
+    rdfs:seeAlso tx:verifyArtifactWithLocalGit,
+        tx:workflowArtifactReview,
+        tx:workflowArtifactSubmission,
+        tx:workflowBuildDispatchPreview,
+        tx:workflowReviewRoleLeasePreview,
+        tx:workflowReworkRoleLeasePreview,
+        tx:workflowTaskAuthorizationPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/cli/src/workflow_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/workflow/README.md#approval-of-an-exact-artifact>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/common/git_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_role_preview.rs> .
+
+tx:cliWorkflowSingleParentIntegrationPreview a tx:Capability ;
+    rdfs:label "Verify GitHub observations and the reviewed single-parent tree before signing" ;
+    rdfs:comment "On the preview.8 pin, the existing authorize and record commands use the single-parent evidence contract. The CLI looks up the exact scoped receipt before seeking new provider observations. For a new result it reads GitHub PR and ref metadata, checks the pinned repository identity and verifies local SHA-1 objects. It establishes the sole parent, matching reviewed tree and target ancestry before signing. This verifies a result shape compatible with squash. GitHub’s historical merge control, branch protection and merge actor remain unverified.",
+        "The build start and dispatch commands accept the exact preview.8 pin through --workflow-digest and retain preview.7 as the default. Artifact review supports the exact preview.8 digest. The integration commands read provider metadata and Git objects and post signed workflow requests to the relay." ;
+    rdfs:seeAlso tx:cliWorkflowBuildDispatchPreview,
+        tx:w2cSingleParentIntegrationPreviewChange,
+        tx:workflowSingleParentIntegrationPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cliWorkflowIntegrationPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_build.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_squash_integration_preview.py> .
+
+tx:codexHookUpgradeReview a tx:Capability ;
+    rdfs:label "Codex hook review after CLI installation" ;
+    rdfs:comment "After installing the verified CLI, setup can ask Codex for hook status in the current working directory. It lists enabled untrusted or modified hooks from agent-turn@tixology and directs the operator to start a fresh Codex session and open /hooks. If Codex is installed but the check cannot run, setup reports that hook readiness is unknown and still completes the CLI update. The operator reviews the definition and makes any trust decision in Codex. Setup leaves existing hook trust in place.",
+        "An explicit plugin installation or --check-codex-hooks requires Codex to load the complete enabled plugin hook manifest and report the hooks trusted. Failure to establish readiness leaves the verified CLI installed. Rerunning the combined installation after review checks the release again. --review-codex-hooks can also open Codex in an interactive terminal for the operator to review hooks. Setup checks readiness again after that session exits.",
+        "At the time of the check, the plugin directory must be in the native Codex cache for agent-turn@tixology under CODEX_HOME. If CODEX_HOME has no value, setup uses ~/.codex. Setup accepts the configured Codex home path and its resolved path. The cache path below the Codex home must contain no symbolic links. Setup reads plugin.json to make sure that the plugin name is agent-turn and the version is the directory name. The plugin metadata, hook manifest and Python hook scripts must be at their specified paths without symbolic links.",
+        "If a hook fails because a file is missing after an update, read the signed status and turn updates for the claimed tix before you repeat its work.",
+        "The --trace-hook-launch option shows the native Codex command runner trace. The trace shows the result of the hook content check before Codex starts the hook command.",
+        "The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete once each from the original installation after the upgrade. In the fresh session, the changed hooks must require native review and then complete from the replacement installation.",
+        "Wait for active Codex turns to complete. Close each Codex session that uses the plugin before you replace it with the marketplace or setup. Start a new session in the worker directory after the update. Use /hooks to review each hook that Codex shows for review. Run the readiness check again after review.",
+        "With --codex-plugin and an explicit local Tixology checkout, setup registers that marketplace and installs agent-turn@tixology after CLI installation. It compares the marketplace and every plugin file with the Git tree of the attested CLI release commit before installation and verifies the installed copy again after the readiness check. The operator reviews hook commands in Codex separately. Setup without the option keeps the installed plugin as it is." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/121/files>,
+        tx:codexHookCacheContinuityChange,
+        tx:codexHookTrustErrorEvidenceChange,
+        tx:codexHookUpgradeChange,
+        tx:codexMarketplaceRefPinQualification,
+        tx:codexPluginActiveSessionDeferral,
+        tx:hostTurnHooks,
+        tx:nativeCodexHookUpgradeQualification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#install>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#update-or-recover-the-codex-plugin>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
+    tx:partOf tx:cliInstaller ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_hook_upgrade.py> .
+
+tx:signingProfiles a tx:Capability ;
+    rdfs:label "OS-backed CLI signing profiles" ;
+    rdfs:comment "The key generate and key import commands create a named Nostr signing identity and print its public key. Import reads a 32-byte hex key from redirected standard input. A profile name has 1 to 32 lowercase letters, digits, hyphens or underscores and starts with a letter or digit. Keys use Keychain or Secret Service. Managed signing sessions also store bound claim tokens when the profile, signer, origin and project agree with the managed inventory. Setup accepts a cold-profile keychain. Keychain prompts require explicit session preflight or interactive administration. Ordinary access fails if authorization is needed. Creation refuses an existing identity. An explicit --profile for pubkey or signed commands conflicts with configured Nostr or JWT environment credentials. Enrolled checkouts select a pinned signer and target. Outside enrollment, environment credentials or the configured user profile can supply the signer. Workflow callers can select a worker through --profile, TIXOLOGY_PROFILE or an explicitly selected identity pointer file. A selected pointer pins the public identity and conflicting profile names or key material fail closed. A managed profile supplies its recorded origin and project when the caller has not explicitly selected them and no named site applies." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/macos.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#release-footprint>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#linux-signing-keys>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
+
+tx:workerCredentialLifecycle a tx:Capability ;
+    rdfs:label "Bind, renew and collect disposable worker credentials" ;
+    rdfs:comment "Bindings and inventory carry public references. Keys and ordinary lease tokens use Keychain or Secret Service. A signing session that matches the managed worker profile, signer, origin and project keeps bound tokens in the same OS credential store. Other sessions keep new lease tokens in memory. The managed session records the deadline before saving the token under the inventory lock. Completion retires the active token. A bound heartbeat refreshes the stored deadline. Launch registers process identity. Signing sessions defer OS collection. Manual and periodic sweeps retire expired tokens. Collection protects live worktrees and offline volumes, detects moves and deletions, removes retired keys with their enrollments and retries failures independently. New managed workers have 24 hours to attach. Live attached processes or bound leases protect managed keys. An exited process does not protect its signing key while it still has a process ID. The process check still uses the owner and start time. Manual profiles, cold roots and epoch keys are outside managed inventory. Server revocation is separate. Isolate OS accounts or keychains to restrict cross-worker access. Local credential inventory lock contention has a bounded wait and reports an error when the holder outlasts it. If local lease bookkeeping fails after the service accepts a claim, heartbeat or completion, the CLI returns exit 3 with the confirmed server acceptance and tells the caller to inspect the tix and binding before retrying." ;
+    rdfs:seeAlso tx:delegateScopedSecretManagement,
+        tx:fenceSecretDeliveryAndCustody ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py> ;
+    tx:partOf tx:signingProfiles ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0273d8183eceea69959d6656acb8bd0b7555187a/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+
+tx:cliWorkflowIntegrationPreview a tx:Capability ;
+    rdfs:label "Verify hosted classic merge evidence and sign scoped integration requests" ;
+    rdfs:comment "The CLI performs bounded read-only GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.",
+        "The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Hosted merge and other repository mutations are outside the command contract.",
+        "The opt-in tix workflow integration authorize and record commands use an exact tix, attempt, grant, operation key and pull request number. Record also takes the exact authorization event, lease generation and local repository. The CLI looks up the original scoped receipt before consulting mutable provider state. A genuine receipt miss permits new verification. Other lookup failures stop the command.",
+        "The preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant. Terminal closeout can read the accepted digest for preview.9 through preview.11." ;
+    rdfs:seeAlso tx:cliWorkflowChangedHeadPreview,
+        tx:cliWorkflowPhaseChildPreview,
+        tx:cliWorkflowReview,
+        tx:cliWorkflowTerminalCloseoutPreview,
+        tx:w2cTaskIntegrationPreviewChange,
+        tx:workflowTaskIntegrationPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/observation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_integration_preview.py> .
+
+tx:cliWorkflowStatus a tx:Capability ;
+    rdfs:label "Read the preproduction workflow pin from the project" ;
+    rdfs:comment "In the preproduction runtime draft, tix workflow status ID uses the configured project authentication to request GET /tasks/{id}/workflow and emits the scoped server response, including the effective work revision, step availability, public receipts and any submitted artifact metadata and recorded review evidence for pinned tix." ;
+    rdfs:seeAlso tx:workflowArtifactReview,
+        tx:workflowArtifactSubmission,
+        tx:workflowPhaseIntake,
+        tx:workflowRuntimePinning,
+        tx:workflowRuntimePinningChange,
+        tx:workflowSuggestionIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/a39cf669c16f163660912523e78578bdab42fe29/crates/domain/src/workflow_packages.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/domain/src/workflow_packages.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/crates/cli/src/main.rs> ;
+    tx:partOf tx:cli ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a39cf669c16f163660912523e78578bdab42fe29/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/crates/cli/tests/http.rs> .
+
+tx:release a tx:Capability ;
+    rdfs:label "Release tooling and operations" ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. A main-branch PR merge that changes a shipped CLI build input triggers publication of four attested CLI binaries built on the Epiphytic self-hosted fleet with an Angular-style version increment. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Pre-merge release checks use the pull_request event. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
+    rdfs:seeAlso tx:privateRunnerFleetRecovery,
+        tx:pullRequestReleaseCheckConcurrency ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/scripts/baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
+
+tx:cli a tx:Capability ;
+    rdfs:label "Agent CLI and transport behavior" ;
+    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract." ;
+    rdfs:seeAlso tx:cliWorkflowCatalog,
+        tx:cliWorkflowPinMigration,
+        tx:cliWorkflowProjectActivation,
+        tx:cliWorkflowProjectPackageAdmission,
+        tx:cliWorkflowStatus,
+        tx:cliWorkflowValidation,
+        tx:profileRoadmapExecution,
+        tx:proposeWorkflowPackageConsent ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/tix.rs> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+

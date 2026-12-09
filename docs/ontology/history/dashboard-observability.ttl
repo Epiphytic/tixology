@@ -1,0 +1,98 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:dashboardCommandHistoryDisplayChange a tx:PullRequest ;
+    rdfs:label "feat(cli): show scoped command history in the dashboard" ;
+    rdfs:comment "A compatibility test against the actual schema 47 service from PR 112 exposed unnecessary status rechecks during older-service fallback. Phase rows now distinguish 401 and 403 and perform the extra scope check only for an ambiguous 404.",
+        "Phase rows request the latest command through the signed status read, with a scoped fallback for older services. This keeps the existing command history schema and its receipt-clock eligibility.",
+        "Signed handoff 1837 names the original ddd3af8e artifact for revision 2 on generation a5014859. PR head fa569b87 combines that exact first parent with C1 main de2a037a as its second parent. The integration has its own test results.",
+        "The follow-up distinguishes scoped HTTP 410 action_resync from unavailable reads, asks explicitly for 20 rows, preserves the selected tix timeline during command pagination and exercises periodic refresh, revoked authority, older services and the historical clock rule.",
+        "The local read-only projection and browser use the command history API integrated by PR 112. Each phase row displays the latest command; the selected tix provides cursor-based history." ;
+    tx:affects tx:dashboardCommandHistoryDisplay,
+        tx:localAgentActivityDashboard,
+        tx:repositoryOntologies,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/command_history_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:11a06d8eb3b5909d292abd765e34837884ed8019,
+        commit:7cde178702c0e331f93fb3c27cdd4d20a61a522c,
+        commit:937f87cfc48fe46036c01849b67df82a8a5beb51,
+        commit:beaa4f740e2283e139811b0825a09d58af74e6c5,
+        commit:ddd3af8eb0f556f4e08d696b0729fd65d6697744,
+        commit:de2a037ad20932e39d43482d401ec027ca1e552c,
+        commit:fa569b87f978765e6a4f5703b16c721360629e32,
+        <https://github.com/Epiphytic/tixology/pull/112>,
+        <https://github.com/Epiphytic/tixology/pull/146/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1836> ;
+    tx:follows tx:localAgentActivityDashboardChange,
+        tx:taskCommandExecutionHistoryChange ;
+    tx:number 146 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/146> ;
+    tx:verification "A SQLite regression failed before the change. The scoped dashboard suite passed 21 checks; the independent installed Chrome run exercised 52 tix and 101 comments in 35.64 seconds.",
+        "At ddd3af8e, the corrected legacy budget was measured on the actual PR 112 SQLite binary and the enriched service. In that comparison, the 51-tix workload used 105 and 54 signed reads with median phase times of 1,416.5 and 740.1 ms. The 131-tix workload capped at 128 visible used 259 and 131 reads with medians of 4,915 and 2,902.5 ms.",
+        "Fresh runs at fa569b87 passed five signed command-execution and six signed claim-review tests on each of native SQLite and local workerd. The upgrade from 7cde1787 on both hosts selected the eligible successor while retaining the historical event and its exact receipt. A separate Chrome fixture passed with 52 visible tix, 101 comments, two accepted runs and four accepted actions in 25.82 seconds.",
+        "The native profile posted commands for every visible tix and used sequential latest-command reads. For 51 of 51 tix, median phase time was 1.23 seconds including 0.62 seconds for commands. For 128 displayed out of 131 tix, medians were 3.13 and 1.56 seconds respectively, and maximum phase time was 7.07 seconds.",
+        "The original signed suites on SQLite and local workerd each passed five command-execution, five HTTP and six task tests. Eight native dashboard cases also passed. Paired SQLite phase workloads reduced signed reads from 105 to 54 for 51 tix and from 259 to 131 for 131 tix capped at 128 displayed. Median phase times changed from 2.91 to 1.73 seconds and from 8.43 to 4.85 seconds respectively.",
+        "The signed detached-review receipt for revision 2 records original artifact ddd3af8e, generation a5014859 and handoff operation 8721c618. Signed 1837 records the completed worker turn. The older 69109bc0 endorsement belongs to its own generation." ;
+    tx:workItem "dashboard-command-history-display" .
+
+tx:readCommandExecutionsFromActionEvidence a tx:Decision ;
+    rdfs:label "Use signed action evidence as the source of command execution graphs" ;
+    rdfs:comment "Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times." ;
+    tx:affects tx:taskActionEvidence,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0047_command_execution_index.sql> ;
+    tx:recordedIn tx:taskCommandExecutionHistoryChange .
+
+tx:taskCommandExecutionHistoryChange a tx:PullRequest ;
+    rdfs:label "feat(actions): add scoped tix command execution history" ;
+    rdfs:comment "Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.",
+        "An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay." ;
+    tx:affects tx:repositoryOntologies,
+        tx:taskActionEvidence,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0047_command_execution_index.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/command_history_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:05bb1994e4bee63b999d3d89b17b0465188cd9b9,
+        commit:3a099a740c71a5c5749c2d342ea4f27b57cffd04,
+        commit:77287ea949a8147e4b1e110c33c9486ba14367bd,
+        commit:96540464eef301e9d3484cac013cd053eecad069,
+        commit:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea,
+        <https://github.com/Epiphytic/tixology/pull/112/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model> ;
+    tx:mergeCommit commit:11a06d8eb3b5909d292abd765e34837884ed8019 ;
+    tx:mergedAt "2026-12-09T11:13:25Z"^^xsd:dateTime ;
+    tx:number 112 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/112> ;
+    tx:verification "Dev served the merged command-history implementation. The signed serving canary recorded event merge-check-11a06d8eb3b5909d and verified the command cursor before the deployment lock was released.",
+        "On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.",
+        "Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.",
+        "Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.",
+        "The native schema 23 pin migration test reproduced a duplicate command history index after the fixture restored the older schema. The fixture now drops that index before replay. The migration test and all 17 active native unit tests passed.",
+        "The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.",
+        "Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms." ;
+    tx:workItem "dashboard-command-history-model" .
+

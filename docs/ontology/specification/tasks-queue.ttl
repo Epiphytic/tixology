@@ -1,0 +1,261 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:leaseRecovery a tx:Capability ;
+    rdfs:label "Lease expiry, fencing and completion" ;
+    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer." ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+        tx:deterministicClaimConformanceChange,
+        tx:fenceSecretDeliveryAndCustody,
+        tx:nativePoolSupervisorTimeoutIncidentChange,
+        tx:proposeDurableRoleHandoffs,
+        tx:qualifyReviewedRoleTransitionsBeforeRestart,
+        tx:workflowLegacyFencing ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs> .
+
+tx:subagentProvisioning a tx:Capability ;
+    rdfs:label "Retry-safe provisioning and issuer-scoped revocation" ;
+    rdfs:comment "An assigned child normally receives project read access and can write and claim within its tix subtree. A queue worker receives only the explicit action and branch pairs. The issuer must be able to delegate each grant. The nogrants option prevents onward delegation for every issued grant. Each provisioning request binds its operation key and exact request digest to the authenticated issuer. The tix, assignment and grants commit together and an identical signed retry returns the prior result. The CLI records the provisioning operation, expected public identity and project scope in its managed inventory. It uses a deterministic keystore entry and can write a public profile pointer pinned to its signing key. The issuing signer can atomically revoke their provisioned grants for an assignee. Descendants lose authority through the existing grant chain and a holder losing all claim access loses its live lease." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/provision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
+    tx:partOf tx:handoff ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
+tx:taskQueueCompletionSummary a tx:Capability ;
+    rdfs:label "Whole-project task completion summary" ;
+    rdfs:comment "A host without this route returns 404. A client must then treat completion as unproven. A client can use remaining 0 as whole-project terminal evidence only after HTTP 200 with scope /task/ and integer counts where remaining is total minus completed.",
+        "GET /tasks/queue-summary returns the JSON object scope, total, completed and remaining. The scope is always /task/. The route has no query or body parameters. The total counts each node with a path below /task/, from all top-level task roots. This includes imported tix and tix that have no lease or state record. The completed count includes only tix with a recorded completion. Open, claimed, held and awaiting_review tix stay in remaining. An empty ready queue does not prove completion.",
+        "The signer must have a live READ grant whose branch covers /task/. Grants on each existing top-level task root are not sufficient. A revoked ancestor grant removes this authority. A request without this authority returns 403 with only an error member and no counts. The grant check and the count use the same request transaction on native SQLite and local workerd." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>,
+        tx:authority,
+        tx:beadsImports,
+        tx:imports,
+        tx:taskQueueCompletionSummaryChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_queue_summary.rs> .
+
+tx:boundClaimEnrollmentProof a tx:Capability ;
+    rdfs:label "Read the grant bound to a current claim" ;
+    rdfs:comment "GET /tasks/{id}/claim-enrollment?grant=GRANT_ID&generation=GENERATION&claim_id=CLAIM_ID requires a Nostr signature that covers the query. Only the current claim holder or the exact grant issuer can use this read. The caller must have read access to the task.",
+        "The result contains the task ID, generation, claim ID and the receipt for that one grant. The service returns HTTP 404 when an authenticated request does not match. The read makes no grant or claim changes.",
+        "The task, claim ID and generation must identify the active lease. The supplied grant ID must equal the grant ID stored on that lease. The live grant must cover the task path and give the holder read and claim access." ;
+    rdfs:seeAlso tx:nativePoolRetainedStructuredReviewAdmission,
+        tx:nativePoolRetainedStructuredReviewAdmissionChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs> ;
+    tx:partOf tx:claimedTicketRevisions ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs> .
+
+tx:claimResume a tx:Capability ;
+    rdfs:label "Resume the current principal and preserve lease identity" ;
+    rdfs:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by tix ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output. Automatic request retries require a known pre-send failure. A lost claim response can leave a live claim and returns an uncertain outcome without automatic replay. After the server accepts a claim, failure to persist its local binding or lease bookkeeping returns exit 3 and directs the caller to check the tix and binding." ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+        tx:cliHttpRecovery,
+        tx:currentOntologyIntake,
+        tx:workflowQueueWatches ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
+tx:claimedTicketRevisions a tx:Capability ;
+    rdfs:label "Claim revision acknowledgment and force takeover" ;
+    rdfs:comment "Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.",
+        "An authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.",
+        "Signed revision reads show proposal_generation for a coordinator proposal. An effective proposal with the current claim generation supplies evidence that the lease holder acknowledged that revision.",
+        "Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events." ;
+    rdfs:seeAlso tx:boundClaimEnrollmentProof,
+        tx:proposeOutboundGitHubMirror,
+        tx:rejectedDetachedReviewRecovery,
+        tx:workflowTerminalCloseoutPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_integration_preview/closeout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0011_claim_revisions.sql> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/claimed_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_integration_storage/closeout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py> .
+
+tx:handoff a tx:Capability ;
+    rdfs:label "Atomic scoped handoff and reassignment" ;
+    rdfs:comment "POST /tasks/handoff takes parent_id, task, assignee, grants and idempotency_key. It creates a direct child, assigns it and issues the requested attenuated grants in one transaction. The nested task can set its priority at creation. Grants can cover other trees. The handoff can issue grants in the task tree only within the child path. Retrying with the same caller, key and exact request bytes uses the saved result and requires fresh authentication. Reusing the key with different bytes returns 409. An authorized POST /tasks/{id}/reassign revokes original handoff lineages, including grants on other trees. While leased, reassignment requires an acknowledged revision or authorized force takeover. The original assigner with write access or a writer on the direct parent path can reassign an unfinished tix. Independent grants survive. The new assignee needs its own claim access." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,
+        tx:proposeDurableRoleHandoffs,
+        tx:proposeWorkflowMergeReconciliation,
+        tx:queueRecoveryGuidance ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs> .
+
+tx:outboundBeadsSync a tx:Capability ;
+    rdfs:label "Optional outbound Beads sync" ;
+    rdfs:comment "A separate worker reconciles readable tix in a configured project and task scope with one Beads tracker. The project configuration must set enabled to true. If the configuration file is absent or disabled, the worker exits before it calls Tix or Beads. Tix writes and Beads imports do not start the worker.",
+        "The worker looks up issue IDs in groups of at most 50. It looks up an imported ID with a comma separately. If one lookup fails, the worker continues with the other groups.",
+        "The worker reads committed titles and current tix status through signed Tix commands. It passes the configured project ID in the same argument as the --project option. It passes the task ID after an argument terminator in the status command. These commands accept valid project and task IDs that start with a hyphen. It maps completed tix to closed Beads issues and other supported states to open. It updates only the title and status of an existing issue. Tix supplies the values for those two fields.",
+        "The worker removes Tix environment variables from Beads commands. Task documents and lease data stay out of the data sent to Beads.",
+        "The worker uses a current snapshot on each poll. Multiple changes between polls can give one Beads update. The check mode reports differences without Beads writes. The worker reports counts for current, updated, pending and failed tix.",
+        "The worker verifies the configured import source before it uses an original Beads issue ID. It reports a missing imported issue as a failure. For native tix, it derives a stable issue ID and an external reference. It rejects a native issue ID whose external reference does not match. If more than one tix maps to an issue, the worker reports failures and skips that issue." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/beads-sync/README.md>,
+        <https://github.com/Epiphytic/tixology/pull/102/files>,
+        tx:beadsImports,
+        tx:optionalBeadsSyncChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/beads-sync/sync.py> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/beads_sync_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_beads_sync.py> .
+
+tx:phaseAcceptanceGates a tx:Capability ;
+    rdfs:label "Recorded tix acceptance and inherited phase prerequisites" ;
+    rdfs:comment "Existing open tix gain a common acceptance timestamp at upgrade. Standalone work is accepted at creation using the host operation clock. Work created inside a phase requires explicit acceptance. Registering a phase also scopes implicitly accepted open tix under its path when they have no live lease. Migrated acceptance and active leases are preserved. An approver at the root of the task tree or a live, designated, path-scoped tix approver can accept a tix or explicitly accept up to 100 phase members in one request. Repeated acceptance preserves the original actor and time. New leases and claim-queue wakeups respect recorded acceptance and prerequisites inherited from enclosing phases. Cycle checks include tix dependencies, phase prerequisites and nested phase containment. A phase prerequisite requires verified integration by default. An authorized per-edge exception permits an exact review-approved producer revision, with a recorded reason. A changed or suspended producer revision clears its exceptions, blocks affected new leases and records revalidation notices for affected live claims. Public progress requests cannot mark a phase integrated. The domain adapter requires the current review-approved revision, completed accepted phase work and an exact merge SHA. Its caller must authenticate the operation and verify the merge against the target branch. Host wiring for that verification remains pending.",
+        "Phase registration returns 409 for an existing phase ID or path. Phase progress records a new epoch even if the revision stays the same. A coverage receipt records evidence only. Prerequisites still use the existing phase verification and exception rules." ;
+    rdfs:seeAlso tx:authority,
+        tx:migrations,
+        tx:phaseAcceptanceGatesPr,
+        tx:proposeAcceptedPhaseGates,
+        tx:proposeWorkflowMergeReconciliation,
+        tx:qualifyReviewedRoleTransitionsBeforeRestart,
+        tx:tasks,
+        tx:workflowPhaseChildPreview,
+        tx:workflowPhaseCoveragePreview,
+        tx:workflowPhaseIntake,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/src/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/migrations/0037_workflow_phase_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0014_phase_acceptance.sql> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/tests/workflow_integration_storage/phase_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/workflow_phase_coverage_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/phase_acceptance_upgrade.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_acceptance.rs> .
+
+tx:taskPriority a tx:Capability ;
+    rdfs:label "Numeric priority for tix scheduling" ;
+    rdfs:comment "Task priority is a top-level integer from 0 through 255. New tix that omit priority and tix created before the upgrade default to 100. Priority is independent of opaque document metadata, including imported Beads priority. POST /nodes and the nested task in POST /tasks/handoff accept an explicit priority. Ready results and readable claim responses include current priority. An authorized PUT or PATCH /nodes/{id} containing only priority and the current expected_version can update priority while retaining any live lease and pinned work revision. An out-of-range or non-integer priority, including null, returns 400. A stale expected_version or a pending work revision returns 409." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        tx:claimResume,
+        tx:migrations,
+        tx:nodes,
+        tx:queue,
+        tx:workflowLegacyFencing ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
+
+tx:proposeAcceptedPhaseGates a tx:Capability ;
+    rdfs:label "Propose phase acceptance and prerequisite gates" ;
+    rdfs:comment "The W1 proposal led to recorded acceptance and inherited prerequisites in PR 34. An authorized actor accepts scoped work before a worker may claim it. Verified integration satisfies a prerequisite by default. An authorized edge override can use review approval for a pinned revision. A newer revision invalidates the override for new claims and affected active claimants receive a notice. Host verification and reconciliation of merges remain planned under W2." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/345c141bb8945f35504bfd7faffca33a8fbab0dc/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>,
+        tx:phaseAcceptanceGates,
+        tx:phaseAcceptanceGatesPr ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#1-persist-acceptance-and-phase-gates> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:queue a tx:Capability ;
+    rdfs:label "Ordered ready queue and atomic claims" ;
+    rdfs:comment "A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.",
+        "GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+        tx:deterministicClaimConformanceChange,
+        tx:phaseAcceptanceGates,
+        tx:proposeAcceptedPhaseGates,
+        tx:proposeBoundedPhaseScheduling,
+        tx:proposePoolReadGrants,
+        tx:proposeStageDispatch,
+        tx:proposeWorkflowMergeReconciliation,
+        tx:queueRecoveryGuidance,
+        tx:taskPriority,
+        tx:workflowLegacyFencing,
+        tx:workflowTerminalCloseoutPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql> ;
+    tx:partOf tx:tasks ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py> .
+
+tx:tasks a tx:Capability ;
+    rdfs:label "Agent tix handoff and leasing" ;
+    rdfs:comment "Agents can create and assign direct child tix, find dependency-ready work and use exclusive, recoverable leases to do that work. The tix lifecycle exposes open, claimed and completed status. Imported Beads tix use the same scheduler and readiness checks as native tix. Supervisors can predefine and assign work or provision independent workers to claim eligible tix from a shared queue. Approved follow-ups enter the queue unassigned. Numeric priority orders eligible new work. Claimed work tracks accepted inputs and proposals independently of the lease." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        tx:deterministicClaimConformanceChange,
+        tx:outboundBeadsSync,
+        tx:proposeAcceptedPhaseGates,
+        tx:proposeOutboundGitHubMirror,
+        tx:taskPriority ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/provision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
