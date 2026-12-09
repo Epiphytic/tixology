@@ -1,0 +1,10 @@
+name: Hold the test runner
+description: Hold the job and its post action at separate gates.
+inputs:
+  gate:
+    description: Fixture gate ID
+    required: true
+runs:
+  using: node20
+  main: hold.cjs
+  post: hold.cjs

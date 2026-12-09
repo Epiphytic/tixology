@@ -2303,6 +2303,37 @@ ev: <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#branch-finishing-pr
 
 :history :includes :devTestDeploymentChange.
 
+:history :includes :loopbackSpiffeMtlsQualificationChange.
+
+:loopbackSpiffeMtlsQualificationChange a pr:;
+no: 115; :url <pull/115>; s: 'open';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+ev: <pull/115/files>;
+i: 'spiffe-loopback-mtls-test-service', 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4';
+ev: c:911a0529f57a8d095a990dc2eba2f04d12d653c9,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>;
+l: 'test(native): qualify SPIFFE mutual TLS on loopback';
+f: fp:;
+on: :spiffe, :verification, rg:;
+n: 'A test-only module starts the native X.509 listener on an available IPv4 loopback port. The production listener code does not change. Each test creates a root CA, an intermediate CA, a server certificate for two host names and a client SPIFFE leaf. The test client uses TLS 1.3 and verifies the server certificate with the test root.';
+n: 'The handshake rejects a missing client certificate with certificate_required, an untrusted issuer and a URI SAN outside the configured trust domain with unknown_ca, and an expired or not yet valid leaf with certificate_expired. A trusted leaf with a different workload ID completes the handshake. The test application then returns HTTP 403. The client rejects a server name that is not in the server certificate.';
+n: 'The test application receives the SPIFFE ID from the verified peer and ignores an X-SPIFFE-ID request header. Each combination of two TLS server names, two Host headers and two routes returns the verified ID with a valid certificate and certificate_required without one.';
+n: 'The runtime stops before the test removes the server key and the temporary directory. After a successful scenario and after an injected panic, the tests verify that the key and directory are removed and that the port refuses connections. On Unix the directory and key have no group or other permissions.';
+n: 'The tests use the read-only peer authentication path and a test router. They do not send signed mutation headers, use TLS 1.2, rotate certificates or exercise the project routes. Deployed edge ingress and production certificates are optional for this qualification and remain untested.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: from the repository root. On December 9, 2026 on macOS at base dd364f6 with the staged candidate, the x509:: filter ran 13 tests, including the 12 loopback tests, and all passed in 0.05 seconds.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology after the candidate files are present.';
+n: 'This change records the merge commits and times of PR 105 and PR 110 in the history graph.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, b:crates\/native\/src\/x509.rs, qa:README.md\#loopback-spiffe-mtls,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, st:, ht:, ot:.
+
+:qualifySpiffeMtlsOnLoopback a d:;
+l: 'Qualify native SPIFFE mTLS with a real loopback handshake';
+in: :loopbackSpiffeMtlsQualificationChange;
+on: :spiffe, :verification;
+n: 'Use a real TLS handshake between a test client and the native listener on loopback to qualify certificate rejection and the verified peer identity. Keep the test CA, keys and listener private to each test and remove them at the end. Do not require a deployed edge or production certificates for this qualification.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, qa:README.md\#loopback-spiffe-mtls.
+
 :devTestDeploymentChange a pr:;
 l: 'docs(agents): authorize dev deployments for testing';
 no: 59; :url <pull/59>; s: 'merged';
@@ -4502,6 +4533,20 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 
 :history :includes :w2cTaskAuthorizationPreviewChange.
 
+:history :includes :workflowPreviewHostFeatureDiagnosticChange.
+
+:workflowPreviewHostFeatureDiagnosticChange a pr:;
+no: 134; :url <pull/134>; s: 'open';
+ev: <pull/134/files>, c:63b9551961481ae2d5800d7d20f75c8feaed2205;
+l: 'Give the required host feature for stored workflow preview steps';
+i: 'workflow-handoffs-2a';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowRuntimePinning, :workflowTaskAuthorizationPreview, :workflowPluginQualification, rg:;
+n: 'The signed status response for a stored preview pin on a default host gives required_host_feature with value workflow-role-preview on each current step. The response also gives the preview_host_required reason and the declared operation. Both repository ontology graphs describe this change.';
+ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
+v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
+
 :w2cTaskAuthorizationPreviewChange a pr:;
 l: 'feat(workflow): authorize optional tasks before independent phase intake';
 no: 70; :url <pull/70>; s: 'closed';
@@ -5710,6 +5755,61 @@ ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
   st:, ht:, ot:.
 
+:history :includes :nativePoolExpiredReassignedCheckoutChange.
+
+:nativePoolExpiredReassignedCheckoutChange a pr:;
+v: 'Signed 1516 records retained-host exit and signed replacement completion on native SQLite and workerd. Integrating actual PR 116 main b0167909 produced the same qualified cumulative tree 2a7134ced90ec2d3b756a56ca2d0acce64e339d2 as the prospective merge.';
+ev: <pull/116>, c:b016790948d66c718f14f4ac36191eedfad690ea, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1515>;
+v: 'Fresh installation and upgrade through the ordinary hourly installer initially lost the retained-host reader. Integrating it into the installed source then exposed a regression in the registered-checkout descriptor fixture. After correction the retained-host and fresh/reinstall/rollback cases passed. The hourly suite ran 71 cases with one host-dependent skip.';
+n: 'Install retained-host observation from the version-controlled hourly native_pool.py. This replaces the earlier private observer patch. The enrollment check traverses the trusted descriptor chain before associating a retained checkout with an active claim.';
+ev: <https://github.com/Epiphytic/tixology/blob/f48fbc4f09055516b53ac48e013b890c13327d94/integrations/native-pool/retained-checkout-observer.patch>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1506>, b:deploy\/hourly-build-check\/install.py;
+no: 145; :url <pull/145>; s: 'open';
+v: 'All eight expiry and reassignment cases passed on native SQLite in 11.267 seconds and local workerd in 16.292 seconds. The retained checkout attribution fixture also passed. Live rollout and verification remain pending.';
+ev: <pull/145/files>, c:ac78f9781f0c5d58bbd0f33e546083f0839fc1cf, c:f48fbc4f09055516b53ac48e013b890c13327d94;
+v: 'Signed worker submission 1499 identifies f48fbc4f as the source for the expiry, reassignment and retained-host fixtures. Sequences 1489 and 1491 document the live observation that motivated the retained-host check. Submission records fixture qualification; deployment of those patches requires separate evidence.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1498>;
+l: 'fix(pool): recover checkouts after claim expiry and reassignment';
+i: 'pool-expired-reassigned-checkout-recovery';
+f: :nativePoolSupervisorTimeoutIncidentChange, :nativeBoundHostReceiptIdentityChange;
+on: :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost, :observeNativeBoundHostLiveness,
+  :supervisedWorkerLoop, rg:;
+n: 'The native guardian stopped after the lease expired and a different signer claimed the tix. The rollover check refused the successor tix because rollover required a completion or release receipt.';
+n: 'The patch adds checks for the expiry and reassignment case to both gates. It keeps the prior commit and claim records available for inspection.';
+n: 'Signed sequences 1489 and 1491 record the hourly observer result for a retained display checkout. The observer reported claimed_without_host while the original display claim had a live enrolled host.';
+v: 'Run the isolated guardian and rollover fixture against the original runtime. Both cases must fail. Apply the patch to a disposable runtime. Run the same fixture again.';
+v: 'The signed expiry fixture uses the ordinary claim-next command on native SQLite and local Workerd. It checks the exact successor claim and new tix work. The rollover fixture also checks replay after the checkout change.';
+v: 'Run the retained checkout fixture with the patched guardian and hourly observer. The fixture supplies process observations, enrollment and signed status. It runs a Python test after creating new files in the retained checkout. The observer reads the captured test result from the fixture transcript.';
+n: 'Signed update 1509 requested separate tests for guardian start and retained host exit. The exit test failed when the guardian used the canonical worktree after both retained processes stopped. The same claim generation was active in the enrolled checkout.';
+v: 'Run the live, restart and exited steps of the retained checkout fixture in new Python processes. The fixture checks the same generation and compares the saved binding, receipt, transcript and checkout bytes. After exit, the observer reports a dead host with no work activity. The retained checkout assignment prevents recovery in the canonical checkout and prevents a new claim wait.';
+n: 'Signed update 1512 records a second rollover failure. The replacement claimant completed the prior tix after the guardian saved its checkpoint and the original signer claimed the successor tix. The rollover stopped before the Git switch. The signed native SQLite and local Workerd fixtures reproduced this stop.';
+v: 'Run the signed replacement completion case on native SQLite and local Workerd. It completes the prior tix under the recorded replacement generation and reads its completion record. It stops the first rollover after the Git switch. It runs rollover again with the same successor claim. It checks the original and successor bindings and the retained Git ref.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1488>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1507>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1509>,
+  <blob/d90be6134c39701e18cef13a5bd4e59b86fdfc75/deploy/hourly-build-check/native_pool.py>,
+  <pull/145/files>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1481>,
+  b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  b:deploy\/hourly-build-check\/native_pool.py,
+  qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py, st:, ht:, ot:.
+
+:useReassignmentEvidenceForNativeCheckoutRecovery a d:;
+l: 'Use separate evidence for expiry and reassignment';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :recoverExpiredReassignedNativeCheckout, :ordinaryDetachedWorkerHandoff;
+n: 'The original signed expiry and current signed reassignment authorize this recovery. The recovery check uses a local record of those events. The original checkout commit remains available for inspection.';
+ev: b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  qa:test_native_pool_expired_reassignment.py.
+
+:useEnrolledCheckoutEvidenceForNativeHostObservation a d:;
+l: 'Use verified enrollment and process evidence for retained hosts';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :observeRetainedNativeCheckoutHost, :supervisedWorkerLoop;
+n: 'The hourly observer and guardian use the same retained host check. The check matches signed claim status and enrolled checkout with the existing host receipt and live processes.';
+ev: b:deploy\/hourly-build-check\/native_pool.py,
+  b:integrations\/native-pool\/expired-reassignment.patch, qa:test_native_pool_retained_checkout.py.
+
 :history :includes :optionalBeadsSyncChange.
 
 :optionalBeadsSyncChange a pr:;
@@ -6247,3 +6347,57 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :belSupervisorUpdateDrainVerificationChange.
+
+:belSupervisorUpdateDrainVerificationChange a pr:;
+no: 152; :url <pull/152>; s: 'open';
+v: 'Signed 1642 records 15 Bel fixtures passing against upstream 2aeaf930 after adding the post-cleanup runner_exited heartbeat. Signed 1644 separately records a real pristine Noble ARM64 failure on the previous operator while the job held its post phase. The package upgrade restarted the supervisor and interrupted post before cleanup. Qualification of the protected guest and ordinary fleet rollout remains pending.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1640>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1643>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1607>;
+ev: <pull/152/files>, c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c;
+v: 'Independent host verification passed all twelve policy and rerun record tests and the locked repository ontology test. The signed Ubuntu baseline result is separate from the local tests and the live fleet.';
+l: 'test(ops): qualify Bel package restarts during active jobs';
+i: 'bel-supervisor-update-drain-verification';
+f: :runnerFleetRecoveryAuthorityChange;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery, rg:;
+n: 'On December 9, 2026, job 148307604785 passed its SQLite and Workerd handoff tests before an automatic package update restarted bel-ci-supervisor.service at 13:13:58 UTC. GitHub recorded four skipped cleanup steps and a failed job. Job 148325371060 is the second attempt on the same Git revision with the Bel runner labels.';
+n: 'Add a check for the exact job records. Add a separate procedure and package restart fixture for the supervisor restart policy. Run unattended-upgrade against a signed local APT origin in a disposable Ubuntu virtual machine. Compare the systemd invocation IDs of the Bel supervisor and a control service. Require a qualification marker for this boot and a fixture unit drop-in. The installer owner supplies the upstream change. Its virtual machine acceptance tests are pending at this reconciliation.';
+n: 'Use the upstream installer and supervisor with local registration and worker transport adapters for the offline procedure. The worker holds its active and post-job phases separately. The optional GitHub test workflow holds its main action and post action separately. That test requires an isolated test GitHub App installation, test repository, runner group and Linux worker transport. The GitHub test is pending.';
+n: 'This change also records the GitHub merge commits and times for PR 112, PR 113, PR 116 and PR 129.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_handoff_rerun.py. Seven tests with synthetic job records passed. With the GitHub REST records for the two jobs, the check accepted the original failure evidence and reported the queued retry as pending.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_package_restart.py. Five tests with synthetic service records passed.';
+v: 'The signed baseline run used the native fixture at afc4650348d35c4fbdc591d586d743e47fe0064a and the upstream scripts at d2286b91f86be965b73f4bf72527351bb968ecc7. The isolated Ubuntu 24.04 ARM64 guest used needrestart 3.6-7ubuntu4.6. unattended-upgrade installed version 2 of the local test package. Both service invocation IDs changed. The supervisor restart interrupted the active workload before cleanup. A later attempt completed its post-job phase and cleanup. Candidate acceptance in the guest remains pending.';
+v: 'Run the offline supervisor test against the upstream scripts at d2286b91f86be965b73f4bf72527351bb968ecc7. The local test acquired admission, held the same lease through the post phase, and released it after the worker reported cleanup. This run used the local adapters on macOS.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_workload.py. One test with two local Node processes passed. It checks that each action phase waits for its release and writes its completion marker after release.';
+v: 'Set BEL_UPSTREAM_RUNNERS to the upstream scripts/runners directory. Run python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py. This test checks the local worker and upstream broker through the post-job phase. It checks that the worker sends runner_exited=true only for an observed successful child exit with completed cleanup. The virtual machine test separately checks the installer, unattended-upgrade, systemd and restart policy.';
+ev: c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c, c:4650a31b14ce7dc18b8867f766d15581e5dbd51b,
+  qa:bel_handoff_rerun.py, qa:test_bel_handoff_rerun.py, qa:bel_package_restart.py, qa:test_bel_package_restart.py, qa:test_bel_workload.py,
+  qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py, <blob/main/qa/README.md#offline-supervisor-and-held-workload>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>,
+  <blob/main/qa/README.md#bel-supervisor-restart-policy>,
+  <actions/runs/48305185804/job/148307604785>, <actions/runs/48305185804/job/148325371060>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1584>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1597>,
+  c:afc4650348d35c4fbdc591d586d743e47fe0064a,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1626>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>,
+  st:, ht:, ot:.
+
+:checkBelRetryAndRestartIndependently a d:;
+l: 'Use separate tests for the retry and the restart policy';
+in: :belSupervisorUpdateDrainVerificationChange;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery;
+n: 'Check the GitHub retry for successful cleanup. Test the installer and restart policy in a disposable Linux guest. Compare package, service and job records for the baseline and the installer change.';
+ev: <blob/main/qa/README.md#bel-handoff-retry>, <blob/main/qa/README.md#bel-supervisor-restart-policy>.
+
+:observeBelFixtureRunnerExit a d:;
+l: 'Observe the child runner exit before the worker reports it';
+in: :belSupervisorUpdateDrainVerificationChange;
+on: :belOfflineSupervisorFixture, :belPackageRestartFixture;
+n: 'Use a separate child process for the active and post-job phases. The worker collects the child process and records its exit status. It sends runner_exited=true only for exit status 0. The cleanup.complete marker records that the broker accepted the cleanup heartbeat.';
+ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
+  <https://github.com/Epiphytic/.github/commit/2aeaf930657e515769c5c6742a39d38488e1c528>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>.
