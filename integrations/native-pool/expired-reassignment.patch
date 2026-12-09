@@ -1,0 +1,319 @@
+--- a/guardian.py
++++ b/guardian.py
+@@ -1,8 +1,9 @@
+ """Watch existing native slots and recover twice on the same verified generation."""
+-import fcntl,hashlib,importlib.util,json,os,shlex,signal,subprocess,sys,time
++import fcntl,hashlib,importlib,importlib.util,json,os,shlex,signal,sqlite3,subprocess,sys,time
+ from datetime import datetime,timezone
+ from pathlib import Path
+ from detached_release import armed, signed_release
++import expired_reassignment as expiry
+
+ root=Path(__file__).resolve().parent
+ spec=importlib.util.spec_from_file_location('common',root/'recovery-common.py')
+@@ -73,7 +74,7 @@
+         if args[:2]==('request','GET') and 'HTTP 404' in p.stderr:
+             return None
+         raise RuntimeError('scoped no-prompt read unavailable')
+-    return json.loads(p.stdout)
++    return p.stdout.strip() if args==('pubkey',) else json.loads(p.stdout)
+
+ def signed_status(identity,ticket):
+     return signed_command(identity,'status',ticket)
+@@ -267,6 +268,71 @@
+     return True
+
+
++
++def restart_reassigned(slot,n,identity,pid,now,ledger,previous,candidate,status):
++    if not expiry.reassigned({**ledger, **candidate}, status, now):
++        return False
++    marker=expiry.checkpoint_path(slot,ledger.get('generation'))
++    if marker.exists():
++        admission=marker.with_suffix('.launch.json')
++        if not admission.exists():
++            raise RuntimeError('reassigned launch outcome is uncertain; reconcile supervisor and receipt')
++        return False
++    if ledger.get('supervisor_pid')!=pid or any(
++            ledger.get(key)!=value for key,value in candidate.items()):
++        return False
++    active=json.loads((slot/'active.json').read_text())
++    if not expiry.prior_binding(common,slot,ledger,active):
++        return False
++    head=clean_checkout(slot)
++    read=lambda ticket:signed_status(identity,ticket)
++    if not head or not keeper_alive(slot) or not expiry.retired(ledger):
++        return False
++    receipts=lambda route:signed_command(identity,'request','GET',route)
++    if not expiry.activity_settled(ledger['worktree'],runtime(identity)[1]):
++        return False
++    if not expiry.settled(common,slot,read,receipts,candidate['owner'],now):
++        return False
++    if signed_command(identity,'pubkey')!=candidate['owner']:
++        return False
++    checkpoint={**ledger,'replacement':status,'head':head}
++    if not expiry.same_reassignment(checkpoint,read(candidate['ticket']),int(time.time())):
++        return False
++    if (int((slot/'supervisor.pid').read_text())!=pid or not expiry.retired(ledger)
++            or clean_checkout(slot)!=head or worktree_signature(slot)!=ledger['worktree']):
++        return False
++    atomic(marker,checkpoint)
++    started=start_idle(slot,n,identity)
++    atomic(marker.with_suffix('.launch.json'),{'supervisor_pid':started})
++    note(slot,'reassigned_generation_fresh_native_launch',ticket=candidate['ticket'],
++         supervisor_pid=started)
++    return True
++
++
++def retained_occupied(n, paths):
++    hourly=root.parent/'hourly-build-check'
++    source=hourly/'native_pool.py'
++    if not source.is_file():
++        return False
++    sys.path.insert(0,str(hourly))
++    try:
++        observer=importlib.import_module('native_pool')
++    finally:
++        sys.path.remove(str(hourly))
++    if Path(observer.__file__).resolve()!=source.resolve():
++        raise ValueError('unexpected retained checkout observer')
++    check=getattr(observer.Pool,'retained_occupied',None)
++    if check is None:
++        return False
++    pool=observer.Pool(hourly,root)
++    for path in reversed(paths):
++        bound=common.binding_snapshot(path)
++        if not any(key in bound for key in ('origin','signer','generation')):
++            continue
++        if pool.retained_occupied(n,path) is not False:
++            return True
++    return False
++
+ def tick(n,now):
+     slot=root/f'slot-{n}'
+     pending=slot/'guardian-slot.json'
+@@ -274,8 +340,10 @@
+     selected_pid=int((slot/'supervisor.pid').read_text())
+     identity=selected(slot,n)
+     is_alive=active_native(selected_pid)
+-    if stage_idle_recovery(slot,n,identity,selected_pid,now,is_alive): return
+     paths=sorted(slot.glob('loop/claim-*/binding.json'),key=lambda p:p.stat().st_mtime)
++    if not is_alive and paths and retained_occupied(n,paths):
++        return
++    if stage_idle_recovery(slot,n,identity,selected_pid,now,is_alive): return
+     if not paths: return
+     previous=paths[-1]
+     binding=common.binding_snapshot(previous)
+@@ -313,6 +381,8 @@
+     status=signed_status(identity,binding['ticket'])
+     candidate={'ticket':binding['ticket'],'claim':binding['claim'],'owner':identity['public_key'],
+                'binding':str(previous),'worktree':worktree_signature(slot)}
++    if not is_alive and restart_reassigned(slot,n,identity,selected_pid,now,ledger,previous,candidate,status):
++        return
+     if not is_alive and restart_expired(slot,n,identity,selected_pid,now,ledger,previous,candidate,status):
+         return
+     if not is_alive and ledger.get('halted_pid')==selected_pid: return
+@@ -329,6 +399,13 @@
+             note(slot,'bound_generation_observed',ticket=candidate['ticket'],supervisor_pid=selected_pid)
+             ledger={}
+         ledger.update(candidate,last_checked=now)
++        if is_alive:
++            try:
++                birth=expiry.process_birth(selected_pid)
++            except (OSError,RuntimeError,subprocess.SubprocessError):
++                birth=None
++            ledger.update(supervisor_pid=selected_pid,supervisor_birth=birth,
++                          expires_at=status.get('expires_at'),path=status.get('path'))
+         atomic(pending,ledger)
+     elif status['status']=='completed' and ledger.get('claim')==candidate['claim']:
+         if is_alive: return
+@@ -379,7 +456,7 @@
+         while not (root/'stop-guardian').exists():
+             for n in (1,2,3):
+                 try: tick(n,int(time.time()))
+-                except (RuntimeError,ValueError,TypeError,AssertionError,OSError,subprocess.SubprocessError) as err:
++                except (RuntimeError,ValueError,TypeError,AssertionError,KeyError,OSError,sqlite3.Error,subprocess.SubprocessError) as err:
+                     slot=root/f'slot-{n}'; pending=slot/'guardian-slot.json'
+                     saved=json.loads(pending.read_text()) if pending.exists() else {}
+                     if saved.get('last_guard_error',0)+45<int(time.time()):
+--- a/rollover.py
++++ b/rollover.py
+@@ -6,10 +6,12 @@
+ from pathlib import Path
+ import re
+ import subprocess
++import tempfile
+ import sys
+ import importlib.util
+ import time
+ from detached_release import signed_release
++import expired_reassignment as expiry
+
+ root = Path(__file__).resolve().parent
+ spec = importlib.util.spec_from_file_location('recovery_common', root / 'recovery-common.py')
+@@ -47,15 +49,62 @@
+         return False
+     if json.loads(marker.read_text()).get('reviewed_deployed_source')!=json.loads(chosen.read_text()).get('source'):
+         return False
+-    def fetch(route):
+-        result=subprocess.run([os.environ['TIXOLOGY_TURN_BINARY'],'request','GET',route],cwd=workspace,
+-                              capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=12)
+-        if result.returncode and 'HTTP 404' in result.stderr:
+-            return None
+-        result.check_returncode()
+-        return json.loads(result.stdout)
+-    return bool(signed_release(previous,fetch))
++    return bool(signed_release(previous, fetch_receipt))
+
++
++def fetch_receipt(route):
++    result=subprocess.run([os.environ['TIXOLOGY_TURN_BINARY'],'request','GET',route],cwd=workspace,
++                          capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=12)
++    if result.returncode and 'HTTP 404' in result.stderr:
++        return None
++    result.check_returncode()
++    return json.loads(result.stdout)
++
++
++def verify_reassignment(checkpoint, current_head, target, *, planned):
++    now = int(time.time())
++    successor = common.binding_snapshot(binding_file)
++    context_path = Path(os.environ['TIXOLOGY_CLAIM_CONTEXT'])
++    if context_path != binding_file.with_name('context.json') or context_path.resolve() != context_path:
++        return False
++    context = json.loads(context_path.read_text())
++    intake = context['task']
++    if (intake['id'] != ticket or type(context.get('resumed')) is not bool
++            or not planned and context['resumed'] is not False):
++        return False
++    old = checkpoint['ticket']
++    if (not expiry.prior_binding(common, slot, checkpoint, previous)
++            or checkpoint['worktree'] != git('rev-parse', '--absolute-git-dir')
++            or current_head not in (checkpoint['head'], target)
++            or git('status', '--porcelain', '--untracked-files=all')
++            or not expiry.retired(checkpoint)
++            or not expiry.activity_settled(checkpoint['worktree'], os.environ)
++            or successor != bound or successor['signer'] != checkpoint['owner']
++            or successor['generation'] == checkpoint['generation']):
++        return False
++    signer = subprocess.check_output(
++        [os.environ['TIXOLOGY_TURN_BINARY'], 'pubkey'], cwd=workspace,
++        stdin=subprocess.DEVNULL, text=True, timeout=10,
++    ).strip()
++    current = task_status(ticket)
++    if not expiry.settled(common, slot, task_status, fetch_receipt, signer, now, successor=ticket):
++        return False
++    if not expiry.same_reassignment(checkpoint, task_status(old), int(time.time())):
++        return False
++    latest = task_status(ticket)
++    return (signer == successor['signer']
++            and current.get('path') == intake['path']
++            and re.fullmatch(r'/task/(?:[A-Za-z0-9_.-]+/)+', intake['path'])
++            and common.same_generation(
++                current, {'ticket': ticket, 'owner': signer, 'generation': successor['generation']}, now)
++            and latest.get('path') == current['path']
++            and common.same_generation(
++                latest, {'ticket': ticket, 'owner': signer,
++                                      'generation': successor['generation']}, int(time.time()))
++            and expiry.retired(checkpoint)
++            and git('rev-parse', 'HEAD') == current_head
++            and not git('status', '--porcelain', '--untracked-files=all'))
++
+ remembered = slot / 'active.json'
+ previous = json.loads(remembered.read_text()) if remembered.exists() else None
+ if previous and previous['ticket'] == ticket:
+@@ -65,6 +114,11 @@
+     old = previous['ticket']
+     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', old):
+         raise SystemExit('invalid preceding task ID')
++    checkpoint = None
++    if previous.get('generation'):
++        reassignment_file = expiry.checkpoint_path(slot, previous['generation'])
++        if reassignment_file.exists():
++            checkpoint = json.loads(reassignment_file.read_text())
+     recovery = slot / 'recovery-d.json'
+     approved = json.loads(recovery.read_text()) if recovery.exists() else {}
+     orphan_release = (
+@@ -75,7 +129,7 @@
+     )
+     prior = task_status(old)
+     marker = slot / 'stale-restart.json'
+-    if prior['status'] != 'completed' and not orphan_release and marker.exists():
++    if not checkpoint and prior['status'] != 'completed' and not orphan_release and marker.exists():
+         expired = json.loads(marker.read_text())
+         original = Path(expired['binding'])
+         previous_binding = common.binding_snapshot(original)
+@@ -97,11 +151,11 @@
+                                                  'generation': bound['generation']}, int(time.time()))
+             and common.settled_task_journals(slot, old)
+         )
+-    if prior['status'] != 'completed' and not orphan_release and not detached_predecessor(previous):
++    if not checkpoint and prior['status'] != 'completed' and not orphan_release and not detached_predecessor(previous):
+         raise SystemExit('workspace rollover requires verified completion of its prior tix')
+     if git('status', '--porcelain'):
+         raise SystemExit('workspace rollover requires a clean worktree, preserved for operator review')
+-    for marker in ('CHERRY_PICK_HEAD', 'sequencer'):
++    for marker in ('CHERRY_PICK_HEAD', 'sequencer', 'MERGE_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'BISECT_START'):
+         operation = Path(git('rev-parse', '--path-format=absolute', '--git-path', marker))
+         if operation.exists():
+             raise SystemExit(f'workspace rollover is blocked by Git {marker}; preserve it for operator review')
+@@ -110,6 +164,42 @@
+         fcntl.flock(lock, fcntl.LOCK_EX)
+         git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main')
+         new_head = git('rev-parse', 'refs/remotes/origin/main')
++        if checkpoint:
++            if json.loads(remembered.read_text()) != previous:
++                raise SystemExit('active predecessor changed during rollover')
++            old_head = git('rev-parse', 'HEAD')
++            retained = f"refs/native-pool-reassigned/{slot.name}/{old}/{checkpoint['generation']}"
++            transition = reassignment_file.with_suffix('.rollover.json')
++            successor = {key: bound[key] for key in ('ticket', 'claim', 'generation', 'signer')}
++            planned = transition.exists()
++            if planned:
++                plan = json.loads(transition.read_text())
++                if plan['successor'] != successor or plan['predecessor_head'] != checkpoint['head']:
++                    raise SystemExit('expired reassignment already has a different successor')
++                new_head = plan['target']
++                if not re.fullmatch(r'[a-f0-9]{40}', new_head):
++                    raise SystemExit('invalid recorded rollover target')
++            if not verify_reassignment(checkpoint, old_head, new_head if planned else None, planned=planned):
++                raise SystemExit('expired reassignment does not match verified predecessor and successor')
++            result = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', retained],
++                                    cwd=workspace, capture_output=True, text=True, timeout=5)
++            if result.returncode == 1 and old_head == checkpoint['head']:
++                git('update-ref', retained, checkpoint['head'], '0' * len(old_head))
++            elif result.returncode or result.stdout.strip() != checkpoint['head']:
++                raise SystemExit('expired reassignment conflicts with retained predecessor ref')
++            if not planned:
++                with tempfile.TemporaryDirectory(dir=slot) as staging:
++                    draft = Path(staging) / 'rollover.json'
++                    with draft.open('w') as evidence:
++                        json.dump({'successor': successor, 'predecessor_head': checkpoint['head'],
++                                   'target': new_head}, evidence)
++                        evidence.flush()
++                        os.fsync(evidence.fileno())
++                    os.link(draft, transition)
++            if old_head != new_head:
++                git('switch', '--detach', new_head)
++            save({**successor, 'initial_head': new_head})
++            raise SystemExit(0)
+         git('update-ref', f'refs/native-pool/{slot.name}/{old}', old_head)
+         git('switch', '--detach', new_head)
+     with (slot/'rollovers.ndjson').open('a') as evidence:
+--- a/recovery-common.py
++++ b/recovery-common.py
+@@ -1,4 +1,5 @@
+ """Read-only predicates shared by supervision and its isolated fixture."""
++from contextlib import closing
+ import json
+ import re
+ import sqlite3
+@@ -19,7 +20,7 @@
+     db=path.with_suffix('.json.sqlite3')
+     if not db.exists():
+         return {'prepared':0,'updates':[]}
+-    with sqlite3.connect(f'file:{quote(str(db),safe="/")}?mode=ro',uri=True,timeout=2) as conn:
++    with closing(sqlite3.connect(f'file:{quote(str(db),safe="/")}?mode=ro',uri=True,timeout=2)) as conn:
+         names={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+         if not names.intersection({'updates','completion_request'}):
+             assert not names, 'unrecognized outbox'

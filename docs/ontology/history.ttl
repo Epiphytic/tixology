@@ -1239,7 +1239,8 @@ ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>,
 
 :taskCommandExecutionHistoryChange a pr:;
 l: 'feat(actions): add scoped tix command execution history';
-no: 112; :url <pull/112>; s: 'open';
+no: 112; :url <pull/112>; s: 'merged';
+m: c:11a06d8eb3b5909d292abd765e34837884ed8019; at: '2026-12-09T11:13:25Z'^^dt:;
 n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
 v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
 v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
@@ -5346,6 +5347,43 @@ ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
   st:, ht:, ot:.
+
+:history :includes :nativePoolExpiredReassignedCheckoutChange.
+
+:nativePoolExpiredReassignedCheckoutChange a :Change;
+l: 'Recover a native builder checkout after claim expiry and reassignment';
+i: 'pool-expired-reassigned-checkout-recovery';
+f: :nativePoolSupervisorTimeoutIncidentChange, :nativeBoundHostReceiptIdentityChange;
+on: :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost, :observeNativeBoundHostLiveness,
+  :supervisedWorkerLoop, rg:;
+n: 'The native guardian stopped after the lease expired and a different signer claimed the tix. The rollover check refused the successor tix because rollover required a completion or release receipt.';
+n: 'The patch adds checks for the expiry and reassignment case to both gates. It keeps the prior commit and claim records available for inspection.';
+n: 'Signed sequences 1489 and 1491 record the hourly observer result for a retained display checkout. The observer reported claimed_without_host while the original display claim had a live enrolled host.';
+v: 'Run the isolated guardian and rollover fixture against the original runtime. Both cases must fail. Apply the patch to a disposable runtime. Run the same fixture again.';
+v: 'The signed expiry fixture uses the ordinary claim-next command on native SQLite and local Workerd. It checks the exact successor claim and new tix work. The rollover fixture also checks replay after the checkout change.';
+v: 'Run the retained checkout fixture with the patched guardian and hourly observer. The fixture supplies process observations, enrollment and signed status. It runs a Python test after creating new files in the retained checkout. The observer reads the captured test result from the fixture transcript.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1488>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1481>,
+  b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  b:integrations\/native-pool\/retained-checkout-observer.patch,
+  qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py, st:, ht:, ot:.
+
+:useReassignmentEvidenceForNativeCheckoutRecovery a d:;
+l: 'Use separate evidence for expiry and reassignment';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :recoverExpiredReassignedNativeCheckout, :ordinaryDetachedWorkerHandoff;
+n: 'The original signed expiry and current signed reassignment authorize this recovery. The recovery check uses a local record of those events. The original checkout commit remains available for inspection.';
+ev: b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  qa:test_native_pool_expired_reassignment.py.
+
+:useEnrolledCheckoutEvidenceForNativeHostObservation a d:;
+l: 'Use verified enrollment and process evidence for retained hosts';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :observeRetainedNativeCheckoutHost, :supervisedWorkerLoop;
+n: 'The hourly observer and guardian use the same retained host check. The check matches signed claim status and enrolled checkout with the existing host receipt and live processes.';
+ev: b:integrations\/native-pool\/retained-checkout-observer.patch,
+  b:integrations\/native-pool\/expired-reassignment.patch, qa:test_native_pool_retained_checkout.py.
 
 :history :includes :optionalBeadsSyncChange.
 

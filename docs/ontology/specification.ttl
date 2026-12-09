@@ -1692,7 +1692,18 @@ i: h:scripts\/lease_heartbeat.py, h:scripts\/process_identity.py, h:scripts\/bui
   <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>,
   <integrations/native-pool/README.md>;
 t: qa:agent_turn.py, qa:test_native_pool_slot_capacity.py;
-r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop.
+r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop,
+  :observeRetainedNativeCheckoutHost.
+
+:observeRetainedNativeCheckoutHost a k:;
+u: :observeNativeBoundHostLiveness;
+l: 'Verify a live native host in a retained checkout';
+c: 'The hourly observer uses an enrolled checkout for the exact binding. Signed status must show the same live claim generation and signer. The observer checks the bound host receipt, process parent, process start time and broker identity. It checks the scoped broker arguments and the checkout of both processes.';
+c: 'The guardian uses the same observer check before it starts a replacement. A verified retained host keeps the slot occupied. Missing enrollment, a different checkout or a different claim generation prevents a retained host match.';
+c: 'The observer uses the retained checkout when it reads the bound host transcript for work activity.';
+i: <integrations/native-pool/retained-checkout-observer.patch>, <integrations/native-pool/expired-reassignment.patch>;
+t: qa:test_native_pool_retained_checkout.py;
+r:seeAlso :nativePoolExpiredReassignedCheckoutChange, :recoverExpiredReassignedNativeCheckout, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1894,8 +1905,20 @@ t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-
   qa:agent_turn.py\#L1075.
 
 :supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
-  :retainedReviewClaimsEvidenceChange,
+  :retainedReviewClaimsEvidenceChange, :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost,
   doc:native-pool-supervisor-recovery.md.
+
+:recoverExpiredReassignedNativeCheckout a k:;
+u: :supervisedWorkerLoop;
+l: 'Recover a native checkout after claim expiry and reassignment';
+c: 'The native pool guardian records the process start time and signed lease expiry for the original claim. After expiry, the guardian checks the signed status for the same tix and path. A live claim with a different signer and generation permits further checks.';
+c: 'The guardian checks the prior binding, process exit, checkout and local delivery records before it starts a fresh claim wait. An unreadable or inconsistent check stops recovery.';
+c: 'Before rollover changes the checkout, it checks the same signed reassignment. Rollover also checks the live binding for the successor tix under the original signer. Rollover keeps the prior commit under a Git ref for the original generation. It keeps the original binding and delivery records.';
+c: 'The rollover plan binds the successor claim and Git target. Rollover uses that plan to continue after an interruption following the checkout change.';
+i: <integrations/native-pool/expired_reassignment.py>, <integrations/native-pool/expired-reassignment.patch>;
+t: qa:test_native_pool_expired_reassignment.py;
+r:seeAlso :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
+  :observeNativeBoundHostLiveness, :claimResume.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
