@@ -1718,6 +1718,7 @@ c: 'A signer with task read and approve authority, distinct from the claimant, c
 i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
 t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
 c: 'After an explicit detached hold records a retained-claim changes-requested disposition, both review paths reject the rejected head at that work revision. The disposition remains readable under its original binding.';
+t: q:detached_receipt_incident.rs;
 r:seeAlso :boundHostIntake, :continuousOntologyReview, :ordinaryDetachedWorkerHandoff,
   :poolClaimantHandoffChange, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/84/files>.
@@ -1836,18 +1837,19 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
-  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>;
+  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, q:detached_receipt_incident.rs;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
   :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>,
-  :rejectedDetachedReviewRecovery.
+  :rejectedDetachedReviewRecovery, :slot1DetachedReceiptHeldQualification.
 
 :rejectedDetachedReviewRecovery a k:;
 u: :ordinaryDetachedWorkerHandoff;
 l: 'Recover an armed submission for a rejected legacy review head';
-c: 'The service checks for exact receipt replay first. For a fresh submission with the exact active lease, the service returns the specific legacy rejection for the rejected artifact head and its work revision. This rejection applies after a coordinator proposes a new revision and after the holder acknowledges it.';
+c: 'The service checks for exact receipt replay first. For a fresh submission with the exact active lease, the service checks the artifact head and its work revision for a legacy rejection. This check occurs before the current work revision check. For a match, the service returns HTTP 409 with legacy review requires a new artifact head. This rejection applies after a coordinator proposes a new revision and after the lease holder acknowledges it.';
+c: 'If the head and revision have no legacy rejection, the service checks the work revision. If a revision is pending, the service returns HTTP 409 with detached review ticket revision is no longer current. The service returns the same error if the submitted revision differs from the effective revision. Both conflicts preserve the active lease and effective revision. The original disposition, its consumption state and the original hold receipt also stay the same. Signed lookup for the exact rejected operation returns HTTP 404.';
 c: 'The coordinator proposes a new revision with a different artifact head in task.document.artifact_head. The current lease holder acknowledges that proposal with tix ack. The launcher checks the exact claim ID and generation and the effective revision. The proposal generation must match the current claim generation. A pending revision blocks recovery.';
 c: 'A pending revision also blocks release for the armed replacement. If the author withdraws the pending revision, the holder can replay the exact replacement for the still-effective revision under the same lease.';
 c: 'The operator selects the armed operation, the acknowledged revision and the replacement artifact head with --recover-review-handoff. Recovery requires HTTP 409 for the exact legacy rejection and HTTP 404 for the exact receipt lookup. An accepted receipt or an uncertain result keeps the original operation armed.';
@@ -1855,7 +1857,7 @@ c: 'The launcher starts a fresh host for the same claim and the acknowledged rev
 i: d:task_detached_review.rs, d:task_revisions.rs, h:scripts\/agent-launch.py,
   h:scripts\/worker_loop.py, h:scripts\/detached_handoff.py, h:scripts\/intake.py, h:scripts\/turn-update.py,
   h:README.md\#recover-an-armed-submission-for-a-rejected-legacy-head;
-t: q:claim_review.rs\#L508, qa:agent_turn.py, qa:agent_turn.py\#L1292;
+t: q:claim_review.rs\#L508, q:detached_receipt_incident.rs, qa:agent_turn.py, qa:agent_turn.py\#L1292;
 r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange, <https://github.com/Epiphytic/tixology/pull/125/files>.
 
 :boundHostLeaseRenewal a k:;
