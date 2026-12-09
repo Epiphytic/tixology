@@ -891,6 +891,20 @@ i: <crates/workflow/tests/fixtures/predetermined-tree-role-hold.ttl>;
 t: <crates/workflow/tests/lifecycle_conformance.rs>;
 r:seeAlso :workflowBuilderHoldPreview, :workflowRoleHoldQualificationChange.
 
+:workflowLifecycleQualification r:seeAlso :workflowLifecyclePreviewPackages.
+
+:workflowLifecyclePreviewPackages a k:;
+u: :workflowLifecycleQualification;
+l: 'Versioned Turtle packages for lifecycle selection';
+c: 'The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.';
+c: 'The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.';
+c: 'The Turtle files declare boundary fixtures on their transitions. The tests use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.';
+c: 'Build the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.';
+c: 'The preview packages are outside the managed host adapter registry. On a preview host, the admission route rejects their 0.3.0-preview version before intake. A project version also requires an approved adapter contract. The packages do not enable managed admission or add lease disposition, checkpoint storage or notifications.';
+i: <crates/workflow/src/lib.rs>, <crates/workflow/packages/predetermined-tree-lifecycle-preview.ttl>, <crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl>, <crates/cli/Cargo.toml>;
+t: <crates/workflow/tests/lifecycle_conformance.rs>, <crates/workflow/tests/approval_gate_guard.rs>, <crates/cli/tests/workflow.rs>;
+r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowRuntimePinning, :workflowLifecyclePreviewPackagesChange.
+
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';

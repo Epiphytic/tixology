@@ -74,6 +74,9 @@ pub struct Facts {
     /// The caller verified that the maintainer is independent for this action.
     #[cfg(feature = "workflow-role-preview")]
     pub independent_maintainer: bool,
+    /// The caller configured the approval gate for this workflow instance.
+    #[cfg(feature = "workflow-role-preview")]
+    pub approval_gate_enabled: bool,
 }
 
 impl Facts {
@@ -98,6 +101,8 @@ impl Facts {
             independent_hold_controller: false,
             #[cfg(feature = "workflow-role-preview")]
             independent_maintainer: false,
+            #[cfg(feature = "workflow-role-preview")]
+            approval_gate_enabled: false,
         }
     }
 
@@ -112,7 +117,8 @@ impl Facts {
             | (GuardMask::from(self.independent_integrator) * INDEPENDENT_INTEGRATOR)
             | (GuardMask::from(self.integration_authorized) * INTEGRATION_AUTHORIZED)
             | (GuardMask::from(self.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
-            | (GuardMask::from(self.independent_maintainer) * INDEPENDENT_MAINTAINER);
+            | (GuardMask::from(self.independent_maintainer) * INDEPENDENT_MAINTAINER)
+            | (GuardMask::from(self.approval_gate_enabled) * APPROVAL_GATE_ENABLED);
         mask
     }
 }
@@ -471,6 +477,8 @@ const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
 const INDEPENDENT_MAINTAINER: GuardMask = 256;
 #[cfg(feature = "workflow-role-preview")]
 const FRESH_EVENT: GuardMask = 512;
+#[cfg(feature = "workflow-role-preview")]
+const APPROVAL_GATE_ENABLED: GuardMask = 1024;
 
 fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
@@ -491,6 +499,8 @@ fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
         Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
         #[cfg(feature = "workflow-role-preview")]
         Some("freshEvent") => Ok(FRESH_EVENT),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("approvalGateEnabled") => Ok(APPROVAL_GATE_ENABLED),
         _ => Err(ValidationError::Schema),
     }
 }

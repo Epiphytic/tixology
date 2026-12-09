@@ -15,8 +15,8 @@ mod preview {
     use std::collections::BTreeSet;
 
     use tixology_workflow::{
-        BoundaryFixture, Denied, EventKind, Evidence, Facts, LeaseWindow, Package, SelectionEvent,
-        SelectionState, ValidationError,
+        ArchivedPackage, BoundaryFixture, Denied, EventKind, Evidence, Facts, LeaseWindow, Package,
+        SelectionEvent, SelectionState, ValidationError,
     };
 
     const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
@@ -239,6 +239,7 @@ mod preview {
         );
     }
 
+    #[derive(Clone, Copy)]
     struct Step {
         role: &'static str,
         event: &'static str,
@@ -248,6 +249,10 @@ mod preview {
     }
 
     fn play(package: &Package, steps: &[Step]) {
+        play_with_policy(package, steps, facts());
+    }
+
+    fn play_with_policy(package: &Package, steps: &[Step], facts: Facts) {
         let mut stage = package.initial();
         let mut accepted = BTreeSet::new();
         let mut last_event_at = 100;
@@ -292,7 +297,7 @@ mod preview {
                             revision: 3,
                             ..event
                         },
-                        facts(),
+                        facts,
                         &evidence
                     )
                     .unwrap_err(),
@@ -301,7 +306,7 @@ mod preview {
                 step.event
             );
             let transition = package
-                .evaluate_event(state, event, facts(), &evidence)
+                .evaluate_event(state, event, facts, &evidence)
                 .unwrap_or_else(|error| panic!("{} from {stage}: {error:?}", step.event));
             assert_eq!(transition.next_state(), iri(step.target));
             stage = transition.next_state();
@@ -360,6 +365,219 @@ mod preview {
         step!("integrator", "closeout", "done", false, VerifiedTaskCloseout),
     ];
         play(&package, &steps);
+    }
+
+    fn check_declared_boundaries(package: &Package, source: &str) {
+        use BoundaryFixture::*;
+        let archive = ArchivedPackage::parse_turtle(source).unwrap();
+        assert_eq!(&archive.digest, package.digest());
+        let accepted_requests = ["delivered".to_owned()].into();
+        for edge in archive.steps {
+            let (_, _, transition) = package
+                .steps_at(&edge.from)
+                .find(|(_, _, step)| step.id() == edge.id)
+                .unwrap();
+            let fixtures = transition.boundary_fixtures();
+            for required in [HandoffSuccess, StaleRevision, DuplicateDelivery] {
+                assert!(fixtures.contains(&required), "{}: {required:?}", edge.id);
+            }
+            let active_lease = fixtures.contains(&ExpiredLease);
+            let state = SelectionState {
+                stage: &edge.from,
+                revision: 7,
+                now: 110,
+                last_event_at: 105,
+                last_sequence: 3,
+                lease: active_lease.then(lease),
+                accepted_requests: &accepted_requests,
+            };
+            let event = SelectionEvent {
+                role: &edge.role,
+                event: &edge.event,
+                kind: EventKind::Signed,
+                revision: 7,
+                sequence: 4,
+                request_id: "new-request",
+                lease_generation: active_lease.then_some(lease().generation),
+            };
+            let approval_gate_enabled = fixtures.contains(&ApprovalGateEnabled)
+                || ["request-approval", "approve-task", "reject-task"]
+                    .iter()
+                    .any(|name| edge.event == iri(name));
+            let facts = Facts {
+                approval_gate_enabled,
+                ..facts()
+            };
+            let select = |state, event, facts| {
+                package.evaluate_event(state, event, facts, transition.evidence())
+            };
+            assert_eq!(
+                select(state, event, facts)
+                    .unwrap_or_else(|error| panic!("{}: {error:?}", edge.id))
+                    .id(),
+                edge.id
+            );
+            for invalid in [
+                SelectionEvent {
+                    revision: 6,
+                    ..event
+                },
+                SelectionEvent {
+                    request_id: "delivered",
+                    ..event
+                },
+            ] {
+                assert_eq!(
+                    select(state, invalid, facts).unwrap_err(),
+                    Denied::Guard,
+                    "{}",
+                    edge.id
+                );
+            }
+            if active_lease {
+                let expired = SelectionState {
+                    now: lease().expires_at,
+                    ..state
+                };
+                assert_eq!(
+                    select(expired, event, facts).unwrap_err(),
+                    Denied::Guard,
+                    "{}",
+                    edge.id
+                );
+            }
+            if fixtures.contains(&ApprovalGateEnabled) || fixtures.contains(&ApprovalGateDisabled) {
+                let opposite_policy = Facts {
+                    approval_gate_enabled: !approval_gate_enabled,
+                    ..facts
+                };
+                assert_ne!(select(state, event, opposite_policy).unwrap().id(), edge.id);
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_packages_cover_both_intakes_and_reach_closeout() {
+        for (file, intake) in [
+            (
+                "predetermined-tree-lifecycle-preview.ttl",
+                step!(
+                    "phase-reviewer",
+                    "accept-phase",
+                    "enrollment",
+                    false,
+                    PhaseReview
+                ),
+            ),
+            (
+                "suggestion-pool-lifecycle-preview.ttl",
+                step!(
+                    "tix-reviewer",
+                    "accept-suggestion",
+                    "enrollment",
+                    false,
+                    TixReview
+                ),
+            ),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("packages")
+                .join(file);
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let package = Package::parse_turtle(&source).unwrap();
+            assert_eq!(package.version(), "0.3.0-preview");
+            check_declared_boundaries(&package, &source);
+
+            #[rustfmt::skip]
+            let build_and_review = [
+                step!("builder", "claim-build", "claimed", true),
+                step!("builder", "start-build", "in-progress", true, BuilderStart),
+                step!("hold-controller", "request-builder-hold", "hold-requested", true, HoldRequest),
+                step!("builder", "acknowledge-builder-hold", "on-hold", true, HoldCheckpoint),
+                step!("hold-controller", "resume-builder-hold", "ready", false, ResolvedHold),
+                step!("builder", "claim-build", "claimed", true),
+                step!("builder", "start-build", "in-progress", true, BuilderStart),
+                step!("builder", "submit", "committed", true, Artifact, BuilderStart),
+                step!("phase-reviewer", "dispatch-artifact", "ontology-ready", false, CommittedArtifact),
+                step!("ontology-reviewer", "claim-ontology-review", "ontology-in-review", true),
+                step!("hold-controller", "request-role-hold", "ontology-in-review-hold-requested", true, HoldRequest),
+                step!("hold-controller", "expire-role-hold", "ontology-in-review-hold-unconfirmed", false, ResolvedHold),
+                step!("hold-controller", "resume-role-hold", "ontology-ready", false, ResolvedHold),
+                step!("ontology-reviewer", "claim-ontology-review", "ontology-in-review", true),
+                step!("ontology-reviewer", "approve-ontology", "technical-review-ready", true, OntologyReview),
+                step!("technical-reviewer", "claim-technical-review", "technical-in-review", true),
+            ];
+            #[rustfmt::skip]
+            let approval_request = [
+                step!("technical-reviewer", "approve-technical", "approval-request-ready", true, TechnicalReview),
+                step!("phase-reviewer", "request-approval", "waiting-for-approval", false, TaskAuthorizationRequest),
+            ];
+            #[rustfmt::skip]
+            let integrate_and_close = [
+                step!("integrator", "claim-integration", "integrating", true),
+                step!("integrator", "integrate", "closeout-ready", true, VerifiedTaskSingleParentIntegration),
+                step!("integrator", "closeout", "done", false, VerifiedTaskCloseout),
+            ];
+            for (approval_gate_enabled, reject_first) in
+                [(false, false), (true, false), (true, true)]
+            {
+                let mut steps = vec![
+                    intake,
+                    step!("builder", "enroll", "ready", false, WorktreeEnrollment),
+                ];
+                steps.extend(build_and_review);
+                if approval_gate_enabled {
+                    steps.extend(approval_request);
+                    if reject_first {
+                        steps.extend([
+                            step!(
+                                "approver",
+                                "reject-task",
+                                "rework-enrollment",
+                                false,
+                                TaskAuthorizationDecision
+                            ),
+                            step!(
+                                "builder",
+                                "enroll-rework",
+                                "ready",
+                                false,
+                                WorktreeEnrollment,
+                                ReworkBasis
+                            ),
+                        ]);
+                        steps.extend(build_and_review);
+                        steps.extend(approval_request);
+                    }
+                    steps.push(step!(
+                        "approver",
+                        "approve-task",
+                        "ready-to-push",
+                        false,
+                        TaskAuthorizationDecision,
+                        ApprovedTaskAuthorization
+                    ));
+                } else {
+                    steps.push(step!(
+                        "technical-reviewer",
+                        "approve-technical",
+                        "ready-to-push",
+                        true,
+                        TechnicalReview
+                    ));
+                }
+                steps.extend(integrate_and_close);
+                play_with_policy(
+                    &package,
+                    &steps,
+                    Facts {
+                        approval_gate_enabled,
+                        ..facts()
+                    },
+                );
+            }
+        }
     }
 
     #[test]
