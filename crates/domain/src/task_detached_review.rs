@@ -250,6 +250,51 @@ impl Operation<'_> {
             .map_err(|_| Failure::internal())
     }
 
+    pub(super) fn read_detached_release_receipt(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, READ)?;
+        if !self.permitted("task", &node.path, CLAIM)? {
+            return Err(not_found());
+        }
+
+        let (claim, generation) = self
+            .req
+            .route
+            .split_once('?')
+            .and_then(|(_, query)| query.split_once('&'))
+            .and_then(|(first, second)| {
+                first
+                    .strip_prefix("claim=")
+                    .zip(second.strip_prefix("generation="))
+                    .or_else(|| {
+                        second
+                            .strip_prefix("claim=")
+                            .zip(first.strip_prefix("generation="))
+                    })
+            })
+            .filter(|(claim, generation)| valid_sha256(claim) && valid_sha256(generation))
+            .ok_or_else(|| Failure::bad_request("invalid detached review claim binding"))?;
+
+        let rows = self.query(
+            "SELECT response FROM task_detached_review_receipts
+             WHERE task_id = ?1 AND actor = ?2 AND action IN ('submit', 'hold')
+               AND json_extract(response, '$.claim_id') = ?3
+               AND json_extract(response, '$.generation') = ?4
+             LIMIT 2",
+            &[
+                json!(id),
+                json!(self.req.principal),
+                json!(claim),
+                json!(generation),
+            ],
+        )?;
+        match rows.as_slice() {
+            [] => Err(not_found()),
+            [row] => serde_json::from_str(row["response"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal()),
+            _ => Err(conflict("ambiguous detached review claim binding")),
+        }
+    }
+
     fn detached_replay(
         &self,
         id: &str,

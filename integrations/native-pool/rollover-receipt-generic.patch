@@ -1,0 +1,21 @@
+--- a/guardian_013.py
++++ b/guardian_013.py
+@@ -42,4 +42,17 @@
+                 and completion.get("generation") == exact["generation"]):
+             verify_predecessor(exact, status, combined, None, completion)
+             return
+-    verify_predecessor(exact, status, combined, signed_release(exact, signed), completion)
++    try:
++        from detached_release import receipt_matches_checkout
++    except ImportError as error:
++        raise ValueError("install the regulated receipt patch before a detached restart") from error
++
++    pinned = {key: active[key] for key in ("operation_id", "revision", "release_head")
++              if key in active}
++    if any(key in exact and exact[key] != value for key, value in pinned.items()):
++        raise ValueError("recorded release differs from the approved predecessor")
++    release_identity = {**exact, **pinned}
++    release = signed_release(release_identity, signed)
++    if release and not receipt_matches_checkout(release, release_identity, approval["worktree_head"]):
++        raise ValueError("detached release does not match the approved checkout")
++    verify_predecessor(exact, status, combined, release, completion)

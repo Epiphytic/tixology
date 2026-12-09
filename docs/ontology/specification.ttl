@@ -2102,6 +2102,58 @@ t: qa:test_native_pool_expired_reassignment.py;
 r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
   :observeNativeBoundHostLiveness, :claimResume.
 
+:nativePoolRolloverReleaseReceipt c: "A change of claim requires a clean checkout with no active Git operation. Before rollover to a different task, the launcher saves the operation ID, revision and checkout commit. A Git ref for the previous generation keeps the checkout commit.";
+  c: "A new claim of the same task can keep the checkout commit. Signed status must show the new generation and the same signer. If there is a verified release receipt, the launcher saves the previous release in the new active record. If there is no release receipt, the launcher checks one retained binding, the saved checkout commit and the settled task journals. An incorrect release receipt stops the launcher.";
+  c: "A saved expiry and reassignment checkpoint requires the signed reassignment checks. A detached release receipt cannot satisfy these checks. The launcher stops a new claim of the same task if this checkpoint applies.";
+  c: "For a fresh installation on the earlier runtime, apply the expiry and reassignment patch first. Then apply the release receipt patch. An installation with the expiry and reassignment patch can apply the release receipt patch directly.";
+  c: "If the claim lookup returns HTTP 404, the launcher can find the operation ID in a current record for the same signer, claim and generation. The launcher still needs the signed receipt for that operation ID.";
+  c: "The generic guardian checks the signed receipt against the approved checkout commit. It stops if a saved release field differs from the approved predecessor.";
+  c: "The launcher reads the signed release receipt for the saved operation ID. If there is no saved operation ID, it can read the receipt for the previous claim and generation. It then reads the receipt for that operation ID. The two receipt reads must give the same values.";
+  c: "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.";
+  r:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>;
+  r:seeAlso :observeRetainedNativeCheckoutHost;
+  r:seeAlso :recoverExpiredReassignedNativeCheckout.
+
+:recoverExpiredReassignedNativeCheckout r:seeAlso :nativePoolRolloverReleaseReceipt.
+
+:nativePoolRolloverReleaseReceipt c: "If only the generic receipt patch is installed, the generic guardian can still start and use the existing signed completion checks. It refuses a detached restart before the receipt read if the regulated receipt module is missing.";
+  c: "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle.".
+
+:nativePoolRolloverReleaseReceipt a k:;
+u: :supervisedWorkerLoop;
+l: 'Verify the previous release before native pool checkout rollover';
+c: 'On the lease-expiry and reassignment runtime, the receipt upgrade preserves the guardian checkpoint and rollover recovery. A legacy operator first installs reassignment recovery and its expired_reassignment.py module. The generic operator also requires the generic receipt patch and the shared patched receipt reader. Operator rollback restores the preceding source with its reassignment support and retains slot state and Git refs.';
+t: qa:detached_release_upgrade.py, qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py;
+c: 'The native pool rollover patch reads a saved operation ID to get the exact release receipt. If there is no saved operation ID, it can find the release for the previous claim and generation. It then reads the receipt by operation ID and compares the two responses.';
+c: 'The receipt must match the previous task, signer, claim and generation. It must show a release at the recorded revision, if there is one. The review artifact or the checkpoint in the signed hold evidence must match the worktree head.';
+c: 'A change of claim requires a clean worktree with no active Git operation. The launcher stops if the required evidence does not identify the worktree head.';
+c: 'For a different task, the launcher saves the verified operation ID, revision and worktree head before it fetches reviewed main. The rollover log records these values. A Git ref in refs/native-pool-releases for the previous generation keeps the checkout commit.';
+c: 'For a new claim of the same task, the launcher keeps the checkout at its current commit. The signed task status must match the new claim generation and the previous signer. If the release receipt matches the checkout commit, the launcher saves its operation ID, revision, commit and generation under prior_release in active.json. A Git ref for the previous generation keeps the commit.';
+c: 'If there is no release receipt, the launcher requires one retained binding for the previous claim and settled task journals. The checkout commit must match the initial_head in the active record or the head in a stale restart record that matches the binding and worktree. If a release receipt is incorrect, the launcher stops.';
+c: 'The generic runtime verifies the same receipt and checkout head before it restarts an approved slot. It stops if a saved release field differs from the approved predecessor.';
+i: <integrations/native-pool/rollover-receipt.patch>, <integrations/native-pool/rollover-receipt-generic.patch>,
+  <integrations/native-pool/README.md>;
+t: qa:test_native_pool_rollover.py;
+r:seeAlso :ordinaryDetachedWorkerHandoff, :detachedReleaseReceiptByClaim, :poolRolloverReplacedReviewReceiptChange.
+
+:detachedReleaseReceiptByClaim a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Read the detached release receipt for an exact claim';
+c: 'A signed GET to /tasks/TASK_ID/detached-review/receipts/by-claim?claim=CLAIM_ID&generation=GENERATION reads the original release receipt for that claim and generation. The signer must be the receipt actor and have current task READ and CLAIM authority. A later handoff for the same task does not change the receipt.';
+c: 'The request returns HTTP 404 if no receipt is visible for that claim and generation. An incorrect query returns HTTP 400 for an authorized signer. More than one matching release receipt returns HTTP 409.';
+i: d:lib.rs, d:task_detached_review.rs, m:0052_detached_review_claim_receipts.sql;
+t: qa:detached_release_upgrade.py;
+c: 'Schema 52 adds the lookup index over the existing immutable submit and hold receipts. Native SQLite and local workerd retain their signed receipt bytes across upgrade and reopening.';
+t: q:detached_claim_review.rs;
+r:seeAlso :nativePoolRolloverReleaseReceipt, :poolRolloverReplacedReviewReceiptChange.
+
+<urn:tixology:repo:migrations> <http://www.w3.org/2000/01/rdf-schema#comment> "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database." .
+<urn:tixology:repo:migrations> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:detachedReleaseReceiptByClaim> .
+<urn:tixology:repo:migrations> <urn:tixology:repo:implementedBy> <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql> .
+<urn:tixology:repo:ordinaryDetachedWorkerHandoff> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:detachedReleaseReceiptByClaim> .
+<urn:tixology:repo:ordinaryDetachedWorkerHandoff> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:nativePoolRolloverReleaseReceipt> .
+<urn:tixology:repo:supervisedWorkerLoop> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:nativePoolRolloverReleaseReceipt> .
+
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
 l: 'Release the ordinary builder after an acknowledged handoff';

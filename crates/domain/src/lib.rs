@@ -165,6 +165,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0049_rdf_stage_reservations.sql"),
     include_str!("../../../migrations/0050_rdf_stage_expiry.sql"),
     include_str!("../../../migrations/0051_workflow_build_start_transition.sql"),
+    include_str!("../../../migrations/0052_detached_review_claim_receipts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -648,6 +649,11 @@ fn dispatch_with_context(
         ("GET", ["tasks", id, "detached-review"]) if req.route == path => {
             return operation
                 .read_detached_review(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "detached-review", "receipts", "by-claim"]) if req.route != path => {
+            return operation
+                .read_detached_release_receipt(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", id, "detached-review", "receipts", op]) if req.route == path => {

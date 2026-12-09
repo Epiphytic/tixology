@@ -6132,6 +6132,115 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :detachedReviewRoleEnrollmentChange.
 
+:history :includes :poolRolloverReplacedReviewReceiptChange.
+
+:keepNativePoolReassignmentCheck a d:;
+  n: "Apply the release receipt patch to a runtime with the expiry and reassignment patch. When a reassignment record exists, require the signed reassignment check for the recorded successor. Keep the checkout and stop if this check fails.";
+  l: "Keep the signed reassignment check after the release receipt upgrade";
+  on: :nativePoolRolloverReleaseReceipt;
+  on: :recoverExpiredReassignedNativeCheckout;
+  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>;
+  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-receipt.patch>;
+  ev: qa:test_native_pool_expired_reassignment.py;
+  ev: qa:test_native_pool_rollover.py;
+  in: :poolRolloverReplacedReviewReceiptChange.
+
+:pinNativePoolPredecessorRelease n: "Use the previous claim and generation to find the original release receipt if the slot has no saved operation ID. Require the signed receipt and a matching checkout commit before the slot saves the operation ID. Use the saved operation ID on retry.".
+
+:poolRolloverReplacedReviewReceiptChange n: "The independent review requested changes to the same-task reclaim. The first candidate could switch the checkout to reviewed main when the slot received a new claim for the same task. The corrected candidate kept the verified checkout for the new claim.";
+  n: "The original isolated candidate used migration 47. The separate service candidate adds the receipt index at schema 52. The index uses the existing receipts.";
+  n: "The original release receipt patch did not apply to the installed PR 145 guardian and rollover at main revision 8d00cebd. The rework makes the release receipt patch apply after the expiry and reassignment patch. It keeps the signed reassignment check for a checkout with a saved reassignment record.";
+  on: :observeRetainedNativeCheckoutHost;
+  on: :recoverExpiredReassignedNativeCheckout;
+  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/history.ttl>;
+  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/qa/detached_release_upgrade.py>;
+  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/qa/tests/detached_claim_review.rs>;
+  ev: c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62;
+  ev: c:8d00cebd166d0fb64e54602340a9c713ae9f7ec6;
+  ev: c:8ef267c4d522a74f69635261522e70595103127e;
+  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1367>;
+  f: :nativePoolExpiredReassignedCheckoutChange;
+  v: "Fourteen isolated operator tests passed on the earlier candidate. The tests checked changes-requested reclaim, lease expiry with and without a stale restart record, and reuse of an older active record.";
+  v: "Run python3 -B qa/test_native_pool_rollover.py with TIXOLOGY_POOL_TEST_RUNTIME set to the earlier source fixture. Run the same command with the installed PR 145 source fixture. All 16 tests passed for each fixture. These tests check first installation, reapplication, rollback, and retention of the verified candidate checkout.";
+  v: "Run qa/test_native_pool_expired_reassignment.py with the patched runtime directory. All eight local operator cases passed. The two signed host cases require --host.";
+  v: "Run qa/test_native_pool_retained_checkout.py with --runtime set to the patched runtime and --observer set to deploy/hourly-build-check. All three cases passed. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs.";
+  v: "The earlier signed upgrade fixture checked schema 50 to 52 and 51 to 52 on native SQLite and local Workerd. The original release receipt bytes did not change. The fixture also checked fresh and reopened stores, a missing index and an incompatible index.";
+  v: "The signed tests on the earlier service candidate read the original receipt after a later claim submits its release. They check denial for a different signer, an incorrect task or generation, and a signer that lost CLAIM authority.";
+  v: "The source fixture digests matched SHA256SUMS. In a fresh extraction of the installed PR 145 runtime, git apply --check rejected the original PR 133 patch at guardian.py:2 and rollover.py:9.".
+
+:keepNativePoolReassignmentCheck n: "Check for signed completion of the previous task before the guardian checks for a reassignment checkpoint. The checkpoint still prevents use of a detached release receipt to treat an active previous task as settled.";
+  n: "If signed status shows a claim for the previous generation, the guardian does not use the detached release path. This check also applies when there is no checkpoint.".
+
+:limitNativePoolPartialReceiptInstall a d:;
+  n: "Load the regulated receipt check only for a detached restart. If the module is missing, stop the detached restart before the receipt read. The generic guardian can still start and check signed completion.";
+  l: "Keep signed completion available during a partial receipt installation";
+  on: :nativePoolRolloverReleaseReceipt;
+  on: :supervisedWorkerLoop;
+  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-receipt-generic.patch>;
+  ev: qa:test_native_pool_rollover.py;
+  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1734>;
+  in: :poolRolloverReplacedReviewReceiptChange.
+
+:poolRolloverReplacedReviewReceiptChange n: "Independent review of fcc2ed49 found two problems on the installed PR 145 runtime. The generic patch could install without the shared receipt module. The generic guardian then failed to start. An existing reassignment checkpoint also prevented recovery after signed status confirmed completion of the previous task.";
+  ev: c:fcc2ed49ee345eb050cae3d612e151ef2345542c;
+  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1734>;
+  v: "The regression test applies only the generic patch and checks the completed and detached restart paths. The regulated guardian test checks signed completion with a checkpoint and a claim for the previous generation with and without a checkpoint.".
+
+:poolRolloverReplacedReviewReceiptChange a pr:;
+v: 'On the cumulative schema 51 parent d58bc121, signed HTTP upgrade fixtures passed on native SQLite and local workerd from both schema 50 and 51 to 52. The fresh combined suite passed 16 cases on each host.';
+ev: <pull/117>, qa:detached_release_upgrade.py;
+l: 'fix(pool): recover the original release when a later handoff replaces it';
+no: 133; :url <pull/133>; s: 'open';
+v: 'Run qa/detached_release_upgrade.py with native SQLite and local workerd. Signed HTTP fixtures on both hosts upgraded 50 to 52 and 51 to 52, checked fresh and reopened stores, added a missing index, rejected an incompatible index and preserved original release receipt bytes. At 100,000 receipts the index reduced median hit time from 39.79 ms to 5.4 microseconds and miss time from 41.21 ms to 5.0 microseconds. The index used 17,072,128 bytes in the measured fixture.';
+ev: qa:detached_release_upgrade.py; ev: <pull/133/files>, c:8a6f0de36ea6a5b4e5b2ab43ed9c7c14c03e1f18;
+n: 'The original isolated candidate used migration 47. In the cumulative branch the index-only migration follows workflow transition migration 51 at version 52. Both versions use existing immutable detached release receipts.';
+v: 'The corrected native pool templates passed 14 operator tests. Independent Claude Opus approved the corrected source. The loopback fixture selects its temporary dev origin while preserving the release validation checks.';
+ev: c:d643f356698c43cfe8601f1be2cfa84c79aa67fd;
+i: 'pool-rollover-replaced-review-receipt';
+v: 'After native successor b18f7029, twelve signed upgrades to schema 52 passed on SQLite and workerd, with both prior and installed operator templates starting from schemas 47, 50 and 51. The schema 47 Worker matched the serving PR 134 and PR 145 artifact. Both templates passed 17 operator cases, actual expiry and reassignment passed ten cases on each host, and all three installed retained-checkout checks passed. The staged loopback runtime retained its operator module when the endpoint was rebound.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1735>, qa:detached_release_upgrade.py, qa:test_native_pool_rollover.py;
+n: 'Signed 1721 and 1727 record the original receipt patch failing to apply after PR 145 and the native correction fcc2ed49 preserving both checkpoint recovery and the generic receipt path. The signed upgrade fixture now stages expired_reassignment.py when the installed guardian imports it.';
+v: 'On both the legacy and installed PR 145 templates, the corrected operator passed 16 regressions. All eight signed service upgrades passed across those two templates, schema 50 or 51 to 52, and SQLite or workerd. Actual expiry and reassignment passed ten cases per host, and fresh-install retained checkout observation passed three.';
+ev: <pull/145/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1720>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1726>, qa:detached_release_upgrade.py, qa:test_native_pool_rollover.py, qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py;
+f: :ordinaryWorkerHandoffReleaseChange;
+on: :nativePoolRolloverReleaseReceipt, :detachedReleaseReceiptByClaim, :ordinaryDetachedWorkerHandoff,
+  :supervisedWorkerLoop, rg:;
+n: 'The slot kept the checkout from an earlier claim. The latest handoff read returned the receipt for a different claim generation. The slot stopped three times.';
+n: 'The slot used its original signer to read the release receipt by operation ID. The receipt matched the owner, claim, generation, artifact and revision. The saved operation ID let the slot start the successor.';
+n: 'The candidate adds a signed read for the original release receipt for an exact claim and generation. The index uses existing receipt data.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review. The signed tests read the original receipt after a later claim submits its release. They check denial for a different signer, an incorrect task or generation, and a signer that lost CLAIM authority.';
+v: 'The signed detached_claim_review suite passed all six tests on native SQLite and all six on local Workerd.';
+v: 'An isolated native SQLite test recorded two releases for the same task on schema version 46. After upgrade to provisional schema version 47, the signed claim lookup returned the original receipt. A fixture inserted a second match for the same claim and generation. The signed read then returned HTTP 409.';
+n: 'The coordinator reserved migration 0052 for integration after schema version 51. The separate integration check covers the cumulative SQLite and local Workerd schemas.';
+n: 'The independent review requested changes to the same-task reclaim. The previous candidate could switch the checkout to reviewed main when the slot received a new claim for the same task.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_rollover with TIXOLOGY_POOL_TEST_RUNTIME set to the staged runtime source. The fixture uses a temporary Git checkout and a controlled CLI. It checks a later release on the same task, incorrect receipt fields, an incorrect hold checkpoint, worktree changes, and install, upgrade and rollback.';
+v: 'All ten runtime fixture tests passed on the first candidate. The guardian fixture checks recovery of an idle slot with the exact release receipt.';
+v: 'The reclaim tests compare the checkout commit before and after changes-requested review, lease expiry with and without a stale restart record, and reuse of an older active record. The tests check that the launcher stops for a dirty worktree, a different signer, and ambiguous previous bindings.';
+ev: <pull/133/files>, c:8a6f0de36ea6a5b4e5b2ab43ed9c7c14c03e1f18,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1341>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1351>,
+  b:integrations\/native-pool\/rollover-receipt.patch, b:integrations\/native-pool\/rollover-receipt-generic.patch,
+  b:integrations\/native-pool\/README.md,
+  b:crates\/domain\/src\/task_detached_review.rs, b:migrations\/0052_detached_review_claim_receipts.sql,
+  test:detached_claim_review.rs, qa:test_native_pool_rollover.py, st:, ht:, ot:.
+
+:pinNativePoolPredecessorRelease a d:;
+l: 'Save the exact release before worktree rollover';
+in: :poolRolloverReplacedReviewReceiptChange;
+on: :nativePoolRolloverReleaseReceipt, :detachedReleaseReceiptByClaim;
+n: 'Use the previous claim and generation to find the original release receipt if the slot has no saved operation ID. Require the exact receipt and a matching worktree head before the slot saves the operation ID. Use the saved operation ID on retry.';
+ev: b:integrations\/native-pool\/rollover-receipt.patch, test:detached_claim_review.rs, qa:test_native_pool_rollover.py.
+
+:keepNativePoolSameTaskCheckout a d:;
+l: 'Keep the verified checkout for a new claim of the same task';
+in: :poolRolloverReplacedReviewReceiptChange;
+on: :nativePoolRolloverReleaseReceipt, :supervisedWorkerLoop;
+n: 'Compare the new claim generation and signer with the current signed task status. Compare the release receipt with the checkout commit after a review submission. Keep the checkout at that commit when the slot starts the new claim.';
+n: 'When there is no release receipt, use the recorded checkout commit and the retained binding for the previous claim. Require settled task journals. The launcher stops when these checks fail.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1351>,
+  b:integrations\/native-pool\/rollover-receipt.patch, b:integrations\/native-pool\/README.md, qa:test_native_pool_rollover.py.
+
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
 no: 107; :url <pull/107>; s: 'merged';
