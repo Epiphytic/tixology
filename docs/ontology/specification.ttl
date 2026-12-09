@@ -1718,6 +1718,7 @@ c: 'A signer with task read and approve authority, distinct from the claimant, c
 i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
 t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
 c: 'After an explicit detached hold records a retained-claim changes-requested disposition, both review paths reject the rejected head at that work revision. The disposition remains readable under its original binding.';
+t: q:detached_receipt_incident.rs;
 r:seeAlso :boundHostIntake, :continuousOntologyReview, :ordinaryDetachedWorkerHandoff,
   :poolClaimantHandoffChange, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/84/files>.
@@ -1831,17 +1832,19 @@ c: 'The supervisor requires a clean host exit, acknowledged informational Stop, 
 c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
 c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
 c: 'A current legacy readiness blocks detached release. An explicit hold is permitted after an independent reviewer records a changes-requested decision. The unconsumed readiness must match the current signer, claim, generation and work revision. A live reviewer acquisition blocks the hold. The named coordinator is distinct from the claimant and needs current scoped read and write authority. The signed release receipt records the original turn, rejected artifact head, review generation, reviewer, and decision time. The hold keeps the decision and its consumption state. After resume, both review submission paths require a different artifact head for that work revision.';
+c: 'For a new detached submission, the service checks the work revision before it checks the artifact head. A pending work revision or a different effective work revision causes rejection. If either check rejects the submission, the service keeps the claim and records no receipt for that submission.';
 c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
-  qa:agent_turn.py\#L1075;
+  qa:agent_turn.py\#L1075, q:detached_receipt_incident.rs;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
-  :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>.
+  :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReceiptHeldQualification,
+  <https://github.com/Epiphytic/tixology/pull/101/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
