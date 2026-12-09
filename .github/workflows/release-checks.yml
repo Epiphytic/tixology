@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/scripts/**'
       - '.github/workflows/release*.yml'
+      - '.github/workflows/workflow-handoffs.yml'
       - 'deploy/cloudflare/**'
       - 'crates/cli/**'
       - 'crates/identity/**'
@@ -49,15 +50,17 @@ jobs:
         shell: bash
     timeout-minutes: 30
     steps:
-      - name: Install Linux build and keyring dependencies
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl dbus-daemon git gnome-keyring libsecret-tools procps jq python3-yaml python3-cryptography python3-venv openssl
+      - run: apt-get update -qq && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Install Linux build and keyring dependencies
+        run: |
+          bash .github/scripts/install-ci-deps.sh \
+            build-essential ca-certificates curl dbus-daemon git gnome-keyring libsecret-tools procps jq python3-yaml python3-cryptography python3-venv openssl gpg gpg-agent
+      - name: Test dependency downloads with a signed APT fixture
+        run: python3 .github/scripts/check-apt-mirror.py
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - name: Test the Cloudflare deployment tools
         run: |
