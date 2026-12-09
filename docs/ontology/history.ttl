@@ -2418,6 +2418,229 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :history :includes :agentActivityDashboardQualificationChange.
 
+:history :includes :hourlyBuildSupervisionChange.
+
+:hourlyBuildSupervisionChange a pr:;
+l: 'feat(ops): verify hourly build recovery';
+no: 116; :url <pull/116>; s: 'merged';
+m: c:b016790948d66c718f14f4ac36191eedfad690ea; at: '2026-12-09T12:36:18Z'^^dt:;
+f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
+on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
+n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
+n: 'This change includes both ontology updates and the GitHub merge records for PR 105 and PR 110.';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merges of PR 120 into main and PR 126 into this branch. PR 122 merged into this branch as 1890767ef03309507a6db9fb940c028a545eb44b at 2026-12-09T08:57:40Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:8debc73457f70b70317087ddde480fe9fe1a27c4, c:1890767ef03309507a6db9fb940c028a545eb44b;
+n: 'Read host processes from the operating system process table. A failed process probe gives an unresolved result. Use the hourly lock for a manual observation.';
+n: 'Read command evidence from the completed command items in the host transcript. Find the transcript from the open files of the host. If that fails, match the thread marker in the slot event output to one session record. That record must have the slot worktree directory and a start time between the host start and the observation.';
+n: 'Read the recovery report for the repository with the hourly run ID. Read the report for other checkouts from the recovery start time. Count unresolved and repeated recovered failures in the summary. Classify more than one active binding in a slot as a duplicate claim.';
+n: 'Use the builder_capacity setting, with a default of 3, to set the configured slots. Require productive work in each configured slot. Each slot must have a distinct live host. Classify an idle, human-blocked, review-pending or missing slot as a shortfall. A shortfall after a healthy result starts recovery at once.';
+n: 'Accept an idle pool only after a signed export of the full task root shows that each task is completed. Record non-secret evidence for each productive slot. Increment the verification version so that an earlier healthy result starts a new check.';
+n: 'Count only build, test, diagnostic and edit operations. A command must run in the slot worktree and its output must show that operation. A signed file change action must match the run, worktree, generation and signer.';
+n: 'Clear an unresolved claim when a productive replacement claim for the same tix shows a command after the problem started. The replacement host must start after the problem started. Do not clear it for progress on a different tix.';
+n: 'Review of 9fdb7e2 found that an issue could remain after the tix moved to a new claim generation between checks. The review also showed that an operator command could leave the hourly lock open in a background process.';
+n: 'Read the signed release receipt after a change of claim generation or task completion. Use the operation ID and revision of a retained armed handoff to find its receipt. Use signed evidence for the same tix when a new generation replaces or completes an old claim. Continue to process unresolved claims and handoffs when the queue is complete.';
+v: 'The isolated SQLite fixture holds an exclusive lock on the handoff journal. Before the correction, the read raised OperationalError. The observer now records that error for the affected slot and keeps it unresolved. All 23 occupancy and 22 supervision cases passed.';
+n: 'Keep the hourly lock in a separate process that waits for the recovery operator. Close the lock file descriptor when the operator starts. This lets the hourly lock remain in effect after the hourly check stops. It also lets the next check start after the operator exits, even when a background process is still active.';
+v: 'Run /usr/bin/python3 -B qa/hourly_build_supervision.py. The fixture runs the coordinator entry point and native pool observer with HMAC-authenticated service responses and temporary host processes. It checks that a stopped host is followed by an eligible successor with command evidence. It also checks for an unresolved result after the operator exits without a repair.';
+v: 'All 19 hourly supervision tests and all 19 strict occupancy tests passed on the signed candidate 3b8e2ee. Run /usr/bin/python3 -B qa/hourly_strict_occupancy.py. The tests check that an idle, human-blocked or review-pending slot keeps the result unresolved while two slots work. They check that a worker outside the configuration cannot fill a missing slot. They check that one process cannot fill two slots. They check that an empty ready queue needs a full signed task root readback. They check the non-secret evidence for each slot and the rejection of an earlier healthy result.';
+v: 'The review regression tests check a signed change of claim generation between checks. They check the exact release receipt after a change of claim generation. They check recovery with a complete queue and rejection of unrelated evidence. The lock test stops the hourly check with the operator active. It checks that manual observation and installation must wait until the operator exits. It checks that both can proceed while an operator background process remains active.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <blob/main/deploy/hourly-build-check/install.py>, <blob/main/deploy/hourly-build-check/supervision.py>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/observe.py>,
+  qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py,
+  <pull/105>, <pull/110>, <pull/116/files>, c:9fdb7e2a56d66220e8a9137afbdd48f1189b4637, st:, ht:, ot:.
+
+:verifyHourlyRecoveryResult a d:;
+l: 'Read current work evidence again after hourly recovery';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :lostTixInvestigation;
+n: 'Use the existing recovery entry point to keep the signing and approval controls. Read the current work evidence again before a recovery decision.';
+ev: <blob/main/deploy/hourly-build-check/check.sh>,
+  <blob/main/deploy/hourly-build-check/supervision.py>, qa:hourly_build_supervision.py, qa:hourly_build_fixture.py.
+
+:countCompletedHostCommands a d:;
+l: 'Count only completed work commands from the live host as work';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision;
+n: 'A tool call request does not show that a command ran. Use a completed or failed build, test or diagnostic command item with an exit code, the slot worktree and output that shows the operation. Exclude lease renewal, status polling, version, help, compound and declined commands.';
+ev: <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py.
+
+:requireEveryConfiguredSeat a d:;
+l: 'Require productive work in each configured hourly slot';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :lostTixInvestigation;
+n: 'One productive slot does not show that the pool is full. Keep a partly filled pool unresolved and retry recovery. Accept an idle pool only after signed readback shows that the full task root is completed.';
+ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyEnrolledBuildActivityChange.
+
+:hourlyEnrolledBuildActivityChange a pr:;
+l: 'fix(ops): verify hourly build evidence from enrolled checkouts';
+no: 128; :url <pull/128>; s: 'merged';
+m: c:21be4e9532f7003182280b0e42253ec00fe4b413; at: '2026-12-09T09:34:14Z'^^dt:;
+ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e, <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
+n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52f50c0c9645bd6ed047dbbe0737029f6c346a25f8674. PR 128 targets PR 116. The fixture supplies a local operator registration and a simulated signed status response.';
+i: 'hourly-verify-enrolled-build-activity';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision, rg:;
+n: 'Independent review of the combined milestone and checkout code at 90fd966 found that the milestone contract still described only the primary worktree. The observer also accepts the exact assigned test in an administrator-registered checkout for the current slot, signer and generation. Tests from an unrelated binding, before assignment or outside the freshness window cannot count as this later work.';
+n: 'The previous hourly build check used test output from the slot worktree. It did not use test output from a separate checkout for the same tix.';
+n: 'Independent review of cff619ca found that the recovery coordinator could write to the registration file in the hourly state directory. The signed successor assignment authorizes a correction based on 85ec3ca.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. The fixture uses output from a test command in a temporary Git checkout. The hourly build check counts one productive slot for duplicate output from the current claim. It rejects output from a checkout with no registration or a previous claim generation. The fixture also includes symbolic links, a different Git directory inode and slot worktree output without registration.';
+v: 'Before the correction, the new case gave an error because the hourly build check counted zero productive slots for the registered checkout. After the correction, the 24 occupancy tests and the 22 hourly supervision tests gave no errors.';
+v: 'Run /usr/bin/python3 -B qa/hourly_strict_occupancy.py. The registration fixture uses temporary directories and simulated root ownership. The observer ignores registration files in hourly state and slot directories. It rejects write permission for the group or other users, a symbolic link at the registration file, and a macOS extended access control list. The fixture runs the installer. It checks that installation, upgrade and restore keep the system registration outside the installer and its backups.';
+ev: c:54a7b414258bb1ada72f7a43b62ebcfa500d062e, c:85ec3ca8392dfc2d2ca71d66db08eb97f1222dc5,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/install.py>,
+  qa:hourly_strict_occupancy.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1292>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1270>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1290>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1300>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>, st:, ht:, ot:.
+
+:checkEnrollmentForHourlyCommandEvidence a d:;
+l: 'Checkout registration check for command evidence';
+in: :hourlyEnrolledBuildActivityChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
+:supersedes :countCompletedHostCommands;
+n: 'The first PR candidate read the checkout registration from the hourly state directory. The hourly build check used that registration with the command output, live host and signed claim checks.';
+ev: <blob/cff619ca360a13647e066baead1ed2667c6b6e57/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
+
+:protectHourlyCheckoutRegistration a d:;
+l: 'Protect checkout registration from recovery and slot writes';
+in: :hourlyEnrolledBuildActivityChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
+:supersedes :checkEnrollmentForHourlyCommandEvidence;
+n: 'Use a system file that only the operator can change with root access. Check the file and its parent directories before using the registration. Ignore registration in the hourly state directory.';
+n: 'Independent review of 78873de requested explicit operator trust limits. Separate-checkout qualification requires a root administrator to provision the registration and service, worker and recovery identities without administrator or sudo authority, including inherited group authority. The observer, supervisor and launch configuration require separate trust. A same-user replacement of their code falls outside the registration check. The development host with an administrator-group account remains unenrolled for separate checkouts. Primary slot worktree evidence remains available there.';
+ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e, c:4d1e6277de3cdce65ba97c403cfafc325ce7f476, <pull/128/files>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>,
+  <blob/main/deploy/hourly-build-check/README.md>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyDistinctMilestoneWorkChange.
+
+:hourlyDistinctMilestoneWorkChange a pr:;
+l: 'fix(ops): verify newly assigned work while a prior submission awaits review';
+no: 130; :url <pull/130>; s: 'merged'; m: c:d766a7617c5f5fc10dd11dd7355ecc5ba7784ee9; at: '2026-12-09T09:25:13Z'^^dt:; n: 'PR 130 merged into the PR 116 hourly supervision branch.'; ev: <pull/130/files>, <pull/116>, c:b906aaaf8e18754461d70d35d94c42a984568d1a;
+i: 'pool-slot2-host-exit-20261209-21c98edc';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :hourlyDistinctMilestoneWork;
+n: 'The slot 2 claim had current review readiness 1211. Coordinator comment 1299 assigned separate work. Worker update 1309 reported the tested artifact for that assignment. The hourly check treated the entire claim generation as pending review.';
+n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in a checkout bound to that claim. Keep review readiness in the signed record.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. Check that later work can count during an undisposed review. Check that ambiguous assignments, polling, stale tests and unrelated tests leave the slot unresolved.';
+v: 'Run python3 -B qa/hourly_build_supervision.py. The coordinator fixture starts a worker process and reads its test output. A worker that waits for review leaves the result unresolved. A worker that passes the test for a separate signed assignment can meet the occupancy check.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-20261209-21c98edc/turns?after=1312>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1210>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1298>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1308>,
+  c:54a7b414258bb1ada72f7a43b62ebcfa500d062e,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/README.md>,
+  qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py, st:, ht:.
+
+:history :includes :hourlySuccessiveMilestonesChange.
+
+:hourlySuccessiveMilestonesChange a pr:;
+l: 'fix(ops): verify successive signed hourly milestones';
+no: 139; :url <pull/139>; s: 'merged';
+m: c:2454e7595453e7b2bf64c8de2236916220427cd0; at: '2026-12-09T10:46:36Z'^^dt:;
+ev: <pull/139/files>, c:5c5a901a540c256b1ad9e789371023e87103927f, <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1420>;
+n: 'Signed pool receipt 1421 records the submitted implementation. PR 139 targets PR 116. Post-upgrade live worker qualification remains pending.';
+i: 'hourly-verifier-successive-milestones';
+f: :hourlyDistinctMilestoneWorkChange, :hourlyEnrolledBuildActivityChange;
+on: :hourlyDistinctMilestoneWork, :hourlyBuildSupervision, rg:;
+n: 'The first hourly check contract permitted one signed assignment for pending readiness. This change adds a successor record with the signed sequence of the previous assignment. It keeps the first assignment format and rejects two first assignments for the same readiness.';
+n: 'Coordinator turn 1417 records signed evidence for the W2a readiness at turn 1211 and the later assignments. These assignments use prose. They supply no HOURLY MILESTONE-NEXT records.';
+n: 'The history graph records the verified merge of PR 128 into the PR 116 branch. PR 116 remains open at the base revision of this change.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. The baseline failed the successor, superseded command, third assignment and reused digest cases. After the change, all 23 tests passed. The installer fixture checks replacement and backup of the previous verifier bytes. The coordinator authority file has the same bytes after the upgrade.';
+v: 'Run python3 -B qa/hourly_build_supervision.py and python3 -B qa/hourly_watchdog.py. The 22 supervision tests and the four watchdog tests passed. In qa/hourly_queue_summary.py, 21 tests passed. The signed service test needs native fixture binaries and did not run.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology. The repository graph test passed.';
+n: 'The installed report at Unix time 1796811824 gave an unresolved result with zero of three productive slots. W2a still had a signed claim. The live check had no authorized successor and test evidence pair for this candidate.';
+ev: c:21be4e9532f7003182280b0e42253ec00fe4b413,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-successive-milestones>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1413>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1416>,
+  b:deploy\/hourly-build-check\/native_pool.py, b:deploy\/hourly-build-check\/install.py,
+  qa:hourly_strict_occupancy.py, st:, ht:, ot:.
+
+:useCurrentSignedHourlyMilestone a d:;
+l: 'Use only the last signed assignment in a single chain';
+in: :hourlySuccessiveMilestonesChange;
+on: :hourlyDistinctMilestoneWork, :hourlyBuildSupervision;
+n: 'Connect each successor to the signed sequence of the preceding assignment. Keep one chain for the current readiness. Keep the live claim, host and test evidence checks. The latest assignment supplies the test digest. Earlier digests cannot supply evidence after a successor.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1413>,
+  b:deploy\/hourly-build-check\/native_pool.py, qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyVerifierWatchdogUpgradeChange.
+
+:hourlyVerifierWatchdogUpgradeChange a pr:;
+l: 'fix(ops): install and restore the hourly watchdog retry cadence';
+n: 'This update incorporates PR 122 at its merge into the PR 116 base branch. Separately, PR 124 merged into the PR 118 feature branch as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z. The Phase P source and its PR node remain on that branch.';
+ev: <pull/124>, c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f;
+no: 126; :url <pull/126>; s: 'merged';
+m: c:8debc73457f70b70317087ddde480fe9fe1a27c4; at: '2026-12-09T09:05:23Z'^^dt:;
+n: 'PR 126 merged into fix/hourly-worker-progress-dec09, the PR 116 feature branch, as 8debc73457f70b70317087ddde480fe9fe1a27c4 at 2026-12-09T09:05:23Z.';
+ev: <pull/126/files>, <pull/116>, c:5143fd80964c0e575659a54d00250789b4a650f4;
+n: 'The branch targets PR 116. The isolated tests exercise schedule transformation, restore and launch decisions. Actual operator crontab installation and a successful scheduled invocation require separate evidence.';
+i: 'hourly-verifier-watchdog-upgrade';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyVerifierWatchdog, :hourlyBuildSupervision, rg:;
+n: 'The watchdog entry ran once an hour at minute 12. A retry could become due between scheduled starts. The tool changes the watchdog entry to 2-59/5. The existing hourly build check code controls when the check starts.';
+n: 'The tool uses crontab snapshots to prepare the new crontab. Restore keeps unrelated data from the current crontab snapshot. The fixture checks the crontab data and uses a substitute launchctl command.';
+v: 'Run python3 -B qa/hourly_watchdog.py. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-watchdog-upgrade>,
+  <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, qa:hourly_watchdog.py, st:, ht:, ot:.
+
+:keepOneHourlyVerifierWatchdog a d:;
+l: 'Use the existing watchdog and the existing launchd job';
+in: :hourlyVerifierWatchdogUpgradeChange;
+on: :hourlyVerifierWatchdog;
+n: 'Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option.';
+ev: <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>, qa:hourly_watchdog.py.
+
+:history :includes :hourlyProjectQueueSummaryChange.
+
+:hourlyProjectQueueSummaryChange a pr:;
+l: 'feat(ops): verify completed queues through the signed project summary';
+no: 122; :url <pull/122>; s: 'merged'; m: c:1890767ef03309507a6db9fb940c028a545eb44b; at: '2026-12-09T08:57:40Z'^^dt:; ev: <pull/122/files>, c:4f5d49508846aa8b364d5934ef95b72ee585c338;
+f: :hourlyBuildSupervisionChange;
+on: :hourlyProjectQueueEvidence, :hourlyBuildSupervision, :agentWorkflows, rg:;
+n: 'PR 122 targets the PR 116 feature branch. The signed client checkpoint 4f5d495 includes 54a7b41, the SQLite journal-lock correction following 307101f. At reconciliation, GitHub showed PR 116 open against main at dd364f68b651d88397f98970a25145b39d4de4d2.';
+n: 'PR 120 later merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+n: 'The service endpoint is in draft PR 120 at 87a12f80c4c503cda4151672b512adbe39ad8615. The dev service needs this endpoint before the observer can get queue evidence there. The observer change merged into the PR 116 branch.';
+n: 'The task tree can have several top-level nodes and no node at /task/. The observer replaces the subtree export and per-tix status reads with one signed read of the full project queue. The read requires current access to /task/. The check continues to require productive work in each configured slot when it uses worker activity as evidence.';
+n: 'The installer at 901ac81 accepts an explicit dev queue reader during setup or upgrade, keeps other settings, verifies the backup for restore, and rolls back managed files if installation fails before the configuration is committed.';
+ev: c:901ac816d22bf693595bb8e6af6e3eaae4424ce3;
+v: 'The installer cases cover fresh setup, upgrade and repeated selection, byte-preserving restore, invalid inputs, configuration commit failure, symlink rejection and backup integrity.';
+v: 'Two regression tests first failed. One tested the recheck of malformed saved completion evidence. The other tested the restriction of operator instructions to receipt recovery.';
+v: 'Three more focused tests first failed. They checked rejection of a sample from a future time, rejection of HTTP status 200.0 and preservation of the summary read after a host process scan failure.';
+v: 'Run /usr/bin/python3 -B qa/hourly_queue_summary.py for the queue summary and upgrade tests. The final local run passed 10 tests and skipped 1 signed service test. The hourly supervision run passed all 22 tests. The strict occupancy run passed all 19 tests. The upgrade test installs verification version 3 over state from version 2.';
+v: 'The signed service test covers an older service, separate grants for two task roots, a grant for /task/ and an empty project. Both local SQLite service processes failed to open listeners with Operation not permitted. The approval review denied a retry. The dev signing session reported that the coordinator profile was unavailable before it sent an HTTP request. The approval review denied a retry. The coordinator subsequently ran all 11 client tests on the primary host, including signed requests on current and previous SQLite services. A signed read on the target dev project returned HTTP 404 before service deployment. PR 120 separately verified the service contract on SQLite and workerd.';
+ev: <pull/116>, <pull/120>, c:307101f95230286593cd01a01992b1ca6a210f4e,
+  c:87a12f80c4c503cda4151672b512adbe39ad8615,
+  <blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/observe.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, <blob/main/deploy/hourly-build-check/install.py>,
+  qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py, st:, ht:, ot:.
+
+:readHourlyProjectQueueSummary a d:;
+l: 'Use a current signed summary for the full project queue';
+in: :hourlyProjectQueueSummaryChange;
+f: :requireEveryConfiguredSeat;
+on: :hourlyProjectQueueEvidence, :hourlyBuildSupervision;
+n: 'Use GET /tasks/queue-summary for queue completion. This replaces the full-root export check in the earlier decision. Keep the earlier decision for slot occupancy.';
+n: 'Accept zero remaining tix only after the selected project, scope and counts pass the checks. Keep permission failures, missing routes and invalid responses separate from a valid summary with zero total tix.';
+n: 'Keep the queue read independent of the host process scan. If the scan fails, keep the result unresolved and use a current zero-remaining summary to restrict the operator to receipt recovery. Keep queue_root in the operator configuration if an earlier observer may need it after restore.';
+ev: <blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
+  <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_queue_summary.py, qa:hourly_strict_occupancy.py.
+
 :agentActivityDashboardQualificationChange a pr:;
 l: 'docs(ontology): record agent activity dashboard qualification';
 no: 111; :url <pull/111>; s: 'merged';
@@ -2449,6 +2672,26 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-recon
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>.
 
 :history :includes :pendingApprovalWaitChange.
+
+:history :includes :configuredNativePoolReviewerSetupChange.
+
+:configuredNativePoolReviewerSetupChange a pr:;
+l: 'Enroll the designated monitor during configured reviewer setup';
+no: 137; :url <pull/137>; s: 'merged';
+m: c:a2582182ad9a642e028adfcc0958f5ba3a19b622; at: '2026-12-09T13:31:24Z'^^dt:;
+i: 'reviewer-retry-deferred-intake';
+f: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :phasedCoordinatorGuidance, rg:;
+n: 'The first candidate supplied the operator patch and a separate monitor enrollment command. Phase setup now applies the listener patch and adds the designated monitor to the reviewer configuration in the same command.';
+n: 'Independent review of f3eb3ef found that setup could complete with an empty reviewer directory. The installed listener then stopped because the repository-proposer file was absent. Phase setup now checks the repository proposer public key before it writes files.';
+n: 'The coordinator recorded signed dev reads under the independent reviewer identity. Proposal 325661f7 was approved. Proposal 10f144e1 was pending with an evidence deferral. The canary for a new assessment after an evidence or authorization change remains pending.';
+v: 'Set NATIVE_POOL_LISTENER_SOURCE to the path of the operational listener source. Run python3 -B -m unittest qa.test_native_pool_phase_setup. The test checks enrollment on first installation, the monitor scope and a repeated installation. It also checks that a patch failure keeps the installed listener and reviewer configuration.';
+v: 'The setup tests check that a missing or invalid repository proposer public key prevents changes. They start the installed listener with a stop marker in the disposable reviewer directory. The start event confirms startup without a signed watch.';
+v: 'Three setup tests and seven reviewer intake tests passed against the operational listener preimage. The disposable startup check exits at its stop marker. A signed same-process dev reassessment after a relevant change remains a separate qualification.';
+ev: <pull/137/files>, c:ae6019ff3be4a0a5da53760700fd6b8fc78ae261, c:7147292af61a4017d96875486fc2b3f9f4e887e3,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1243>,
+  b:deploy\/native-pool\/setup-phase.py, b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/README.md,
+  qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, st:, ht:, ot:.
 
 :pendingApprovalWaitChange a pr:;
 l: 'fix(cli): explain how to resume a pending approval';
@@ -4999,6 +5242,26 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :history :includes :predeterminedTreeSubmitFixtureChange.
 
+:history :includes :workflowSuggestionPoolReplayQualificationChange.
+
+:workflowSuggestionPoolReplayQualificationChange a pr:;
+l: 'test(workflow): compare signed suggestion replay across both hosts';
+no: 129; :url <pull/129>; s: 'merged';
+m: c:8616e9ddd4843632a4edc349c21e3f4c81bff427; at: '2026-12-09T11:44:17Z'^^dt:; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
+i: 'workflow-handoffs-2a';
+f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
+on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;
+n: 'Add a QA entry point for the shipped suggestion-pool package. Send the same sequence of signed operations to native SQLite and local workerd. Compare the public workflow, proposal and queue results after each step.';
+n: 'Give the proposer approval scope. Check that the service rejects approval from the proposer. Use a different signer for proposal approval. Use this reviewer for the intake event with the approved proposal ID. Check that a retry returns the same receipt. Check that a retry with a different proposal ID returns 409.';
+n: 'Build the preview Worker before starting Wrangler. This gives Wrangler its full startup time after the build.';
+n: 'This record describes the receipt fields and queue checks in both ontology files. It also records the merge commit and time of PR 120.';
+ev: qa:run.py, test:workflow_runtime.rs, <blob/main/crates/workflow/packages/suggestion-pool.ttl>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1329>,
+  <pull/105>, <pull/110>, <pull/120>, c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, st:, ht:;
+v: 'Use python3 qa/run.py --suggestion-pool-parity to run the two-host test. Start with an empty build directory. Run the same command again with the build output from the first run.';
+v: 'Use cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
+
 :predeterminedTreeSubmitFixtureChange a pr:;
 l: 'test(workflow): exercise declared submit handoff fixtures';
 no: 90; :url <pull/90>; s: 'merged';
@@ -5267,6 +5530,8 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
 :boundedRdfStagingChange a pr:;
 l: 'feat(api): stage RDF transfers under bounded project quotas';
 no: 114; :url <pull/114>; s: 'open';
+v: 'On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.';
+ev: c:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3, <actions/runs/48290064761/job/148254875526>;
 i: 'rdf-publication-c1';
 f: :semanticRdfRevisionComparisonChange, :immutableRdfRevisionIndexChange, :linkedRdfPublicationPlan,
   :taskCommandExecutionHistoryChange;
@@ -5332,6 +5597,48 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
   <blob/main/AGENTS.md#recover-a-lost-tix>, st:, ht:, ot:.
 
 :history :includes :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange.
+
+:history :includes :nativePoolSubmittedArtifactReviewChange.
+
+:nativePoolSubmittedArtifactReviewChange a pr:;
+l: 'fix(pool): review the exact signed implementation artifact';
+no: 113; :url <pull/113>; s: 'merged';
+m: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf; at: '2026-12-09T12:00:33Z'^^dt:;
+i: 'pool-slot2-review-routing-source-21c98edc';
+f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
+  :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
+on: :nativePoolSubmittedArtifactReview, :claimantArtifactReviewReadiness, :lostTixInvestigation, rg:;
+n: 'Signed readiness turn review-ready:ca4165b99459629e460e61ab959aab5032abc38fda35d7f124786c992636af8e for workflow-handoffs-2a is at comment sequence 1080. It submitted artifact head 0dcb0c64d7a7a9a725aa3df3e48ca8c4bd02b20d at revision 4 under claim generation 21c98edc97362379d51efd161480592d312ddd40ebb7d2741bbb881e9ca47530. The signed readiness record showed this turn as current, without a disposition and not consumed. The default slot checkout held 53c1c7c9cc6d45a23d29d2d07da593a3de10045a. That commit is an earlier declared fixture head.';
+n: 'The installed listener read the commit from the slot checkout and selected only prose markers that contained that commit. It dropped readiness 1080 before it read signed status. The implementation receipt directory has no receipt for the submitted head or its generation. The latest listener events for this tix are for earlier heads on December 8, 2026. PR 110 merged the submitted head as squash commit dd364f68b651d88397f98970a25145b39d4de4d2 without a native pool listener receipt for that turn.';
+n: 'Decision: select the reviewed commit from the structured signed readiness, not from the slot checkout or the comment text. Review a different commit only through exact same-repository pull request refs in a new temporary repository. Check readiness before the acquisition and again before the receipt. Keep the legacy and same-head paths. The operations service keeps publication and disposition.';
+n: 'Decision in commit 6c4d276c4d40bb72486b87e14938a72ae89114c4: permit a hosted review only for the default fix/native-build-pool branch of the tix or a branch that the reviewer lists for that tix in a reviewer-owned implementation-branches.json. The feature branch pattern alone no longer admits a branch. This decision narrows the first commit, which admitted any same-repository feature branch.';
+n: 'Decision in the same commit: a receipt for a merged pull request has no release title and does not start standard publication. Malformed review_ready values and malformed readiness responses stop the review with ReviewUnavailable. The slot binding must state the signer and generation. A repeat scan with an existing receipt for the current turn returns before it reads readiness, so a later disposition does not cause a second review. Without a protocol sidecar, a native turn uses only the slot head and records its readiness in the receipt.';
+n: 'Independent review of commit 6c4d276c4d40bb72486b87e14938a72ae89114c4 found a listener upgrade problem. The original listener reviewed the slot head from a READY FOR REVIEW marker with a review-ready turn ID and no review_ready field. The updated listener started no review and wrote no receipt for the same marker. It also recorded no event.';
+n: 'The next change adds local events for the legacy marker within its original claim and slot. An exact old receipt causes local_review_reconciled. Without an exact receipt, the listener records local_review_deferred and waits for a structured update. The original receipt and its file name are available after rollback. The listener records no signed disposition for the legacy marker.';
+n: 'Package the operator change as a patch, a helper and a digest-checked preflight, as in PR 107. PR 107 was open and unmerged at this reconciliation.';
+n: 'This record includes the merge commits and times of PR 105 and PR 110. Add the merge commit and time of PR 113 only after merge.';
+v: 'Local overlay qualification of commit 6c4d276c4d40bb72486b87e14938a72ae89114c4: python3 deploy/native-pool/preflight-review-artifact.py .review-evidence passed 19 synthetic listener tests in two runs in the source checkout and one run in an exported tree of the same blobs. Each run printed SHA-256 7d32c917fecbad1da6eb3cff6f53d2968e337d58d1427ac7ee8c5c368fb1273b for the patched implementation.py and 72fc53412fdb08536c3e06050fc844fe6fa8207da927d234d5b00873b73db451 for the helper. The baseline digests and the preflight command did not change.';
+v: 'Independent Opus review approved the clean archive of commit 325e6a16f68fb56763cdf831de9cfe2788a41785. The reviewer confirmed the 19 preflight tests, the ontology test and the referenced merge data. The approval applies to that commit only.';
+v: 'The 19-case suite against a private copy of the baseline listener failed 10 cases with 13 failures. The new failures include the malformed review_ready cases and the repeat scan after a disposition. The branch policy case and the two cases without a protocol sidecar passed against the baseline because the baseline never reviews another checkout.';
+v: 'A direct check of the helper rejected a group-writable policy file, a symbolic link, a list that is not under a tix key, a string in place of a list and a branch named main. A tix without an entry got only its default branch.';
+v: 'Superseded local overlay qualification of commit b3b361f2711e12ff8d6b90321a1b761f5ceeae46: python3 deploy/native-pool/preflight-review-artifact.py .review-evidence passed 14 synthetic listener tests. The patched implementation.py had SHA-256 27fa6d2a1b04d23555a110f1fded6f7d6ba5057d48466b217d25e0263a618425. The helper had SHA-256 61ec8edb28f8bc57fdf2eb2a67ab38c497f8002cd095240dae30462fe1ae250a. The baseline implementation.py had SHA-256 b3c0bb2f7fcad446ca8cb45b4dc4ca6b0d9e18c160e308727910e116820863a9. Without NATIVE_POOL_IMPLEMENTATION the suite skips.';
+v: 'Signed sequence 1120 on the investigation tix records the reproduction against the installed listener. With slot head 0dcb0c64 the control reached the signed status read. With slot head 53c1c7c9 and unchanged readiness 1080 the listener returned before that read. Sequence 1117 records that the default slot-2 checkout was still 53c1c7c9.';
+v: 'For commit b3b361f2711e12ff8d6b90321a1b761f5ceeae46, the 14-case suite run against a private copy of the baseline listener failed 8 cases with 10 failures. The failures include the different slot head, the merged pull request, replacement before and during review, the revision, the signer, an earlier-turn receipt and the owner, generation and claim cases. The legacy, same-head, fork, branch ref, pull request ref and prose cases passed against the baseline.';
+v: 'The upgrade suite checks a deferral and a later rollback review with the original listener. It also checks a prior receipt through upgrade and rollback, a receipt for a different submission and review of a new structured turn. Its revoked-readiness cases check a disposition before the first read and a disposition after the first read but before the start of review.';
+v: 'The rework passed 29 preflight cases on the reviewed baseline and 29 cases with the PR 107 patch for listener.py in the same private directory. The seven PR 107 intake tests passed before and after rollback. The rework prints SHA-256 051a49a913088dc3b460bd2bc0f218666290f98c9f8d6a8fdaef40defdbe415e for implementation.py and 72fc53412fdb08536c3e06050fc844fe6fa8207da927d234d5b00873b73db451 for review_artifact.py.';
+v: 'Deployed operator qualification is pending. At this reconciliation the installed listener still had the baseline digest. Deployment needs a reviewed implementation-branches.json for each tix with a branch other than the default. A dev canary needs a new coordinator-approved structured submission with a different default slot head, the signed turn, the artifact head, the pull request number and the listener receipt. Independent review of the next candidate is pending.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1113>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1116>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1119>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a>,
+  <pull/113/files>, c:b3b361f2711e12ff8d6b90321a1b761f5ceeae46, c:6c4d276c4d40bb72486b87e14938a72ae89114c4,
+  c:325e6a16f68fb56763cdf831de9cfe2788a41785,
+  <pull/110>, <pull/107>, c:0dcb0c64d7a7a9a725aa3df3e48ca8c4bd02b20d, c:53c1c7c9cc6d45a23d29d2d07da593a3de10045a,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+  b:integrations\/native-pool\/review_artifact.py, b:deploy\/native-pool\/review-artifact.patch,
+  b:deploy\/native-pool\/review-artifact.md, b:deploy\/native-pool\/preflight-review-artifact.py,
+  qa:test_native_pool_review_artifact.py, st:, ht:, ot:.
 
 :retainedReviewClaimsEvidenceChange a pr:;
 l: 'docs(workflow): reconcile signed receipts for retained pool claims';
@@ -5457,6 +5764,31 @@ ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c
 
 :history :includes :codexHookCacheContinuityChange.
 
+:history :includes :codexHookTrustErrorEvidenceChange.
+
+:codexHookTrustErrorEvidenceChange a pr:;
+l: 'test(plugin): identify native hook trust errors across upgrades';
+no: 121; :url <pull/121>; s: 'merged';
+m: c:e956c16ce39bc8dbdf77ca3f85fd6da0fb58180c; at: '2026-12-09T14:01:23Z'^^dt:; ev: <pull/121/files>, c:4fd7ff84ee8e8bdd8556875709f6e5f042495224;
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+i: 'codex-plugin-cache-upgrade-continuity';
+f: :nativeCodexHookUpgradeQualification, :codexHookCacheContinuityChange;
+on: :codexHookUpgradeReview, :verification, rg:;
+n: 'PR 121 records the native observations and diagnostic from base dd364f6.';
+n: 'Add the --trace-hook-launch option to qa/codex_hook_upgrade.py. The option sets RUST_LOG to codex_hooks::engine::command_runner=trace and LOG_FORMAT to json for the native host and shows its standard error. Without the option, the fixture discards standard error as before. The option adds diagnostics only. It changes no hook selection, receipt check or continuity result.';
+n: 'The QA guide states that continuity requires Stop and PostToolUse to complete once each from the original approved release after the upgrade. In a fresh session, the changed hooks must require review and complete after native approval.';
+n: 'This change records evidence only. It contains no correction of hook continuity. On macOS, Codex CLI 0.174.0 and 0.175.0 passed the fresh-session checks and failed the continuity check. Both original hooks reported No such file or directory (os error 2). The command runner trace gave hook.command_outcome=trust_error. The host checks the content of the removed original cache directory before it starts the hook command. A separate Codex home for the active session kept both original hooks complete. The upstream defect remains open, and the continuity hold remains in effect.';
+n: 'This ontology update also records the verified merge commits and times of PR 105 and PR 110.';
+v: 'Run python3 qa/test_codex_hook_upgrade.py. The unit tests check that each original hook completes once from the expected manifest and that only the known missing-file result qualifies as the host failure. No unit test checks the --trace-hook-launch output. The trust_error result comes from the signed native observations below, not from a test assertion. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1143>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1213>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1240>,
+  <https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/hooks/src/engine/command_runner.rs#L230-L294>,
+  <https://github.com/openai/codex/issues/31383>,
+  <pull/105>, <pull/110>, st:, ht:, ot:.
+
 :codexHookCacheContinuityChange a pr:;
 l: 'fix(installer): verify hook readiness after plugin upgrades';
 no: 103; :url <pull/103>; s: 'merged';
@@ -5533,6 +5865,72 @@ ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
   <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.
 
 :history :includes :codexDisposableDeliveryChange.
+
+:history :includes :isolatedHostTelemetryChange.
+
+:isolatedHostTelemetryChange a pr:;
+l: 'test(telemetry): qualify synthetic host delivery and redaction';
+no: 118; :url <pull/118>; s: 'merged';
+m: c:660d33f760af8836869d8fa983f822902feed86a; at: '2026-12-09T14:12:34Z'^^dt:; ev: <pull/118/files>;
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z. It also records the merge of PR 124 into this branch as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f;
+i: 'phase-p-host-delivery-contract';
+f: :codexDisposableDeliveryChange, :claudeOtlpMetadataPreflightChange, :hostDeliveryContractPr;
+on: :isolatedHostTelemetryQualification, :hostDeliveryQualification, :codexDisposableProviderDelivery, :verification, rg:;
+n: 'Commit 794d89b on qualify/host-telemetry-dec09 from base dd364f6 adds an opt-in probe of native OTLP log telemetry from the installed Claude Code 2.1.332 and Codex CLI 0.174.0 on macOS 26.6 arm64. Disposable profiles, synthetic loopback providers and authenticated loopback receivers isolate the runs. The Codex probe gains configuration override and environment parameters.';
+n: 'The 794d89b record said that the runs verified the effective application route. It said that the isolated Claude auto-review launch returned an authentication error before it ran a test. The independent Claude Opus review of 794d89b later ran the synthetic tests and did not run the installed hosts. It found gaps in the route claim, privacy checks, measurement reproduction and authentication evidence.';
+n: 'Commit a599e31 on verify/host-delivery-contract-dec09 corrects 794d89b. It limits the route claim to requests and exports that arrive at the configured listeners. It adds a separate HTTP 404 count for a wrong OTLP path before authentication. It adds a retention audit of the projected records, a scan of the disposable CODEX_HOME and header-helper directory and detection of plain and JSON-escaped canaries. Codex canary detection now covers the complete encoded record. It adds a codex-auth-failure mode, stricter installed-host assertions and a reproducible timing script. It removes the live preflight command from the managed route section.';
+n: 'At a599e31, the installed-host results qualified the Claude parent input join, request attempt identity and collector delivery under bad authentication and a lost acknowledgment. Codex model requests completed with a bad exporter bearer. The --bare profile offered no Agent or Task tool, and zero child request events occurred. That run gave no evidence for the Claude native child match, ordered child context or host exporter retry behavior. Codex OTLP carried handoff text in two records with otel.log_user_prompt=false. The records had no assembled input or inference call ID. Independent Claude Opus review of a599e31 verified the four corrections with mutation checks. It requested ontology reconciliation before merge.';
+n: 'PR 118 includes the corrected verification and paired graphs. This record also includes the verified merge commits and times of PR 105 and PR 110.';
+v: 'The ontology maintainer exported the a599e31 tree and ran python3 -B -m unittest discover -s qa -p test_host_telemetry_probe.py -v without the opt-in variables. The 12 synthetic tests passed and the 7 installed-host tests were skipped. The test*probe.py pattern ran 25 tests with 8 skipped, and the test*delivery*.py pattern ran 17 tests with 1 skipped. Full discovery with rdflib ran 100 tests with 8 skipped. The Geas fixture could not start without GEAS_CHECKOUT, and the trace archive module could not load without TIX_ARCHIVE_TEST_CLI. The ontology maintainer did not run the installed hosts.';
+v: 'The a599e31 record gives one run of five off and inline Claude samples at 187 to 205 ms with a 202 ms median and 193 to 253 ms with a 247 ms median. Each inline sample accepted 26,507 OTLP wire bytes and encoded 3,065 projected bytes. The Codex sample accepted 63,480 wire bytes and encoded 6,287 projected bytes. These samples replace the 794d89b timings and do not establish an overhead limit.';
+ev: c:794d89b88cdfabb0f40c824d4ebff7e21ca3a63d, c:a599e3174a4fa64c7b722b51315642e803b3ef99, c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  c:5fc2aaa32e10d4960404fd96dc67fb8343642ec2,
+  qa:host_telemetry_probe.py, qa:test_host_telemetry_probe.py, qa:codex_delivery_probe.py,
+  qa:native_child_delivery.py, qa:codex_model_hook.py, qa:test_native_child_delivery.py,
+  qa:host-delivery-contract.md\#native-child-delivery,
+  <blob/main/qa/host-delivery-contract.md#isolated-host-telemetry-after-pr-95>,
+  <pull/105>, <pull/110>, st:, ht:, ot:.
+
+:qualifyIsolatedHostTelemetryPartially a d:;
+l: 'Record isolated native telemetry as partial Phase P qualification';
+in: :isolatedHostTelemetryChange;
+on: :isolatedHostTelemetryQualification, :hostDeliveryQualification, :verification;
+n: 'Reject a wrong OTLP path and check exporter authentication before reading an export. Project records in memory before aggregation and keep no collector spool. Audit the projected records and the disposable profiles for plain and JSON-escaped fixture canaries, and fail the run on a hit. Require the metadata route check before inline Claude body collection. Deduplicate by session ID and event sequence, not by prompt ID. Claim only the requests and exports that arrive at the configured listeners. Do not claim direct socket, DNS or kernel-level egress control. Treat Codex OTLP as a possible carrier of handoff text. Keep the Phase P exit gate open until an approved full-tool Claude loopback fixture shows native child delivery joined to the parent handoff with ordered child context, an approved managed-provider first receiver for Codex is available.';
+ev: qa:host_telemetry_probe.py, qa:test_host_telemetry_probe.py,
+  <blob/main/qa/host-delivery-contract.md#isolated-host-telemetry-after-pr-95>,
+  <https://code.claude.com/docs/en/cli-reference>,
+  <https://developers.openai.com/codex/config-advanced#observability-and-telemetry>.
+
+:verifyNativeChildDeliveryAtLoopback a d:;
+l: 'Verify native child delivery at synthetic loopback boundaries';
+in: :isolatedHostTelemetryChange;
+f: :qualifyIsolatedHostTelemetryPartially;
+on: :nativeChildDeliveryQualification, :hostDeliveryQualification, :isolatedHostTelemetryQualification;
+n: 'Use the Claude provider tool-use ID and the agent ID in the native tool result to check the child handoff. Match the body events and provider receipts independently. Check approved fixture spans in delivery order. Do not accept a shared session and prompt as proof of child identity.';
+n: 'Use Codex model-request hooks for attempt metadata. Use the provider receipt for the child-to-parent link. Join the child and parent continuation by identity in either arrival order. Check approved handoff content at the configured provider. Keep the SHA-256 digest and redact the raw content before serialization. Disable Codex process logging. Disable shell snapshots. Check the disposable directories for fixture canaries.';
+n: 'Keep the managed-provider and integration gates open. The synthetic delivery check has no approved managed first receiver, full Codex child context, or retry and overhead evidence for the new native child route.';
+ev: qa:native_child_delivery.py, qa:codex_model_hook.py, qa:test_native_child_delivery.py,
+  qa:host-delivery-contract.md\#native-child-delivery.
+
+:history :includes :nativeChildDeliveryChange.
+
+:nativeChildDeliveryChange a pr:;
+l: 'test(host): qualify native parent and child delivery with loopback providers';
+no: 124; :url <pull/124>; s: 'merged';
+m: c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f; at: '2026-12-09T08:57:41Z'^^dt:;
+n: 'PR 124 merged into verify/host-delivery-contract-dec09, the PR 118 feature branch, as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z.';
+i: 'phase-p-host-delivery-contract';
+f: :isolatedHostTelemetryChange;
+on: :nativeChildDeliveryQualification, :hostDeliveryQualification, :isolatedHostTelemetryQualification, :verification, rg:;
+n: 'The local follow-up from 5fc2aaa preserves the native child qualification in versioned QA for the same Phase P tix. It keeps the original controls and adds installed-host tests with synthetic loopback providers. It uses the provider and collector projections and keeps no private raw trace or test bearer in Git. The Phase P exit gate remains open.';
+v: 'The baseline recorded zero Claude child attempts in bare mode. In a synthetic mutation, its body-to-provider match accepted evidence with a different child agent ID. Its projection kept approved fixture text. The Claude native child check requires a child handoff match. It keeps fixture digests without the approved text.';
+v: 'Run python3 -B qa/native_child_delivery.py claude all and python3 -B qa/native_child_delivery.py codex all. The earlier writable Claude run and the Codex untrusted run with default process logging each had one matching file. A later Codex untrusted run found one matching file with RUST_LOG=off. The diagnostic found the disposable hook bearer in a temporary file in shell_snapshots. The fixture disables shell snapshots with --disable shell_snapshot. The fixture documentation gives the scan limits.';
+n: 'An independent Claude Opus review found that the first Codex scan covered only CODEX_HOME. The corrected scan also covers the disposable home and workspace. The scan omits the seeded AGENTS.md only when its bytes match the original seed at that path.';
+v: 'The native child tests check a canary outside CODEX_HOME and count a changed rules file. A separate test sends the parent continuation receipt before the child receipt. The Codex join uses the provider parent edge and hook identifiers for either arrival order after the first parent receipt.';
+n: 'PR 124 targets the PR 118 branch at 5fc2aaa. The Codex hook contributes projected event identifiers. The disposable provider supplies the parent edge and synthetic handoff match. Managed-provider delivery and a full Codex child input remain unverified.';
+ev: <pull/124/files>, <pull/118>, c:dec368f891234b700972db1a84bd0c6e4afdef7f,
+  qa:native_child_delivery.py, qa:test_native_child_delivery.py, qa:codex_model_hook.py, qa:host-delivery-contract.md\#native-child-delivery, st:, ht:, ot:.
 
 :codexDisposableDeliveryChange a pr:;
 l: 'test(qa): qualify disposable Codex provider delivery';
@@ -5621,7 +6019,7 @@ l: 'Repeat intake checks after a native pool tix proposal deferral';
 i: 'reviewer-retry-deferred-intake';
 on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
 n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
-n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary was pending at this checkpoint. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
 v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
 v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
 v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
@@ -5652,6 +6050,19 @@ ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df83
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-quarantined-ready-eligibility/turns?after=1035>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dev-detached-canary-08201642-review/turns?after=806>,
   b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, qa:test_native_pool_slot_capacity.py.
+
+:history :includes :boundClaimCanonicalTempChange.
+
+:boundClaimCanonicalTempChange a pr:;
+no: 148; :url <pull/148>; s: 'merged';
+m: c:4a2aeca1dc3c62b91f5f641040a0789a695add2c; at: '2026-12-09T13:49:04Z'^^dt:;
+l: 'test(qa): run bound claim checks under symlinked temporary roots';
+on: :workflowRoleStartupIntake, rg:;
+i: 'qa-bound-claim-canonical-temp';
+n: 'The signed bound-claim fixture resolves its own temporary directory before setting its XDG config and state roots. The normal workflow runner deliberately supplies a directory alias. This changes the fixture and keeps the CLI directory checks intact.';
+v: 'The standalone fixture previously failed trace enable with ENOTDIR on native SQLite and local workerd when the temporary directory had a symlink component. Both passed after canonicalization. Both hosts completed the full workflow with ordinary and aliased roots. Direct CLI use with a symlinked config still failed with ENOTDIR without creating state or config.';
+ev: <pull/148/files>, c:e0e4d341fce0c2dbbb62197bbcb2675cecf9eb40, qa:bound_claim_next.py, qa:run.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/qa-bound-claim-canonical-temp/turns?after=1520>.
 
 :history :includes :nativeBoundHostReceiptIdentityChange.
 
