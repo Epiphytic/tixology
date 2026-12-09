@@ -1947,7 +1947,7 @@ c: 'Codex runs a native child through collaboration.spawn_agent. The probe match
 c: 'The Claude controls use metadata-only export, a bad bearer and bare mode. The Codex controls use disabled hooks, untrusted hooks and a bad bearer. The Codex probe disables process logging and shell snapshots. Both probes check projected records and ordinary files in their temporary directories for fixture canaries. The Codex scan includes HOME, CODEX_HOME and the workspace. It omits only the seeded AGENTS.md at its original path when the bytes match the seeded bytes. The results apply to the configured listeners and scan locations. Full Codex child context, managed-provider delivery, retries on the native child route, host-wide persistence and egress, and the Phase P exit gate require other evidence.';
 i: qa:native_child_delivery.py, qa:codex_model_hook.py, qa:host_telemetry_probe.py, qa:codex_delivery_probe.py;
 t: qa:test_native_child_delivery.py, qa:host-delivery-contract.md\#native-child-delivery;
-r:seeAlso :isolatedHostTelemetryQualification, :codexDisposableProviderDelivery, :verifyNativeChildDeliveryAtLoopback.
+r:seeAlso :isolatedHostTelemetryQualification, :codexDisposableProviderDelivery, :verifyNativeChildDeliveryAtLoopback, :nativeChildDeliveryChange, <https://github.com/Epiphytic/tixology/pull/124/files>.
 
 :codexDisposableProviderDelivery a k:;
 u: :hostDeliveryQualification;
