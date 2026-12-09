@@ -406,3 +406,58 @@ For the idle test, use `--expect eventual`. This command waits up to 60 seconds 
 For the reboot test, enable persistent journal storage in the guest image.
 Use the job record to verify cleanup.
 Use the Ubuntu unattended-upgrade log to verify the separate unattended update test.
+
+### Test runner and held job
+
+Use a dedicated test GitHub App installation and a private test repository.
+Give the test runner access to the test repository only.
+Use the same upstream Git revision for the installer and supervisor.
+Use the Bel example configuration as the source for the test configuration.
+Set the App, account, paths, network, worker image, and verified asset values for the isolated test installation.
+Use the default `bel-ci` installation name for this fixture.
+Install the supervisor and worker from the upstream checkout as root.
+
+```sh
+bash scripts/runners/setup-bel-container.sh --config "$BEL_FIXTURE_CONFIG" --dry-run
+bash scripts/runners/setup-bel-container.sh --config "$BEL_FIXTURE_CONFIG"
+```
+
+`BEL_FIXTURE_CONFIG` is the path to the root-owned test configuration.
+The installer needs LXD with its own storage and network in the Ubuntu guest.
+The worker image and the Ubuntu package host can have different versions.
+The test App key, rootless Docker archives, runner assets, and test repository are installer inputs.
+
+Copy the contents of `qa/fixtures/bel-handoff-workload` to the root of the test repository.
+Put the workflow on the default branch of that repository.
+Run the workflow with a new gate ID for each job.
+
+```sh
+gate=$(openssl rand -hex 16)
+gh workflow run bel-update.yml --repo "$BEL_FIXTURE_REPOSITORY" -f "gate=$gate"
+```
+
+`BEL_FIXTURE_REPOSITORY` is the test repository in `OWNER/REPO` format.
+Use the test worker guest for the next steps.
+The gate directory in that guest is `/var/tmp/tix-bel-GATE_ID`.
+The action makes an `active.entered` file during the job.
+Wait for `active.entered` before the active job test.
+Use `touch active.release` in the gate directory to release the job.
+The action makes a `post.entered` file when the post action starts.
+Wait for `post.entered` before the post-job test.
+Use `touch post.release` in the gate directory to release the post action.
+A five-minute limit applies to each gate.
+The `post.complete` file records completion of the post action.
+Get the job record from GitHub to verify full cleanup and completion.
+
+For the active job test, run the package update after `active.entered` and before `active.release`.
+For the post-job test, release the active gate first.
+Run the package update after `post.entered` and before `post.release`.
+In both tests, compare the supervisor invocation ID with the ID from before the update.
+Release the held gate only after the package update ends.
+For the candidate, verify a successful post action, a successful job, and one subsequent supervisor start.
+
+Run the local gate test with this command.
+
+```sh
+python3 -m unittest discover -s qa -p test_bel_workload.py
+```

@@ -469,7 +469,18 @@ c: 'The fixture prepares an installed Bel supervisor and a control service on Ub
 c: 'The fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.';
 i: qa:bel_package_restart.py, <qa/README.md#bel-supervisor-restart-policy>;
 t: qa:test_bel_package_restart.py;
-r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence.
+r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence, :belHeldJobFixture.
+
+:belHeldJobFixture a k:;
+u: :belPackageRestartFixture;
+l: 'Hold the Bel test job and its post action';
+c: 'The isolated test repository supplies a manually started workflow for a Linux x64 Bel test runner. The workflow starts a Node action with a new gate ID. The main action records the active phase. The post action reads the saved gate ID and records the post phase. Each phase writes an entry marker and waits for its own release marker before it writes its completion marker. A phase fails after five minutes without a release.';
+c: 'Use the two entry markers to select when to run the package upgrade. Use the completion markers and the GitHub job record to check the action after the upgrade.';
+i: <qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>;
+t: qa:test_bel_workload.py;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange.
 
 :cliInstaller a k:;
 u: :release;
