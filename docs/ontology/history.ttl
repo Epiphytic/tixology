@@ -4273,6 +4273,35 @@ ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/dom
 
 :history :includes :w2cBuildDispatchPreviewChange.
 
+:history :includes :workflowBuildStartSequenceChange.
+
+:workflowBuildStartSequenceChange a pr:;
+l: 'feat(workflow): check the signed build start sequence';
+no: 117; :url <pull/117>; s: 'open';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+ev: <pull/117/files>, c:688caed76e895c967db8655bae3bb2f1d3c5c521;
+f: :workflowLifecycleQualificationChange, :w2cBuildDispatchPreviewChange;
+i: 'workflow-handoffs-2a';
+on: :workflowBuildStartSequence, :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, rg:;
+n: 'Use earlier build start receipts to calculate the sequence for the current workflow attempt. The server uses the existing start records and operation keys. Both repository ontology graphs record this change.';
+ev: c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs,
+  <blob/main/crates/cli/tests/workflow_build.rs>, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_build_dispatch_preview.py for native SQLite and local workerd. The signed fixture checks stale sequences, stale revisions, conflicting operation keys and a concurrent start. It checks that a lease without a start does not increase the sequence. It closes the connection before it reads the start response. It then restarts the host and compares the replay receipt with the saved receipt. The migration test compares the pin, start receipts and migration receipts before and after the rejected request.';
+v: 'Run the signed fixture with --legacy-start-host-config. The previous host records a build start receipt from a request without expected_sequence. The new host returns the same receipt for the same request. If the request adds expected_sequence with the same operation key, the new host returns HTTP 409. The test compares the pin digest, migration generation, build start rows and migration rows before and after the two requests.';
+v: 'The domain test checks the original request fingerprint. The CLI test checks the signed body with and without the option. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
+:checkStartSequenceFromAttemptReceipts a d:;
+l: 'Use prior start receipts to calculate the build start sequence';
+in: :workflowBuildStartSequenceChange;
+on: :workflowBuildStartSequence;
+n: 'Calculate the sequence from earlier receipts for the same task and attempt. Check the sequence only for a new effect. Keep the original request fingerprint when expected_sequence is absent.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, qa:workflow_build_dispatch_preview.py;
+r:seeAlso :fenceBuildStartByExactLeaseGeneration.
+
 :w2cBuildDispatchPreviewChange a pr:;
 l: 'feat(workflow): record builder start and explicit artifact dispatch';
 no: 71; :url <pull/71>; s: 'closed';
@@ -5459,6 +5488,129 @@ ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
 
+
+:history :includes :detachedReviewRoleEnrollmentChange.
+
+:detachedReviewRoleEnrollmentChange a pr:;
+l: 'fix(workflow): verify pool capacity and route detached reviews';
+no: 107; :url <pull/107>; s: 'merged';
+m: c:7147292af61a4017d96875486fc2b3f9f4e887e3; at: '2026-12-09T09:45:42Z'^^dt:;
+on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
+n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
+v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
+n: 'The ordinary route also requests exact grant replay. If the grant commits and its reply is lost, a retry checks the same grant and can publish the route. This uses the same request as detached enrollment.';
+v: 'The ordinary lost-reply fixture reproduced the missing route before the correction. All 26 focused operator tests passed after the correction.';
+ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907, c:d3e90b23215a4038e34de5e1de603495c5401bb2;
+i: 'pool-detached-role-enrollment-on-release';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
+n: 'The candidate records a detached review release for optional-beads-sync generation b224251c and operation 7489bda1. It identifies turns 891 and 894 as progress records without a generation marker. The listener required a live claim and a legacy readiness record or a generation marker. The candidate reports that the reviewer and operations grants were absent after release.';
+n: 'The candidate records restoration of both roles for the exact leaf and a signed review decision for changes. For generation c30fdaa6, the candidate identifies the marker in turn 909 as evidence that the listener enrolled both roles before release.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing. The candidate reports that the release-between-scans fixture failed on the previous listener because the active route was absent. It reports 11 passing tests in 0.08 s. The fixture checks a disconnect before the grant commit and a lost reply after the commit.';
+v: 'The fixture verifies both role grants and the role readbacks. It tests denial for a different scope, claim or receipt. It tests denial after reassignment and after a review decision. It also verifies the existing route and the live generation-marker path.';
+n: 'Retire a role after an interrupted grant request when the service confirms that the grant ID is absent and the local grant record does not exist. The listener can then stop the role keeper and continue retirement.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing qa.test_native_pool_slot_capacity. The integration worktree passed 18 tests. The retirement test checks a grant that did not commit before the route became stale.';
+v: 'Set TIXOLOGY_TEST_URL to a disposable Native SQLite or local Workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test grant_replay. The candidate reports HTTP 409 for exact replay on the Native SQLite base and passing tests in 0.42 s on Native SQLite and 0.30 s on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review independent_roles_enroll_and_read_back_after_detached_release with the same disposable host. This test checks late grant enrollment, exact replay and independent review. The candidate reports passes in 0.69 s on Native SQLite and 0.45 s on local Workerd.';
+ev: c:dde00732350e590b701260b8d298b8294f33cc44, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=890>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=908>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=929>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=935>,
+  <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs, test:detached_claim_review.rs,
+  st:, ht:, ot:.
+
+:requireCurrentSignedReleaseForDetachedRoleEnrollment a d:;
+l: 'Use the current signed release for detached role enrollment';
+in: :detachedReviewRoleEnrollmentChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff;
+n: 'Use the signed release receipt for the original claim. Compare it with the current detached review record before the listener issues a grant. Use the existing exact leaf scope and the existing reviewer and operations grant actions. Keep the same grant IDs for a retry.';
+ev: <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>.
+
+:recoverExactProjectGrantAfterReplyLoss a d:;
+l: 'Recover the same project grant after a lost reply';
+in: :detachedReviewRoleEnrollmentChange;
+on: :exactProjectGrantReplay, :delegation, :detachedReviewRoleEnrollment;
+n: 'Use the same grant ID and parameters for a retry. Require current parent grant authority. Return the existing grant only when the issuer and grant parameters agree.';
+ev: <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs,
+  test:detached_claim_review.rs, qa:test_native_pool_routing.py.
+
+:history :includes :signedNativeSlotCapacityChange.
+
+:signedNativeSlotCapacityChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Check native slot capacity before waking for open work';
+i: 'pool-observer-signed-capacity-undercount';
+f: :scopedBuildObservationChange, :lostTixInvestigationChange;
+on: :observeSignedNativeSlotCapacity, :observeScopedBuildActivity, rg:;
+n: 'Use a signed task status read from each slot signer to check its current claim across task branches. A retained review claim occupies a slot. Require current local claim-wait evidence and signed settlement of the preceding claim to establish idle capacity. Treat missing or stale evidence as unknown. Keep periodic checks and process and lease alerts.';
+n: 'Supply an operator patch for the private observer and sentry. Application to the live monitor remains with the operator.';
+n: 'Check the exact release receipt when signed status shows awaiting_review, reviewing, held or accepted. Task status alone gives no proof of idle capacity for these states.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity. Six tests passed on the integration worktree. The detached release test checks each of the four review and hold states with and without a release receipt.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the capability, evidence and history links in both graphs.';
+ev: c:06603d20096fe5dcd75d479393df48a76e0323c0, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-capacity-undercount>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch,
+  b:integrations\/native-pool\/README.md, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
+:history :includes :nativePoolTixProposalRecheckChange.
+
+:nativePoolTixProposalRecheckChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Repeat intake checks after a native pool tix proposal deferral';
+i: 'reviewer-retry-deferred-intake';
+on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
+n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
+v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
+v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
+ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=957>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=958>,
+  b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
+  b:deploy\/native-pool\/README.md, qa:test_native_pool_listener.py, st:, ht:, ot:.
+
+:recheckPendingNativePoolTixProposals a d:;
+l: 'Use current intake evidence for each pending tix proposal';
+in: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :reviewedProposals;
+n: 'A recoverable intake deferral leaves the proposal eligible for a new assessment. A signed settled outcome ends local assessment of that proposal. A new approval attempt uses the current proposal, authorization, target version and evidence.';
+ev: b:deploy\/native-pool\/reviewer-intake.patch, qa:test_native_pool_listener.py.
+
+:history :includes :scopedNativeQueueEligibilityChange.
+
+:scopedNativeQueueEligibilityChange a :Change;
+l: 'Check the idle slot signer for native queue eligibility';
+i: 'pool-observer-quarantined-ready-eligibility';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange;
+on: :observeScopedNativeQueueEligibility, :observeSignedNativeSlotCapacity, rg:;
+n: 'The sentry reported a quarantined open tix that the idle slot signer could not claim. The observer and sentry now require the same tix ID in that slot’s signed ready pages.';
+v: 'The idle-only baseline reproduced the erroneous wake. On integration, nine slot tests, thirteen routing tests, seven reviewer listener tests, five monitor tests and nine sentry classifier checks passed. Missing exit evidence remained unknown.';
+ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df839689c406a90a0010d2368f975846,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-quarantined-ready-eligibility/turns?after=1035>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/dev-detached-canary-08201642-review/turns?after=806>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, qa:test_native_pool_slot_capacity.py.
+
+:history :includes :nativeBoundHostReceiptIdentityChange.
+
+:nativeBoundHostReceiptIdentityChange a :Change;
+l: 'Check the original host identity when a PID is reused';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange, :scopedNativeQueueEligibilityChange;
+on: :observeNativeBoundHostLiveness, :observeSignedNativeSlotCapacity, :supervisedWorkerLoop, rg:;
+n: 'A later process can reuse a host PID after the host stops. The earlier observer used PID presence to mark the host as running. The isolated regression reproduced this for slot 2.';
+n: 'Record the child UID and start time once. Use one liveness classifier in the observer and sentry. Keep a terminal receipt authoritative for exit. Treat a live PID without comparable receipt identity as unknown. Keep signed occupancy and queue gates separate from process liveness.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity qa.agent_turn.HostReceiptIdentity. Check terminal, missing, matching, replaced and unreadable processes and older receipts. Check that the initial, renewed and terminal receipts keep one identity, including a null result after an unavailable read. Check both readers against the same process data. Run the observer and sentry checks on the patched disposable monitor.';
+v: 'Refresh the plugin in a disposable Codex home. Compare the installed files with the selected reviewed tree before testing and before rollout. Check the integration order with PR 108, which also selects version 0.13.1.';
+ev: <pull/107/files>, <pull/108>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reused-host-pid-17531-20261209/turns?after=1069>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, b:integrations\/native-pool\/README.md,
+  b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/process_identity.py,
+  b:integrations\/agent-turn\/scripts\/build-observer.py, qa:agent_turn.py, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
 :history :includes :legacyChangesRequestedDetachedHoldChange.
 
 :legacyChangesRequestedDetachedHoldChange a pr:;
@@ -5512,34 +5664,92 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
 
-:history :includes :workflowBuildStartSequenceChange.
+:history :includes :stackIntegrationEvidenceChange.
 
-:workflowBuildStartSequenceChange a pr:;
-l: 'feat(workflow): check the signed build start sequence';
-no: 117; :url <pull/117>; s: 'open';
+:stackIntegrationEvidenceChange a pr:;
+no: 119; :url <pull/119>; s: 'merged'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+m: c:c02564cc2b5692614c39e53744e19692d342a609; at: '2026-12-09T10:28:21Z'^^dt:;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
-ev: <pull/117/files>, c:688caed76e895c967db8655bae3bb2f1d3c5c521;
-f: :workflowLifecycleQualificationChange, :w2cBuildDispatchPreviewChange;
-i: 'workflow-handoffs-2a';
-on: :workflowBuildStartSequence, :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, rg:;
-n: 'Use earlier build start receipts to calculate the sequence for the current workflow attempt. The server uses the existing start records and operation keys. Both repository ontology graphs record this change.';
-ev: c:dd364f68b651d88397f98970a25145b39d4de4d2,
-  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs,
-  <blob/main/crates/cli/tests/workflow_build.rs>, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
-v: 'Run qa/workflow_build_dispatch_preview.py for native SQLite and local workerd. The signed fixture checks stale sequences, stale revisions, conflicting operation keys and a concurrent start. It checks that a lease without a start does not increase the sequence. It closes the connection before it reads the start response. It then restarts the host and compares the replay receipt with the saved receipt. The migration test compares the pin, start receipts and migration receipts before and after the rejected request.';
-v: 'Run the signed fixture with --legacy-start-host-config. The previous host records a build start receipt from a request without expected_sequence. The new host returns the same receipt for the same request. If the request adds expected_sequence with the same operation key, the new host returns HTTP 409. The test compares the pin digest, migration generation, build start rows and migration rows before and after the two requests.';
-v: 'The domain test checks the original request fingerprint. The CLI test checks the signed body with and without the option. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+l: 'test(workflow): verify reviewed stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+f: :w2dBuilderScopeWakePreviewChange, :slot3RetainedHostExitQualification, :workflowLifecycleQualificationChange;
+on: :stackIntegrationEvidenceVerification, :workflowBuilderScopeWakePreview, :workflowRuntimePinning,
+  :cliReleasePublication, :verification, rg:;
+n: 'The change starts from main at dd364f68b651d88397f98970a25145b39d4de4d2 on branch docs/stack-integration-evidence-dec09. The signed evidence packet is in PR 119 at commit f7973c2.';
+n: 'At the reviewed head 4524c23, the packet had 15 new files. The SHA-256 of the sorted sha256 manifest of these files was 7ca61144d64afc8394e651dfbcca65526d4814a56dbf365e5acfab49346d452c. The verifier qa/stack_integration_evidence.py had SHA-256 1eade4cefa4798209a691a1236814574a87d433b49edabc2cdf4643bbc5a5b63. Its tests qa/test_stack_integration_evidence.py had SHA-256 c681b5a9558d7d935b913882d59615f0e0f0c5af6d2ffa665477dcc1466432cb. The pins had SHA-256 59130a16bcff6fc59342be87b5b2f404f4255c9088e692d489009a5232e6322d. The GitHub receipts had SHA-256 45036b2494fa67d644d1cd04df2817a21db74a835370e9c24c82828741c6fda3.';
+n: 'The packet supports the rework of workflow-reviewed-stack-integration in comment 1199. It adds the verifier, its tests and retained receipts under qa/fixtures/stack-integration-evidence. The fixture README describes each record and the reproduction commands. The retained service readback records the unconsumed changes_requested review at readiness 697 for revision 2 at the PR 79 head. It also records the supported hold 69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e for the same generation and revision. The prior verdict stays in effect. Only an authorized service transition can settle it.';
+n: 'PR 78 merged reviewed head 55250356f4f985ee0691bf415141ce4b20729080 as ce2494b297ddcee161e6a2169875200a7e8a8e6b at 2026-12-07T17:27:20Z, with first parent eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e. PR 79 merged reviewed head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 as 0612e111264573b3685f9e1bf30ae5643314b329 at 2026-12-07T17:44:26Z, with first parent ce2494b297ddcee161e6a2169875200a7e8a8e6b. Each reviewed head has the same tree as its merge. Both merges are ancestors of dd364f68b651d88397f98970a25145b39d4de4d2. The merges changed 15 and 6 paths. None of these paths matches the 20 Release checks pull request path rules. GitHub reports zero check runs and zero commit statuses on each reviewed head.';
+n: 'The packet pins seven main release run attempts. Runs 47878968636 for PR 78 and 47882382349 for PR 79 succeeded. In each, select succeeded and build and publish were skipped. Run 47867404617 attempts 1 and 2 for PR 50, and runs 47871283000, 47873668930 and 47875666696 for PRs 63, 65 and 77, failed. In each of these five attempts, select and the x86_64 Linux build succeeded, the other three builds failed and publish was skipped.';
+n: 'The retained receipts record one passing default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission test on Native SQLite and on local Workerd. Both runs used a clean checkout of the exact PR 79 head and tree 720e8b5c45d3bae6278998ffbfa75d80b3da085b on 2026-12-08 between 20:35:13Z and 20:36:18Z. The retained signed phase-wake receipts record exit 0 on Native SQLite at 2026-12-07T23:28:07Z and on local Workerd at 2026-12-07T23:30:25Z. Both receipts identify the PR 79 phase fixture by SHA-256 01e6781e4eea5b87d2eb772187662a1424893c3c1e6b909b8f3e018c4013df7e. The local code review extracts record a Go result from claude-sonnet-5-5 for each exact head.';
+n: 'The retained DEV approval e8e051efdc89b3d28b8ba46f4a7e0546ccbcce4cea0db2587e62cc7614a49274 created /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Its signed readback has 27 triples and SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The readback cites the history graph at af74e5799b4116fbcca81cef4baf78f5a58f98a1.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py. All 10 tests passed on the reviewed source. They check the local environment, the Worker build command, the Release checks path filter, the release job sets, the retained review, the readback bytes, the approved graph, both log digests, the exact checkout and the single passing test.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py. On the reviewed source it exited 0. It reported 2 PRs with 0 Release checks matches and 0 check runs or statuses, 7 release attempts with the expected jobs, 27 approved DEV triples, and 1 passing default admission test with a verified phase-wake receipt on each of 2 hosts.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py --github. On 2026-12-09 the read-only GitHub responses were equal to the retained receipts and the command exited 0. The first attempt failed with a network timeout and exit 1. The repeated attempt passed.';
+v: 'The ontology review separately confirmed the PR 79 identity, the head check and status counts, and the jobs of the release runs with the GitHub API. It confirmed the merge parents, tree identity, path counts and phase fixture digest with Git, and the cited comments with signed dev readback.';
+v: 'Limitation: this review did not run --default-hosts or --dev-readback. The host results and the DEV export come from the retained receipts and bytes. Local build digests can change with compiler versions and paths.';
+ev: <blob/main/qa/stack_integration_evidence.py>, <blob/main/qa/test_stack_integration_evidence.py>,
+  <blob/main/qa/fixtures/stack-integration-evidence/README.md>,
+  <blob/main/qa/fixtures/stack-integration-evidence/pins.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/github.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/tix-provenance.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/local-code-reviews.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-approval.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-readback.ttl>,
+  <pull/78>, <pull/79>, c:55250356f4f985ee0691bf415141ce4b20729080, c:ce2494b297ddcee161e6a2169875200a7e8a8e6b,
+  c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, c:0612e111264573b3685f9e1bf30ae5643314b329,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  <actions/runs/47878968636>, <actions/runs/47882382349>, <actions/runs/47867404617/attempts/1>,
+  <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>, <actions/runs/47873668930>,
+  <actions/runs/47875666696>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=620>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=672>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=673>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=697>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=822>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1198>,
+  st:, ht:, ot:.
 
-:checkStartSequenceFromAttemptReceipts a d:;
-l: 'Use prior start receipts to calculate the build start sequence';
-in: :workflowBuildStartSequenceChange;
-on: :workflowBuildStartSequence;
-n: 'Calculate the sequence from earlier receipts for the same task and attempt. Check the sequence only for a new effect. Keep the original request fingerprint when expected_sequence is absent.';
-ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  ms:0032_workflow_build_dispatch.sql, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :fenceBuildStartByExactLeaseGeneration.
+:retainHistoricalReleaseFailures a d:;
+l: 'Keep the four historical release failures and do not backfill them';
+in: :stackIntegrationEvidenceChange;
+on: :cliReleasePublication, :stackIntegrationEvidenceVerification;
+n: 'Coordinator-signed comment 831 records the 2026-12-08 maintainer decision to retain the failures for releases v0.22.0, v0.23.0, v0.24.0 and v0.25.0. Do not rerun runs 47867404617, 47871283000, 47873668930 or 47875666696. Do not backfill their tags or assets. Use newer releases through normal versioning. The audit keeps all four runs as failures. The PR 79 review and DEV handoff gates still apply.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=830>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=815>,
+  <actions/runs/47867404617/attempts/1>, <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>,
+  <actions/runs/47873668930>, <actions/runs/47875666696>.
+
+:history :includes :stackIntegrationEvidenceReviewCorrection.
+
+:stackIntegrationEvidenceReviewCorrection a :Change;
+l: 'Correct provenance and reproduce the checks for the PR 79 stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+in: :stackIntegrationEvidenceChange;
+f: :stackIntegrationEvidenceChange;
+on: :stackIntegrationEvidenceVerification, :verification, rg:;
+n: 'The independent Opus review stack-evidence-opus-dec09.txt examined PR 119 at head 4524c231b81d8d834ad8b77fd0732cc52924f903. The review has SHA-256 f851491fb6efebf09a289e252f3ced0ebde1f96ad451d63ddcc0b5e5ea1c5f88. It confirms the evidence for the three requests in review 697 and identifies four corrections for the packet. The service verdict for review 697 is changes_requested.';
+n: 'The signed readback stack-831-838-readback.json has SHA-256 ce6911b1b431f7922e26d40fb3507efb83e746521d21f673e33e2402d2eb8b5c. The coordinator key f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91 signed comments 831 and 838. Comment 831 records the maintainer decision. Comment 838 relays the independent Opus assessment. Comment 1193 gives the instruction to proceed with the previously authorized hold. Sequence 1195 belongs to pool-capacity-retained-review-claims.';
+n: 'Preserve the canonical host fixture log bytes and digests. Check new host receipts against their own logs. Verify the historical release versions and tag absence with read-only GitHub evidence. Use SHA-256 to check each private archived review transcript. The packet contains the transcript digests and provenance.';
+v: 'The first correction passed 15 unit checks and the offline packet verifier. Three additional tests reject an omitted release run, a changed retained generation or revision, and an export approved by its proposer. All 18 passed after the verifier correction. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py to check the coordinator signer fields, the historical version checks, the archive digest checks and the new host receipt format. Run python3 qa/stack_integration_evidence.py --github --transcripts DIR to compare the packet with the GitHub responses and private archive digests.';
+v: 'Run cargo test --offline --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
+ev: c:4524c231b81d8d834ad8b77fd0732cc52924f903, <pull/119/files>,
+  qa:stack_integration_evidence.py, qa:test_stack_integration_evidence.py,
+  qa:fixtures\/stack-integration-evidence\/README.md, qa:fixtures\/stack-integration-evidence\/tix-provenance.json,
+  qa:fixtures\/stack-integration-evidence\/local-code-reviews.json, qa:fixtures\/stack-integration-evidence\/github.json,
+  qa:fixtures\/stack-integration-evidence\/pins.json,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1192>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=1194>,
+  st:, ht:, ot:.
 
 :history :includes :taskQueueCompletionSummaryChange.
 

@@ -1,0 +1,25 @@
+{
+  "sha": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+  "tree": "720e8b5c45d3bae6278998ffbfa75d80b3da085b",
+  "host": "worker",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--manifest-path",
+    "qa/Cargo.toml",
+    "--test",
+    "workflow_preview_default",
+    "default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission",
+    "--",
+    "--exact"
+  ],
+  "started_unix": 1796762152.992855,
+  "ended_unix": 1796762178.190451,
+  "exit": 0,
+  "log_sha256": "09bf1ffbb125f40fc923f29d4b13066f9628f61a301add2b9ee1f61fa6045ca9",
+  "binary_sha256": {
+    "index_bg.wasm": "3a4b47baa6a8f5850876a27f24ea440291f63833729ff99b3d7215ea82efd700"
+  },
+  "clean_tree": true
+}
