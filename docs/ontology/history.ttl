@@ -6104,7 +6104,7 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 :spiffeLoopbackEdgeEvidenceChange a pr:;
 no: 151; :url <pull/151>; s: 'open';
 v: 'Signed original-ticket submission 1558 identifies fb1d0ef6 as the local qualification evidence; signed 1561 records the subsequent fixture verification. The implementation fixture remains separately tracked in PR 115.';
-ev: <pull/151/files>, c:554a7f307f28d26e790f14162a8acc223d90848d, c:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e, <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>;
+ev: <pull/151/files>, c:554a7f307f28d26e790f14162a8acc223d90848d, c:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e, <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1560>;
 l: 'docs(qa): record the original SPIFFE loopback qualification';
 on: :spiffe, :verification, rg:;
 i: 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4', 'spiffe-loopback-mtls-test-service';
