@@ -1522,6 +1522,18 @@ t: w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/ph
 r:seeAlso :workflowTaskAuthorizationPreview, :phaseAcceptanceGates, :migrations, :cliWorkflowStatus, :workflowLegacyFencing,
   :workflowPinMigration, :recordTrustedWorkflowPhaseIntake, <https://github.com/Epiphytic/tixology/pull/50/files>.
 
+<urn:tixology:repo:workflowSuggestionIntake> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionPoolReplayQualificationChange> .
+<urn:tixology:repo:workflowSuggestionIntake> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+<urn:tixology:repo:workflowSuggestionIntake> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
+
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#comment> "The QA runner builds the preview Worker before it starts Wrangler. The startup time limit applies after the build." .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#comment> "The signed suggestion-pool test checks the same sequence on native SQLite and local workerd. It compares the workflow state, digest and steps. It compares the receipt transition, digest, initial and final state, actor and work revision. It compares the proposal decision, the number of pending proposals and the IDs in the ready queue. Approval from the proposer returns 403. The independent reviewer approves the proposal and sends the intake event with its proposal ID. A retry returns the same receipt. A retry with a different proposal ID returns 409." .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://github.com/Epiphytic/tixology/pull/129/files> .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionIntake> .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionPoolReplayQualificationChange> .
+<urn:tixology:repo:workflowPluginQualification> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+<urn:tixology:repo:workflowPluginQualification> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
+
 :workflowSuggestionIntake a k:;
 u: :workflowRuntimePinning;
 l: 'Preproduction signed suggestion intake';

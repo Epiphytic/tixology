@@ -4998,6 +4998,25 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :history :includes :predeterminedTreeSubmitFixtureChange.
 
+:history :includes :workflowSuggestionPoolReplayQualificationChange.
+
+:workflowSuggestionPoolReplayQualificationChange a pr:;
+l: 'test(workflow): compare signed suggestion replay across both hosts';
+no: 129; :url <pull/129>; s: 'open'; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
+i: 'workflow-handoffs-2a';
+f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
+on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;
+n: 'Add a QA entry point for the shipped suggestion-pool package. Send the same sequence of signed operations to native SQLite and local workerd. Compare the public workflow, proposal and queue results after each step.';
+n: 'Give the proposer approval scope. Check that the service rejects approval from the proposer. Use a different signer for proposal approval. Use this reviewer for the intake event with the approved proposal ID. Check that a retry returns the same receipt. Check that a retry with a different proposal ID returns 409.';
+n: 'Build the preview Worker before starting Wrangler. This gives Wrangler its full startup time after the build.';
+n: 'This record describes the receipt fields and queue checks in both ontology files. It also records the merge commit and time of PR 120.';
+ev: qa:run.py, test:workflow_runtime.rs, <blob/main/crates/workflow/packages/suggestion-pool.ttl>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1329>,
+  <pull/105>, <pull/110>, <pull/120>, c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, st:, ht:;
+v: 'Use python3 qa/run.py --suggestion-pool-parity to run the two-host test. Start with an empty build directory. Run the same command again with the build output from the first run.';
+v: 'Use cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
+
 :predeterminedTreeSubmitFixtureChange a pr:;
 l: 'test(workflow): exercise declared submit handoff fixtures';
 no: 90; :url <pull/90>; s: 'merged';
