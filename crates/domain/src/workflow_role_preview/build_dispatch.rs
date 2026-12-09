@@ -36,6 +36,18 @@ struct BuildStart {
     lease_generation: i64,
     lease_event_id: String,
     idempotency_key: String,
+    #[serde(
+        default,
+        deserialize_with = "present_sequence",
+        skip_serializing_if = "Option::is_none"
+    )]
+    expected_sequence: Option<i64>,
+}
+
+fn present_sequence<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 #[derive(serde::Deserialize, Serialize)]
@@ -147,6 +159,14 @@ impl Operation<'_> {
                 "invalid workflow builder lease witness",
             ));
         }
+        if input
+            .expected_sequence
+            .is_some_and(|sequence| sequence <= 0)
+        {
+            return Err(Failure::bad_request(
+                "invalid workflow build start sequence",
+            ));
+        }
         if !build_dispatch_preview_digest(&input.workflow_digest) {
             return Err(stale());
         }
@@ -200,6 +220,20 @@ impl Operation<'_> {
             .is_some()
         {
             return Err(conflict("this workflow builder lease has already started"));
+        }
+        if let Some(expected_sequence) = input.expected_sequence {
+            let sequence = self
+                .query(
+                    "SELECT COUNT(*) + 1 AS sequence FROM workflow_attempt_build_starts
+                     WHERE task_id = ?1 AND attempt = ?2 AND generation < ?3",
+                    &[json!(id), json!(attempt), json!(input.lease_generation)],
+                )?
+                .pop()
+                .and_then(|row| row["sequence"].as_i64())
+                .ok_or_else(Failure::internal)?;
+            if expected_sequence != sequence {
+                return Err(conflict("workflow build start sequence is stale"));
+            }
         }
         self.evaluate_build_dispatch(&binding.digest, false)?;
         self.query(
@@ -491,5 +525,28 @@ impl Operation<'_> {
             args,
         )?);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_build_start_keeps_its_request_fingerprint() {
+        let input: BuildStart = serde_json::from_value(json!({
+            "workflow_digest": "digest",
+            "expected_revision": 7,
+            "expected_state": "ready",
+            "enrollment_grant_id": "grant",
+            "lease_generation": 2,
+            "lease_event_id": "lease",
+            "idempotency_key": "key"
+        }))
+        .unwrap();
+        assert_eq!(
+            digest_json(b"tixology-workflow-build-start-v1\0", &json!([1, input])),
+            "575c44453b39515f884485ac50aa5e29629517fe97d3e51e5205c5feacaf45c6"
+        );
     }
 }

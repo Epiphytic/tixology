@@ -60,6 +60,9 @@ pub(super) enum Command {
         /// Event ID of the exact builder lease claim
         #[arg(long, value_parser = hex_id::<64>)]
         lease_event: String,
+        /// Expected build start sequence for this attempt
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_sequence: Option<i64>,
     },
     /// Dispatch an exact committed artifact to ontology review
     Dispatch {
@@ -81,9 +84,10 @@ impl Command {
                 scope,
                 lease_generation,
                 lease_event,
-            } => (
-                scope.route("start")?,
-                json!({
+                expected_sequence,
+            } => {
+                let route = scope.route("start")?;
+                let mut body = json!({
                     "workflow_digest": scope.workflow_digest,
                     "expected_revision": scope.work_revision,
                     "expected_state": ARTIFACT_READY,
@@ -91,8 +95,12 @@ impl Command {
                     "lease_generation": lease_generation,
                     "lease_event_id": lease_event,
                     "idempotency_key": scope.key,
-                }),
-            ),
+                });
+                if let Some(sequence) = expected_sequence {
+                    body["expected_sequence"] = json!(sequence);
+                }
+                (route, body)
+            }
             Self::Dispatch {
                 scope,
                 artifact_event,

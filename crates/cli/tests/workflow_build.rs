@@ -170,13 +170,30 @@ mod preview {
                 "start-key",
             ];
             start.extend_from_slice(digest_args);
-            exchange(
-                &start,
-                &format!("{ATTEMPT}/start"),
-                json!({"workflow_digest":digest,"expected_revision":9,"expected_state":READY,
+            let start_route = format!("{ATTEMPT}/start");
+            let mut start_body = json!({"workflow_digest":digest,"expected_revision":9,"expected_state":READY,
                     "enrollment_grant_id":"enrollment","lease_generation":3,"lease_event_id":LEASE,
-                    "idempotency_key":"start-key"}),
-            );
+                    "idempotency_key":"start-key"});
+            exchange(&start, &start_route, start_body.clone());
+            if digest == DIGEST {
+                start.push("--expected-sequence=12");
+                start_body["expected_sequence"] = json!(12);
+                exchange(&start, &start_route, start_body);
+                for invalid in [
+                    "--expected-sequence=0",
+                    "--expected-sequence=-1",
+                    "--expected-sequence=9223372036854775808",
+                ] {
+                    *start.last_mut().unwrap() = invalid;
+                    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+                        .args(["workflow", "build"])
+                        .args(&start)
+                        .output()
+                        .unwrap();
+                    assert_eq!(output.status.code(), Some(2));
+                    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid value"));
+                }
+            }
             let mut dispatch = vec![
                 "dispatch",
                 "--task",

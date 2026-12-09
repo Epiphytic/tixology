@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5509,3 +5511,28 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :workflowBuildStartSequenceChange.
+
+:workflowBuildStartSequenceChange a :Change;
+l: 'Check the signed build start sequence';
+f: :workflowLifecycleQualificationChange, :w2cBuildDispatchPreviewChange;
+i: 'workflow-handoffs-2a';
+on: :workflowBuildStartSequence, :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, rg:;
+n: 'Use earlier build start receipts to calculate the sequence for the current workflow attempt. The server uses the existing start records and operation keys. Both repository ontology graphs record this change.';
+ev: c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs,
+  <blob/main/crates/cli/tests/workflow_build.rs>, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_build_dispatch_preview.py for native SQLite and local workerd. The signed fixture checks stale sequences, stale revisions, conflicting operation keys and a concurrent start. It checks that a lease without a start does not increase the sequence. It closes the connection before it reads the start response. It then restarts the host and compares the replay receipt with the saved receipt. The migration test compares the pin, start receipts and migration receipts before and after the rejected request.';
+v: 'Run the signed fixture with --legacy-start-host-config. The previous host records a build start receipt from a request without expected_sequence. The new host returns the same receipt for the same request. If the request adds expected_sequence with the same operation key, the new host returns HTTP 409. The test compares the pin digest, migration generation, build start rows and migration rows before and after the two requests.';
+v: 'The domain test checks the original request fingerprint. The CLI test checks the signed body with and without the option. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
+:checkStartSequenceFromAttemptReceipts a d:;
+l: 'Use prior start receipts to calculate the build start sequence';
+in: :workflowBuildStartSequenceChange;
+on: :workflowBuildStartSequence;
+n: 'Calculate the sequence from earlier receipts for the same task and attempt. Check the sequence only for a new effect. Keep the original request fingerprint when expected_sequence is absent.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, qa:workflow_build_dispatch_preview.py;
+r:seeAlso :fenceBuildStartByExactLeaseGeneration.
