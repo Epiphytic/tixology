@@ -1,0 +1,765 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:bindOrderedRdfPartDigests a tx:Decision ;
+    rdfs:label "Bind ordered RDF part digests and keep whole-statement boundaries" ;
+    rdfs:comment "Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap." ;
+    tx:affects tx:deterministicTurtleEncoding,
+        tx:orderedRdfPackingV1 ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_packing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs> ;
+    tx:recordedIn tx:deterministicRdfUploadA2Change .
+
+tx:boundedRdfMatching a tx:Decision ;
+    rdfs:label "Match adjacent blank nodes within a fixed comparison budget" ;
+    rdfs:comment "Use already-mapped neighbors to narrow possible blank-node matches before backtracking. Exercise an RDF collection with a long blank-node chain on local workerd while retaining a fixed search limit." ;
+    tx:affects tx:rdfImports,
+        tx:verification ;
+    tx:evidence commit:0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1 ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:compareIndexedNamedAssertionsFirst a tx:Decision ;
+    rdfs:label "Compare indexed named assertions and keep an equivalent parsed-graph fallback" ;
+    rdfs:comment "Use the index revisions for the named assertions only when both revisions are complete. Keep blank-node matching on the parsed graphs. Use the parsed-graph comparison when either index is unavailable, with the same result and the same budget." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=870> ;
+    tx:recordedIn tx:semanticRdfRevisionComparisonChange .
+
+tx:expireIdleRdfStagesInMaintenance a tx:Decision ;
+    rdfs:label "Expire idle RDF stages and collect them in host maintenance" ;
+    rdfs:comment "Replace the seven-day open stage lifetime with an idle deadline of 24 hours that authorized activity renews. Do not renew an upload after its source version changed. Keep the seven-day receipt deadline. Move collection from stage begin to native maintenance and the workerd alarm, with a fixed bound on rows for each batch." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_lifecycle.py> ;
+    tx:follows tx:stagePartValidationChange ;
+    tx:recordedIn tx:boundedRdfStagingChange .
+
+tx:immutableImportedHistory a tx:Decision ;
+    rdfs:label "Append RDF history assertions through distinct source bindings" ;
+    rdfs:comment "Allow a history graph to be added or replayed, and reject policy-selected replacements of its assertions. A separate source binding can append new history facts." ;
+    tx:affects tx:authority,
+        tx:memory,
+        tx:rdfImports ;
+    tx:evidence commit:5604ea692751ec0422b30bc9f90669fde536d271 ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:implementationReviewWorkflow a tx:Decision ;
+    rdfs:label "Track and verify implementation phases before integration" ;
+    rdfs:comment "Track phases in Beads. Assign Sol Rust agents isolated worktrees and file ownership. Start with failing tests, verify affected hosts and profile bounded workloads. Claude auto-reviews the plan and each phase. Verify fixes before opening the PR and require user authorization to merge." ;
+    tx:affects tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a385a1cf775aef208ca792976d7a67115ce87baa/AGENTS.md#build-and-review-preferences> ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:importTurtleMediaType a tx:Decision ;
+    rdfs:label "Serve imported Turtle graphs with one media type" ;
+    rdfs:comment "Use text/turtle for imported graph exports on both hosts, consistent with regular Turtle export. Assert the exact response media type in the shared signed graph round-trip test." ;
+    tx:affects tx:context,
+        tx:rdfImports,
+        tx:verification ;
+    tx:evidence commit:2249af7fec0e37d86efbc24bfafa23add1996a10 ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:independentCompletionTimes a tx:Decision ;
+    rdfs:label "Retain separate Beads and native completion timestamps" ;
+    rdfs:comment "Review found that requiring identical native and source completion times blocked ordinary Beads closure sync. Allow an accepted closed source revision to update imported fields and preserve its own closed_at while leaving the native scheduler completion intact. An applied source reopening conflicts." ;
+    tx:affects tx:beadsImports,
+        tx:importConflicts,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2249af7fec0e37d86efbc24bfafa23add1996a10/qa/tests/imports.rs>,
+        commit:f112cab19a877ab01ec6f96ccd2c016463981f84 ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:supersedes tx:nativeCompletionProvenance .
+
+tx:keepRdfLimitDiagnosticOnComparisonExhaustion a tx:Decision ;
+    rdfs:label "Keep the existing RDF limit response when graph comparison exhausts its budget" ;
+    rdfs:comment "Return HTTP 413 with RDF graph exceeds processing limits when the comparison needs more than its blank-node or step limit. Keep the active source version and its assertions. Existing clients can continue to use the same response body." ;
+    tx:affects tx:rdfImports,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=866> ;
+    tx:recordedIn tx:semanticRdfRevisionComparisonChange .
+
+tx:keepSynchronousRdfCommitLimitsUntilC2 a tx:Decision ;
+    rdfs:label "Keep the synchronous RDF commit limits until incremental validation" ;
+    rdfs:comment "Check the existing publication limits at commit instead of at begin. A larger reservation can be staged, but commit stays in the bounded synchronous publisher. Advertise both limits so that a client can see the difference. Incremental validation, validation-generation checks for a reissued grant and publication fences are in phase C2. Proposal submission and separately retained proposals are in phase C3." ;
+    tx:affects tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
+    tx:recordedIn tx:boundedRdfStagingChange .
+
+tx:preflightCompleteRdfInputLocally a tx:Decision ;
+    rdfs:label "Validate complete bounded Turtle input before remote submission" ;
+    rdfs:comment "Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit." ;
+    tx:affects tx:deterministicTurtleEncoding,
+        tx:rdfPublicationPreflightV1 ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs> ;
+    tx:recordedIn tx:deterministicRdfUploadA3Change .
+
+tx:reconcileBeadsFromCommittedTix a tx:Decision ;
+    rdfs:label "Use the committed Tix snapshot to reconcile Beads" ;
+    rdfs:comment "Limit each group lookup to 50 issue IDs. Use an exact lookup when the ID contains a comma. Continue with later lookups after a failure.",
+        "Put an argument terminator before the task ID in each tix status command. Task IDs can start with a hyphen, and the command must not read such an ID as an option.",
+        "Read the committed Tix snapshot again after tracker failure. Use deterministic native issue IDs and verify the associated external reference before changes. Use the verified original ID for imported tix. Give Tix control of the title and status in Beads. Preserve other issue fields.",
+        "Skip an issue if two or more tasks map to it. Report missing imported issues. Remove Tix environment variables from Beads commands.",
+        "Use --project=VALUE for each signed Tix command. The single argument supplies the full project ID when it starts with a hyphen." ;
+    tx:affects tx:outboundBeadsSync ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/beads-sync/sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/beads_sync_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_beads_sync.py> ;
+    tx:recordedIn tx:optionalBeadsSyncChange .
+
+tx:repositoryHistoryPublicationCapacityChange a tx:PullRequest ;
+    rdfs:label "fix(deploy): publish and verify repository histories beyond one source" ;
+    rdfs:comment "The pinned CLI packed the merged PR 114 history into 8,191 statements and the PR 117 history into 8,277. One transfer accepts at most 8,192. The new repository publisher preserves the historical direct source format where it fits. Larger snapshots publish verified immutable shards before exposing the manifest. Operators distribute and qualify the signed reader with each consumer before switching the writer." ;
+    tx:affects tx:rdfPublicationPreflightV1,
+        tx:repositoryHistorySnapshots,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/repository_history_publication.py>,
+        commit:dcdffcf369b89aeac9813c1c99d894485bba9c13,
+        <https://github.com/Epiphytic/tixology/pull/166/files>,
+        <https://github.com/Epiphytic/tixology/pull/92/files>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v0.27.0>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v0.28.0>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1885>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1933> ;
+    tx:follows tx:boundedRdfStagingChange ;
+    tx:mergeCommit commit:83c2795345ca8c93ffdbd4d08a1913cd9743b8b8 ;
+    tx:mergedAt "2026-12-09T22:09:26Z"^^xsd:dateTime ;
+    tx:number 166 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/166> ;
+    tx:verification "At 3e6d1194 the pinned CLI counted 8,219 wire statements in that exact history graph. The first sharded main publication requires the signed reader to be operational in each consumer context. Later revisions require their own preflight.",
+        "Disposable SQLite and local workerd qualified the pinned CLI with the direct PR 114 graph and the reconstructed PR 117 graph, repeat reads, boundary rejection and interrupted writes. Signed 1934 records a separate 2,657,194-byte graph containing 4,096 statements. Interrupted publication, restart, replay and reconstruction passed on both hosts in 8.70 and 8.19 seconds respectively. These are local service qualification results.",
+        "Released v0.28.0 passed signed 8,191, 8,192, 8,193 and 8,219 statement cases on both hosts. A restricted direct read returned 8,191 of 8,192 statements successfully. A restricted manifest read failed. Released v0.27.0 rejected the required --operation option before publication on both hosts." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_history_publication.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "repository-history-publication-capacity" .
+
+tx:reserveDeclaredRdfStageBytes a tx:Decision ;
+    rdfs:label "Reserve declared RDF stage capacity at begin" ;
+    rdfs:comment "Charge the declared part bytes, part rows and stored metadata when the upload begins. Reject an upload before any part is written when the project cannot hold it. Keep the reservation of aborted, expired and obsolete uploads until collection deletes them, so that cleanup work cannot be used to exceed the project limit. Release the open-upload slot of an obsolete upload immediately, because it can never commit." ;
+    tx:affects tx:rdfImports,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0049_rdf_stage_reservations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> ;
+    tx:recordedIn tx:boundedRdfStagingChange .
+
+tx:scopeGeasLegacyAndStagedPublication a tx:Decision ;
+    rdfs:label "Use measured RDF limits to select the publication path" ;
+    rdfs:comment "Keep the pinned Geas export on the legacy import path while it fits the request and graph limits. A full-IRI export of the same graph exceeds the legacy request limit. Lossless prefix compaction measures the effect of serialization in the fixture. The repository history at 58aee62 contained 2,357 parsed triples and 353,859 expanded bytes. Repository graphs above the legacy graph limits require bounded staged publication." ;
+    tx:affects tx:geasProjectionQualification,
+        tx:rdfImports,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/geas-projection-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas_qualification.py>,
+        commit:58aee621324f66667dcd9d75fa985a611c3dfafe,
+        <https://github.com/Epiphytic/tixology/pull/92> ;
+    tx:recordedIn tx:geasProjectionQualificationChange .
+
+tx:scopeRdfTransportLabelsToDocument a tx:Decision ;
+    rdfs:label "Scope transport labels to one document and hash the original bytes" ;
+    rdfs:comment "Assign labels as blank nodes first appear in emitted triples. A storage consumer must qualify each label by source revision before comparing labels across documents. The raw SHA-256 helper hashes the original input bytes. Changing line endings changes that digest even when the emitted statements match. Import replay uses RDF graph equality." ;
+    tx:affects tx:deterministicTurtleEncoding,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_v1.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf.rs> ;
+    tx:recordedIn tx:deterministicRdfUploadA1Change .
+
+tx:scopedImportStorage a tx:Decision ;
+    rdfs:label "Keep source bindings, projections and revisions inside project transactions" ;
+    rdfs:comment "Store RDF documents and Beads identity mappings by destination and source in the project's database. Keep effective revision clocks with the imported projection and distinguish independently native dependencies from import-created edges. Use the shared policy dispatcher and existing host transactions." ;
+    tx:affects tx:beadsImports,
+        tx:edges,
+        tx:importConflicts,
+        tx:imports,
+        tx:migrations,
+        tx:rdfImports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/crates/domain/src/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/migrations/0006_imports.sql>,
+        commit:b76005a876e673311d76372a3571a5dfce4a3bab ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:stagedRdfValidationChange a tx:PullRequest ;
+    rdfs:label "feat(api): validate RDF publication in bounded durable slices" ;
+    rdfs:comment "Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison persists its matching frontier between bounded advances. The initial implementation returned HTTP 413 for a component larger than one slice. The normalized successor walks indexed incidence across slices, preserving the total matching-work ceiling.",
+        "Independent comparison of schema 54 and the first schema 55 candidate reproduced rejection of a 301-statement list that previously published. The correction covers that list, long literals and the 129-statement relabelled component. Signed 1980 records the intermediate 8,192-statement regression. Signed 1991 records the subsequent normalized SQLite validation and benchmark.",
+        "PR 167 targets the qualified schema 54 projection. The change adds schema 55 for direct staged publications. Submission of a staged proposal remains a separate phase.",
+        "Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.",
+        "Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.",
+        "The final correction bounds scratch-row cleanup by row count. Two distinct publications of 8,192 statements in 64 parts required 66 advances to create. At d113939b late changes to the 1,606,388-byte and 1,869,558-byte shapes required 429 and 518 advances, respectively. At 3854c22d the same changes required 334 and 393 on both SQLite and workerd, within the 512-advance limit of the validation-capable CLI for these workloads.",
+        "The final schema-55 integration retained the cumulative migration-count check and corrected the Rust regression to require the expected HTTP 409 condition. The reviewed SQLite and workerd services passed their signed imports and semantic suites on the actual main parent.",
+        "The test-only successor a793bccc adds 130 reordered blank components spanning more than 48 KiB, a 96-node cycle spanning a persisted 1,024-step search frontier, and a saturated schema 54 upgrade." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:migrations,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication,
+        tx:stagedRdfValidation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/src/imports/stage/validation/blank.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/src/imports/stage/validation/blank/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0055_rdf_validation_generation.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publisher_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_validation_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:3854c22d744f2ac7749079b489cc4e46f7c97164,
+        commit:63b4fa32b1a21f2e637919ce69f486a24187c7e7,
+        commit:a793bccc4916ae683213bb33362762ac06b17d01,
+        commit:cf7f8a728ee089cba569f45486a69e6db6831804,
+        commit:d113939b195ee998d0322dfaf6db6a37629f7091,
+        commit:d3ba7e2abaa6cdf97ed944f82d93795270a11047,
+        commit:de2a037ad20932e39d43482d401ec027ca1e552c,
+        commit:e3829f428734bad717296598d96eac6ed787c893,
+        commit:f525a05dc2338ae0363a4bd74f09c232055cba0f,
+        <https://github.com/Epiphytic/tixology/pull/167/files>,
+        <https://github.com/Epiphytic/tixology/pull/44/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1847>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1848>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1931>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1955>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1979>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1990>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1998>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2016>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2027>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2035>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=910> ;
+    tx:follows tx:boundedRdfStagingChange,
+        tx:planAtomicRdfPublication ;
+    tx:mergeCommit commit:cf7f8a728ee089cba569f45486a69e6db6831804 ;
+    tx:mergedAt "2026-12-09T23:32:04Z"^^xsd:dateTime ;
+    tx:number 167 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/167> ;
+    tx:verification "Both hosts passed the restored 128-cycle comparison, the edited 301-statement list, the 60,000-byte legacy literal replacement and the 44, 50 and 54 upgrade and pinned-client rollback cases. Signed 2019 records the separate PR 166 publisher transition: v0.28 could read on schema 55 but a new staged write required a validation-capable CLI; the successor resumed and verified the repository publication. The 8,192-statement operator profiles are recorded in the signed turn evidence.",
+        "On the final 3854c22d source, the independent 8,192-statement equivalent relabelling profile took 424 advances on both hosts. Maximum persisted control state was 1,089 bytes and cumulative control writes were 239,958 bytes. The largest observed advance in concurrent local runs was 193.11 ms on SQLite and 114.12 ms on workerd. The earlier 232-advance measurement below belongs only to 63b4fa32.",
+        "On the schema 50 base, the signed native fixture published a staged source without an advance request. The fixture requires HTTP 409 for that request.",
+        "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
+        "Run qa/rdf_validation_fence.py on disposable native SQLite and local workerd. The fixture checks a restart during validation and a repeated commit of the same event.",
+        "Signed 1932 records fresh native SQLite and workerd qualification at d3ba7e2a. On 44→55 upgrades the one- and four-part cases wrote zero final payload rows both with and without 128 MiB reservation saturation. Both hosts also passed 50 and 54 upgrade and publisher migration and rollback checks. The original pinned client required replacement for staged writes on schema 55.",
+        "Signed 1999 records independent SQLite and workerd qualification of normalized 63b4fa32. The reordered 8,192-assertion, two-blank-node input required 232 advances. The maximum persisted progress was 1,089 bytes and the cumulative 157,014 bytes, compared with 277,304 and 13,815,940 at f525a05d. Maximum advance time was 96.32 ms on SQLite and 32.62 ms on workerd. A 60 KB legacy literal replacement took ten advances with at most 494 persisted progress bytes. Both hosts committed version two of the edited 301-statement list and passed the 44, 50 and 54 upgrade and CLI rollback cases." ;
+    tx:workItem "rdf-publication-c2" .
+
+tx:useDevProjectForRepositoryWork a tx:Decision ;
+    rdfs:label "Use the dev project for repository tasks and context" ;
+    rdfs:comment "Track work on dev. Merge the local Beads export and 49-issue main snapshot by latest update per ID (62 tickets), with 84 committed field changes and three graphs. Publish after merge and retain history by merge SHA." ;
+    tx:affects tx:agentWorkflows,
+        tx:beadsImports,
+        tx:rdfImports,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/05e162110157d222dc098555f283660636aeda5a/.beads/interactions.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/05e162110157d222dc098555f283660636aeda5a/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/pull/26> ;
+    tx:recordedIn tx:liveDevProject .
+
+tx:verifyRdfSpoolAgainstManifest a tx:Decision ;
+    rdfs:label "Verify the manifest digest on every packed-part read" ;
+    rdfs:comment "Use the manifest length to read each part and check its digest before returning bytes, including on retry. Verify every part before emitting the offline result. Exercise altered spool bytes, the exact part-count ceiling, rejection of an extra part and anonymous spool cleanup after a write signal." ;
+    tx:affects tx:orderedRdfPackingV1,
+        tx:rdfPublicationPreflightV1 ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_preflight.rs> ;
+    tx:recordedIn tx:deterministicRdfUploadA3Change .
+
+commit:ab13cbf25ead22e47c04af5127d4baf01842d579 a tx:Commit ;
+    rdfs:label "Merge immutable RDF revision index" ;
+    rdfs:comment "The final pull request head 509f053 and the squash commit on main have the same Git tree." ;
+    tx:committedAt "2026-12-08T20:46:10Z"^^xsd:dateTime ;
+    tx:evidence commit:509f053674d6449761988b1f8fd7117118cea64d,
+        <https://github.com/Epiphytic/tixology/pull/100>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=849>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=861> ;
+    tx:recordedIn tx:immutableRdfRevisionIndexChange ;
+    tx:verification "After the B1 dev rollout, a separate signer exported the full canonical specification from dev. The export and the specification at this merge commit each had 3,058 triples, and the two graphs were RDF-isomorphic. Signed note 862 records this scoped parity of 3,058 triples.",
+        "Signed note 850 records the B1 dev rollout of this exact merge revision." .
+
+commit:bef1f11020967043ff4ae580d9d90767356de04c a tx:Commit ;
+    rdfs:label "Merge resumable RDF publication" ;
+    rdfs:comment "The published pull request head and the squash commit on main have the same Git tree." ;
+    tx:committedAt "2026-12-08T06:50:58Z"^^xsd:dateTime ;
+    tx:evidence commit:929c3b13ab235974f3649efb161e6a2c772ee988,
+        <https://github.com/Epiphytic/tixology/pull/92> ;
+    tx:recordedIn tx:resumableRdfPublicationChange .
+
+tx:geasProjectionQualificationChange a tx:PullRequest ;
+    rdfs:label "test(qa): qualify the pinned Geas projection on both hosts" ;
+    rdfs:comment "Restore the signed native SQLite and local workerd Geas fixture and its report on the main revision that added resumable RDF publication. Extend the evidence checks to reject overlapping quote matches. Compare unique source matches with the immutable evidence record and test rejection of a different quote. Pin the dependency lock for reproduction. Record the merges of PR 92 and PR 93 in the same history update. The host checks qualify the RDF fixture. Phase P still requires a linked task launch, delivered context and accepted completion trace." ;
+    tx:affects tx:geasProjectionQualification,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/geas-projection-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-fluoridation.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/geas_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_geas_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:26e2083a88ed9a42a1925a054a63953c4512b767,
+        commit:52d1fdcc1967444ef0ef3441fd447ae59882680f,
+        <https://github.com/Epiphytic/tixology/pull/94/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-6d156a679c2a7bbfa0be0082494258c1ea2eeed40c0ac789e395cdd02a320249/turns?after=0> ;
+    tx:follows tx:linkedRdfPublicationPlan,
+        tx:resumableRdfPublicationChange ;
+    tx:mergeCommit commit:4af5490e04ac115d75ff3026b99520c0b6006fcf ;
+    tx:mergedAt "2026-12-08T17:20:37Z"^^xsd:dateTime ;
+    tx:number 94 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/94> ;
+    tx:verification "All five CLI tests passed on each host at the staged fallback revision. The 2,049-statement CLI import produced a readable staged part and exported all 2,049 triples. The direct route returned 413. Both entry points accepted 256 distinct blank nodes and rejected 257.",
+        "At 20 samples per measured operation, each host passed 341 signed requests. The full Turtle exports matched at 82,696 bytes. The original Geas export uses 63,889 bytes in the legacy request. Its lossless compact representation uses 34,366 request bytes.",
+        "Run the fixture unit tests and the signed qualification commands in the report. All seven unit tests passed. The host checks compare graph equivalence, evidence, signed replay receipts and the source version after rejected replacement. A replay of equivalent compact Turtle under the default policy skips the import and keeps source version 1." ;
+    tx:workItem "tixology-har" .
+
+tx:liveDevProject a tx:PullRequest ;
+    rdfs:label "docs: direct repository agents to the live dev project" ;
+    tx:affects tx:agentWorkflows,
+        tx:beadsImports,
+        tx:hostTurnHooks,
+        tx:rdfImports,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/pull/26/files> ;
+    tx:follows tx:devWorkerRelease ;
+    tx:mergeCommit commit:0739b39c55f3d0a0a2795bceabcee5f07c620351 ;
+    tx:mergedAt "2026-12-05T07:22:35Z"^^xsd:dateTime ;
+    tx:number 26 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/26> .
+
+tx:nativeCompletionProvenance a tx:Decision ;
+    rdfs:label "Preserve completion recorded by the native task lifecycle" ;
+    rdfs:comment "Track native completion provenance separately from source-owned closures and revision clocks. Require subsequent source edits to retain a native completion instant even after an intervening accepted source revision." ;
+    tx:affects tx:beadsImports,
+        tx:importConflicts,
+        tx:migrations,
+        tx:tasks ;
+    tx:evidence commit:4617636ef467c8070143bd43d7b992a48ff9e65d ;
+    tx:recordedIn tx:scopedImportsImplementation .
+
+tx:optionalBeadsSyncChange a tx:PullRequest ;
+    rdfs:label "feat(integrations): add opt-in Beads sync" ;
+    rdfs:comment "Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. Pass the task ID to tix status after an argument terminator. A valid task ID that starts with a hyphen is then read as a literal ID and not as an option. This record includes both ontology updates and the merge details for PR 100." ;
+    tx:affects tx:beadsImports,
+        tx:outboundBeadsSync,
+        tx:repositoryOntologies,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/beads-sync/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/beads-sync/sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/beads_sync_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_beads_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:78db41bfd04d6ecec71ed1ea18e08cc21c0fe561,
+        commit:a1fa3a7f0408af7b0c74cfc7e33f85b804b1429d,
+        commit:acbdf871ad1ef4e9387efcca9ee2ad5fb954e6c4,
+        <https://github.com/Epiphytic/tixology/pull/102>,
+        <https://github.com/Epiphytic/tixology/pull/102/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=848>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=875>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=879>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=895>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=902>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=905> ;
+    tx:mergeCommit commit:9f6d591ddacf146575cec80525a6c6fccb9f4076 ;
+    tx:mergedAt "2026-12-08T23:02:19Z"^^xsd:dateTime ;
+    tx:number 102 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/102> ;
+    tx:verification "Run python3 -B -m unittest qa.test_beads_sync. Six tests cover disabled configurations, tracker failure, lost create response, replay, issue identity, and Beads edits. The 51-tix test checks that a failed lookup for 50 issues does not stop later work.",
+        "Run qa/beads_sync_hosts.py with a built tix CLI and a disposable Beads tracker. The signed fixture exercises native SQLite and local Workerd. It checks scope, field limits, completion, replay, and a write by a different client. It also checks tracker recovery and an imported issue ID that contains a comma.",
+        "Signed comment 880 records the correction. Before the correction, qa/beads_sync_hosts.py with the native task ID -native failed on native SQLite because the check did not report the expected two pending issues. That run stopped before local Workerd. After the correction, the fixture passed on native SQLite in 10.82 seconds and on local Workerd in 38.66 seconds. The six focused Python tests and git diff --check also passed.",
+        "Signed comment 896 records the worker release for acbdf871ad1ef4e9387efcca9ee2ad5fb954e6c4 and the separate signed PR head a1fa3a7f0408af7b0c74cfc7e33f85b804b1429d. Both commits have the same parent and tree. The second review requested changes on both commits, as recorded in signed comment 903. Separate arguments for --project and its value prevented the worker from reading the snapshot when the configured project ID started with a hyphen.",
+        "Signed comment 906 records the failing unit test with project -mirror and the failing native SQLite test with project -beads-sync-test and task -native. The host fixture uses these project and task IDs to check export and status reads on native SQLite and local Workerd.",
+        "The review of candidate dceb3de3105bb5744f24b35b89ec66ec262cc075 requested changes in signed comment 876. On disposable signed SQLite, the service accepted the task ID -qualifier. The command tix status -qualifier failed with an unexpected argument. The command tix status -- -qualifier returned the open task.",
+        "The signed report for candidate 78db41bfd04d6ecec71ed1ea18e08cc21c0fe561 records six focused Python tests and two in-scope issues plus one out-of-scope task on each host. Native SQLite took 11.56 seconds and local Workerd took 19.91 seconds." ;
+    tx:workItem "optional-beads-sync" .
+
+tx:deterministicRdfUploadA1Change a tx:PullRequest ;
+    rdfs:label "feat(cli): encode Turtle imports deterministically" ;
+    rdfs:comment "Implements the first checkbox of section A. The shared Rust codec encodes one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. On disposable SQLite and local workerd, the signed replay regression imported with an external base, skipped an equivalent document with reordered triples and a different blank label, and verified the exported terms. On both hosts the CLI and direct signed route accepted 2,048 statements or 256 distinct blank nodes. At one above either limit, the CLI returned exit 2 and the direct route returned HTTP 413. The CLI suite passed 240 tests, including seven codec tests, with two ignored. Claude auto review led to the quota regression. The broader repository ontology round-trip test still received HTTP 413 for its bulk request, as reproduced at base 9ff4647. This change also reconciles the merge of PR 45." ;
+    tx:affects tx:cli,
+        tx:deterministicTurtleEncoding,
+        tx:rdfImports,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/e7bcead32ab819e312ab69343099ca6d63cc76d2/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_v1.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf.rs>,
+        commit:e7bcead32ab819e312ab69343099ca6d63cc76d2,
+        <https://github.com/Epiphytic/tixology/pull/45>,
+        <https://github.com/Epiphytic/tixology/pull/46>,
+        <https://github.com/Epiphytic/tixology/pull/46/files> ;
+    tx:follows tx:linkedRdfPublicationPlan ;
+    tx:mergeCommit commit:ff34a02fc7045988fa05d1423b31555578bdd8f0 ;
+    tx:mergedAt "2026-12-06T07:38:07Z"^^xsd:dateTime ;
+    tx:number 46 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/46> ;
+    tx:workItem "rdf-publication-a1" .
+
+tx:deterministicRdfUploadA2Change a tx:PullRequest ;
+    rdfs:label "feat(rdf): pack deterministic v1 publication manifests" ;
+    rdfs:comment "Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49." ;
+    tx:affects tx:deterministicTurtleEncoding,
+        tx:orderedRdfPackingV1,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_packing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs>,
+        commit:0fc81cf926675964c2089d46b78619fe128e9926,
+        commit:eda2748d2bd9072169c89a0e1c6d35c0a5f80452,
+        <https://github.com/Epiphytic/tixology/pull/49>,
+        <https://github.com/Epiphytic/tixology/pull/51>,
+        <https://github.com/Epiphytic/tixology/pull/51/files> ;
+    tx:follows tx:deterministicRdfUploadA1Change,
+        tx:linkedRdfPublicationPlan ;
+    tx:mergeCommit commit:0fc81cf926675964c2089d46b78619fe128e9926 ;
+    tx:mergedAt "2026-12-06T08:01:29Z"^^xsd:dateTime ;
+    tx:number 51 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/51> ;
+    tx:workItem "rdf-publication-a2" .
+
+tx:deterministicRdfUploadA3Change a tx:PullRequest ;
+    rdfs:label "feat(rdf): preflight Turtle publication inputs" ;
+    rdfs:comment "Adds offline preflight for Turtle files and stdin. A new process reproduces the manifest and packed bytes from the same input and base. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The readback checks cover changed bytes, the part count limit and cleanup after an interrupted spool write. Phase C1 covers scoped server lookup by manifest. Phase C4 covers resuming a server upload from a new CLI process. On head 858b57c, the second release check passed the Linux x86-64 vectors and the install job. The three laptop-ci jobs did not reach checkout.",
+        "At head 0be6e0d7, the local signed RDF cases passed on native SQLite and local workerd. Both hosts checked the malformed tail, the absence of an import source after rejection, exact-fit import and replay, and compatibility with a legacy statement above the part limit. The local RDF unit and integration tests passed on Apple Silicon, Intel macOS under Rosetta, and an ARM64 Debian Bookworm container.",
+        "For the same head, GitHub release checks passed install and the Linux x86-64 RDF vectors. The other three jobs stopped at runner setup before checkout and tests. Fleet verification remains pending.",
+        "On head 4d63283, release checks passed the install job and the Linux x86-64 preflight vectors. Three laptop-ci jobs stopped at runner setup before tests." ;
+    tx:affects tx:cli,
+        tx:deterministicTurtleEncoding,
+        tx:rdfImports,
+        tx:rdfPublicationPreflightV1,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/47759348613/attempts/2>,
+        <https://github.com/Epiphytic/tixology/actions/runs/47777719223>,
+        <https://github.com/Epiphytic/tixology/actions/runs/47806587323>,
+        <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:0be6e0d7ec93f8cb08f9d4fc7490162773a42e38,
+        commit:4d6328332b8522710b314b85c999026e2c554f90,
+        commit:858b57caf27f0ed550120867fe05c4422c0aeddd,
+        commit:8af382052b85ed334a8d8914d145cf1ce92723de,
+        commit:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+        commit:f583631c561ae7fe3923e2dbd87f3ccd34585a3a,
+        <https://github.com/Epiphytic/tixology/pull/53>,
+        <https://github.com/Epiphytic/tixology/pull/53/files> ;
+    tx:follows tx:deterministicRdfUploadA2Change,
+        tx:linkedRdfPublicationPlan ;
+    tx:mergeCommit commit:ca17de6609e014413f0023609cb1d6aeec80fa0e ;
+    tx:mergedAt "2026-12-07T20:30:11Z"^^xsd:dateTime ;
+    tx:number 53 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/53> ;
+    tx:workItem "rdf-publication-a3" .
+
+tx:stagePartValidationChange a tx:PullRequest ;
+    rdfs:label "fix(rdf): validate staged parts and bound expiry cleanup" ;
+    rdfs:comment "Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup." ;
+    tx:affects tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:e97b45e26ff692249b43bc1186613433a46119ce,
+        <https://github.com/Epiphytic/tixology/pull/96>,
+        <https://github.com/Epiphytic/tixology/pull/96/files> ;
+    tx:follows tx:resumableRdfPublicationChange ;
+    tx:mergeCommit commit:1552a0309cb8fd0117b449d898c96352d1ee662a ;
+    tx:mergedAt "2026-12-08T17:38:51Z"^^xsd:dateTime ;
+    tx:number 96 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/96> ;
+    tx:verification "The signed staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage regression covers native SQLite and local workerd. The stage authority tests cover the expiry batch and exact-ID retry. The signed publication exercise exported equivalent repository graphs on both hosts." .
+
+tx:immutableRdfRevisionIndexChange a tx:PullRequest ;
+    rdfs:label "feat(rdf): index immutable source revisions and backfill legacy graphs" ;
+    rdfs:comment "Keep parts and assertions by source revision. Reuse identical part bytes within a project. Promote complete staged indexes with the source head. Continue publication through the existing storage when the optional index reservation is full. Advance legacy backfill in restartable batches and preserve signed reads during migration.",
+        "Schema 46 follows the detached-review migration 45 from PR 89. The provisional review and signed upgrade fixture already used the same migration 45 SQL. The product diff on merged main is byte-identical to the independently reviewed diff.",
+        "Track publication sequence separately from the bounded source-head journal. When pruning cannot free an entry at the journal limit, the write advances the publication sequence and maintains pending backfill. A gap records the absence of an optional journal entry." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:migrations,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/48153793391/job/147787599979>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_backfill.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0046_rdf_revision_index.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
+        <https://github.com/Epiphytic/tixology/pull/100>,
+        <https://github.com/Epiphytic/tixology/pull/100/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=769> ;
+    tx:follows tx:linkedRdfPublicationPlan,
+        tx:stagePartValidationChange ;
+    tx:mergeCommit commit:ab13cbf25ead22e47c04af5127d4baf01842d579 ;
+    tx:mergedAt "2026-12-08T20:46:10Z"^^xsd:dateTime ;
+    tx:number 100 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/100> ;
+    tx:verification "Independent Claude Opus review approved the provisional code after reproducing the history-limit failure and fix on both hosts. The reviewer also ran the full signed HTTP conformance suite.",
+        "The signed revision-index fixture checked clean, mixed, legacy-only, schema 44 to 46 upgrade and full head-history cases on Native SQLite and local workerd. It covered restart during backfill, exact part and receipt replay, proposal replacement during backfill, and retained-version readback. At the history limit, three optional entries were omitted while signed writes continued to sequence 16387. After one row could be pruned, the next write recorded sequence 16388." ;
+    tx:workItem "rdf-publication-b1",
+        "tixology-rdf44" .
+
+tx:resumableRdfPublicationChange a tx:PullRequest ;
+    rdfs:label "feat(rdf): publish large ontologies in resumable bounded parts" ;
+    rdfs:comment "An accepted ordinary ontology edit replaces the active staged marker while preserving the older immutable parts. The signed regression reproduced an HTTP 500 before this compatibility correction.",
+        "Expose a signed read for each authorized part of an immutable source version. The agent-turn 0.11.0 manifests identify the on-demand reader. Keep graph contents outside the launcher prompt and read the complete version on demand. The reviewed-main helper keys staged retries by the exact main commit and verifies signed export equivalence before reporting each repository binding.",
+        "Reuse the deterministic manifest preflight to let ordinary signed Turtle imports resume after interrupted parts and lost commit replies. Stage source updates under current authority and publish one source revision under a version fence. Keep history append-only and record source version and delivery bounds in the claim view. The service and CLI distinguish a superseded receipt from successful publication of the currently active version.",
+        "The Linux install job creates a virtual environment for deployment tests and installs rdflib 7.4.0, matching the publication script. The environment can use distribution-provided YAML and cryptography packages." ;
+    tx:affects tx:boundHostIntake,
+        tx:currentOntologyIntake,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/147243127350>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/read-ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0044_rdf_staged_publications.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:40d8a754d21cec64b112b37331e3366e6bcb4d0c,
+        commit:464304df6b283941782dd95a8f105f9eaa82e798,
+        <https://github.com/Epiphytic/tixology/pull/92>,
+        <https://github.com/Epiphytic/tixology/pull/92/files> ;
+    tx:follows tx:linkedRdfPublicationPlan,
+        tx:planAtomicRdfPublication,
+        tx:planRepeatableRdfUpload ;
+    tx:mergeCommit commit:bef1f11020967043ff4ae580d9d90767356de04c ;
+    tx:mergedAt "2026-12-08T06:50:59Z"^^xsd:dateTime ;
+    tx:number 92 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/92> ;
+    tx:verification "An independent disposable actual Codex 0.174.0 supervised test on the agent-turn 0.11.0 candidate observed a 1,007-byte developer instruction and a 502-byte private context with the exact staged reader command. A signed read in the same attached worker broker obtained 643,835 bytes and matched all 2,914 distinct source triples. The model did not call a tool.",
+        "For the base af74e57 corpus, packed specification had 2,893 emissions in 14 parts and history had 5,789 in 25. The end-to-end fixtures transferred raw parts as large as 49,150 bytes. In five fresh scoped claims before and after activation, native median latency changed from 76.2 to 66.67 ms and local workerd from 60.21 to 60.52 ms. The first signed intake response measured 985 and 1,027 serialized JSON bytes, and local claim context was 396 bytes. A separate local Workerd run through a native signing session accepted 14 canonical specification parts and two escaped UTF-8 test parts. The integrated 7a7182e graphs also passed the signed restart and graph comparison checks. A disposable local origin pinned at 1966b6f exercised the publication helper with real signed Native and Workerd HTTP. Both published history, vocabulary and specification in order and verified all three on the next invocation.",
+        "Run python3 qa/run.py. The real signed Native SQLite and local workerd fixtures publish scratch history first and test replay after reordering. They interrupt the specification after durable part acceptance and restart the host, resume with a fresh stdin process, and lose the recorded commit response before replaying again. The old source stays visible until commit, unrelated signers cannot read stage state, and the scoped worker retrieves the published version. The Rust fixture compares both exports and the plugin reader output with the repository graphs. The normal HTTP suite runs that comparison explicitly using the disposable signed exports. The rollout installs a compatible reader before activating the staged specification.",
+        "The install job on 06573f3 failed during deployment test discovery because rdflib was missing. A clean Ubuntu 24.04 container reproduced the missing import. The repaired environment passed all 48 deployment tests." .
+
+tx:semanticRdfRevisionComparisonChange a tx:PullRequest ;
+    rdfs:label "fix(rdf): compare semantic revisions deterministically" ;
+    rdfs:comment "Compare named statements as a set. Then group the blank-node statements into connected components and match each component to one isomorphic component of the other graph. A component that the identity mapping preserves needs no search. A shared weighted step budget covers all components. Long terms use more steps. Sort the statements of each blank node so that early rejection and budget exhaustion do not depend on hash order.",
+        "PR 104 opened from ab13cbf. Integration with the PR 91 merge keeps both the bound claim check and the RDF comparison cases in the default QA runner.",
+        "The fixture signer build uses CARGO_TARGET_DIR when it is set. The revision-index fixture opens the stopped workerd database read-write, because the database can be in WAL mode without its -wal and -shm files. The user guide describes equivalent graph replay, the comparison limits and the HTTP 413 response.",
+        "When a duplicate assertion occurs in more than one part, the index keeps the lowest part number, independently of the part arrival order.",
+        "When every committed stage part is indexed and the active source version has a ready index revision, compare the named assertions of the two index revisions in ordered pages of 256 rows. Otherwise compare the parsed graphs. Both paths use the same blank-component check and budget." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/scripts/signing.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:25fa90d7c417cc42061ea34de938b01c3e6207c6,
+        commit:5364950403a0272d5dd933f0c400c6563c56b1df,
+        commit:a5ac3b23b8c3a00972ef59167d533b3050d89320,
+        commit:b4405c6b7f53cf624dd93a861b446afe150b0b60,
+        <https://github.com/Epiphytic/tixology/pull/104>,
+        <https://github.com/Epiphytic/tixology/pull/104/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=852>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=886>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=903>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=920>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=986> ;
+    tx:follows tx:immutableRdfRevisionIndexChange ;
+    tx:mergeCommit commit:134da3f8222c78dcb337572a88f1945dc0c335b9 ;
+    tx:mergedAt "2026-12-09T01:02:19Z"^^xsd:dateTime ;
+    tx:number 104 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/104> ;
+    tx:verification "After integration with the PR 102 merge, the five RDF cases passed on each host. The signed bound claim and Beads checks also passed. The default QA runner runs the RDF and bound claim cases. The Beads checks use qa/beads_sync_hosts.py.",
+        "After the code review found a coverage gap, the supervisor added a signed concurrent replacement case to PR 104. Two staged updates were signed for the same source version. Exactly one became version 2 and the other received HTTP 409. Version 1 stayed, version 3 was absent, and the replays of the winner and the loser did not change the source. The case passed on native SQLite and on local workerd. The signed local timings were 19.18 and 37.88 ms on native SQLite and 6.53 and 8.86 ms on local workerd.",
+        "Signed B2 note 921 records independent review of head a5ac3b2. The focused QA runner passed five cases on each host. The reviewer repeated the concurrent replacement checks on both hosts and ran the locked ontology test.",
+        "Signed worker notes 887 and 888 record the final focused run. The qa/run.py --rdf-semantic-only command ran all four cases on native SQLite and on local workerd in 83.43 s. The exact staged snapshot of this run matches the product diff published at 25fa90d. At the boundary of 8,192 named statements, 1,949,696 bytes and 40 parts, the equivalent replay took 246.52 ms on native SQLite and 77.68 ms on local workerd. A change to the final key returned a conflict. On both hosts, the HTTP 413 response kept the active source version on the indexed path and on the fallback path.",
+        "The default qa/run.py path runs qa/rdf_semantic_revisions.py on native SQLite and local workerd before the other runtime suites. The --rdf-semantic-only option runs only these cases. The fixture also checks a named-statement boundary of 8,192 statements, where a reordered replay is skipped and a difference in the last statement returns HTTP 409.",
+        "The signed exhaustion test was not a baseline failure. It failed against an interim candidate that changed the HTTP 413 body. The candidate restores RDF graph exceeds processing limits. The fixture then marks the active index revision unavailable and retries the same candidate to check the fallback path. The active source version stays at 1.",
+        "The signed native SQLite RED run on the baseline at schema 46 reproduced two failures. A replacement with 256 blank nodes in disconnected components returned HTTP 413 instead of version 2. A duplicate assertion stored an incorrect first_part after the parts arrived in reverse order. The first GREEN run of the three focused cases passed. Commit samples were 37.48 and 43.24 ms for the replacement with 256 blank nodes, 173.79 ms for deliberate exhaustion, and 49.00, 37.88 and 23.27 ms for creation, semantic replay and empty replacement." ;
+    tx:workItem "rdf-publication-b2" .
+
+tx:boundedRdfStagingChange a tx:PullRequest ;
+    rdfs:label "feat(api): stage RDF transfers under bounded project quotas" ;
+    rdfs:comment "An independent Claude Opus review of b8001f4 returned CHANGES_REQUIRED. It reproduced two regressions. Obsolete automatic uploads kept owner and project slots, and parts and advance renewed an upload that could never commit. It also found that the 64 MiB transfer limit was not reachable through the begin body, that migration 49 counted the hexadecimal base IRI as parts, that the IPC fixture used three-byte UTF-8, and that the reissued-grant behavior had no recorded deferral. It found the native schema 23 fixture failure that the PR 112 correction fixes. Commits 09b28f2 and b9d75a6 contain the corrections. Independent Claude Opus review approved the corrections at f674104.",
+        "Earlier published head b9d75a6 used migrations 47 through 49 on base 1a6bde2. Published PR 114 head 521016a includes the combined implementation at f674104 on PR 112 head 333612f. Command history occupies migration 47, C1 occupies migrations 48 through 50 and the expiry schema constant is 50. The PR 112 fixture removes the command history index before historical schema replay.",
+        "Give open uploads an idle deadline of 24 hours and committed receipts a deadline of seven days. Add the scoped advance route. Return HTTP 409 without renewal for a part, advance or commit request after the source version changed. Accept an exact replay of a signed part without a second write. Limit part request bodies to 49,152 bytes at ingress on both hosts. Collect expired uploads through native maintenance and the workerd alarm. Add mode proposal for specification stages under suggest authority, but reject its commit until a later phase.",
+        "Phase C1 of the linked RDF publication plan. Bind staged rediscovery to the complete transfer identity, including mode, policy, update time, expected source version and the explicit operation. Give each new upload a random ID. Return the same HTTP 404 response for revoked, unreadable and missing uploads.",
+        "Reserve the declared part bytes and metadata at begin. Permit four open uploads for each principal and sixteen for each project, with project limits of 1,024 stage records and 256 MiB of reservation. Release the slots of obsolete automatic uploads for all principals, and keep their reservation until collection deletes them. Keep the existing synchronous publication limits at commit. Advertise the reservation limits and the manifest wire limits." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:migrations,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/jobs/148380441257>,
+        <https://github.com/Epiphytic/tixology/actions/runs/48290064761/job/148254875526>,
+        <https://github.com/Epiphytic/tixology/blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0048_rdf_transfer_identity.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0049_rdf_stage_reservations.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/rdf/packing.rs>,
+        commit:09b28f216a8c4d568183b6904b6b05d74e3f29f6,
+        commit:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+        commit:333612f560cd460fdf632a3b72f21d7c679dbccc,
+        commit:3c9cc64d3290497ae4478d88ed4de7ec858a31d0,
+        commit:521016af1a30d21c6779699420e5be6625585608,
+        commit:654b07544934fdcfd49e496c58cf6bbe3fcc2602,
+        commit:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3,
+        commit:acc04c33cd8fb2828c4086eb3c5f3839fd74cdb8,
+        commit:b9d75a6937da12fc9eea1409ab201314a6790089,
+        commit:f674104f60a3359c9e69c8d942d2f7089f5b471b,
+        <https://github.com/Epiphytic/tixology/pull/112>,
+        <https://github.com/Epiphytic/tixology/pull/112/files>,
+        <https://github.com/Epiphytic/tixology/pull/114>,
+        <https://github.com/Epiphytic/tixology/pull/114/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840> ;
+    tx:follows tx:immutableRdfRevisionIndexChange,
+        tx:linkedRdfPublicationPlan,
+        tx:semanticRdfRevisionComparisonChange,
+        tx:taskCommandExecutionHistoryChange ;
+    tx:mergeCommit commit:de2a037ad20932e39d43482d401ec027ca1e552c ;
+    tx:mergedAt "2026-12-09T19:58:28Z"^^xsd:dateTime ;
+    tx:number 114 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/114> ;
+    tx:verification "At f674104 on each host, the expiry case reported an idle duration of 86,400 seconds and rediscovery after restart. The collection case removed 320 legacy part rows in four batches of 80. The revision-index upgrade from schema 44 to 50 kept 300 legacy assertions, with 256 before restart. The command history upgrade from schema 47 kept the raw record and its receipt and selected the successor as latest. The fresh CLI workflow published 1,271,719 bytes of history and 713,277 bytes of specification. The native schema 23 pin migration test passed with the corrected fixture.",
+        "At f674104 the import conformance suite passed 26 tests on native SQLite and 26 tests on local workerd. One fixture-gated export comparison was ignored on each host. The new cases cover the capabilities, obsolete slot release, the reservation at the declared data boundary, the local link limit and the source version fence.",
+        "Earlier receipts at 3c9cc64 on base 1a6bde2 show each of the six original C1 import tests and the expiry and collection cases failing on the baseline. All of them passed after the change. The baseline reported an idle duration of 604,800 seconds, and 256 of 320 expired part rows remained after the deadline.",
+        "On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.",
+        "On the C1 tree of published head b9d75a6, the upgrade case from schema 46 to 49 charged 1,511 bytes to both an upload created before the upgrade and a new upload, for a manifest with a nonempty base IRI. The obsolete case released a full reservation in four batches of 80 rows on each host. Two parts of 49,152 bytes of four-byte UTF-8 content were signed through the production signing IPC and stored exactly on each host. The independent reviewer also exercised obsolete reservations and four-byte signing IPC on native SQLite and workerd at f674104 and verified schema 47 to 50 on both hosts.",
+        "The complete claim-review and detached-claim-review suites on the corrected integration passed 13 tests on SQLite and 13 on workerd.",
+        "The coordinator confirmed publication on dev at merge de2a037ad20932e39d43482d401ec027ca1e552c with schema 50.",
+        "The hosted handoffs fixture expired its two-second predecessor before signed review acquisition. A controlled three-second delay reproduced HTTP 409 on SQLite and workerd. With a 15-second lease the fixture polls signed readiness until expiry and verifies that the same signer acquires a different generation and cannot replay the stale review. The delayed case passed in 15.85 seconds on SQLite and 15.60 seconds on workerd." ;
+    tx:workItem "rdf-publication-c1" .
+
+tx:scopedImportsImplementation a tx:PullRequest ;
+    rdfs:label "Import scoped Turtle graphs and Beads tasks with explicit conflict policies" ;
+    rdfs:comment "Adds signed scoped imports and source graph exports on native SQLite and the Worker, CLI uploads, task projection and provenance, conflict clocks, shared conformance and an import profiling workload. Records the build and review preferences and reconciles both repository ontologies, including prior merge metadata." ;
+    tx:affects tx:authority,
+        tx:beadsImports,
+        tx:cli,
+        tx:context,
+        tx:edges,
+        tx:importConflicts,
+        tx:imports,
+        tx:migrations,
+        tx:nodes,
+        tx:rdfImports,
+        tx:repositoryOntologies,
+        tx:runtime,
+        tx:specification,
+        tx:tasks,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        commit:157af9cd21008111c8c68a7ed322f8f30f507428,
+        commit:57108241cdc19e4e4aeafb24e0f39580f7eab425,
+        commit:795a97c122546fe7746c66dea5468bf9c2d24401,
+        commit:e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc ;
+    tx:follows tx:pr10,
+        tx:pr9 ;
+    tx:mergeCommit commit:34d48be41c2be892fa7dc11d4481a669d65e0408 ;
+    tx:mergedAt "2026-12-03T21:48:00Z"^^xsd:dateTime ;
+    tx:number 11 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
+    tx:workItem "tixology-4ke" .

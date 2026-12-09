@@ -1,0 +1,588 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:atomicAlarm a tx:Decision ;
+    rdfs:label "Commit Worker task writes and alarm changes together" ;
+    rdfs:comment "Include alarm changes in the Worker transaction so task writes and their recovery schedule succeed or roll back together." ;
+    tx:affects tx:runtime,
+        tx:tasks ;
+    tx:evidence commit:ddace20e0fd405e69b6c15101e4a2105e012cac3 ;
+    tx:recordedIn tx:pr4 .
+
+tx:atomicHandoff a tx:Decision ;
+    rdfs:label "Commit assignment, scoped grants and task creation together" ;
+    rdfs:comment "Store idempotency with the handoff and use an expiring token to gate heartbeat and completion. Recover leases so another agent can claim after expiry without giving a previous claimant authority to complete." ;
+    tx:affects tx:authority,
+        tx:tasks ;
+    tx:evidence commit:61d82e6dc813d88957e284b144b97b9ce00d4760 ;
+    tx:recordedIn tx:pr4 .
+
+tx:canonicalIdentity a tx:Decision ;
+    rdfs:label "Use immutable canonical paths and expected versions" ;
+    rdfs:comment "The plan review specified normalized path segments for authorization, disallowed ambiguous path spellings, and specified expected-version writes to reject stale updates. Typed edges express relationships independently of path-based grants." ;
+    tx:affects tx:authority,
+        tx:specification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/90de5e096df6da456f70d28c2facee1846d84959/docs/plan.md> ;
+    tx:recordedIn tx:pr1 .
+
+tx:coldRootWorkingEpochs a tx:Decision ;
+    rdfs:label "Separate the deployment trust anchor from working identities" ;
+    rdfs:comment "One configured cold key per site issues or revokes epochs and can revoke itself. Epochs delegate globally or per project/branch. Cold-key replacement retires descendants and retains project storage. Only the cold key or a live epoch can revoke ordinary principals deployment-wide." ;
+    tx:affects tx:authority,
+        tx:deploymentAuthority,
+        tx:deploymentRecovery,
+        tx:operations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        commit:0c220e20661bccff507f0d52c467da4585165f00,
+        commit:996b30304ab968ef084fd764ec564be82435c753,
+        commit:b5f08ce28a6bf9339178b84128fd07a7867fab82 ;
+    tx:recordedIn tx:deploymentEpochAuthority .
+
+tx:configuredCloudflareSiteSetup a tx:Decision ;
+    rdfs:label "Provision named sites with a cold public key and an explicit plan" ;
+    rdfs:comment "Each named site has a Worker, HTTPS origin, SQLite namespace, external Terraform state and cold public key. Keep private keys in the OS store. Apply a reviewed plan before epoch issuance. Pin profiles to public keys and verify the epoch before enabling its profile. Retain explicit rotation." ;
+    tx:affects tx:cli,
+        tx:cloudflareSites,
+        tx:operations,
+        tx:signingProfiles,
+        tx:siteSetup ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
+        commit:2264e1efc166a929dc9317b16c9427135168a2a9,
+        commit:514e49444d07ee576c14e05d255137b21b2dd2f3,
+        commit:98831028f9a1759c1a61b5579f8081ae6968e4f9 ;
+    tx:recordedIn tx:deploymentEpochAuthority ;
+    tx:supersedes tx:separateCloudflareSites .
+
+tx:deliveryMilestones a tx:Decision ;
+    rdfs:label "Define seven acceptance milestones" ;
+    rdfs:comment "Use the third milestone for handoff and recovery and the seventh for the full workflow through historical decisions. Keep all three context formats and a second authentication method in scope, with the first milestone as the release measurement baseline." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/90de5e096df6da456f70d28c2facee1846d84959/.beads/issues.jsonl> ;
+    tx:affects tx:context,
+        tx:memory,
+        tx:release,
+        tx:specification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/90de5e096df6da456f70d28c2facee1846d84959/docs/plan.md> ;
+    tx:recordedIn tx:pr1 .
+
+tx:enforceClaimAndCheckoutGenerations a tx:Decision ;
+    rdfs:label "Fence edits and credentials independently by generation" ;
+    rdfs:comment "Pin one effective and one pending revision with claim lineage and proposal grants. Retire revoked proposals, retain snapshots on takeover and rotate lease and checkout generations independently. Recheck issuance, delivery and use. Allowlist environment variables, revoke only confirmed distinct losing credentials and preserve shared provider handles on failure. Signed context of 128/2,048 specs took 0.076/2.173 s on SQLite and 0.087/1.277 s on workerd." ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+        tx:delegateScopedSecretManagement,
+        tx:fenceSecretDeliveryAndCustody ;
+    tx:affects tx:claimedTicketRevisions,
+        tx:scopedSecretManagement,
+        tx:secretDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0011_claim_revisions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0012_secret_routing.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#claimed-context-and-scoped-secret-delivery>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret_session.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsImplementation .
+
+tx:enforceFederatedCredentialBoundaries a tx:Decision ;
+    rdfs:label "Separate credential proof, project identity and grant authority" ;
+    rdfs:comment "Keep existing DPoP semantics. Separate legacy and federated audiences and keys. Workerd coalesces fetches across isolates at 100% routing to one trust configuration. Use native mTLS for SPIFFE writes and retain replay IDs across certificate rotation. Workers permit JWT-SVID reads pending edge mTLS qualification. Preserve credential deadlines through socket upgrades" ;
+    rdfs:seeAlso tx:proposeFederatedPrincipalMapping,
+        tx:proposeFederatedWriteProof ;
+    tx:affects tx:authority,
+        tx:federatedTrust,
+        tx:jwt,
+        tx:spiffe,
+        tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/trust.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/federation.cjs> ;
+    tx:recordedIn tx:federatedAuthentication .
+
+tx:explicitBootstrap a tx:Decision ;
+    rdfs:label "Restrict project creation to operator bootstrap" ;
+    rdfs:comment "Create persistent project storage through explicit operator bootstrap so ordinary project requests cannot initialize missing storage." ;
+    tx:affects tx:authority,
+        tx:runtime ;
+    tx:evidence commit:567b4a53eed24e71257bc0c1e7e4fab55cec70b3 ;
+    tx:recordedIn tx:pr3 .
+
+tx:implementPoolReadsAndDisable a tx:Decision ;
+    rdfs:label "Keep pool reads and individual claim authority independent" ;
+    rdfs:comment "Resolve verified membership through indexed bindings. Reauthorize delivery, preserve individual grants across pool members and require root authority for administration. Audit federated mutations once per action, target and grant per request. Update last use for repeated pool reads." ;
+    rdfs:seeAlso tx:proposePoolReadGrants ;
+    tx:affects tx:delegation,
+        tx:federatedPools,
+        tx:queue,
+        tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0013_federated_pools.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        commit:db3dd0b6f091843bf57a1265af4f78c63dd8231b ;
+    tx:recordedIn tx:federatedAuthentication .
+
+tx:leaseFencing a tx:Decision ;
+    rdfs:label "Fence live leases on authority changes" ;
+    rdfs:comment "Bind lease-backed writes to current authority and enforce valid task dependencies so revoked agents and invalid dependencies cannot drive task transitions." ;
+    tx:affects tx:authority,
+        tx:tasks ;
+    tx:evidence commit:ec6a8c465824c691aaff5c602c6c5343de5357d9 ;
+    tx:recordedIn tx:pr4 .
+
+tx:pagedDeploymentRevocations a tx:Decision ;
+    rdfs:label "Bound deployment revocation catch-up per request" ;
+    rdfs:comment "Page up to 512 revocations per signed request. Persist the project cursor and verify prior and pending ledger history. Stage project grantees for lease release and refresh grants only at finalization. Pending projects deny operations and close watches. Domain tests cover ledger advances and mismatches. Workerd tests cover three pages across restarts and divergent revision rejection." ;
+    tx:affects tx:deploymentRecovery,
+        tx:leaseRecovery,
+        tx:migrations,
+        tx:verification,
+        tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0008_deployment_sync.sql>,
+        commit:b51067e0a25d74d3266dd7c81b84bb5771875be9,
+        commit:bc3a78cfefc46b49b465986112bc8a3a75e56919 ;
+    tx:recordedIn tx:deploymentEpochAuthority .
+
+tx:qualifySpiffeMtlsOnLoopback a tx:Decision ;
+    rdfs:label "Qualify native SPIFFE mTLS with a real loopback handshake" ;
+    rdfs:comment "Use a real TLS handshake between a test client and the native listener on loopback to qualify certificate rejection and the verified peer identity. Keep the test CA, keys and listener private to each test and remove them at the end. Do not require a deployed edge or production certificates for this qualification." ;
+    tx:affects tx:spiffe,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509/loopback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#loopback-spiffe-mtls> ;
+    tx:recordedIn tx:loopbackSpiffeMtlsQualificationChange .
+
+tx:recursiveGrants a tx:Decision ;
+    rdfs:label "Delegate attenuated grants to independent keys" ;
+    rdfs:comment "Store parent links, branch, actions and deadlines for each grant. Check live ancestry at use time to invalidate descendants on expiry or revocation while allowing independent grants to remain usable." ;
+    tx:affects tx:authority ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/47d2bc9358733c76e3b349159602a7009cb432de/docs/plan.md> ;
+    tx:recordedIn tx:pr1 .
+
+tx:rootRecovery a tx:Decision ;
+    rdfs:label "Recover roots and tighten forest authorization" ;
+    rdfs:comment "Add operator recovery for compromised root principals and tighten forest mutation permission checks. Verify root recovery on both hosts." ;
+    tx:affects tx:authority ;
+    tx:evidence commit:3b48fd4a62ddba3f9a75dc83e083a1a4e7c79ea2 ;
+    tx:recordedIn tx:pr3 .
+
+tx:runReleaseChecksOnPullRequests a tx:Decision ;
+    rdfs:label "Run pre-merge release checks in pull request context" ;
+    rdfs:comment "Use pull_request instead of pull_request_target. Compare head and base repository IDs because the author association filter skipped a same-repository run. Keep read-only head checkout and publish on verified merge pushes to main." ;
+    tx:affects tx:release,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/47277767477>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/pull/19/files> ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsImplementation ;
+    tx:supersedes tx:restrictPersistentRunnerCheckouts .
+
+tx:sharedCore a tx:Decision ;
+    rdfs:label "Share project rules across runtimes" ;
+    rdfs:comment "Use one project forest per native SQLite file or SQLite Durable Object. Keep authorization, vocabulary and lease transitions in shared Rust and host transactions, timers and sockets in thin adapters so both hosts expose one HTTP contract." ;
+    tx:affects tx:authority,
+        tx:runtime,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/47d2bc9358733c76e3b349159602a7009cb432de/docs/plan.md> ;
+    tx:recordedIn tx:pr1 .
+
+tx:signedRequests a tx:Decision ;
+    rdfs:label "Share NIP-98 request authentication" ;
+    rdfs:comment "Verify the signed URL, method and body binding and consume mutation event IDs to prevent replay. Use independent keypairs to exercise the common authenticated HTTP contract." ;
+    tx:affects tx:authority,
+        tx:runtime ;
+    tx:evidence commit:3c35b823dffbee1ad969897c8fcf675331bb1b52,
+        commit:dde876798a290ec4dde6544e753e00915509f3c4 ;
+    tx:recordedIn tx:pr3 .
+
+tx:spiffeLoopbackEdgeEvidenceChange a tx:PullRequest ;
+    rdfs:label "docs(qa): record the original SPIFFE loopback qualification" ;
+    rdfs:comment "PR 115 supplied the test-only loopback service on main at 877984aa. This qualification reports local client and server verification against that service.",
+        "Signed decision 1029 accepts the loopback qualification for this build. Cloudflare tests are optional for this build. The hosted handoffs check passed before PR 115 merged the local fixture at 877984aa.",
+        "The independent signed check in companion comment 1287 records 12 passing tests at 9052539f601279f8bed304e5bec17aa2b1bbe673. The X.509 module, loopback fixture and QA instructions are identical at 7326c68e880e4843b9656fd6130398144abc43de.",
+        "The original qualification recorded merges for PRs 112, 113, 116 and 129. The subsequent integration records the verified merge commits and times for PRs 115, 131, 134, 145 and 149.",
+        "The test-first evidence from companion comment 1181 records 11 expected failures before the fixture implementation and a separate expected failure for private file permissions." ;
+    tx:affects tx:repositoryOntologies,
+        tx:spiffe,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/spiffe-loopback-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:554a7f307f28d26e790f14162a8acc223d90848d,
+        commit:7326c68e880e4843b9656fd6130398144abc43de,
+        commit:877984aab3a1426f5e46251a3bc506ef280ac01e,
+        commit:9052539f601279f8bed304e5bec17aa2b1bbe673,
+        commit:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e,
+        <https://github.com/Epiphytic/tixology/pull/115/files>,
+        <https://github.com/Epiphytic/tixology/pull/151/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1028>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1180>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1560> ;
+    tx:mergeCommit commit:a67617450d391045e2d70dea0fb75261ff1243e2 ;
+    tx:mergedAt "2026-12-09T19:24:54Z"^^xsd:dateTime ;
+    tx:number 151 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/151> ;
+    tx:verification "Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: in a clean checkout of 7326c68e880e4843b9656fd6130398144abc43de. The suite passed all 12 tests in 0.07 seconds on macOS 26.6 arm64 with Rust 1.96.1.",
+        "Run three pairs of suites in parallel with a separate temporary directory for each process. All six suites passed all 12 tests. Each temporary directory was empty at exit. Each suite took 0.075 to 0.081 seconds of elapsed time.",
+        "Signed original-ticket submission 1558 identifies fb1d0ef6 as the local qualification evidence; signed 1561 records the subsequent fixture verification. PR 115 merged the implementation fixture at 877984aa." ;
+    tx:workItem "import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4",
+        "spiffe-loopback-mtls-test-service" .
+
+tx:useBoundCliFederatedProfiles a tx:Decision ;
+    rdfs:label "Use separate API tokens and workload profiles in the CLI" ;
+    rdfs:comment "Use the access-token subject for project identity and managed leases. Exercise OIDC login, DPoP claims, refresh and logout with macOS Keychain and Linux Secret Service. SPIRE 1.16 issued JWT and X.509 SVIDs for native reads and claims" ;
+    tx:affects tx:claimResume,
+        tx:cliFederatedProfiles,
+        tx:signingProfiles,
+        tx:spiffe ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/federation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workload_tls.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/spiffe_session.py> ;
+    tx:recordedIn tx:federatedAuthentication .
+
+tx:versionedDeploymentProjection a tx:Decision ;
+    rdfs:label "Project deployment grants from a versioned ledger" ;
+    rdfs:comment "Project scoped grants with deployment ancestry under the project depth limit. Reconcile grants and revocations before authorization and watch delivery. Check ledger and revision identity before deltas; missing, rolled-back or divergent ledgers cannot revive grants." ;
+    tx:affects tx:delegation,
+        tx:deploymentAuthority,
+        tx:deploymentRecovery,
+        tx:leaseRecovery,
+        tx:migrations,
+        tx:runtime,
+        tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        commit:1bb1b28c037baa32eec0955507391a924d8554aa,
+        commit:60e45830ccf1e3193cda26efc459c678ec39a0c8,
+        commit:9c538bc803f213cdb619a158a247f5784522f70b ;
+    tx:recordedIn tx:deploymentEpochAuthority .
+
+tx:writeReceipt a tx:Decision ;
+    rdfs:label "Return a receipt for write-only updates" ;
+    rdfs:comment "Return a mutation acknowledgement when a principal may write without a read grant. This permits delegated writes without exposing readable node contents." ;
+    tx:affects tx:authority ;
+    tx:evidence commit:6e06db2d4d3dac9ddcf8712507fbf0b39a04500b ;
+    tx:recordedIn tx:pr3 .
+
+tx:acknowledgeClaimedTicketRevisions a tx:Decision ;
+    rdfs:label "Propose a claim snapshot and explicit revision acknowledgment" ;
+    rdfs:comment "Atomically lease and snapshot ticket and spec revisions. Any authorized ancestor on the claim chain can propose while the holder retains the lease. Fence all mutations and completion on exact acknowledgment. Keep informational comments outside the revision. Require explicit authorized takeover to rotate generation and token." ;
+    tx:affects tx:claimContext,
+        tx:claimResume,
+        tx:delegation,
+        tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:queue,
+        tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#the-work-a-claim-covers> ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign .
+
+tx:delegateScopedSecretManagement a tx:Decision ;
+    rdfs:label "Propose per-reference secret designation and exclusive checkout" ;
+    rdfs:comment "Resolve each reference to the nearest designation with explicit inheritance blocking. Even offline designations reserve the reference. Multiple managers can be designated at one scope and only one holds checkout. Rotate its generation on acquisition, invalidate dependent checkouts on revocation, and require the current worker claim and manager recipient policy for issuance." ;
+    tx:affects tx:claimContext,
+        tx:delegation,
+        tx:deploymentAuthority,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#who-can-supply-a-secret> ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign .
+
+tx:fenceSecretDeliveryAndCustody a tx:Decision ;
+    rdfs:label "Propose recipient encryption and generation checks for secret use" ;
+    rdfs:comment "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before invoking the provider, at delivery and immediately before each plaintext release. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown." ;
+    tx:affects tx:claimContext,
+        tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:signingProfiles,
+        tx:verification,
+        tx:watches,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#acceptance-cases>,
+        <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#request-delivery-and-local-custody> ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign .
+
+tx:loopbackSpiffeMtlsQualificationChange a tx:PullRequest ;
+    rdfs:label "test(native): qualify SPIFFE mutual TLS on loopback" ;
+    rdfs:comment "A test-only module starts the native X.509 listener on an available IPv4 loopback port. The production listener code does not change. Each test creates a root CA, an intermediate CA, a server certificate for two host names and a client SPIFFE leaf. The test client uses TLS 1.3 and verifies the server certificate with the test root.",
+        "The handshake rejects a missing client certificate with certificate_required, an untrusted issuer and a URI SAN outside the configured trust domain with unknown_ca, and an expired or not yet valid leaf with certificate_expired. A trusted leaf with a different workload ID completes the handshake. The test application then returns HTTP 403. The client rejects a server name that is not in the server certificate.",
+        "The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.",
+        "The runtime stops before the test removes the server key and the temporary directory. After a successful scenario and after an injected panic, the tests verify that the key and directory are removed and that the port refuses connections. On Unix the directory and key have no group or other permissions.",
+        "The test application receives the SPIFFE ID from the verified peer and ignores an X-SPIFFE-ID request header. Each combination of two TLS server names, two Host headers and two routes returns the verified ID with a valid certificate and certificate_required without one.",
+        "The tests use the read-only peer authentication path and a test router. They do not send signed mutation headers, use TLS 1.2, rotate certificates or exercise the project routes. Deployed edge ingress and production certificates are optional for this qualification and remain untested.",
+        "This change records the merge commits and times of PR 105 and PR 110 in the history graph." ;
+    tx:affects tx:repositoryOntologies,
+        tx:spiffe,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509/loopback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#loopback-spiffe-mtls>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:911a0529f57a8d095a990dc2eba2f04d12d653c9,
+        commit:c310f7682c6ab5c2085eb095a8db5b83de6af74c,
+        commit:dd364f68b651d88397f98970a25145b39d4de4d2,
+        <https://github.com/Epiphytic/tixology/pull/115/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184> ;
+    tx:follows tx:federatedAuthPlan ;
+    tx:mergeCommit commit:877984aab3a1426f5e46251a3bc506ef280ac01e ;
+    tx:mergedAt "2026-12-09T16:57:18Z"^^xsd:dateTime ;
+    tx:number 115 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/115> ;
+    tx:verification "Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: from the repository root. On December 9, 2026 on macOS at base dd364f6 with the staged candidate, the x509:: filter ran 13 tests, including the 12 loopback tests, and all passed in 0.05 seconds.",
+        "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology after the candidate files are present." ;
+    tx:workItem "import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4",
+        "spiffe-loopback-mtls-test-service" .
+
+tx:proposeFederatedPrincipalMapping a tx:Decision ;
+    rdfs:label "Propose project-scoped federated principals and explicit grants" ;
+    rdfs:comment "Keep existing JWT identities, derive one project-scoped SPIFFE principal for either SVID type, and require existing scoped grants independently of authentication. Configure and rotate trusted issuers and trust-domain bundles explicitly." ;
+    tx:affects tx:authority,
+        tx:delegation,
+        tx:jwt ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md#design-boundaries> ;
+    tx:recordedIn tx:federatedAuthPlan .
+
+tx:proposeFederatedWriteProof a tx:Decision ;
+    rdfs:label "Propose proof of possession for federated mutations" ;
+    rdfs:comment "Use DPoP-bound access tokens for OIDC mutations and X.509-SVID mutual TLS for workload mutations. Keep JWT-SVID use read-only. Gate Worker X.509 writes on verified ingress, with native-only writes if the gate fails." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:runtime,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md#decisions-for-review> ;
+    tx:recordedIn tx:federatedAuthPlan .
+
+tx:proposePoolReadGrants a tx:Decision ;
+    rdfs:label "Propose pool reads and individual mutation grants" ;
+    rdfs:comment "Bind project-local pools to verified membership. Limit pool grants to nondelegable read and keep mutation grants, leases and audit actors individual. Recheck pool access at use and disable an individual across all grant paths without affecting siblings." ;
+    tx:affects tx:authority,
+        tx:claimResume,
+        tx:delegation,
+        tx:queue,
+        tx:verification,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md#recommended-pattern-for-pools-and-individual-agents> ;
+    tx:recordedIn tx:federatedAuthPlan .
+
+tx:claimedRevisionsAndSecretsImplementation a tx:PullRequest ;
+    rdfs:label "feat: protect claimed revisions and deliver scoped secrets" ;
+    rdfs:comment "Implements acknowledged revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles the graphs with the merged design and compacts Turtle." ;
+    tx:affects tx:claimContext,
+        tx:claimedTicketRevisions,
+        tx:hostTurnHooks,
+        tx:migrations,
+        tx:release,
+        tx:repositoryOntologies,
+        tx:scopedSecretManagement,
+        tx:secretDelivery,
+        tx:tasks,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-03-claimed-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/pull/19/files> ;
+    tx:follows tx:claimedRevisionsAndSecretsDesign ;
+    tx:mergeCommit commit:737e4e8dcc6009816a4654a76a73967e50df1eb2 ;
+    tx:mergedAt "2026-12-04T08:01:05Z"^^xsd:dateTime ;
+    tx:number 19 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/19> ;
+    tx:workItem "tixology-94q" .
+
+tx:federatedAuthentication a tx:PullRequest ;
+    rdfs:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants" ;
+    tx:affects tx:authority,
+        tx:claimResume,
+        tx:cliFederatedProfiles,
+        tx:cloudflareSites,
+        tx:delegation,
+        tx:federatedPools,
+        tx:federatedTrust,
+        tx:jwt,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:runtime,
+        tx:signingProfiles,
+        tx:spiffe,
+        tx:verification,
+        tx:watchRecovery,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth-performance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/22/files> ;
+    tx:follows tx:federatedAuthPlan ;
+    tx:mergeCommit commit:37885b42b02a330364d31489095f40c77dfc215c ;
+    tx:mergedAt "2026-12-04T17:19:19Z"^^xsd:dateTime ;
+    tx:number 22 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/22> ;
+    tx:workItem "tixology-78t" .
+
+tx:pr4 a tx:PullRequest ;
+    rdfs:label "Assign delegated subtasks and recover expiring agent leases" ;
+    rdfs:comment "Adds atomic multitree handoffs, dependency-ready selection, signed CLI commands and expiring, fenced leases with host-specific recovery." ;
+    tx:affects tx:authority,
+        tx:runtime,
+        tx:tasks ;
+    tx:follows tx:pr3 ;
+    tx:mergeCommit commit:fc90f142382c2f009df66d95842f30986b18291b ;
+    tx:mergedAt "2026-12-03T06:59:26Z"^^xsd:dateTime ;
+    tx:number 4 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/4> ;
+    tx:workItem "tixology-jiq" .
+
+tx:claimedRevisionsAndSecretsDesign a tx:PullRequest ;
+    rdfs:label "docs: design acknowledged ticket revisions and scoped secrets" ;
+    rdfs:comment "Proposes acknowledged revisions, forced takeover, informational comments and delegated secret managers with fenced issuance and worker custody. Specifies future SQLite and local workerd acceptance cases and profiling workloads. Reconciles both repository graphs and records the merge of pull request 17." ;
+    tx:affects tx:claimContext,
+        tx:claimResume,
+        tx:delegation,
+        tx:deploymentAuthority,
+        tx:hostTurnHooks,
+        tx:leaseRecovery,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:signingProfiles,
+        tx:tasks,
+        tx:verification,
+        tx:watches,
+        tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/18/files> ;
+    tx:follows tx:agentTicketWorkflowImplementation ;
+    tx:mergeCommit commit:e7480dccde3714ad59c48e23743ed5267d1c6e86 ;
+    tx:mergedAt "2026-12-04T05:07:21Z"^^xsd:dateTime ;
+    tx:number 18 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/18> ;
+    tx:workItem "tixology-tdd" .
+
+tx:deploymentEpochAuthority a tx:PullRequest ;
+    rdfs:label "Provision deployment cold roots and revocable working epochs" ;
+    rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks. The base branch is delivered by pull request 12." ;
+    tx:affects tx:authority,
+        tx:cli,
+        tx:cloudflareSites,
+        tx:delegation,
+        tx:deploymentAuthority,
+        tx:deploymentRecovery,
+        tx:leaseRecovery,
+        tx:migrations,
+        tx:operations,
+        tx:release,
+        tx:repositoryOntologies,
+        tx:runtime,
+        tx:signingProfiles,
+        tx:siteSetup,
+        tx:specification,
+        tx:verification,
+        tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        commit:2264e1efc166a929dc9317b16c9427135168a2a9,
+        commit:6675e0dc61ed5e89261204a0f087107bec85b067,
+        commit:b5f08ce28a6bf9339178b84128fd07a7867fab82,
+        commit:b7c666ef5c506d5f146e96e39633844beb5b4c1c,
+        commit:c48ce27b33937213c0b625e7c88adf9f7d270a02,
+        commit:e1d1e4aad3a42aaa0d0fa7d648faded46b555368 ;
+    tx:follows tx:cloudDeployAndKeystore ;
+    tx:mergeCommit commit:5795c474bc17039d168007a73dd09b79fd00f80d ;
+    tx:mergedAt "2026-12-03T23:23:51Z"^^xsd:dateTime ;
+    tx:number 13 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/13> ;
+    tx:workItem "tixology-f49" .
+
+tx:pr1 a tx:PullRequest ;
+    rdfs:label "Plan the Tixology project forest" ;
+    rdfs:comment "Defines the project forest, Nostr-first recursive authority, seven delivery milestones and acceptance checks." ;
+    tx:affects tx:authority,
+        tx:runtime,
+        tx:specification ;
+    tx:follows tx:initial ;
+    tx:mergeCommit commit:47d2bc9358733c76e3b349159602a7009cb432de ;
+    tx:mergedAt "2026-12-03T06:24:51Z"^^xsd:dateTime ;
+    tx:number 1 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/1> .
+
+tx:federatedAuthPlan a tx:PullRequest ;
+    rdfs:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants" ;
+    rdfs:comment "Introduces the OIDC and SPIFFE plan and integrates the implementation from PR 22 into main. Includes principal mapping, trust rotation, interactive login, workload reads and writes, pool reads, individual mutation grants and cross-host verification. Reconciles both repository graphs with the scoped knowledge plan merged in PR 21." ;
+    tx:affects tx:authority,
+        tx:claimResume,
+        tx:cli,
+        tx:cliFederatedProfiles,
+        tx:cloudflareSites,
+        tx:delegation,
+        tx:federatedPools,
+        tx:federatedTrust,
+        tx:jwt,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:runtime,
+        tx:signingProfiles,
+        tx:spiffe,
+        tx:verification,
+        tx:watchRecovery,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth-performance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:aa66e3605780221023faecc31722c49d8e7da729,
+        <https://github.com/Epiphytic/tixology/pull/16>,
+        <https://github.com/Epiphytic/tixology/pull/19>,
+        <https://github.com/Epiphytic/tixology/pull/20/files>,
+        <https://github.com/Epiphytic/tixology/pull/21>,
+        <https://github.com/Epiphytic/tixology/pull/22> ;
+    tx:follows tx:claimedRevisionsAndSecretsImplementation ;
+    tx:mergeCommit commit:16995ab1db7a7dc740d635809a2c348cdc78522e ;
+    tx:mergedAt "2026-12-04T17:24:12Z"^^xsd:dateTime ;
+    tx:number 20 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/20> ;
+    tx:workItem "tixology-78t" .
+
+tx:pr3 a tx:PullRequest ;
+    rdfs:label "Authenticate project operations and enforce hierarchical grants" ;
+    rdfs:comment "Adds NIP-98 authentication, typed forest nodes, signed project bootstrap, replay protection, and hierarchical grants with use-time ancestry checks." ;
+    tx:affects tx:authority,
+        tx:runtime ;
+    tx:follows tx:pr2 ;
+    tx:mergeCommit commit:cabce4cbe1d648bef00aef51bb7a43e19136b19b ;
+    tx:mergedAt "2026-12-03T06:43:44Z"^^xsd:dateTime ;
+    tx:number 3 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/3> ;
+    tx:workItem "tixology-dn8" .

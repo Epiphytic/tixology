@@ -67,6 +67,9 @@ def install(stage, pool, checkpoint_parent, verification_image, sandbox_workspac
     ) for node in implementation.body):
         apply("detached-review-legacy-import.patch")
 
+    linked_history = "detached-review-linked-history.patch"
+    if apply(linked_history, reverse=True, check=True):
+        apply(linked_history, reverse=True)
     isolation = "detached-review-isolation.patch"
     detached = "detached-reviewer.patch"
     if apply(isolation, reverse=True, check=True):
@@ -74,6 +77,7 @@ def install(stage, pool, checkpoint_parent, verification_image, sandbox_workspac
     if not apply(detached, reverse=True, check=True):
         apply(detached)
     apply(isolation)
+    apply(linked_history)
 
     router_path = stage / ROUTER
     routing_patch = "detached-review-router.patch"

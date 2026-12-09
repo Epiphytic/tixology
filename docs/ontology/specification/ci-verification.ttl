@@ -1,0 +1,370 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:ciAptMirrorPayloadRecovery a tx:Capability ;
+    rdfs:label "Get missing CI packages from a second Ubuntu mirror" ;
+    rdfs:comment "APT verifies the Ubuntu archive signature on the release metadata. APT verifies the package index against the release metadata. The package index supplies the selected package version and SHA-256.",
+        "Changes to .github/workflows/workflow-handoffs.yml start Release checks on pull requests that meet the workflow conditions.",
+        "For the Ubuntu security source, APT gets release metadata and indexes from security.ubuntu.com. Its mirror list permits azure.archive.ubuntu.com for package files only. Other Ubuntu sources retain their configured URIs. Both jobs bootstrap git and ca-certificates before checkout, then use the shared installer for build dependencies.",
+        "If APT downloads libcups2t64, the script records the SHA-256 of the archive that APT verified. After installation, the script records the installed package version.",
+        "If the first mirror has no package file, APT can get the same file from a second mirror. APT checks the file against the same package index.",
+        "If the second mirror also has no file for the selected version or if the file has an incorrect SHA-256, the installation stops with an error.",
+        "The APT HTTP timeout is 15 seconds. The script sets Acquire::Retries to 2. The download step has a 15-minute time limit and a five-second termination grace period. The script uses a new package index directory and archive cache for each run.",
+        "The installer attempts a full authenticated index update up to three times before downloading packages. Each attempt has a three-minute timeout and a five-second termination grace period. It waits two seconds and then four seconds between failed attempts. Persistent index verification failure stops the installer before a package download or fallback request.",
+        "The signed-package fixture sets its DEBIAN control directories to mode 0755 and exercises primary-mirror installation in a subprocess with umask 000." ;
+    rdfs:seeAlso tx:ciAptMirrorPayloadRecoveryChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/install-ci-deps.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/check-apt-mirror.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml> .
+
+tx:executionTraceReports a tx:Capability ;
+    rdfs:label "Execution timing and coverage reports" ;
+    rdfs:comment "Ring reports group observed calls and tix timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash tix and claim IDs. Queue, active and unobserved activity stay unknown." ;
+    rdfs:seeAlso tx:agentTraceInputs,
+        tx:executionTraces,
+        tx:recoveryReports ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
+
+tx:fleetInventoryDeadlineQualification a tx:Capability ;
+    rdfs:label "Offline tests for the ARM resize inventory" ;
+    rdfs:comment "The fixture requires a hold if a request or the last response body exceeds the inventory time limit. The operator retry test checks admission restoration and a new attempt after a hold. To verify an operational repair, check the full inventory during a guarded idle window. Then verify a normal ARM job.",
+        "The fixture uses the specified resize operator and GitHub client with a simulated clock and GitHub responses. It checks that the operator reads all 125 runner scopes in three installations, including additional pages. It tests a busy runner on the last page, missing inventory data, a GitHub error, and local work that starts during the scan." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/154/files>,
+        tx:fleetInventoryDeadlineQualificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_fleet_inventory_deadline.py> ;
+    tx:partOf tx:privateRunnerFleetRecovery ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_fleet_inventory_deadline.py> .
+
+tx:laptopListenerStorageQualification a tx:Capability ;
+    rdfs:label "Check laptop listener offers and job admission when storage is low" ;
+    rdfs:comment "The fixture checks job admission and listener offers on Linux ARM64 and macOS. It uses the upstream listener pool, broker, worker transport and admission hook. It supplies simulated GitHub records, SSH responses and persistent storage measurements.",
+        "The log check reads archived records from three jobs in run 48342231715. It checks each target, the storage pressure message and the admission timeout. It makes sure that each job stopped before checkout.",
+        "The qualification suite checks for no new offers with a low, unknown or stale storage measurement. It checks that the pool removes a recorded name intent if storage becomes low before launch. It checks late bootstrap when storage becomes low before or during the registration token request.",
+        "The red suite requires upstream revision 8868a6b02f1ed02054012e6f7f97bde6a894921a. At 17 GiB of free storage the listener pool starts four offers for each platform. One admission hook for each platform times out after 900 seconds on the fixture clock. The two workers stay in waiting state and have no execution lease.",
+        "The suite checks cooperative stops on both platforms. It makes sure that a start before the stop commit retains assignment and enters the admission queue. It checks that a start after the commit returns listener_draining. The test makes the simulated provider report a busy registration after that commit. It checks that the service deletes this registration only after the provider reports that it is idle.",
+        "The suite checks that offers resume at 60 continuous seconds of sufficient free storage. A five-second sample gap starts a new low-storage observation period. With sufficient free storage and disallowed battery power, the test checks that offers continue and job admission stays blocked.",
+        "The suite checks the same leases during job execution and post-job work. It checks worker and lease records after broker restart with an unknown storage measurement. It checks that storage recovery clears pending pressure stop requests and keeps operator drain ownership and admission pause.",
+        "The suite reads runnerctl --config CONFIG status through the loopback broker. It checks pool.storage_intake and each platform in pool.awaiting_capacity.",
+        "Use upstream revision 3a8bfad1c494a3856e106d659db70b16552a61c4 to reproduce the qualification of the PR 20 merge." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/.github/pull/16>,
+        <https://github.com/Epiphytic/.github/pull/20>,
+        <https://github.com/Epiphytic/.github/pull/4>,
+        <https://github.com/Epiphytic/tixology/pull/163/files>,
+        tx:laptopListenerStorageQualificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#laptop-listener-admission-with-low-persistent-storage>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/laptop_listener_admission.py> ;
+    tx:partOf tx:privateRunnerFleetRecovery ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/48342231715>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/laptop_listener_admission.py> .
+
+tx:recoveryReports a tx:Capability ;
+    rdfs:label "Private CLI recovery reports" ;
+    rdfs:comment "tix trace recovery-report emits versioned local JSON without contacting the service or loading a signer. A project journal is scoped to the resolved origin, project and Git common directory. Linked worktrees share that journal. Outside Git the project journal uses origin and project. Pre-resolution errors use a local checkout or current-directory journal, selected with --local or when no target resolves. An explicit federated profile can supply the origin from local configuration before credential acquisition. Parse and credential preflight failures retain canonical command names and fixed reason labels with elapsed time and exit status. Raw arguments, tix IDs, credentials and provider diagnostics are excluded from recovery records. Recording is enabled independently of opt-in profiling. --since-ms and --run-id filter by epoch milliseconds and the tagged run. The private journal keeps at most 512 records, 512 KiB of event data and seven days, pruned on append and report. It retains categorized observations with timing, pseudonymous invocation and attempt correlation, and a terminal event for a failed command. Quiet success without recovery events leaves no journal entry. The report groups observations by invocation, operation and episode and uses the latest retained outcome. Each observed operation and reason counts once per episode, including when several attempts carry that reason. A repeated recovery requires distinct recovered episodes. Native approval keeps the initiating cause through finalization and records one terminal outcome for the HTTP episode. The report exposes known dropped and evicted events. Debug diagnostics go to stderr. Retained observations cannot establish the absence of an interruption." ;
+    rdfs:seeAlso tx:agentWorkflows,
+        tx:executionTraces,
+        tx:reconcileQueueWithScopedEvidence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/execution_trace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/execution_trace/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/README.md#review-transient-recovery-after-a-run>,
+        <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/trace_store.rs> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/execution_trace/recovery_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry/approval/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/tests/trace.rs> .
+
+tx:reviewedPullRequestIntegration a tx:Capability ;
+    rdfs:label "Authorization to merge a reviewed pull request" ;
+    rdfs:comment "The maintainer authorizes a GitHub pull request merge after the current changes receive review under the repository verification policy, blocking findings are resolved and required tests pass. Verify the remote pull request head and make the merge conditional on that head. Respect branch protection and explicit holds." ;
+    rdfs:seeAlso tx:applyCurrentRepositoryReviewerPolicy,
+        tx:authorizeReviewedPullRequestMerge ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#branch-finishing-preference>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#build-and-review-preferences> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:stackIntegrationEvidenceVerification a tx:Capability ;
+    rdfs:label "Verify the retained evidence for the reviewed PR 79 stack integration" ;
+    rdfs:comment "Add --github to compare the retained GitHub receipts with read-only GitHub API responses. Add --dev-readback FILE to check a separately obtained signed export. Add --transcripts DIR to compare the SHA-256 of the two archived review transcripts with the recorded digests. The command reports how many digests agree.",
+        "For each historical release run attempt, the recorded build tag must agree with the pinned version. The record must show no exact tag reference for v0.22.0 through v0.25.0. With --github, the check reads the TAG entry from the successful Linux x86_64 build log for each attempt. It checks for the four exact tag references in GitHub.",
+        "For each pinned main release run attempt, the check requires a push to main with .github/workflows/release.yml and the pinned SHA and attempt. Runs for PRs 78 and 79 must succeed with select successful and build and publish skipped. Each other pinned attempt must fail with select successful, publish skipped, the x86_64 Linux build successful and the other three builds failed. Missing or additional jobs cause a failure.",
+        "Run python3 qa/stack_integration_evidence.py to check the retained records offline. The command reads the pins in pins.json and the GitHub receipts in github.json. For each pinned PR, the check requires the pinned head, merge, merge time and main base. It requires the merge parents, the same tree at head and merge, merge ancestry of the artifact base and the exact changed path set and count. The Release checks workflow must be the same at the first parent and the head and must have 20 pull request path rules. No changed path can match these rules. The head must have zero check runs and zero commit statuses.",
+        "Specify --host-receipts DIR with --default-hosts CHECKOUT to save the new receipts and their logs. Use --verify-host-receipts DIR to check the new receipts against their paired logs. The offline check requires the canonical log digests for the retained fixtures. A failed check exits with status 1.",
+        "The --default-hosts CHECKOUT mode requires a clean checkout at the exact PR 79 head and tree. It keeps only toolchain variables and uses temporary build, configuration, state, cache and npm cache directories. It refuses stale build output. It builds the Worker with the pinned default command worker-build --release --locked before the local listener starts. It runs the default admission test on Native SQLite and local Workerd. It prints a receipt for each host with the artifact name, binary SHA-256 and clean checkout result. It fails if the test changes the checkout.",
+        "The check compares the DEV readback with SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The approved edit content must be equal to the readback and have 27 distinct lines. The approval must create /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Each default host receipt must identify a clean checkout of the PR 79 head and tree, the exact test command, exit 0 and the pinned log digest. Each log must contain one passing test. Each phase-wake receipt must have its pinned digest, the PR 79 head, exit 0 and the SHA-256 of the PR 79 phase fixture.",
+        "The check reads tix-provenance.json. The retained service review must be at readiness 697 for the PR 79 head, with decision changes_requested and no consumption. The hold must be supported and held for the same generation and revision. Each signed record at sequence 831 and 838 must have kind comment and the coordinator key as its owner.",
+        "The verifier requires the complete set of seven retained main release attempts. The retained readiness and hold must identify the pinned claim generation and revision. The signed DEV export must name the designated reviewer, distinct from the proposer." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/119/files>,
+        tx:cliReleasePublication,
+        tx:retainHistoricalReleaseFailures,
+        tx:stackIntegrationEvidenceChange,
+        tx:stackIntegrationEvidenceReviewCorrection,
+        tx:workflowBuilderScopeWakePreview,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-native.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-native.log>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-worker.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-worker.log>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/dev-approval.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/dev-readback.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/github.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/local-code-reviews.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/phase-native.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/phase-worker.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/pins.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/tix-provenance.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/stack_integration_evidence.py> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stack_integration_evidence.py> .
+
+tx:workflowHandoffsConcurrency a tx:Capability ;
+    rdfs:label "Concurrency groups for Workflow handoffs" ;
+    rdfs:comment "A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.",
+        "GitHub Actions puts first attempts in a Workflow handoffs concurrency group for the pull request number. When a first attempt enters the group, it replaces a pending first attempt and requests cancellation of an in-progress first attempt in the same group. Each pull request has a separate group.",
+        "Workflow handoffs reports the handoffs job on pull requests that target main. The job uses the exact pull request head SHA and runs only when the head and base repositories have the same ID." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/155/files>,
+        tx:prHandoffQueueConcurrencyChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:belHandoffRetryEvidence a tx:Capability ;
+    rdfs:label "Check the Bel handoff retry" ;
+    rdfs:comment "The check reads the GitHub job records for the first and second attempts of run 48305185804. It checks the job IDs, attempt numbers, Git revision and Bel runner labels. The first job must show a successful handoff test and four skipped cleanup steps. The second job passes the check only if the job, handoff test and four cleanup steps succeed.",
+        "The check reports the retry result. Use the separate procedure in the QA guide to test the supervisor restart policy in a disposable Linux guest." ;
+    rdfs:seeAlso tx:belSupervisorUpdateDrainVerificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#bel-supervisor-restart-policy>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bel_handoff_rerun.py> ;
+    tx:partOf tx:privateRunnerFleetRecovery ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/48305185804>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_handoff_rerun.py> .
+
+tx:belHeldJobFixture a tx:Capability ;
+    rdfs:label "Hold the Bel test job and its post action" ;
+    rdfs:comment "The isolated test repository supplies a manually started workflow for a Linux x64 Bel test runner. The workflow starts a Node action with a new gate ID. The main action records the active phase. The post action reads the saved gate ID and records the post phase. Each phase writes an entry marker and waits for its own release marker before it writes its completion marker. A phase fails after five minutes without a release.",
+        "Use the two entry markers to select when to run the package upgrade. Use the completion markers and the GitHub job record to check the action after the upgrade." ;
+    rdfs:seeAlso tx:belSupervisorUpdateDrainVerificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml> ;
+    tx:partOf tx:belPackageRestartFixture ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_workload.py> .
+
+tx:belOfflineSupervisorFixture a tx:Capability ;
+    rdfs:label "Run a local workload with the Bel supervisor" ;
+    rdfs:comment "A child runner waits at separate gates during the active and post-job phases. The worker records the exit status in runner.exit when it collects the child process. The worker sends runner_exited=true only for exit status 0. It writes cleanup.complete after the broker accepts the cleanup heartbeat.",
+        "The local test checks that the admission lease stays active through the post-job phase. The request test checks that the worker sends no runner exit confirmation while it waits for the child or after an unsuccessful child exit.",
+        "The offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease and to send job completion and cleanup records." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/.github/pull/17>,
+        tx:belHeldJobFixture,
+        tx:belRegisteredIdlePackageQualification,
+        tx:belSupervisorUpdateDrainVerificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#offline-supervisor-and-held-workload>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bel_offline_supervisor.py> ;
+    tx:partOf tx:belPackageRestartFixture ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_offline_supervisor.py> .
+
+tx:belRegisteredIdlePackageQualification a tx:Capability ;
+    rdfs:label "Test package restarts with a registered idle Bel runner" ;
+    rdfs:comment "A duplicate registration blocks the restart commit. The same listener stays active while the duplicate is present. A separate test checks that the supervisor retires an idle repository runner without a package restart request.",
+        "Before each package update, the supervisor invocation ID and boot ID must agree with the IDs from the preceding snapshot. For the first update, use the initial snapshot. For subsequent updates, use the snapshot from the end of the previous update. At the end of the test, the systemd journal must show exactly 20 supervisor starts since the initial snapshot. The result includes the start times.",
+        "In the disposable Ubuntu guest, a separate transient systemd service runs the listener. The registered-idle command runs 20 package updates. It checks each restart receipt and the count of supervisor starts in the systemd journal. It checks that the supervisor restarts without a change of boot ID. It compares the worker name, attempt, listener process ID and process start time with the initial values.",
+        "The offline test starts a registered idle listener before the first package restart request. For each of 20 requests, the test checks exit status 75 and the worker and attempt in the restart record. The test checks that the same listener process stays active and that there is one registration. It checks for a new authenticated heartbeat after the successor starts or tests an assignment during the restart.",
+        "The optional adopted idle rotation test supplies work for a second repository when the adopted listener uses the last offer slot. The fixture uses the upstream guest drain procedure. The fixture records the worker attempt in the transport journal. The listener sends an authenticated stop acknowledgement. While the listener stays active, the test makes sure that its registration stays in place. The second repository must continue to wait. After guest exit and cleanup, the retirement record must identify the same worker and attempt. The supervisor must then accept a different worker and attempt for the second repository.",
+        "The test starts an assignment after the old supervisor exits and before the replacement starts. The listener must acquire admission after the replacement starts. The next package restart waits until the listener completes the active phase, post-job phase and cleanup. The next supervisor must accept a worker with a different attempt." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/.github/pull/17>,
+        tx:belPackageRestartFixture,
+        tx:belRegisteredIdlePackageQualificationChange,
+        tx:checkBelAdoptedIdleGuestExit,
+        tx:checkBelGuestPackageRestartContinuity ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#registered-idle-runner-during-package-updates>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bel_offline_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bel_package_restart.py> ;
+    tx:partOf tx:belOfflineSupervisorFixture ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_package_restart.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_registered_idle.py> .
+
+tx:claudeOtlpMetadataPreflight a tx:Capability ;
+    rdfs:label "Claude Code metadata-only OTLP preflight" ;
+    rdfs:comment "Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Managed Codex delivery requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.",
+        "The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects recognized body events and unredacted content attributes in matching records. It rejects unknown attributes on the matching user_prompt event. It discards session output and received event data." ;
+    rdfs:seeAlso tx:requireClaudeOtlpMetadataPreflight ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/claude_delivery_preflight.py> ;
+    tx:partOf tx:hostDeliveryQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_claude_delivery_preflight.py> .
+
+tx:isolatedHostTelemetryQualification a tx:Capability ;
+    rdfs:label "Partial qualification of isolated native host telemetry" ;
+    rdfs:comment "Before an inline, lost-ack or provider-drop Claude run, the probe requires a metadata run with body export off, a user_prompt event, no request or response body events, no prompt content, no invalid exports and zero profile canary hits. Otherwise it reports unconfirmed_metadata_route. The Claude projection caps each request body at 60 KiB. It retains allowlisted event names, identity attributes, approved text with SHA-256 digests and role-tagged redactions. It discards response body content and unknown attributes. It reports raw persistence and truncated bodies as gaps. A match between the provider and collector projections does not prove fixture input, so a separate check compares the approved system rule and user submission with their roles, text and digests. The receiver deduplicates by session ID and event sequence, counts conflicting records and does not deduplicate by prompt ID.",
+        "The Codex projection retains event names and Boolean observations only. It detects the handoff and prompt canaries anywhere in the encoded log record, including the body and unexpected attributes. A route observation requires the sender thread, receiver thread and communication ID together. A retention audit scans the serialized projected records for the plain and JSON-escaped forms of each fixture canary. The probes scan ordinary files in the disposable Claude profile, the disposable CODEX_HOME and the Codex header-helper directory for the same forms. The codex command fails on a retained or profile canary hit, a wrong path, an invalid export or prompt content. The codex-auth-failure command fails unless the receiver rejects the export and accepts zero exports.",
+        "The isolated OTLP tests join Claude parent request and response events to independent provider receipts. They distinguish three attempts when the first provider connection drops. Model requests complete after a rejected export or a lost acknowledgment. Both hosts complete model requests with a bad exporter bearer. The --bare control offers no Agent or Task tool. The replay test verifies only receiver behavior. Codex OTLP records can contain handoff text with otel.log_user_prompt=false. These records supply no assembled input, thread and turn pair, or inference call ID for an exact attempt match. One timing run of five samples gives insufficient evidence for an overhead limit.",
+        "The opt-in QA probe starts the installed Claude Code and Codex CLI with disposable profiles. Each synthetic model provider and authenticated OTLP log receiver listens on a different loopback port. Each receiver uses a new bearer for each run. It returns HTTP 404 with a separate count for a path other than /v1/logs. It checks the bearer before it reads or decodes an export, returns HTTP 401 and counts the rejection. It caps each encoded and decoded batch at 1 MiB and projects records in memory before aggregation. No collector spool is used. Both probes set the model and OTLP destinations to loopback and set the HTTP proxy variables to a closed local port. The probes verify only the requests and exports that arrive at the configured listeners. They do not observe direct sockets, DNS requests or clients that ignore the proxy variables. They do not verify a kernel-level egress rule or an administrator-enforced export route." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/118/files>,
+        tx:claudeOtlpMetadataPreflight,
+        tx:codexDisposableProviderDelivery,
+        tx:isolatedHostTelemetryChange,
+        tx:nativeChildDeliveryQualification,
+        tx:qualifyIsolatedHostTelemetryPartially ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/claude_delivery_preflight.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_delivery_probe.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_delivery_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_telemetry_probe.py> ;
+    tx:partOf tx:hostDeliveryQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_telemetry_probe.py> .
+
+tx:codexDisposableProviderDelivery a tx:Capability ;
+    rdfs:label "Observe a disposable Codex provider request" ;
+    rdfs:comment "Run Codex with a loopback Responses provider and synthetic inputs. Match a child thread and turn to its parent thread and turn. Preserve approved input text in delivery order with SHA-256 digests. Bound the incoming request before reading it. Mark each omitted document span around an approved fixture line. Redact tool payloads and the opaque child handoff before encoding. Verify the exact synthetic handoff marker and retain only its Boolean match. Report incremental input and missing correlation as gaps. The probe qualifies the disposable provider only. A caller can append Codex configuration overrides and environment entries to the disposable run, for example to add an OTLP exporter. A caller can request a scan of ordinary files in the temporary directory for plain and JSON-escaped canaries. The scan omits the seeded rules file at its original path while its bytes remain unchanged." ;
+    rdfs:seeAlso tx:codexDisposableDeliveryChange,
+        tx:nativeChildDeliveryQualification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_delivery_probe.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_delivery_contract.py> ;
+    tx:partOf tx:hostDeliveryQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_delivery_probe.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_child_delivery.py> .
+
+tx:nativeChildDeliveryQualification a tx:Capability ;
+    rdfs:label "Installed-host child delivery with synthetic loopback providers" ;
+    rdfs:comment "Claude Code runs a native child through the Agent tool. The probe matches request and response body events to provider receipts. It checks the child agent ID against the native tool result, child body events and subagent_completed. A missing or different child fails the match even when the session and prompt IDs agree. The probe checks the order and SHA-256 digests of approved fixture spans. It replaces tool input and tool results with role-tagged redactions. The match uses the tool result format in Claude Code 2.1.332.",
+        "Codex runs a native child through collaboration.spawn_agent. The probe matches PreModelRequest and PostModelRequest by thread, turn, request and attempt. It matches the post event response ID to a provider receipt. The child agent ID must match SubagentStart. The provider header identifies the parent thread and turn. The join accepts either order of arrival for the child and the parent continuation. The command hook exports approved metadata only. After an exact provider handoff match, the report keeps a fixture digest. The hook does not supply assembled child input or a parent link.",
+        "The Claude controls use metadata-only export, a bad bearer and bare mode. The Codex controls use disabled hooks, untrusted hooks and a bad bearer. The Codex probe disables process logging and shell snapshots. Both probes check projected records and ordinary files in their temporary directories for fixture canaries. The Codex scan includes HOME, CODEX_HOME and the workspace. It omits only the seeded AGENTS.md at its original path when the bytes match the seeded bytes. The results apply to the configured listeners and scan locations. Full Codex child context, managed-provider delivery, retries on the native child route, host-wide persistence and egress, and the Phase P exit gate require other evidence." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/124/files>,
+        tx:codexDisposableProviderDelivery,
+        tx:isolatedHostTelemetryQualification,
+        tx:nativeChildDeliveryChange,
+        tx:verifyNativeChildDeliveryAtLoopback ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_delivery_probe.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_model_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_telemetry_probe.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/native_child_delivery.py> ;
+    tx:partOf tx:hostDeliveryQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md#native-child-delivery>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_child_delivery.py> .
+
+tx:belPackageRestartFixture a tx:Capability ;
+    rdfs:label "Observe a package restart in a disposable Ubuntu guest" ;
+    rdfs:comment "The fixture requires an Ubuntu 24.04 virtual machine, a qualification marker for this boot and the offline supervisor unit drop-in. It prepares the Bel supervisor and a control service. The two services load a library from a test package. The fixture signs a local APT origin. The installed unattended-upgrade command replaces the package from that origin and uses the installed needrestart configuration. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.",
+        "The fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.",
+        "With --expect eventual, the fixture waits up to 60 seconds for a different supervisor invocation ID. During this wait, an empty ID or an ID that contains only zeros indicates that systemd has no current invocation." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/152/files>,
+        tx:belHandoffRetryEvidence,
+        tx:belHeldJobFixture,
+        tx:belOfflineSupervisorFixture,
+        tx:belRegisteredIdlePackageQualification,
+        tx:belSupervisorUpdateDrainVerificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#bel-supervisor-restart-policy>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bel_package_restart.py> ;
+    tx:partOf tx:privateRunnerFleetRecovery ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bel_package_restart.py> .
+
+tx:hostDeliveryQualification a tx:Capability ;
+    rdfs:label "Synthetic qualification of ordered host request inputs" ;
+    rdfs:comment "The in-memory QA fixture projects decoded synthetic request events in system and message order. It associates child attempts with an explicit handoff map and preserves separate request attempt IDs. It keeps only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps.",
+        "The installed-host tests use synthetic loopback providers. They verify native parent-to-child delivery and limited request evidence for Claude Code and Codex. They compare approved fixture input and check redaction at the configured receivers. Managed-provider delivery and the Phase P exit gate require more evidence." ;
+    rdfs:seeAlso tx:agentTraceInputs,
+        tx:claudeOtlpMetadataPreflight,
+        tx:codexDisposableProviderDelivery,
+        tx:isolatedHostTelemetryQualification,
+        tx:nativeChildDeliveryQualification,
+        tx:qualifySyntheticHostDelivery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host_delivery_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/native_child_delivery.py> ;
+    tx:partOf tx:verification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host-delivery-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_delivery_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_child_delivery.py> .
+
+tx:privateRunnerFleetRecovery a tx:Capability ;
+    rdfs:label "Restore the Epiphytic private runner fleet" ;
+    rdfs:comment "The maintainer authorizes agents to diagnose and repair the Epiphytic private runners when necessary. Use the existing local fleet configuration in the checkout of Epiphytic/.github. An agent can apply a verified repair without a new maintainer approval. Check that the fleet accepts and finishes jobs after the repair. Record the cause, verification and result on the affected tix." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/85/files>,
+        tx:belHandoffRetryEvidence,
+        tx:belPackageRestartFixture,
+        tx:cliReleasePublication,
+        tx:fleetInventoryDeadlineQualification,
+        tx:laptopListenerStorageQualification,
+        tx:orgRunnerFleet,
+        tx:runnerFleetRecoveryAuthorityChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml> .
+
+tx:verification a tx:Capability ;
+    rdfs:label "Reproducible verification and profiling" ;
+    rdfs:comment "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
+        "Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.",
+        "For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.",
+        "Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.",
+        "Signed task conformance tests contention with eight simultaneous claims on one tix under a 300-second lease. A separate short lease case waits for signed open status, checks stale completion before and after same-signer reclaim, and verifies completion with the new token. Native SQLite and local workerd run both cases.",
+        "The Ubuntu 24.04 dependency installation for Workflow handoffs and Release checks can get a missing package file from a second Ubuntu mirror. Changes to the Workflow handoffs definition also start Release checks.",
+        "The agent-turn suite checks completion cleanup when the shared deadline expires before the cleanup command starts and when the cleanup command times out. The suite checks that both outcomes preserve the accepted delivery.",
+        "The hosted handoff job sets TAR_OPTIONS to --no-same-owner for setup-node so the rootless runner owns the extracted paths and can remove its temporary tree.",
+        "make check runs format checks, Rust tests and Clippy, then local Worker storage and fixture overlap checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. Agent workflow cases exercise same-signer resume, concurrent worker contention, scoped provisioning and revocation, authorized context pagination, proposal review and watch-driven readiness. Release checks exercise disposable worker collection with Linux Secret Service on the Epiphytic runner fleet. Host tests cover hook parsing, retries, signing preflight and fresh launches. Keychain fixtures require explicit opt-in and a macOS VM. Reload and compare Codex plugin copies even for same-version edits. Test in a fresh host. Claude loads the plugin directory directly. make profile measures authenticated native and Worker requests, with a federated mode for warm verification, pinned-key rotation and artifact size. Fixtures also measure native and Workerd HTTPS refresh and native warm mTLS. The QA guide records release conditions and workloads, including separate tix, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and independent review. The release-check workflow uses pull_request for changes to selected paths targeting main. Its Epiphytic self-hosted job compares the head and base repository IDs. Checkout uses the exact head SHA, contents: read and disabled credential persistence. GitHub separately requires approval for workflows from all external contributors. Release checks exercise installer admission and failure paths, including missing, malformed or GitHub-hosted runner provenance, version selection and retry behavior, and source installation and version output for both CLI names. Linux release checks run init twice and compare both CLI names’ public keys under disposable Secret Service." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#5-qualify-and-roll-out>,
+        tx:externalReferencePlan,
+        tx:nativePoolObserverSignerRestartability,
+        tx:privateRunnerFleetRecovery,
+        tx:profileRoadmapExecution,
+        tx:qualifyReviewedRoleTransitionsBeforeRestart,
+        tx:reviewedPullRequestIntegration,
+        tx:stackIntegrationEvidenceVerification,
+        tx:workflowHandoffPlan,
+        tx:workflowHandoffsConcurrency,
+        tx:workflowOntologyHandoffsPlan,
+        tx:workflowPluginQualification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
+    tx:partOf tx:release ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/federation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth-performance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_keychain_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .

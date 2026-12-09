@@ -1,7 +1,10 @@
 //! Validate the checked-in repository graphs offline, without starting a host.
 use std::{collections::HashSet, fs, path::Path};
 
-use oxrdf::{NamedOrBlankNode, Term};
+#[path = "../support/repository_ontology.rs"]
+mod reader;
+
+use oxrdf::{NamedOrBlankNode, Term, Triple};
 use oxrdfio::{RdfFormat, RdfParser};
 
 const NS: &str = "urn:tixology:repo:";
@@ -12,11 +15,13 @@ const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut quads = Vec::new();
-    for file in ["vocabulary.ttl", "specification.ttl", "history.ttl"] {
-        let source = fs::read(root.join("docs/ontology").join(file)).unwrap();
-        for quad in RdfParser::from_format(RdfFormat::Turtle).for_slice(&source) {
-            quads.push(quad.unwrap_or_else(|err| panic!("{file}: {err}")));
-        }
+    for family in ["vocabulary", "specification", "history"] {
+        quads.extend(
+            reader::documents(root, family, parse)
+                .unwrap()
+                .into_iter()
+                .flat_map(|(_, triples)| triples),
+        );
     }
     let subjects: HashSet<_> = quads
         .iter()
@@ -97,4 +102,55 @@ fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
             );
         }
     }
+}
+
+#[test]
+fn repository_reader_follows_links_once_and_keeps_blank_scopes() {
+    let root = std::env::temp_dir().join(format!("tix-linked-ontology-{}", std::process::id()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    fs::create_dir(&root).unwrap();
+    let _cleanup = Cleanup(root.clone());
+    let directory = root.join("docs/ontology");
+    fs::create_dir_all(directory.join("history")).unwrap();
+    let link = |module: &str| {
+        format!(
+            "<urn:h> <http://www.w3.org/2002/07/owl#imports> <{BLOB}docs/ontology/history/{module}.ttl> .\n"
+        )
+    };
+    fs::write(directory.join("history.ttl"), link("a") + &link("b")).unwrap();
+    let blank = "_:local <urn:p> <urn:o> .\n";
+    fs::write(directory.join("history/a.ttl"), link("b") + blank).unwrap();
+    fs::write(directory.join("history/b.ttl"), link("a") + blank).unwrap();
+
+    let documents = reader::documents(&root, "history", parse).unwrap();
+    assert_eq!(documents.len(), 3);
+    let subjects: HashSet<_> = documents
+        .into_iter()
+        .flat_map(|(_, triples)| triples)
+        .filter_map(|triple| match triple.subject {
+            NamedOrBlankNode::BlankNode(node) => Some(node),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(subjects.len(), 2);
+    fs::remove_file(directory.join("history/b.ttl")).unwrap();
+    assert!(reader::documents(&root, "history", parse).is_err());
+    fs::write(
+        directory.join("history/b.ttl"),
+        link("../specification/escape"),
+    )
+    .unwrap();
+    assert!(reader::documents(&root, "history", parse).is_err());
+}
+
+fn parse(data: &[u8]) -> Result<Vec<Triple>, oxrdfio::RdfSyntaxError> {
+    RdfParser::from_format(RdfFormat::Turtle)
+        .for_slice(data)
+        .map(|quad| quad.map(Triple::from))
+        .collect()
 }

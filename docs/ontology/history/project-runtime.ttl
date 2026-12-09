@@ -1,0 +1,87 @@
+@prefix commit: <https://github.com/Epiphytic/tixology/commit/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+tx:commonConformance a tx:Decision ;
+    rdfs:label "Exercise both hosts with common HTTP conformance" ;
+    rdfs:comment "Run a common fixture for persistence across restart, transactional rollback, foreign keys and FTS5 against disposable native and local workerd instances." ;
+    tx:affects tx:runtime ;
+    tx:evidence commit:3200e4100783127bd14efdea2687f042138e659c ;
+    tx:recordedIn tx:pr2 .
+
+tx:indexedIncomingEdges a tx:Decision ;
+    rdfs:label "Verify incoming-edge lookup through an index" ;
+    rdfs:comment "Add an incoming-edge query-plan check because reverse traversal needs indexed lookup. Document the initial migration contract explicitly." ;
+    tx:affects tx:context,
+        tx:runtime ;
+    tx:evidence commit:c6261ad737303220a434b5a85f2ad66bf3e5c418 ;
+    tx:recordedIn tx:pr2 .
+
+tx:initial a tx:Commit ;
+    rdfs:label "Initialize Rust library" ;
+    tx:committedAt "2026-12-03T06:08:48Z"^^xsd:dateTime ;
+    tx:url commit:991333961a8c018db6d7759240fdc981f17af8b7 .
+
+tx:linkedRepositoryGraphs a tx:Decision ;
+    rdfs:label "Maintain linked specification and history graphs" ;
+    rdfs:comment "Use two linked Turtle graphs and a shared vocabulary so changes can be traced from pull requests and design decisions to implemented capabilities and their evidence. Assign an ontology-maintenance subagent to reconcile both graphs for each repository update, and validate the linked evidence before integration." ;
+    tx:affects tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d871d9f433caf21322b4f9a7bab97a8d8bff1922/AGENTS.md>,
+        commit:d871d9f433caf21322b4f9a7bab97a8d8bff1922 ;
+    tx:recordedIn tx:pr9 .
+
+tx:poolWorkerdInspectorIsolationChange a tx:PullRequest ;
+    rdfs:label "fix(test): isolate the local workerd inspector socket" ;
+    rdfs:comment "Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use." ;
+    tx:affects tx:localWorkerdFixtureIsolation,
+        tx:repositoryOntologies,
+        tx:runtime ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:42c57452bb692093d1980c0c51005ac03f150cff,
+        commit:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0,
+        commit:bf0524dd3e1962e2b12ce42204113a02dad7a0aa,
+        <https://github.com/Epiphytic/tixology/pull/80>,
+        <https://github.com/Epiphytic/tixology/pull/80/files> ;
+    tx:follows tx:w2dBuilderScopeWakePreviewChange ;
+    tx:mergeCommit commit:a23414df47d4f4d0b180eedda76258fb85031ddf ;
+    tx:mergedAt "2026-12-07T18:31:03Z"^^xsd:dateTime ;
+    tx:number 80 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/80> ;
+    tx:verification "The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression." .
+
+tx:verifiedFeaturePullRequests a tx:Decision ;
+    rdfs:label "Submit verified feature branches for review" ;
+    rdfs:comment "After verification, push the feature branch and open a pull request against its base unless the user requests another outcome. Leave merging to the reviewers." ;
+    tx:affects tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bc2f9fa7a7ecc53143e19e5098850c0c258d0d54/AGENTS.md#branch-finishing-preference> ;
+    tx:recordedIn tx:pr9 .
+
+tx:pr2 a tx:PullRequest ;
+    rdfs:label "Prove SQLite persistence on native Rust and Cloudflare Workers" ;
+    rdfs:comment "Establishes the native SQLite and local Cloudflare Worker baselines with a shared HTTP conformance fixture and reproducible native measurements." ;
+    tx:affects tx:runtime ;
+    tx:follows tx:pr1 ;
+    tx:mergeCommit commit:f297a9bd0f94ae82d360d4ea2c3124f8d38cd814 ;
+    tx:mergedAt "2026-12-03T06:31:32Z"^^xsd:dateTime ;
+    tx:number 2 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/2> ;
+    tx:workItem "tixology-qai" .
+
+tx:pr9 a tx:PullRequest ;
+    rdfs:label "Document the as-built specification and repository history as linked ontologies" ;
+    rdfs:comment "Adds linked RDF/Turtle graphs for implemented capabilities, evidence, pull requests and design decisions, with offline validation and a repository-wide maintenance workflow." ;
+    tx:affects tx:repositoryOntologies ;
+    tx:follows tx:pr8 ;
+    tx:mergeCommit commit:bc2f9fa7a7ecc53143e19e5098850c0c258d0d54 ;
+    tx:mergedAt "2026-12-03T17:42:11Z"^^xsd:dateTime ;
+    tx:number 9 ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/9> .

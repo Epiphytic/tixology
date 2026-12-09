@@ -5,11 +5,13 @@ from pathlib import Path
 import struct
 from types import SimpleNamespace
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import isomorphic
+from rdflib.namespace import OWL
 
 SCRIPT = Path(__file__).resolve().parents[1] / "publish_ontology.py"
 spec = importlib.util.spec_from_file_location("publication", SCRIPT)
@@ -60,8 +62,9 @@ class Publication(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0 if exported else 1, exported or b"",
                                              b'HTTP 404\n{"error":"graph not found"}')
         with patch.object(publication, "require_current_main"), \
-             patch.object(publication, "git", return_value=revision), \
-             patch.object(publication.subprocess, "check_output", return_value=GRAPH), \
+             patch.object(publication, "read_tree_file", return_value=GRAPH), \
+             patch.object(publication.subprocess, "check_output",
+                          side_effect=[b"commit\n", revision.encode()]), \
              patch.object(publication, "history_fit", return_value=lambda source, raw: True), \
              patch.object(publication.subprocess, "run", side_effect=invoke), patch("builtins.print"):
             publication.publish(args)
@@ -69,6 +72,86 @@ class Publication(unittest.TestCase):
         for cmd in uploads:
             self.assertIn("--operation", cmd)
             self.assertEqual(cmd[cmd.index("--operation") + 1], revision)
+
+    def test_shard_only_history_change_uses_reviewed_git_and_a_new_source(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", repo, "-c", "user.name=Fixture",
+                     "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", *args],
+                    text=True,
+                ).strip()
+
+            def commit(message):
+                git("add", "docs")
+                git("commit", "-qm", message)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q")
+            ontology = repo / "docs/ontology"
+            shards = ontology / "history"
+            shards.mkdir(parents=True)
+            for name in ("history", "specification", "vocabulary"):
+                (ontology / f"{name}.ttl").write_bytes(GRAPH)
+            monolithic = commit("monolithic")
+            link = ("<urn:s> <http://www.w3.org/2002/07/owl#imports> "
+                    "<https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/shard.ttl> .")
+            (ontology / "history.ttl").write_text(link)
+            shard = shards / "shard.ttl"
+            shard.write_bytes(GRAPH)
+            initial = commit("split")
+            shard.write_bytes(OTHER)
+            changed = commit("shard only")
+            (repo / "unrelated").touch()
+            git("add", "unrelated")
+            git("commit", "-qm", "unrelated")
+            tip = git("rev-parse", "HEAD")
+            shard.unlink()  # Working state must have no effect.
+            args = SimpleNamespace(repo=repo / "docs", tix="tix", project="p",
+                                   origin="https://example.invalid", profile=None)
+
+            with patch.object(publication, "require_current_main"), \
+                 patch.object(publication, "publish_history", return_value="published") as publish_history, \
+                 patch.object(publication, "reconcile", return_value="verified"), patch("builtins.print"):
+                for requested, key in ((monolithic, monolithic), (initial, initial), (tip, changed)):
+                    args.revision = requested
+                    publication.publish(args)
+                    raw, source, *_ = publish_history.call_args.args
+                    self.assertEqual(source, "history-" + key[:12])
+                    if key == monolithic:
+                        self.assertEqual(raw, GRAPH)
+                    else:
+                        expected = link.encode() + b"\n" + (OTHER if key == changed else GRAPH)
+                        self.assertTrue(isomorphic(publication.history_graph(raw),
+                                                   publication.history_graph(expected)))
+
+    def test_cycles_and_repeated_imports_keep_separate_blank_nodes(self):
+        family = "docs/ontology/history"
+        base = "https://github.com/Epiphytic/tixology/blob/main/"
+        imports = f"<urn:graph> <{OWL.imports}> "
+        a = f"<{base}{family}/a.ttl>"
+        b = f"<{base}{family}/b.ttl>"
+        blank = '_:local <urn:label> " a  b "^^<http://www.w3.org/2001/XMLSchema#token> .'
+        modules = {
+            family + ".ttl": f"{imports} {b}, {a} .",
+            family + "/a.ttl": f"{imports} {b} . {blank}",
+            family + "/b.ttl": f"{imports} {a} . {blank}",
+        }
+        reads = []
+
+        def read(path):
+            reads.append(path)
+            return modules[path].encode()
+
+        first = publication.read_ontology(read, "history")
+        self.assertEqual(reads, [family + ".ttl", family + "/a.ttl", family + "/b.ttl"])
+        output = first.turtle()
+        self.assertEqual(output, publication.read_ontology(read, "history").turtle())
+        self.assertEqual(output.count(b'" a  b "^^'), 2)
+        labels = set(first.graph.subjects(URIRef("urn:label")))
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(all(isinstance(label, BNode) for label in labels))
 
     def test_stale_merge_refused(self):
         with patch.object(publication, "git", return_value="f" * 40 + "\trefs/heads/main"):

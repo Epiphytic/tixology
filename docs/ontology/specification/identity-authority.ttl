@@ -1,0 +1,157 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:deploymentRecovery a tx:Capability ;
+    rdfs:label "Deployment revocation, projection and trust-anchor recovery" ;
+    rdfs:comment "POST /v1/deployment/keys/{principal}/revoke globally revokes a principal and ends access along every grant line that depends on that principal. The cold key can revoke itself or an epoch key. The cold key or a live working epoch can revoke other principals. Branch and project delegates can further delegate their data permissions when their grants allow it. Deployment-mode projects reconcile versioned authority before dispatch and watch delivery. Projects reject authority history that is behind, has diverged at a previously observed revision, or belongs to a different ledger. Hosts preserve accepted reconciliation even when the project request is denied. Each signed project request can apply up to 512 outstanding revocations. If more remain, the host saves the cursor and returns 503. A freshly signed retry can resume after a restart or a compatible ledger advance. A project with an existing projection receives refreshed grants on the final page. The final page must match the saved cursor and ledger history before project operations resume. On finalization, lease reconciliation checks affected grant recipients from the current and earlier pages and releases leases that lost all live claim grants. Configuring a fresh cold public key retires the previous generation and preserves project data. Existing grants require reissuance under fresh authority. Previously projected projects cannot fall back to operator-only authority." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0007_deployment_projection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0008_deployment_sync.sql> ;
+    tx:partOf tx:deploymentAuthority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs> .
+
+tx:federatedPools a tx:Capability ;
+    rdfs:label "Project-local pool reads and principal disable" ;
+    rdfs:comment "Project administrators can add and remove pool bindings and disable principals. A binding matches exact verified SPIFFE ID or exact issuer, audience, claim and value in a configured signed OIDC string array. A pool recipient has nondelegable read only. Claims and mutations use individual grants, including when both mTLS peers share pool reads. Binding removal or grant revocation ends that read path at authorization and watch delivery. Local disable overrides both direct and pool access, invalidates dependent grants and releases leases that have lost claim authority. Pool reads audit actor, mechanism, grant and binding, updating last use. Federated mutations audit the authorizing grant once per action, target and grant per request." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/pools.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0013_federated_pools.sql> ;
+    tx:partOf tx:delegation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:federatedTrust a tx:Capability ;
+    rdfs:label "Bounded federated issuer and workload trust" ;
+    rdfs:comment "TIXOLOGY_FEDERATED_AUTH_CONFIG defines named OIDC and JWT-SVID profiles. Tixology-Auth-Profile selects one configured verifier. Requests without a selector keep legacy routing. Profiles use pinned trust or operator-configured HTTPS endpoints. OIDC discovery must return the exact configured issuer and an approved JWKS origin. SPIFFE bundles are bound to their configured trust domain and use jwt-svid signing keys. Fetches reject redirects, cap documents at 64 KiB and keys at 16, and time out in five seconds. Hosts coalesce and limit refreshes and reject shared source keys, including legacy JWT. Legacy and federated audiences are disjoint. Worker registry guarantees require 100% routing to one trust configuration. Cache entries expire within five minutes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/trust.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/federation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/federation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/federated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/federation.cjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:jwt a tx:Capability ;
+    rdfs:label "ES256 access tokens and proof-bound writes" ;
+    rdfs:comment "Optional TIXOLOGY_JWT_CONFIG pins the issuer, audience and public P-256 keys. Tokens use typ=at+jwt, alg=ES256 and a configured kid. The verifier checks issuer, subject, audience, issue time, expiration and optional not-before. Expiration is exclusive. The token lifetime defaults to 3,600 seconds and can be configured from 1 to 86,400. Exact issuer, subject and project map to a jwt: principal by SHA-256 with domain separation and length-prefixed fields. Unbound Bearer tokens can read, query, export and watch. Mutations require a DPoP proof bound by cnf.jkt, covering the method, query-free htu, issue time, proof ID and token hash plus the exact target URL including its query and body_sha256 for the exact body. Successful mutations consume proof IDs transactionally." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/jwt.rs> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:nostr a tx:Capability ;
+    rdfs:label "NIP-98 signed requests" ;
+    rdfs:comment "Nostr agents hold their own Schnorr keys. The verifier checks the event signature and ID, NIP-98 kind, timestamp within 60 seconds in either direction, exact absolute target URL and method, and SHA-256 payload binding for nonempty bodies. Duplicate relevant tags and ambiguous authentication headers are rejected. Successful mutations consume the event ID transactionally in the project and retain it through its validity window. Replays return 409. The signer exposes local pubkey derivation and request signing." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/nip98.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs> .
+
+tx:scopedSecretManagement a tx:Capability ;
+    rdfs:label "Scoped designations and renewable secret checkout" ;
+    rdfs:comment "Delegable secrets-manage authority controls designations and inheritance blocks at task, project and deployment scopes. Each reference resolves independently to its nearest designation, including unavailable managers. At one scope a single renewable checkout serves a reference. Checkout acquisition changes its generation. Grant, designation or key revocation invalidates dependent authority. A stale designation may be replaced under a live grant and requires a fresh checkout. The redacted catalog and issuance require current worker claim and recipient policy." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0012_secret_routing.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
+
+tx:spiffe a tx:Capability ;
+    rdfs:label "Project-scoped SPIFFE workload identity" ;
+    rdfs:comment "Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS verifies possession, a leaf with basic constraints cA=false, and the SPIFFE URI SAN under its trust-domain bundle. The handshake rejects a missing client certificate, an untrusted issuer, an expired or not yet valid leaf and a URI SAN outside the configured trust domains. The listener accepts each workload ID in a configured trust domain. The application authorizes the principal. The handshake supplies the same principal on every host name and route of the listener, and request headers do not change it. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/151/files> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/spiffe.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/trust.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/7326c68e880e4843b9656fd6130398144abc43de/crates/native/src/x509/loopback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/federated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/spiffe.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509/loopback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/spiffe-loopback-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#loopback-spiffe-mtls>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/spiffe_session.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286> .
+
+tx:deploymentAuthority a tx:Capability ;
+    rdfs:label "Cold-root working epochs and deployment grants" ;
+    rdfs:comment "With TIXOLOGY_COLD_ROOT, Public GET /v1/deployment reports the configured root, its revocation state, the latest live epoch and whether an epoch has ever been issued in the current generation. Only the live cold Nostr key can issue POST /v1/deployment/epochs to a separate working Nostr principal. Epoch and grant IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. NIP-98 protects deployment writes and successful mutations consume their request event. POST /v1/deployment/grants delegates through a live and delegable parent, optionally restricting scope to a project and a branch. Branch grants declare actions for their tree. Scope, actions and expiration can only narrow. Grants can expire and independent chains can coexist. The ledger permits up to 2,048 live deployment grants, including epochs. Expiry and revocation free grant capacity. Delegation allows up to 32 levels including the epoch and subsequent project-local delegation. Each supported tree has an opaque projected grant ID. Task and specification roots support independent suggest and approve scopes. Ledger upgrades preserve explicit legacy grant actions." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
+
+tx:exactProjectGrantReplay a tx:Capability ;
+    rdfs:label "Recover an exact project grant after an interrupted reply" ;
+    rdfs:comment "POST /grants?replay=exact lets an authorized issuer recover an exact live grant when a reply is lost. The request uses the same grant ID and grant parameters.",
+        "The service verifies the issuer and current parent grant authority. An exact replay returns the existing grant with HTTP 201. A conflict returns HTTP 409. POST /grants continues to return HTTP 409 for a duplicate ID." ;
+    rdfs:seeAlso tx:detachedReviewRoleEnrollment,
+        tx:detachedReviewRoleEnrollmentChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs> ;
+    tx:partOf tx:delegation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/grant_replay.rs> .
+
+tx:delegation a tx:Capability ;
+    rdfs:label "Root grants, delegation and revocation" ;
+    rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
+    rdfs:seeAlso tx:exactProjectGrantReplay,
+        tx:proposePoolReadGrants ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql> ;
+    tx:partOf tx:authority ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
+
+tx:authority a tx:Capability ;
+    rdfs:label "Request authentication and delegated authority" ;
+    rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Secret designation and checkout use independent scoped Nostr authority. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md>,
+        tx:proposeValidatedWorkflowPackages,
+        tx:proposeWorkflowPackageConsent ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .

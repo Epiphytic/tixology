@@ -1,0 +1,10 @@
+diff --git a/review/implementation.py b/review/implementation.py
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -405,5 +405,5 @@
+         paths=git(["git","diff","--name-only",base,head]).splitlines()
+-        missing_history=bool(paths and "docs/ontology/history.ttl" not in paths)
++        missing_history=bool(paths and not detached_reviewer.history_changed(paths))
+         if missing_history and not detached_operation:
+             notice=HOME/f"notice-ontology-{ticket}-{head}.json"
+             notice.write_text(json.dumps({"ticket":ticket,"head":head,"claimant":owner,"generation":generation,

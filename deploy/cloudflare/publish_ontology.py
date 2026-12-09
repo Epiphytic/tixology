@@ -13,13 +13,15 @@ import struct
 import subprocess
 import sys
 
-from rdflib import BNode, Graph, Literal, URIRef, XSD
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import isomorphic, to_canonical_graph
 from rdflib.exceptions import ParserError
-from rdflib.plugins.parsers.notation3 import (
-    BadSyntax, RDFSink, SinkParser, decimal_syntax, exponent_syntax, integer_syntax, numberCharsPlus,
+from rdflib.plugins.parsers.notation3 import BadSyntax
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "integrations/agent-turn/scripts"))
+from repository_ontology import (
+    graph_bytes, history_graph, local_git_environment, read_ontology, read_tree_file, statement,
 )
-from rdflib.plugins.serializers.nt import _nt_row
 
 
 HISTORY = "/history/repository/"
@@ -29,77 +31,6 @@ DESCRIPTOR = URIRef(HISTORY_V1 + "descriptor")
 MAX_SHARDS = 64
 MAX_RAW_BYTES = 64 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}")
-
-
-class ExactSink(RDFSink):
-    def newLiteral(self, text, datatype, language):
-        # The RDFLib constructor can coerce lexical forms even with normalization
-        # disabled (for example xsd:token). The publisher compares RDF terms,
-        # so attach the datatype without converting the lexical value to Python.
-        literal = Literal(text, lang=language.lower() if language else None, normalize=False)
-        if datatype is not None and datatype != XSD.string:
-            literal._datatype = URIRef(datatype)
-        return literal
-
-
-class ExactTurtle(SinkParser):
-    def directiveOrStatement(self, text, start):
-        if self._baseURI is None:
-            end = self.sparqlTok("BASE", text, start)
-            if end < 0:
-                end = self.tok("base", text, start)
-            if end >= 0:
-                # RDFLib requires an initial base even for an absolute BASE
-                # directive. Seed it from that directive, never the host cwd.
-                terms = []
-                if self.uri_ref2(text, end, terms) < 0 or not isinstance(terms[0], URIRef):
-                    raise ValueError("history BASE must be an absolute IRI")
-                self._baseURI = str(terms[0])
-        return super().directiveOrStatement(text, start)
-
-    def nodeOrLiteral(self, text, start, terms):
-        start = self.skipSpace(text, start)
-        if start >= 0 and text[start] in numberCharsPlus:
-            # Use the pinned parser's Turtle numeric tokens without evaluating
-            # them. A bare number still has an RDF lexical form.
-            for syntax, datatype in ((exponent_syntax, XSD.double), (decimal_syntax, XSD.decimal),
-                                     (integer_syntax, XSD.integer)):
-                token = syntax.match(text, start)
-                if token:
-                    terms.append(self._store.newLiteral(token[0], datatype, None))
-                    return token.end()
-        return super().nodeOrLiteral(text, start, terms) if start >= 0 else start
-
-
-class HistoryGraph(Graph):
-    def __init__(self):
-        super().__init__()
-        self.blanks = {}
-
-    def add(self, triple):
-        # Assign labels in parse order, independent of RDFLib's random labels.
-        return super().add(tuple(self.blanks.setdefault(term, BNode(f"b{len(self.blanks)}"))
-                                 if isinstance(term, BNode) else term for term in triple))
-
-
-def history_graph(raw):
-    graph = HistoryGraph()
-    try:
-        ExactTurtle(ExactSink(graph), turtle=True).loadBuf(raw)
-    except AssertionError as error:
-        if str(error) != "With no base URI, cannot deal with relative URIs":
-            raise
-        raise ValueError("relative history IRIs require an absolute in-document BASE") from error
-    return graph
-
-
-def statement(triple):
-    # RDFLib's N-Triples serializer leaves certain control characters literal.
-    return re.sub(r"[\x00-\x1f]", lambda m: f"\\u{ord(m[0]):04x}", _nt_row(triple)[:-1]).encode() + b"\n"
-
-
-def graph_bytes(graph):
-    return b"".join(sorted(map(statement, graph)))
 
 
 def digest(raw):
@@ -326,11 +257,14 @@ def require_current_main(repo, revision):
         raise ValueError("origin/main changed; retry at its current revision")
 
 
-def reconcile(raw, export, upload, immutable):
-    expected = Graph().parse(data=raw, format="turtle")
+def reconcile(raw, export, upload, immutable, parse=None):
+    if parse is None:
+        def parse(data):
+            return Graph().parse(data=data, format="turtle")
+    expected = parse(raw)
 
     def matches(data):
-        return data is not None and isomorphic(expected, Graph().parse(data=data, format="turtle"))
+        return data is not None and isomorphic(expected, parse(data))
 
     before = export()
     if matches(before):
@@ -413,14 +347,26 @@ def publish(args):
         raise ValueError("use the full reviewed main commit")
     require_current_main(repo, revision)
     cli = signed_cli(args)
-    for name in ("history", "vocabulary", "specification"):
-        path = "docs/ontology/" + name + ".ttl"
-        raw = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:{path}"])
+    def git_output(*command):
+        return subprocess.check_output(["git", "-C", repo, *command], env=local_git_environment())
+
+    if git_output("cat-file", "-t", revision) != b"commit\n":
+        raise ValueError("use the full reviewed main commit")
+    graphs = {
+        name: read_ontology(lambda path: read_tree_file(git_output, revision, path), name)
+        for name in ("history", "vocabulary", "specification")
+    }
+    for name, ontology in graphs.items():
+        raw = ontology.turtle()
         immutable = name == "history"
         destination = HISTORY if immutable else "/spec/repository/"
         source = name
         if immutable:
-            last_change = git(repo, "log", "--first-parent", "-1", "--format=%H", revision, "--", path)
+            paths = [f":(top,literal){path}" for path in ontology.paths]
+            last_change = git_output("log", "--first-parent", "-1", "--format=%H", revision,
+                                     "--", *paths).decode().strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", last_change):
+                raise ValueError("cannot determine repository history revision")
             source = f"history-{last_change[:12]}"
 
         def export(binding):
@@ -436,9 +382,11 @@ def publish(args):
         if immutable:
             result = publish_history(raw, source, export, upload, history_fit(cli, revision))
         else:
-            result = reconcile(raw, lambda: export(source), lambda: upload(source, raw), False)
+            result = reconcile(raw, lambda: export(source), lambda: upload(source, raw), False,
+                               history_graph if len(ontology.paths) > 1 else None)
         print(json.dumps(dict(revision=revision, source=source, destination=destination, result=result,
-                              git_file_sha256=hashlib.sha256(raw).hexdigest())), flush=True)
+                              git_file_sha256=digest(ontology.root), graph_input_sha256=digest(raw),
+                              git_files=ontology.paths)), flush=True)
     require_current_main(repo, revision)
 
 

@@ -1,5 +1,11 @@
 # Repository instructions
 
+## Clean up after each task
+
+Remove temporary files, directories, Git worktrees, and other artifacts you create during builds, tests, reviews, or any other work. Apply this rule inside and outside the repository, including after a failed or interrupted run. Remove each item as soon as its last user finishes. After a PR merges, remove its worktrees with `git worktree remove` and verify the result with `git worktree list`.
+
+Before removal, check for uncommitted work and for processes or scheduled jobs that still use the item. Preserve user files, requested deliverables, and required evidence. If an item must stay temporarily, record its path, the reason, and who will remove it when that dependency ends.
+
 ## Write documentation in Simplified Technical English
 
 Use ASD-STE100 for all project documentation. Apply its writing rules and dictionary when you write or revise text. Use the same technical name for the same item. Give one instruction per sentence. Keep commands, identifiers, and quoted output exact. During review, check the approved meaning of each word and the use of project-specific technical names. Use the [official ASD-STE100 standard](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
@@ -63,8 +69,8 @@ Codex copies the plugin from the local marketplace into its cache. If the cache 
 
 For **every repository update**, including changes to code, tests, configuration, documentation, or the ontologies themselves, assign an ontology-maintenance subagent before finishing the change. Give it the base revision, the complete change diff (including pending work), relevant tests, and the PR URL when available. Ask it to reconcile **both** graphs in the same change.
 
-- In `docs/ontology/specification.ttl`, update the affected capability, its parent, its observable contract, and its implementation and verification links. Preserve stable capability IRIs across renames. If behavior and evidence are unchanged, the subagent should report why the existing entries still apply.
-- In `docs/ontology/history.ttl`, record what changed, the affected capability IRIs, and supported design decisions, with primary evidence. Use one PR node per PR. Reuse its stable IRI when its title, state, or merge metadata becomes available. For a change awaiting a PR number, use a stable change IRI and associate the actual PR when opened. For changes landing directly on the base branch, cite the actual commit.
+- In the relevant module imported by `docs/ontology/specification.ttl`, update the affected capability, its parent, its observable contract, and its implementation and verification links. Preserve stable capability IRIs across renames. If behavior and evidence are unchanged, the subagent should report why the existing entries still apply.
+- In the relevant module imported by `docs/ontology/history.ttl`, record what changed, the affected capability IRIs, and supported design decisions, with primary evidence. Use one PR node per PR. Reuse its stable IRI when its title, state, or merge metadata becomes available. For a change awaiting a PR number, use a stable change IRI and associate the actual PR when opened. For changes landing directly on the base branch, cite the actual commit.
 - At the start of each update, have the subagent reconcile previously open entries against GitHub and the base branch. Add the exact merge commit and merge time only after merge. Retain superseded decisions and link their replacements. The history entry describing an ontology maintenance change also covers edits made to that entry.
 - Review the subagent's patch, check its evidence against the diff, tests and PR metadata, and run `cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology`. Include the ontology changes in the same PR. Clean up any temporary subagent worktrees after integration.
 

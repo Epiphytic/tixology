@@ -3,6 +3,9 @@ use tixology::rdf::packing::{
     ManifestError, ManifestV1, PackError, pack_v1,
 };
 
+#[path = "../../../qa/support/repository_ontology.rs"]
+mod repository_ontology;
+
 #[test]
 fn manifest_golden_bytes() {
     let manifest = pack_v1(r#"<urn:s> <urn:p> "café" ."#, Some("urn:base:"), |part| {
@@ -119,18 +122,27 @@ fn packing_profile() {
     use std::time::Instant;
     use tixology::rdf::packing::{MAX_UPLOAD_BYTES, MAX_UPLOAD_STATEMENTS};
 
-    for (name, input) in [
-        (
-            "specification",
-            include_str!("../../../docs/ontology/specification.ttl"),
-        ),
-        (
-            "history",
-            include_str!("../../../docs/ontology/history.ttl"),
-        ),
-    ] {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in ["specification", "history"] {
+        let documents = repository_ontology::documents(&root, name, |raw| {
+            oxttl::TurtleParser::new()
+                .for_slice(raw)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap();
+        let input = if documents.len() == 1 {
+            String::from_utf8(documents.into_iter().next().unwrap().0).unwrap()
+        } else {
+            documents
+                .into_iter()
+                .flat_map(|(_, triples)| triples)
+                .map(|triple| format!("{triple} .\n"))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<String>()
+        };
         let start = Instant::now();
-        let manifest = pack_v1(input, None, |_| Ok(())).unwrap();
+        let manifest = pack_v1(&input, None, |_| Ok(())).unwrap();
         let bytes: u32 = manifest.parts().iter().map(|part| part.byte_length).sum();
         let statements: u32 = manifest.parts().iter().map(|part| part.statements).sum();
         println!(

@@ -149,13 +149,24 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
         post("operator", "/grants", {"id": actor + "-" + parent, "parent_id": parent,
                                      "recipient": principal, "branch": branch,
                                      "actions": actions, "delegable": False})
+        return principal
+
+    def claim_binding(actor, principal, path):
+        # This fixture checks signed ontology reads. Use a fixture binding
+        # from the signed claim receipt without writing a lease to a keychain.
+        claim = command(actor, "claim-next", "--lease-seconds", "900")
+        binding = dict(project=project, ticket=claim["task"]["id"], origin=origin,
+                       signer=principal, claim=claim["claim_id"], generation=claim["generation"])
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+            json.dump(binding, stream)
+        return binding
 
     command("operator", "bootstrap", quiet=True)
     grant("publisher", "root-spec", SPECIFICATION, ["read", "write"])
     grant("publisher", "root-history", HISTORY, ["read", "append"])
     grant("builder", "root-spec", SPECIFICATION, ["read"])
     grant("builder", "root-history", HISTORY, ["read"])
-    grant("builder", "root-task", "/task/rdf-qa/", ["read", "claim"])
+    builder = grant("builder", "root-task", "/task/rdf-qa/", ["read", "claim"])
     post("operator", "/nodes", {"id": "rdf-qa", "path": "/task/rdf-qa/", "title": "RDF QA"})
     command("publisher", "import", "turtle", SPECIFICATION, "specification", "-",
             data=FIXTURE.encode(), quiet=True)
@@ -163,9 +174,8 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     assert b"until commit" in initial
     binding_path = state / "binding.json"
     start = time.monotonic()
-    command("builder", "claim-next", "--turn-binding", str(binding_path))
+    binding = claim_binding("builder", builder, binding_path)
     claim_ms = (time.monotonic() - start) * 1000
-    binding = json.loads(binding_path.read_text())
 
     def intake_reads():
         samples = []
@@ -183,13 +193,13 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
             signers[actor] = {**base, "TIXOLOGY_SECRET_KEY": f"{offset + index:064x}"}
             branch = f"/task/{actor}/"
             post("operator", "/nodes", {"id": actor, "path": branch, "title": "Scoped claim profile"})
-            grant(actor, "root-task", branch, ["read", "claim"])
+            principal = grant(actor, "root-task", branch, ["read", "claim"])
             grant(actor, "root-spec", SPECIFICATION, ["read"])
             target = state / (actor + ".json")
             start = time.monotonic()
-            result = command(actor, "claim-next", "--turn-binding", str(target))
+            result = claim_binding(actor, principal, target)
             samples.append((time.monotonic() - start) * 1000)
-            assert result["task"]["id"] == actor and target.exists()
+            assert result["ticket"] == actor and target.exists()
         return {"requests": len(samples), "median_ms": round(statistics.median(samples), 2),
                 "max_ms": round(max(samples), 2)}
 
@@ -197,7 +207,20 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     before_claims = fresh_claims("before", 10)
     capability = command("publisher", "request", "GET", ROUTE)
     assert capability["protocol"] == "rdf-stage-v1", capability
-    history = source_tree / "docs/ontology/history.ttl"
+    scripts = ROOT / "integrations/agent-turn/scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from repository_ontology import read_ontology, read_worktree_file
+    finally:
+        sys.path.pop(0)
+
+    def ontology_input(family):
+        graph = read_ontology(lambda path: read_worktree_file(source_tree, path), family)
+        file = state / f"{family}.ttl"
+        file.write_bytes(graph.turtle())
+        return file
+
+    history = ontology_input("history")
     publisher = ROOT / "deploy/cloudflare/publish_ontology.py"
     revision = "a" * 40
     publish_history = """
@@ -243,7 +266,7 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
             "--operation", "test-equivalent-history", data=reversed_history, quiet=True)
     assert export("builder", HISTORY, "history-scratch") == direct_history
 
-    specification = source_tree / "docs/ontology/specification.ttl"
+    specification = ontology_input("specification")
     args = [cli, "import", "turtle", SPECIFICATION, "specification"]
     options = ["--policy", "trust_import"]
 
@@ -289,7 +312,6 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
     (output / "specification.ttl").write_bytes(visible)
     assert read_history() == history_output
 
-    scripts = ROOT / "integrations/agent-turn/scripts"
     context = state / "context.json"
     helper_env = {**signers["builder"], "PYTHONPATH": str(scripts),
                   "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_BINARY": cli}

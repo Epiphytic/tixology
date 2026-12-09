@@ -1,0 +1,76 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tx: <urn:tixology:repo:> .
+
+tx:concurrentOntologyMergePreview a tx:Capability ;
+    rdfs:label "Prepare a replacement tree for review after the target branch changes" ;
+    rdfs:comment "Before integration, review the replacement commit with the exact reported tree, run the repository ontology test and obtain integration authorization for the replacement. Recheck the target commit, pull request and active lease generation before use.",
+        "Given the full target and reviewed-head commit IDs with one merge base, the preview compares the specification and history graphs by subject and predicate. It preserves disjoint edits and additive history inclusions. It can resolve a history-only textual conflict in a temporary index if the resulting Turtle assertions match the semantic merge. It refuses divergent values, duplicate pull request numbers, blank nodes and any outcome it cannot verify. It returns the exact resulting Git tree for fresh review or reports that rework is necessary." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/83/files>,
+        tx:continuousOntologyReview,
+        tx:poolConcurrentOntologyChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:continuousOntologyReview a tx:Capability ;
+    rdfs:label "Continuously review worker proposals for the main project ontology" ;
+    rdfs:comment "A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication. PR 37 adds read-only evidence of proposal outcomes and approval coverage for the current pull request head. When an outcome is missing from a partial scan, use a scoped exact-ID read to verify its disposition." ;
+    rdfs:seeAlso tx:maintainIndependentOntologyReview,
+        tx:observeScopedBuildActivity ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#continuous-ontology-review>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:repositoryHistorySnapshots a tx:Capability ;
+    rdfs:label "Publish and reconstruct immutable repository history snapshots" ;
+    rdfs:comment "For a direct source, the signed reader returns the service export. The service silently filters assertions the signing identity cannot read. A successful direct read alone does not establish that the identity saw the complete source. Larger histories use digest-addressed immutable shards and a revision-specific manifest at /history/repository/. The publisher preflights each transfer against the pinned CLI limits and verifies each shard before publishing the manifest. Repeating a publication checks existing contents before reuse.",
+        "The snapshot limit is 64 MiB of raw input and 64 shards. Connected blank-node components stay together. An oversized component or statement fails planning before upload. For a manifest-backed source the reader verifies membership, digests and the reconstructed graph before writing Turtle. Missing or unreadable required manifest or shard data causes failure without partial output." ;
+    rdfs:seeAlso tx:rdfPublicationPreflightV1,
+        tx:repositoryHistoryPublicationCapacityChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/repository_history_publication.py> .
+
+tx:repositoryOntologyModules a tx:Capability ;
+    rdfs:label "Resolve repository ontology modules" ;
+    rdfs:comment "A scoped review can recognize a change to an imported history module as a history update even when the root file is unchanged.",
+        "The repository history and specification roots import topic modules from their respective directories through repository file IRIs. Each module is valid Turtle. The logical graph includes statements from the root and its imported modules. Capabilities, decisions, pull requests and references keep their existing identifiers across files." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:repositoryOntologies a tx:Capability ;
+    rdfs:label "Repository specification and history ontologies" ;
+    rdfs:comment "Ontology work follows the repository cleanup instructions. Remove temporary worktrees and scratch artifacts when their last user finishes. Check them for uncommitted work and current or scheduled users, keep required evidence, and record any paths still in use together with their cleanup owners.",
+        "The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.",
+        "Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs." ;
+    rdfs:seeAlso tx:concurrentOntologyMergePreview,
+        tx:repositoryHistorySnapshots,
+        tx:repositoryOntologyModules ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase> ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

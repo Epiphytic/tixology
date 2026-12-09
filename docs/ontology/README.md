@@ -16,7 +16,11 @@ Git holds the reviewed source files. Agents receive published data through the s
 
 ## Query decisions
 
-Load the specification, history, and vocabulary into an RDF tool. This query lists decisions about delegated authority and the pull request for each decision.
+Load each root and its imported modules into an RDF tool. Read the modules from the same Git revision as the root. The specification root imports files in `docs/ontology/specification/`. The history root imports files in `docs/ontology/history/`. Each import uses the repository file IRI with the `https://github.com/Epiphytic/tixology/blob/main/` prefix.
+
+The publisher reads these paths from Git and includes all triples in the root and the imported modules. A missing module or an import outside the root's module directory prevents publication.
+
+This query lists decisions about delegated authority and the pull request for each decision.
 
 ```sparql
 PREFIX tx: <urn:tixology:repo:>
@@ -41,7 +45,7 @@ Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parse
 
 ## Publish and read repository history
 
-Use the first 12 characters of the main commit that last changed `docs/ontology/history.ttl` to identify the snapshot. For example, use `history-0123456789ab`. Run the signed history reader from the repository root.
+Use the first 12 characters of the main commit that last changed the history root or one of its imported modules to identify the snapshot. Use the first-parent history of main. For an earlier root without imports, use the last change to the root. For example, use `history-0123456789ab`. Run the signed history reader from the repository root.
 
 ```sh
 tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontology.py \
@@ -53,7 +57,7 @@ The signing identity determines which assertions the service returns. For a dire
 
 Install the reader before running this change’s first post-merge publication. The repository history already exceeds the 8,192-statement limit for a single source. Use CLI v0.28.0 or later, which supports offline Turtle preflight and resumable multipart imports. Confirm that the signed service capability for `rdf-stage-v1` is enabled. Have each history consumer read a previous snapshot using its usual signing identity. On a local service with the deployed limits, verify an oversized snapshot and a restricted identity. Then run the [repository publication command](../../AGENTS.md#work-on-the-live-dev-project) at the reviewed main commit. Compare the signed deployment reader’s result with the reviewed graph and verify each consumer’s expected view.
 
-The publisher keeps the direct `history-<12-character-merge-sha>` binding when the file fits in one signed upload. For a larger snapshot, it stores up to 64 immutable RDF shards under `history-v1-shard-<sha256>` at `/history/repository/`. It verifies each shard before it writes `history-v1-manifest-<12-character-merge-sha>`. The manifest records shard membership, graph size and digests. A direct export of the legacy source name returns no graph for a sharded snapshot. Use the signed history reader for both formats.
+The publisher keeps the direct `history-<12-character-merge-sha>` binding when the complete history graph fits in one signed upload. For a larger snapshot, it stores up to 64 immutable RDF shards under `history-v1-shard-<sha256>` at `/history/repository/`. It verifies each shard before it writes `history-v1-manifest-<12-character-merge-sha>`. The manifest records shard membership, graph size and digests. A direct export of the legacy source name returns no graph for a sharded snapshot. Use the signed history reader for both formats.
 
 After an interrupted publication, run the same command with the same reviewed revision. The publisher checks existing shard contents before it reuses them. If a statement or a connected group of blank nodes exceeds the limits for one shard, publication fails before any shard upload. Keep access to the reader for each published format when you change the publisher version.
 

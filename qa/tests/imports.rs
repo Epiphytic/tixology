@@ -1,6 +1,9 @@
 mod common;
+#[path = "../support/repository_ontology.rs"]
+mod reader;
 
 use common::Project;
+use oxrdf::{Graph, Triple, dataset::CanonicalizationAlgorithm};
 use oxrdfio::{RdfFormat, RdfParser};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -91,67 +94,78 @@ fn staged_repository_exports_match_canonical_sources() {
     let exports = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_EXPORTS")
         .expect("use qa/run.py or supply the output directory from qa/rdf_stage.py");
     let directory = std::path::PathBuf::from(exports);
-    let graph = |content: &[u8]| {
-        RdfParser::from_format(RdfFormat::Turtle)
-            .for_slice(content)
-            .collect::<Result<HashSet<_>, _>>()
-            .unwrap()
-    };
-    for (name, source) in [
-        (
-            "history.ttl",
-            include_bytes!("../../docs/ontology/history.ttl").as_slice(),
-        ),
-        (
-            "specification.ttl",
-            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
-        ),
-        (
-            "worker-specification.ttl",
-            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
-        ),
+    let root = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_SOURCE_TREE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    for (name, family) in [
+        ("history.ttl", "history"),
+        ("specification.ttl", "specification"),
+        ("worker-specification.ttl", "specification"),
     ] {
-        let expected = graph(source);
-        let actual = graph(&std::fs::read(directory.join(name)).unwrap());
-        assert_eq!(expected.len(), actual.len(), "{name}");
-        assert!(
-            expected == actual,
-            "{name} must contain exactly the canonical graph"
-        );
+        let expected = repository_graph(&root, family);
+        let actual = parse(&std::fs::read(directory.join(name)).unwrap()).unwrap();
+        assert_graph_eq(expected, actual.into_iter().collect(), name);
     }
+}
+
+fn parse(content: &[u8]) -> Result<Vec<Triple>, oxrdfio::RdfSyntaxError> {
+    RdfParser::from_format(RdfFormat::Turtle)
+        .rename_blank_nodes()
+        .for_slice(content)
+        .map(|quad| quad.map(Triple::from))
+        .collect()
+}
+
+fn repository_graph(root: &std::path::Path, family: &str) -> Graph {
+    reader::documents(root, family, parse)
+        .unwrap()
+        .into_iter()
+        .flat_map(|(_, triples)| triples)
+        .collect()
+}
+
+fn assert_graph_eq(mut expected: Graph, mut actual: Graph, label: &str) {
+    expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+    actual.canonicalize(CanonicalizationAlgorithm::Unstable);
+    assert_eq!(expected.len(), actual.len(), "{label}");
+    assert!(
+        expected == actual,
+        "{label} must contain exactly the canonical graph"
+    );
 }
 
 #[test]
 fn repository_graphs_round_trip_as_turtle() {
     let p = Project::new();
     p.bootstrap();
-    for (source, content) in [
-        (
-            "vocabulary",
-            include_str!("../../docs/ontology/vocabulary.ttl"),
-        ),
-        (
-            "specification",
-            include_str!("../../docs/ontology/specification.ttl"),
-        ),
-        ("history", include_str!("../../docs/ontology/history.ttl")),
-    ] {
-        let graph = |s: &str| {
-            RdfParser::from_format(RdfFormat::Turtle)
-                .for_slice(s.as_bytes())
-                .collect::<Result<HashSet<_>, _>>()
-                .unwrap()
-        };
-        let expected = graph(content);
-        // The repository graphs can exceed a single signed import request. Use
-        // absolute Turtle statements and budget their JSON-escaped size.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for source in ["vocabulary", "specification", "history"] {
+        let expected = repository_graph(root, source);
+        // Keep blank-node references in one request. Use the remaining
+        // requests for named triples, with a budget for escaped JSON bytes.
         const CHUNK_CONTENT_BYTES: usize = 63 * 1024;
-        let mut statements: Vec<_> = expected.iter().map(|quad| format!("{quad} .\n")).collect();
-        statements.sort_unstable();
-        let mut chunks = vec![String::new()];
-        let mut chunk_bytes = 0;
-        for statement in statements {
-            let bytes = serde_json::to_string(&statement).unwrap().len() - 2;
+        let (mut blank, mut named): (Vec<_>, Vec<_>) = expected.iter().partition(|triple| {
+            matches!(triple.subject, oxrdf::NamedOrBlankNodeRef::BlankNode(_))
+                || matches!(triple.object, oxrdf::TermRef::BlankNode(_))
+        });
+        let escaped_size = |s: &str| serde_json::to_string(s).unwrap().len() - 2;
+        blank.sort_unstable_by_key(|triple| triple.to_string());
+        named.sort_unstable_by_key(|triple| triple.to_string());
+        let blank_chunk: String = blank
+            .into_iter()
+            .map(|triple| format!("{triple} .\n"))
+            .collect();
+        let mut chunk_bytes = escaped_size(&blank_chunk);
+        assert!(
+            chunk_bytes <= CHUNK_CONTENT_BYTES,
+            "oversized blank-node fixture"
+        );
+        let mut chunks = vec![blank_chunk];
+        for triple in named {
+            let statement = format!("{triple} .\n");
+            let bytes = escaped_size(&statement);
             assert!(
                 bytes <= CHUNK_CONTENT_BYTES,
                 "oversized repository statement"
@@ -165,7 +179,7 @@ fn repository_graphs_round_trip_as_turtle() {
         }
 
         let destination = "/spec/repository/";
-        let mut actual = HashSet::new();
+        let mut actual = Graph::new();
         for (index, chunk) in chunks.into_iter().enumerate() {
             let source = format!("{source}-{index}");
             let body = envelope("turtle", destination, &source, &chunk);
@@ -181,9 +195,9 @@ fn repository_graphs_round_trip_as_turtle() {
                 p.send_with_content_type("POST", route, body.as_bytes(), Some(&header));
             assert_eq!(status, 200, "{output}");
             assert_eq!(mime, "text/turtle");
-            actual.extend(graph(&output));
+            actual.extend(parse(output.as_bytes()).unwrap());
         }
-        assert_eq!(expected, actual);
+        assert_graph_eq(expected, actual, source);
     }
 }
 
