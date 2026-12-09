@@ -47,3 +47,44 @@ fn validation_bounds_stdin_and_returns_an_error() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("exceeds a size limit"));
 }
+
+#[test]
+fn validation_respects_the_workflow_role_preview_feature() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow/packages");
+    for (name, digest) in [
+        (
+            "predetermined-tree-lifecycle-preview",
+            "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13",
+        ),
+        (
+            "suggestion-pool-lifecycle-preview",
+            "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4",
+        ),
+    ] {
+        let package = directory.join(format!("{name}.ttl"));
+        let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args(["workflow", "validate"])
+            .arg(&package)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if cfg!(feature = "workflow-role-preview") {
+            assert!(output.status.success(), "{}: {stderr}", package.display());
+            let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                summary["id"],
+                format!("https://tixology.dev/workflows/{name}")
+            );
+            assert_eq!(summary["version"], "0.3.0-preview");
+            assert_eq!(summary["digest"], digest);
+        } else {
+            assert!(!output.status.success(), "{}", package.display());
+            assert!(output.stdout.is_empty(), "{}", package.display());
+            assert!(
+                stderr.contains("closed schema"),
+                "{}: {stderr}",
+                package.display()
+            );
+        }
+    }
+}
