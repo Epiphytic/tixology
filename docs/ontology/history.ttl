@@ -5514,8 +5514,9 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :slot1DetachedReceiptHeldQualification.
 
-:slot1DetachedReceiptHeldQualification a :Change;
-l: 'Test detached submission after a legacy changes-requested decision';
+:slot1DetachedReceiptHeldQualification a pr:;
+l: 'test(workflow): reproduce the retained detached handoff receipt';
+no: 123; :url <pull/123>; s: 'open'; ev: <pull/123/files>, c:a8d06e921d720c68adf907333f2efa1ada854585;
 i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
 f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :lostTixInvestigation, :verification, rg:;
@@ -5523,10 +5524,10 @@ n: 'In the local fixture, the prior hold receipt identifies the rejected revisio
 n: 'The local fixture uses the artifact heads in the signed investigation. The service response to the original dev operation remains unverified. This change also records the merge commits and times for PR 105 and PR 110.';
 n: 'Signed coordinator comment 1276 records that the original owner read open status after the lease expired. The ready list included the tix. The active receipt identified an older claim generation. The exact original operation had no receipt. The launcher moved the immutable operation journal to quarantine and stopped before dispatch. The operator restarted the launcher in a separate step after these checks.';
 v: 'Set TIXOLOGY_TEST_URL to a disposable native SQLite or local workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_receipt_incident. Run the repository ontology test.';
-v: 'Run python3 -B -m unittest qa.agent_turn.AgentTurn.test_definitive_stale_handoff_is_quarantined_before_any_successor. The fixture checks quarantine and no dispatch on the first start. It checks dispatch on a separate start and verifies that the quarantined binding remains.';
+v: 'Two pre-existing mocked CLI tests exercise launcher recovery. test_definitive_stale_handoff_is_quarantined_before_any_successor verifies quarantine before dispatch and retention across a separate restart. test_ambiguous_conflict_retains_armed_intent_and_blocks_restart verifies preservation of the armed intent and blocked restart. The new signed service test covers definitive rejections.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=1264>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=1275>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1239>,
   c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, c:5dd6d96f63cbc482223f3ae5c760536d9cc299ca,
   b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
-  test:detached_receipt_incident.rs, qa:agent_turn.py\#L1154, <pull/105>, <pull/110>, st:, ht:, ot:.
+  test:detached_receipt_incident.rs, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1154>, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1169>, <pull/105>, <pull/110>, st:, ht:, ot:.
