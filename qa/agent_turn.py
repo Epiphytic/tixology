@@ -558,11 +558,15 @@ class AgentTurn(unittest.TestCase):
             "    assert '--wait' in sys.argv\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
-            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST'))\n"
-            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(len(calls.read_text().splitlines()))\n"
+            "    count = len(calls.read_text().splitlines())\n"
+            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST')) and count == 2\n"
+            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(count)\n"
+            "    if os.environ.get('TEST_RESUME_FIRST') and count > 2:\n"
+            "        assert json.loads(calls.with_suffix('.release').read_text())['state'] == 'held'\n"
             "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
-            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
+            "        generation = 'd' if os.environ.get('TEST_RESUME_FIRST') and count > 2 else 'b'\n"
+            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation=generation * 64)\n"
             "    binding.update(archive_binding)\n"
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
@@ -1195,6 +1199,10 @@ if os.environ.get("TEST_ACTIONS_COMPLETE"):
     subprocess.run(["git", "status", "--porcelain"], capture_output=True, check=True)
 context = json.loads(raw)
 ticket = context["task"]["id"]
+if os.environ.get("TEST_RESUME_FIRST") and ticket == "ticket-3":
+    binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
+    assert binding["ticket"] == ticket and binding["generation"] == "d" * 64
+    assert context["resumed"] is False
 assert context["context"]["rules"] == ["PINNED"]
 assert "rules" not in context["intake"]
 assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
@@ -1223,6 +1231,12 @@ if os.environ.get("TEST_DETACHED_HANDOFF") and ticket == "ticket-1":
     mode = os.environ["TEST_DETACHED_HANDOFF"]
     operation = "review-ready" if mode == "alias" else f"prepare-{mode}-handoff"
     assert context["handoff_protocol"] == "detached-review-v1"
+    if os.environ.get("TEST_EXTERNAL_GATE_EVIDENCE"):
+        binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
+        evidence = dict(binding, turn_id="external-gate-evidence", revision=context["revision"],
+                        state="in_progress", comment="External CI check is pending.")
+        subprocess.run([os.environ["TIXOLOGY_TURN_BINARY"], "turn-update", "--stdin"],
+                       input=json.dumps(evidence), text=True, check=True, capture_output=True)
     if not os.environ.get("TEST_HOLD_WITHOUT_SUCCESSOR"):
         owner = os.environ.get("TEST_HOLD_NEXT_OWNER", "a" * 64)
         argument = owner if mode == "hold" else subprocess.check_output(
@@ -1574,6 +1588,46 @@ if death == "after-stop":
         receipt = json.loads(receipt_path.read_text())
         self.assertEqual((receipt["state"], receipt["operation_id"], receipt["next_owner"]),
                          ("held", hold["operation_id"], hold["next_owner"]))
+        archived = exit_path.parent.with_name(exit_path.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual(list(directory.iterdir()), [archived])
+        self.assertEqual(json.loads((archived / exit_path.name).read_text()), exit_record)
+
+    def test_evidence_only_exit_retains_claim_until_coordinator_hold(self):
+        self.detached_handoff("hold")
+        self.env.update(TEST_HOLD_WITHOUT_SUCCESSOR="1", TEST_EXTERNAL_GATE_EVIDENCE="1")
+        first, directory = self.worker_loop(complete=False, activity=True)
+        self.assertNotEqual(first.returncode, 0, first.stderr)
+        [exit_path] = directory.glob("claim-*/binding.json.exit.json")
+        exit_record = json.loads(exit_path.read_text())
+        self.assertEqual((exit_record["state"], exit_record["exit_status"]),
+                         ("review_required", 0))
+        evidence, stop = [turn for _, turn in self.deliveries()]
+        self.assertEqual((evidence["ticket"], evidence["state"], evidence["comment"]),
+                         ("ticket-1", "in_progress", "External CI check is pending."))
+        self.assertIsNone(stop.get("state"))
+        receipt_path = self.binary_log.with_suffix(".release")
+        self.assertFalse(receipt_path.exists())
+
+        self.env.pop("TEST_HOLD_WITHOUT_SUCCESSOR")
+        self.env.pop("TEST_EXTERNAL_GATE_EVIDENCE")
+        self.env.update(TEST_RESUME_FIRST="1", TEST_HOLD_NEXT_OWNER="c" * 64)
+        recovered, _ = self.worker_loop(complete=True, activity=True, state_dir=directory,
+                                        max_tickets=2)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        turns = [turn for _, turn in self.deliveries()]
+        self.assertEqual(turns[:2], [evidence, stop])
+        resumed_stop, hold, successor = turns[2:]
+        self.assertEqual(resumed_stop["ticket"], "ticket-1")
+        self.assertIsNone(resumed_stop.get("state"))
+        self.assertEqual((hold["ticket"], hold["claim"], hold["generation"]),
+                         tuple(exit_record["binding"][key] for key in ("ticket", "claim", "generation")))
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(
+            (receipt["state"], receipt["task_id"], receipt["claim_id"], receipt["generation"],
+             receipt["revision"], receipt["operation_id"], receipt["next_owner"]),
+            ("held", hold["ticket"], hold["claim"], hold["generation"], 1, hold["operation_id"], "c" * 64),
+        )
+        self.assertEqual((successor["ticket"], successor["state"]), ("ticket-3", "completed"))
         archived = exit_path.parent.with_name(exit_path.parent.name.replace("claim-", "acknowledged-", 1))
         self.assertEqual(list(directory.iterdir()), [archived])
         self.assertEqual(json.loads((archived / exit_path.name).read_text()), exit_record)
