@@ -230,9 +230,9 @@ t: it:federated.rs, nt:http.rs, wt:federation.cjs, q:jwt.rs, cf:tests\/sites.tft
 :spiffe a k:;
 u: :authority;
 l: 'Project-scoped SPIFFE workload identity';
-c: 'Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS verifies possession, a leaf with basic constraints cA=false, and the SPIFFE URI SAN under its trust-domain bundle. The handshake supplies the same principal. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication.';
+c: 'Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS verifies possession, a leaf with basic constraints cA=false, and the SPIFFE URI SAN under its trust-domain bundle. The handshake rejects a missing client certificate, an untrusted issuer, an expired or not yet valid leaf and a URI SAN outside the configured trust domains. The listener accepts each workload ID in a configured trust domain. The application authorizes the principal. The handshake supplies the same principal on every host name and route of the listener, and request headers do not change it. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication.';
 i: id:spiffe.rs, id:trust.rs, n:x509.rs, n:main.rs, w:lib.rs;
-t: it:spiffe.rs, it:federated.rs, nt:http.rs, q:jwt.rs, qa:spiffe_session.py.
+t: it:spiffe.rs, it:federated.rs, nt:http.rs, n:x509\/loopback.rs, q:jwt.rs, qa:spiffe_session.py, qa:README.md\#loopback-spiffe-mtls.
 
 :delegation a k:;
 u: :authority;
@@ -1045,7 +1045,7 @@ u: :agentWorkflows;
 l: 'Preproduction workflow pinning and scoped readback';
 c: 'New workflow pins require a Native or Workerd build with the workflow-role-preview Cargo feature. On otherwise eligible acceptance with a qualified built-in digest or a currently activated admitted digest, a default build returns 409 and leaves the tix unaccepted and unpinned. An unknown digest or an alternate digest without a matching activation returns 400. Acceptance without a digest follows ordinary unpinned admission. A default build can read a supported existing pin and replay an exact supported receipt under current read scope and live authority.';
 c: 'The nondefault build registers eleven exact predetermined-tree preview packages, from 2.0.0-role-lease-preview.1 through 2.0.0-role-lease-preview.11. A project administrator must explicitly activate the selected exact digest for a fresh preview pin. Default builds exclude these package registrations and preview-specific routes. Version-specific authority and evidence checks still apply.';
-c: 'A default host verifies a stored preview package as archive data by matching its workflow IRI, version and canonical digest. Scoped status preserves the pin, current work revision, legacy receipts and stored builder attempts, claims and submission receipts. It marks the current steps preview_host_required. Project activation readback retains the digest and version and reports the unadapted transitions. Exact existing activation, acceptance, phase intake and enrollment replays retain their current authority checks. Fresh preview execution and preview-specific routes require the opt-in host.';
+c: 'A default host verifies a stored preview package as archive data by matching its workflow IRI, version and canonical digest. Scoped status preserves the pin, current work revision, legacy receipts and stored builder attempts, claims and submission receipts. For each current step, unavailable is preview_host_required and required_host_feature is workflow-role-preview. Project activation readback retains the digest and version and reports the unadapted transitions. Exact existing activation, acceptance, phase intake and enrollment replays retain their current authority checks. Fresh preview execution and preview-specific routes require the opt-in host.';
 c: 'In a preview build, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a qualified built-in package or an active admitted package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. New pins ordinarily require no recorded acceptance or past claim acquisition, including after phase registration clears implicit acceptance. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject package updates and deletes. They reject pin deletion and changes to the pin task ID. A workflow transition can update the pin state. For a preview pin with an attempt, the exact attempt receipt must apply the state change. A pin digest can change only through a signed migration backed by a receipt. Migration applies at the initial state or after one completed independent intake at enrollment. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Packages before preview.4 report integration as missing_adapter.';
 c: 'The optional builder lease preview requires a separate build and explicit activation. Its enrollment transaction opens the first attempt. Preview status adds scoped lease and receipt readback.';
 c: 'The optional phase-only review lease preview adds independent ontology and technical approvals to the first attempt. Each approval requires the exact current artifact and its own reviewer lease. Preview.2 requires a signed request-body credential for intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Preview.2 status adds reviewer leases and approval receipts.';
@@ -1658,6 +1658,8 @@ i: d:workflow_packages.rs, d:tasks.rs, d:watch.rs, d:imports\/beads.rs;
 t: q:workflow_runtime.rs, q:imports.rs;
 r:seeAlso :queue, :taskPriority, :leaseRecovery, :workflowQueueWatches, :beadsImports, :workflowRuntimePinningChange.
 
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#comment> "The authorization harness also uses a preview.3 pin, which has no task authorization gate. The server rejects a task authorization request for this pin with 409. Signed phase intake moves the pin to enrollment and an exact retry gives the original receipt." .
+
 :cliWorkflowStatus a k:;
 u: :cli;
 l: 'Read the preproduction workflow pin from the project';
@@ -1827,7 +1829,22 @@ i: h:scripts\/lease_heartbeat.py, h:scripts\/process_identity.py, h:scripts\/bui
   <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>,
   <integrations/native-pool/README.md>;
 t: qa:agent_turn.py, qa:test_native_pool_slot_capacity.py;
-r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop.
+r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop,
+  :observeRetainedNativeCheckoutHost.
+
+:observeRetainedNativeCheckoutHost a k:;
+u: :observeNativeBoundHostLiveness;
+l: 'Verify a live native host in a retained checkout';
+c: 'The hourly observer uses an enrolled checkout for the exact binding. Signed status must show the same live claim generation and signer. The observer checks the bound host receipt, process parent, process start time and broker identity. It checks the scoped broker arguments and the checkout of both processes.';
+c: 'The guardian uses the same observer check before it starts a replacement. A verified retained host keeps the slot occupied. Missing enrollment, a different checkout or a different claim generation prevents a retained host match.';
+c: 'A new guardian process reads the current host evidence. If both processes have stopped, the hourly observer reports a dead host. It reports no work activity for that host.';
+c: 'The guardian checks the scoped signer and signed claim again after process exit. If the exact active claim still belongs to the enrolled checkout, the guardian keeps that checkout assignment. This assignment prevents recovery in the canonical checkout and prevents a new claim wait.';
+c: 'The observer uses the retained checkout when it reads the bound host transcript for work activity.';
+c: 'Fresh installation and reinstallation use the same retained-host reader as the guardian. The reader verifies enrollment through the trusted descriptor chain. Restoring a saved installation restores its original files.';
+i: <deploy/hourly-build-check/install.py>, <deploy/hourly-build-check/native_pool.py>, <integrations/native-pool/expired-reassignment.patch>;
+t: qa:test_native_pool_retained_checkout.py;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange,
+  :recoverExpiredReassignedNativeCheckout, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1929,17 +1946,19 @@ t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recovery
 :nativePoolSubmittedArtifactReview a k:;
 u: :claimantArtifactReviewReadiness;
 l: 'Review the signed submitted commit in the native pool implementation listener';
-c: 'The listener keeps only signed comment-feed items from a slot identity for the bound claim in the in-progress state. Each item must have review_ready or a READY FOR REVIEW line. It reads signed status after it finds such an item. For a structured submission, the latest turn update with review_ready from the current claimant selects the commit. Text in the signed comment cannot supply the commit, a path or a command. The review_ready value must be an object with a 40-character head string and the live claim generation. The update must have an integer revision and a review-ready turn ID. Any other value stops the review with ReviewUnavailable. The signed readiness record for the turn must show the same task, owner, claim, generation, artifact head and revision. A malformed readiness response also stops the review with ReviewUnavailable. The claim protocol record and the slot binding must agree with the signed status for the task, path, signer, generation and claim. The binding must state the signer and generation.';
+c: 'The listener keeps only signed comment-feed items from a slot identity for the bound claim in the in-progress state. Each item must have review_ready or a READY FOR REVIEW line. For a structured submission, the latest turn update with review_ready from the current claimant selects the commit. Text in the signed comment cannot supply the commit, a path or a command. The review_ready value must be an object with a 40-character head string and the live claim generation. The update must have an integer revision and a review-ready turn ID. Any other value stops the review with ReviewUnavailable. The signed readiness record for the turn must show the same task, owner, claim, generation, artifact head and revision. A malformed readiness response also stops the review with ReviewUnavailable. The claim protocol record and the slot binding must agree with the signed status for the task, path, signer, generation and claim. The binding must state the signer and generation.';
+c: 'The listener confirms the tix ID, task path, claimed status, slot signer and generation from signed status before it reads readiness comments. A routed tix uses its exact project reviewer identity. If the listener finds an eligible comment, it reads status again and checks that these fields still agree. When an unrouted binding has no structured claim record and the pool status read returns HTTP 404 with node not found, the listener records local_review_deferred with reason pool_task_unavailable and continues the scan. This case does not give the reviewer new authority. Other signed read failures remain errors.';
 c: 'When the default slot checkout has a different head, the listener reviews the submitted commit only through exactly one same-repository pull request to main in Epiphytic/tixology. Its source branch must be permitted for the tix. The listener permits fix/native-build-pool/<tix ID>. The reviewer can permit more feature branches for a tix in implementation-branches.json in the reviewer directory. That file must be a regular file owned by the listener user, without group or other write permission, and each name must match the feature branch pattern. Otherwise the scan stops with an error. For an open pull request, the pull request ref and the source branch ref must both identify the submitted commit. For a merged pull request, the pull request ref must identify the commit. The listener fetches these refs into a new temporary repository without global or inherited Git configuration and uses a detached checkout. A fork, a branch that is not permitted, a missing pull request or a ref with a different commit defers the review with reason exact_hosted_artifact_unavailable. The default slot checkout and its untracked files stay unchanged. The hosted review starts Claude Code with --safe-mode, --setting-sources user and --strict-mcp-config. The review receipt records the pull request number in hosted_pr. A receipt for a merged pull request has no release title and does not start standard publication.';
 c: 'The listener checks that the readiness is current and has no disposition before it acquires the review and again before it writes the receipt. A replacement or a disposition during review stops the review without a receipt. The receipt name includes the readiness turn, so a receipt for an earlier turn of the same head does not block a new review. When the receipt for the current turn exists, a repeat scan returns before it reads readiness again, so a later disposition does not cause a second review. A structured submission whose head agrees with the slot checkout uses the slot path without hosted_pr. Without a protocol sidecar, the listener uses only the slot checkout head and a READY FOR REVIEW marker that contains that head and the claim generation. If that marker has a review-ready turn ID, the listener checks its readiness and records it in the receipt. Signed review_ready with a different head stops the review. A submission without a sidecar never selects a commit other than the slot head. A legacy submission without a turn ID does not read the readiness record. The operations service keeps its own publication and disposition checks.';
 c: 'If a structured claim has no eligible review_ready update, the listener looks for a READY FOR REVIEW marker for the current slot head. The marker must agree with the active claimant, claim and generation. The listener checks the original receipt if the marker has a review-ready turn ID. The receipt must agree with the tix, slot, head, claimant, claim, generation, comment sequence and readiness turn. Its readiness revision must be a positive integer. An exact receipt causes a local_review_reconciled event with reason existing_native_review_receipt. Without an exact receipt, the listener records local_review_deferred with reason signed_artifact_required.';
 c: 'For a structured claim, a marker without a valid turn ID causes local_review_deferred with reason native_readiness_required. If there is no protocol sidecar, a native review fence blocks a legacy marker without a valid turn ID with reason native_readiness_already_bound. The listener writes these events to the local log. This check does not acquire a review, change a receipt or record a signed disposition. Only a structured update can select an off-slot commit. A later structured update can start review under its own turn ID.';
 c: 'The repository holds the reviewed patch, the helper and the synthetic suite. The preflight command checks the SHA-256 digests of four baseline operator sources. It keeps a private copy of the original listener and applies the patch to a second copy. The suite uses local Git fixtures and simulated signed responses to check both listeners. It tests upgrade and rollback with the same receipt directory. The preflight prints the two output digests.';
 c: 'A passing preflight does not qualify the installed listener. Deployed qualification requires matching installed digests, a check for open submissions, a reviewed branch policy and a signed canary on dev.';
-i: <integrations/native-pool/review_artifact.py>, <deploy/native-pool/review-artifact.patch>, <deploy/native-pool/review-artifact.md>;
-t: qa:test_native_pool_review_artifact.py, <deploy/native-pool/preflight-review-artifact.py>;
+i: <integrations/native-pool/review_artifact.py>, <deploy/native-pool/review-artifact.patch>, <deploy/native-pool/review-artifact.md>,
+  <deploy/native-pool/reviewer-registration.patch>;
+t: qa:test_native_pool_review_artifact.py, <deploy/native-pool/preflight-review-artifact.py>, qa:test_native_pool_reviewer_registration.py;
 r:seeAlso :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop, :lostTixInvestigation,
-  :nativePoolSubmittedArtifactReviewChange.
+  :nativePoolSubmittedArtifactReviewChange, :nativePoolImplementationReviewerRegistrationChange.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;
@@ -2053,8 +2072,21 @@ t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-
   qa:agent_turn.py\#L1075.
 
 :supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
-  :retainedReviewClaimsEvidenceChange,
+  :retainedReviewClaimsEvidenceChange, :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost,
   doc:native-pool-supervisor-recovery.md.
+
+:recoverExpiredReassignedNativeCheckout a k:;
+u: :supervisedWorkerLoop;
+l: 'Recover a native checkout after claim expiry and reassignment';
+c: 'The native pool guardian records the process start time and signed lease expiry for the original claim. After expiry, the guardian checks the signed status for the same tix and path. A live claim with a different signer and generation permits further checks.';
+c: 'The guardian checks the prior binding, process exit, checkout and local delivery records before it starts a fresh claim wait. An unreadable or inconsistent check stops recovery.';
+c: 'Before rollover changes the checkout, it checks the same signed reassignment. If the prior tix is complete, rollover reads the signed effective revision. The completion record must match the recorded replacement signer and generation for the same tix and path. Its time must be at or after the original lease expiry and at or before the time of the check. Rollover reads the signed completed status again and requires the same result.';
+c: 'Rollover checks the live binding for the successor tix under the original signer. Rollover keeps the prior commit under a Git ref for the original generation. It keeps the original binding and delivery records.';
+c: 'The rollover plan binds the successor claim and Git target. Rollover uses that plan to continue after an interruption following the checkout change.';
+i: <integrations/native-pool/expired_reassignment.py>, <integrations/native-pool/expired-reassignment.patch>;
+t: qa:test_native_pool_expired_reassignment.py;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
+  :observeNativeBoundHostLiveness, :claimResume.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -2279,6 +2311,22 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :verification r:seeAlso :externalReferencePlan, pe:.
 :cli r:seeAlso pe:.
 :agentWorkflows r:seeAlso pe:.
+
+<urn:tixology:repo:cliInstaller> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:codexPluginActiveSessionDeferral> .
+
+<urn:tixology:repo:codexHookUpgradeReview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:codexPluginActiveSessionDeferral> .
+
+:codexPluginActiveSessionDeferral a k:;
+u: :codexHookUpgradeReview;
+l: 'Deferral of Codex plugin replacement during an active session';
+c: 'If the agent-turn@tixology cache path exists, setup uses lsof to find open files in the resolved Codex home. A symbolic link to the Codex home gives the same resolved path. This check uses Codex processes that belong to the account that runs setup.';
+c: 'If a Codex process has such a file open, setup stops with a diagnostic before it changes the installation. Setup also stops if it cannot do the check.';
+c: 'Setup locks the resolved Codex home before it downloads the release. A second setup process for that home stops with a diagnostic. After release verification, setup checks for active Codex sessions again immediately before it registers the marketplace.';
+c: 'Native Codex sessions can start during setup because they do not use the installer lock. Keep other Codex sessions that use this Codex home closed during the installation.';
+c: 'Exit the Codex session before you run setup again. Review the new hooks in a fresh Codex session when Codex requests review.';
+i: <setup.sh>, <README.md#install-and-initialize-the-cli>;
+t: qa:installer.sh, qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades;
+r:seeAlso :codexPluginActiveSessionDeferralChange, <https://github.com/Epiphytic/tixology/pull/131/files>.
 :hostTurnHooks r:seeAlso pe:.
 :tasks r:seeAlso :proposeAcceptedPhaseGates.
 :handoff r:seeAlso :proposeDurableRoleHandoffs.
@@ -2500,3 +2548,31 @@ r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliRelease
 :cliReleasePublication r:seeAlso :stackIntegrationEvidenceVerification.
 
 :taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.
+
+:observeScopedBuildActivity r:seeAlso :nativePoolImplementationReviewerRegistration;
+c: 'If a reviewer registration exists, the restart command starts a replacement only after it confirms that the recorded process group is absent.';
+c: 'The native pool observer reads the current implementation reviewer registration on each sweep.';
+i: <deploy/native-pool/reviewer-registration.patch>, <integrations/native-pool/reviewer_registration.py>;
+t: qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py.
+
+:nativePoolSubmittedArtifactReview r:seeAlso :nativePoolImplementationReviewerRegistration.
+
+:nativePoolImplementationReviewerRegistration a k:;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/149/files>;
+u: :observeScopedBuildActivity;
+l: 'Observe the current native pool implementation reviewer';
+c: 'The implementation reviewer takes a local lock before its signed preflight. The preflight reads /task/native-build-pool/ and compares the session public key with the configured role public key. After these checks, the reviewer replaces listener.json in one file operation. The record gives the PID, user ID and start time of the reviewer process and its scoped signing session.';
+c: 'A new observer sweep checks both identities in the current record. It reports an exit when either process is absent or has a different identity. If the process identity is unreadable and no process has a confirmed exit, liveness is unknown.';
+c: 'A restart lock permits one restart at a time. The restart command checks the recorded user ID, start time, process group and session ID. If the signing session leader has exited, the command can still use the verified reviewer process to identify the group.';
+c: 'The restart command sends SIGTERM to the verified process group. If no registered process passes the checks, the command checks for the group. If the group probe is successful or returns EPERM, the command gives the error "reviewer process group has no verified registered member".';
+c: 'If the SIGTERM call returns ESRCH, the process group is absent. If the call is successful, the restart command checks for ESRCH for up to 10 seconds. If a group probe returns EPERM, the command continues as if the group is still present. At the time limit, the command gives the error "registered reviewer process group did not exit" if the probe still does not confirm exit. The command stops before it starts a replacement.';
+c: 'The restart command reports success after the replacement passes the signed preflight and publishes its registration.';
+c: 'The installation command saves the current sources before it replaces the reviewer, restart and observer sources. It installs the reviewer registration and slot capacity helpers with the sources. The restore command uses the saved files. If the upgrade added a helper, restore removes it. Stop the affected roles before you change the sources.';
+c: 'The observer sweep and the reviewer registration have separate backups. Restore changes to their shared observer source in reverse installation order.';
+c: 'The source preflight runs the restart tests with the installed helper and launcher on a private copy. Then it restores the source files and installs the upgrade again.';
+i: <deploy/native-pool/reviewer-registration.patch>, <integrations/native-pool/reviewer_registration.py>,
+  <deploy/native-pool/reviewer-registration.md>, <deploy/native-pool/install-reviewer-registration.py>;
+r:seeAlso :nativePoolSubmittedArtifactReview, :nativePoolImplementationReviewerRegistrationChange,
+  :nativePoolReviewerRestartExitProbeChange, :confirmReviewerProcessGroupExit;
+t: <deploy/native-pool/preflight-reviewer-registration.py>,
+  qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py.

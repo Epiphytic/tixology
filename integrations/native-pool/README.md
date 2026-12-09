@@ -42,3 +42,55 @@ python3 qa/test_native_pool_slot_capacity.py
 
 The tests use a fixed clock and simulated signed responses. The sentry
 classifier test exits before it starts the supervision loop.
+
+## Qualify recovery after lease expiry and reassignment
+
+Use a disposable copy of the native pool runtime that has the signed
+detached-release receipt reader. Install the hourly observer from this
+checkout with its normal installer. The fixture exercises fresh installation,
+repeat installation, upgrade and rollback before checking retained custody.
+
+```sh
+repo=$(git rev-parse --show-toplevel)
+pool_fixture=$(mktemp -d)
+observer_fixture=$(mktemp -d)
+cp "$pool_dir"/{guardian,rollover,recovery-common,detached_release}.py "$pool_fixture/"
+python3 -B deploy/hourly-build-check/install.py "$observer_fixture"
+cp "$repo/integrations/native-pool/expired_reassignment.py" "$pool_fixture/"
+git -C "$pool_fixture" apply "$repo/integrations/native-pool/expired-reassignment.patch"
+python3 qa/test_native_pool_expired_reassignment.py "$pool_fixture" --host native --cli "$test_cli" --native "$test_native"
+python3 qa/test_native_pool_expired_reassignment.py "$pool_fixture" --host workerd --cli "$test_cli"
+python3 qa/test_native_pool_retained_checkout.py --runtime "$pool_fixture" --observer "$observer_fixture"
+```
+
+Set `pool_dir` to the installed pool runtime directory. Set
+`test_cli` and `test_native` to absolute paths for disposable testing.
+Build the Workerd bundle before the fixture if the build exceeds the local
+fixture time limit. Use `--worker-config` with a local configuration for that
+bundle.
+
+The guardian records the signed lease deadline and the supervisor process
+start time while the supervisor runs. A later signed status must show an
+active lease for a different signer and generation after that deadline.
+The old supervisor and its process group must have exited. The guardian
+checks the prior binding, Git commit, and delivery queues before it starts
+the normal claim wait.
+
+The rollover checks the same reassignment and the exact successor binding.
+An initial rollover requires a fresh claim from the normal claim wait. A
+recorded rollover can resume for the same successor claim. The rollover saves
+the predecessor commit under a generation-specific Git ref. It retains the
+binding files, delivery records, and existing archives. A missing process
+record, missing signed lease deadline, or uncertain read stops recovery.
+
+A retained checkout can supply host evidence when the protected enrollment
+matches the exact claim and the managed host uses a binding in the slot loop.
+The observer checks the signed lease, scoped broker, process ancestry, and
+the working directories of the broker and host. It reads command evidence
+from the retained checkout. The guardian uses this observation to prevent a
+second host for that claim. The retained-checkout fixture supplies process
+and enrollment observations and runs a test in the retained checkout.
+
+A start attempt without a launch record requires operator reconciliation.
+Keep the checkpoint while you verify the broker process and the signed claim.
+An uncertain retained-host read stops guardian dispatch for that enrollment.

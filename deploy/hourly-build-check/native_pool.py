@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes
-from datetime import datetime
+from datetime import datetime, timezone
 import errno
 from hashlib import sha256
 from urllib.parse import unquote, urlsplit
@@ -192,6 +192,66 @@ def verify_host(processes, broker_pid, receipt, binding, binding_path, environme
         return "unbound", None, {}
     return "live", host, actual
 
+
+
+def process_checkout(pid):
+    """Read the operating system working directory without inspecting command output."""
+    if sys.platform.startswith("linux"):
+        return Path(os.readlink(Path("/proc") / str(pid) / "cwd")).resolve(strict=True)
+    if sys.platform != "darwin":
+        raise OSError("unsupported process platform")
+    fields = run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"],
+                 text=True).splitlines()
+    directories = [field[1:] for field in fields if field.startswith("n")]
+    if len(directories) != 1:
+        raise ValueError("ambiguous process working directory")
+    return Path(directories[0]).resolve(strict=True)
+
+
+
+def matching_receipt_birth(receipt, host):
+    stamp = datetime.fromtimestamp(host["birth"], timezone.utc)
+    weekday = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[stamp.weekday()]
+    month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[stamp.month - 1]
+    expected = [str(host["uid"]), weekday, month, str(stamp.day),
+                stamp.strftime("%H:%M:%S"), str(stamp.year)]
+    recorded = receipt.get("process_start")
+    return isinstance(recorded, str) and recorded.split() == expected
+
+
+def retained_receipt_unchanged(path, receipt):
+    latest = read_json(path)
+    return isinstance(latest, dict) and all(latest.get(key) == receipt.get(key) for key in (
+        "binding", "pid", "supervisor_pid", "process_start", "state",
+    ))
+
+def retained_broker(slot, binding, path, processes, receipt, identity, guardian, now):
+    """Resolve a retained host through the protected exact-claim enrollment."""
+    checkout = enrolled_checkout(slot.name, binding)
+    if checkout is None or checkout == (slot / "work").resolve():
+        return None
+    if path.resolve(strict=True) != path or path.name != "binding.json":
+        return None
+    host = processes.get(receipt.get("pid"))
+    if (not host or host["parent"] != receipt.get("supervisor_pid")
+            or not matching_receipt_birth(receipt, host)):
+        return None
+    broker = processes.get(host["group"])
+    if not broker or broker["group"] != broker["pid"] or broker["uid"] != os.getuid():
+        return None
+    if not broker["birth"] <= host["birth"] <= now or binding["signer"] != identity["public_key"]:
+        return None
+    binary, _ = guardian.runtime(identity)
+    if Path(broker["executable"]).resolve() != Path(binary).resolve():
+        return None
+    args, _ = process_arguments(broker["pid"])
+    selector = guardian.scoped_selector(identity)
+    expected = ["--origin", DEV[0], "--project", DEV[1], *selector, "session", "run", "--no-prompt", "--"]
+    if (args[1:1 + len(expected)] != expected
+            or process_checkout(host["pid"]) != checkout
+            or process_checkout(broker["pid"]) != checkout):
+        return None
+    return broker, checkout
 
 def direct_command_words(command):
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
@@ -487,45 +547,53 @@ def enrolled_checkout(slot, binding):
     with ExitStack() as descriptors:
         directory = os.open("/", directory_flags)
         descriptors.callback(os.close, directory)
-        for component in ENROLLMENT_FILE.parts[1:-1]:
-            if not operator_owned(directory, stat.S_IFDIR):
-                return None
-            directory = os.open(component, directory_flags, dir_fd=directory)
-            descriptors.callback(os.close, directory)
-        if not operator_owned(directory, stat.S_IFDIR):
+        # Keep every no-follow directory descriptor. An absent optional registry
+        # needs no enrollment. When a file is present, validate its entire ancestry
+        # through those same descriptors before consuming any registry bytes.
+        parents = [directory]
+        try:
+            for component in ENROLLMENT_FILE.parts[1:-1]:
+                directory = os.open(component, directory_flags, dir_fd=directory)
+                descriptors.callback(os.close, directory)
+                parents.append(directory)
+            fd = os.open(ENROLLMENT_FILE.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory)
+        except FileNotFoundError:
             return None
-        fd = os.open(ENROLLMENT_FILE.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                     dir_fd=directory)
         with os.fdopen(fd, "rb") as stream:
+            if not all(operator_owned(parent, stat.S_IFDIR) for parent in parents):
+                raise ValueError("invalid retained checkout registry directory")
             if not operator_owned(stream.fileno(), stat.S_IFREG):
-                return None
+                raise ValueError("invalid retained checkout registry file")
             contents = stream.read(ENROLLMENT_BYTES + 1)
     if len(contents) > ENROLLMENT_BYTES:
-        return None
+        raise ValueError("retained checkout registry exceeds its limit")
     records = json.loads(contents)
     if not isinstance(records, list):
-        return None
+        raise ValueError("invalid retained checkout registry")
     matches = [record for record in records if isinstance(record, dict)
                and record.get("slot") == slot and record.get("binding") == binding]
-    if len(matches) != 1:
+    if not matches:
         return None
+    if len(matches) != 1:
+        raise ValueError("ambiguous retained checkout enrollment")
     record = matches[0]
     checkout, git_dir = Path(record["checkout"]), Path(record["git_dir"])
     if (not checkout.is_absolute() or checkout.resolve(strict=True) != checkout
             or not git_dir.is_absolute() or git_dir.resolve(strict=True) != git_dir
             or (checkout / ".git").is_symlink()):
-        return None
+        raise ValueError("invalid retained checkout paths")
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     paths = run(["git", "-C", str(checkout), "rev-parse", "--show-toplevel", "--absolute-git-dir"],
                 env=env, text=True).splitlines()
     if paths != [str(checkout), str(git_dir)]:
-        return None
+        raise ValueError("retained worktree Git directory differs")
     metadata = git_dir.stat()
     device, inode = record["git_device"], record["git_inode"]
     if (type(device) is int and type(inode) is int and stat.S_ISDIR(metadata.st_mode)
             and (device, inode) == (metadata.st_dev, metadata.st_ino)):
         return checkout
-    return None
+    raise ValueError("retained worktree identity differs")
 
 
 def eligible_queue(read):
@@ -843,9 +911,9 @@ class Pool:
             cursor = end
         return False
 
-    def activity(self, read, host, actual, binding, slot):
+    def activity(self, read, host, actual, binding, slot, retained=None):
         activity = None
-        worktree = (slot / "work").resolve()
+        worktree = retained or (slot / "work").resolve()
         enrolled = None
         try:
             enrolled = enrolled_checkout(slot.name, binding)
@@ -863,7 +931,7 @@ class Pool:
                 activity = transcript_activity(trace, worktree, birth, time.time(), enrolled)
         except OBSERVATION_ERRORS:
             pass
-        if activity is None:
+        if activity is None and retained is None:
             try:
                 trace = slot_transcript(host, actual.get("home"), slot / "events.jsonl", worktree, time.time())
                 if trace:
@@ -1021,21 +1089,32 @@ class Pool:
                         break
                     processes[pid] = proc
                     pid = proc["parent"]
+            retained = None
+            if isinstance(receipt, dict) and path in observed and any(
+                    worker["pid"] == receipt.get("pid") for worker in observed[path]
+            ) and (signed["status"] == "claimed"
+                    and signed.get("claimant") == binding["signer"] == row["owner"]
+                    and signed.get("generation") == binding["generation"]
+                    and type(signed.get("expires_at")) is int and signed["expires_at"] > time.time()):
+                retained = retained_broker(slot, binding, path, processes, receipt,
+                                           identity, self.guardian, time.time())
+            selected_broker = retained[0]["pid"] if retained else broker_pid
             row["host_state"], host, actual = verify_host(
-                processes, broker_pid, receipt, binding, str(path), command_environment,
+                processes, selected_broker, receipt, binding, str(path), command_environment,
                 self.executable, os.getuid(),
                 previous.get("host") if previous.get("binding") == binding else None, time.time())
             if host:
-                args, _ = process_arguments(broker_pid)
+                args, _ = process_arguments(selected_broker)
                 native_launchers = {str(self.root / script) for script in ("launch.py", "recover-slot.py")}
                 pairs = set(zip(args, args[1:]))
                 scoped = (any((launcher, str(number)) in pairs for launcher in native_launchers)
                           and {("--origin", DEV[0]), ("--project", DEV[1]), ("session", "run")} <= pairs
                           and tuple(self.guardian.scoped_selector(identity)) in pairs and "--no-prompt" in args)
-                if not scoped:
+                if not scoped and not retained:
                     row["host_state"] = "unknown"
                     return row, settled
-                activity = self.activity(read, host, actual, binding, slot)
+                activity = self.activity(read, host, actual, binding, slot,
+                                         retained=retained[1] if retained else None)
                 if activity:
                     row.update(command_at=activity["command_at"], operation=activity["operation"])
                     authority = self.config.get("milestone_assignment_author")
@@ -1050,16 +1129,41 @@ class Pool:
                            same_generation=signed.get("generation") == binding["generation"])
                 if (process_info(host["pid"]) != host or command_environment(host["pid"]) != actual
                         or binding_summary(read_json(path)) != binding
-                        or int((slot / "supervisor.pid").read_text()) != broker_pid):
+                        or int((slot / "supervisor.pid").read_text()) != broker_pid
+                        or retained is not None and (
+                            signed["status"] != "claimed" or signed.get("claimant") != binding["signer"]
+                            or signed.get("generation") != binding["generation"]
+                            or signed.get("expires_at", 0) <= time.time()
+                            or process_info(selected_broker) != retained[0]
+                            or not retained_receipt_unchanged(receipt_path, receipt)
+                            or retained_broker(slot, binding, path, processes, receipt,
+                                               identity, self.guardian, time.time()) != retained
+                        )):
                     row["host_state"] = "unknown"
                 else:
                     age = int(time.time() - row["command_at"]) if activity else None
-                    row.update(host=host, host_pids=[str(host["pid"])], last_worker_event_age_seconds=age)
+                    row.update(retained_checkout=retained is not None, host=host, host_pids=[str(host["pid"])], last_worker_event_age_seconds=age)
             elif observed and row["host_state"] == "dead":
                 row["host_state"] = "unbound"
         except OBSERVATION_ERRORS as error:
             row.update(scope_verified=False, status_error=type(error).__name__)
         return row, settled
+
+    def retained_occupied(self, number, binding_path):
+        slot = self.root / f"slot-{number}"
+        bound = binding_summary(read_json(binding_path))
+        if not enrolled_checkout(slot.name, bound):
+            return False
+        hosts = self.hosts()
+        row, _ = self.observe_slot(number, hosts, {}, [])
+        if (row.get("retained_checkout") is True and row.get("host_state") == "live"
+                and row.get("binding") == bound and not row.get("other_active")):
+            return True
+        if (row.get("scope_verified") is True and row.get("binding") == bound
+                and row.get("host_state") == "dead" and not row.get("other_active")
+                and not hosts.get(str(binding_path)) and not hosts.get("")):
+            return False
+        return None
 
     def hosts(self):
         hosts = {}
