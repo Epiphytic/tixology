@@ -1,0 +1,231 @@
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -14,4 +14,5 @@
+ import project_routing as project
+ import phased_evidence as phased
+ import review_artifact
++import retained_admission
+ import reviewer_registration
+@@ -103,7 +104,11 @@
+             continue
+     return branches
+
+-def review(pr,slot):
++def admitted_pr(head, branches):
++    return review_artifact.same_repository_pr(head, branches, run)
++
++
++def review(pr,slot,enrolled=None):
+     number=pr["number"]
+     base=pr["baseRefOid"]
+     head=pr["headRefOid"]
+@@ -116,8 +121,17 @@
+     if held.exists():
+         event("pr_review_deferred",pr=number,reason="unresolved_review_changes")
+         return
+-    working=run(["git","rev-parse","HEAD"],SLOTS/slot/"work").strip()
+-    if working!=head:
++    if enrolled is not None:
++        retained_admission.check_publication(HOME.parent,project,"reviewer",enrolled,admitted_pr,repository=REPO)
++        if (enrolled["pr"],enrolled["head"],enrolled["branch"])!=(number,head,pr["headRefName"]):
++            return
++        source_ref=f"refs/tix-native-pool/retained/{number}-{head}"
++        run(["git","fetch","--no-tags","--no-write-fetch-head",review_artifact.ORIGIN,
++             f"+refs/pull/{number}/head:{source_ref}"],timeout=80)
++        if run(["git","rev-parse",f"{source_ref}^{{commit}}"]).strip()!=head:
++            event("pr_review_deferred",pr=number,reason="admitted_pr_head_changed")
++            return
++    elif run(["git","rev-parse","HEAD"],SLOTS/slot/"work").strip()!=head:
+         event("pr_review_deferred",pr=number,reason="working_successor_pending")
+         return
+     if run(["git","ls-remote","--exit-code","origin","refs/heads/main"]).split()!=[base,"refs/heads/main"]:
+@@ -130,7 +144,7 @@
+     if not re.search(r"(<(?:https://github.com/Epiphytic/tixology/)?pull/"+str(number)+r"(?:/files)?>|\bno:\s*"+str(number)+r"\s*;)",history):
+         event("pr_review_deferred",pr=number,reason="waiting_for_ontology_backlink")
+         return
+-    enrolled=publication(pr,slot)
++    enrolled=enrolled or publication(pr,slot)
+     if enrolled is None:
+         return
+     generation=enrolled["generation"]
+@@ -183,12 +197,15 @@
+                        "reason_for_new_review":authorized["reason"],"exact_green_hosted_checks":statuses,
+                        "additional_signed_evidence":[{"sequence":item["sequence"],"comment":item.get("comment")}
+                                                      for item in notes["updates"] if head in (item.get("comment") or "")]}
++        if "admission" in enrolled:
++            retained_admission.check_publication(HOME.parent,project,"reviewer",enrolled,admitted_pr,repository=REPO)
+         if readiness is not None:
+             native.acquire(enrolled["ticket"],readiness)
+         event("review_start",pr=number,slot=slot,base=base,head=head,disposition=contested is not None,
+               native_readiness=readiness is not None)
+         ref=f"refs/tix-native-pool/review/{number}-{base}-{head}"
+-        run(["git","fetch","origin",f"+refs/pull/{number}/merge:{ref}"],timeout=80)
++        remote=review_artifact.ORIGIN if "admission" in enrolled else "origin"
++        run(["git","fetch",remote,f"+refs/pull/{number}/merge:{ref}"],timeout=80)
+         if run(["git","show","-s","--format=%P",ref]).split()!=[base,head]:
+             event("merge_deferred",pr=number,reason="merge_ref_outdated")
+             return
+@@ -222,7 +239,11 @@
+                         for row in current["statusCheckRollup"])
+                 candidate=bool(exact and verdict["decision"]=="approve" and check.returncode==0 and checks and
+                                current["mergeStateStatus"]=="CLEAN" and current["reviewDecision"]!="CHANGES_REQUESTED")
+-                write_review_once(report,{"pr":number,"head":head,"base":base,"generation":generation,"verdict":verdict,
++                admission_evidence={}
++                if "admission" in enrolled:
++                    retained_admission.check_publication(HOME.parent,project,"reviewer",enrolled,admitted_pr,repository=REPO)
++                    admission_evidence={"admission":enrolled["admission"],"native_review":readiness}
++                write_review_once(report,{**admission_evidence,"pr":number,"head":head,"base":base,"generation":generation,"verdict":verdict,
+                                              "ontology_test_exit":check.returncode,"exact_head_rechecked":exact,"reviewed_tree":reviewed_tree,
+                                              "merge_candidate_for_coordinator":candidate,"resolves_initial_review_sha256":None if contested is None else contested["initial_review_sha256"]})
+                 event("review_finished",pr=number,decision=verdict["decision"],ontology_exit=check.returncode,merge_candidate=candidate)
+@@ -258,7 +279,7 @@
+     if binding["project"]!="tixology" or not re.fullmatch(r"[a-z0-9-]+",ticket):
+         return
+     enrolled=project.task(ticket)
+-    if (enrolled or {}).get("evidence"):
++    if enrolled and (enrolled.get("evidence") or "admission" in enrolled):
+         return
+     protocol=candidates[0].with_name("native-review-protocol.json")
+     if enrolled is None and protocol.exists():
+@@ -689,6 +710,20 @@
+                 branches=active_branches()
+                 prs=json.loads(run(["gh","pr","list","--repo","Epiphytic/tixology","--state","open","--limit","100",
+                                 "--json","number,headRefName,baseRefName,baseRefOid,headRefOid,isDraft,isCrossRepository"]))
++                pending={pr["number"]:pr for pr in prs}
++                for ticket in retained_admission.route_tickets(HOME.parent):
++                    try:
++                        route=project.task(ticket)
++                        if route is None or "admission" not in route:
++                            continue
++                        record=retained_admission.active_record(HOME.parent,route,repository=REPO)
++                        pr=pending.get(record["pr"])
++                        if pr is not None:
++                            key=("pr",pr["number"],pr["baseRefOid"],pr["headRefOid"])
++                            if key not in work and len(work)<6:
++                                work[key]=pool.submit(review,pr,None,retained_admission.publication(record))
++                    except (OSError,KeyError,ValueError,RuntimeError) as error:
++                        event("review_error",stage="retained-admission",error=type(error).__name__)
+                 eligible=[pr for pr in prs if pr["headRefName"] in branches]
+                 for pr in eligible:
+                     key=("pr",pr["number"],pr["baseRefOid"],pr["headRefOid"])
+--- a/review/operations.py
++++ b/review/operations.py
+@@ -10,6 +10,8 @@
+ import time
+
+ import native_claim_review as native
++import retained_admission
++import review_artifact
+ import project_routing as project
+ import phased_evidence as phased
+
+@@ -240,6 +242,11 @@
+         retire_obsolete_pr_checks(current["number"],branch,head,prior_head)
+
+ def native_notice(record,kind,text):
++    if "admission" in record:
++        retained_admission.check_publication(
++            ROLES,project,"operations",record,admitted_pr,repository=ROOT,settled=True,require_open=False)
++    elif "admission" in (project.task(record["ticket"]) or {}):
++        raise retained_admission.AdmissionError("retained route requires its exact notice")
+     readiness=record.get("native_review")
+     if readiness is None:
+         return
+@@ -383,6 +390,31 @@
+         return None
+     return "diff_excluded_from_pr_workflows"
+
++def admitted_pr(head, branches):
++    return review_artifact.same_repository_pr(head, branches, run)
++
++
++def register_retained_publications():
++    for ticket in retained_admission.route_tickets(ROLES):
++        try:
++            route=project.task(ticket)
++            if route is None or "admission" not in route:
++                continue
++            record=retained_admission.verify_role(ROLES,route,"operations",project,admitted_pr,repository=ROOT,require_open=False)
++            publication=retained_admission.publication(record)
++            suffix=native.receipt_suffix(publication["native_review"]["turn_id"])
++            receipt=STATE/(f"pr-{publication['ticket']}-{publication['head']}-{publication['generation']}{suffix}.json")
++            if receipt.exists():
++                if not retained_admission.matches(json.loads(receipt.read_text()),publication):
++                    raise retained_admission.AdmissionError("existing publication differs from exact request")
++                continue
++            staged=receipt.with_suffix(".pending")
++            staged.write_text(json.dumps(publication))
++            staged.replace(receipt)
++        except (OSError,KeyError,ValueError,RuntimeError,subprocess.TimeoutExpired) as error:
++            event("retained_publication_error",error=type(error).__name__)
++
++
+ def reconcile(receipt,current=None):
+     record=json.loads(receipt.read_text())
+     if record.get("handoff") or legacy_superseded(record):
+@@ -396,6 +428,23 @@
+         return
+     if current["state"] not in {"OPEN","MERGED"} or current["isDraft"]:
+         return
++
++    def check_admission():
++        if "admission" in record:
++            retained_admission.check_publication(
++                ROLES,project,"operations",record,admitted_pr,
++                repository=ROOT,settled=current["state"]=="MERGED",require_open=current["state"]=="OPEN")
++            if current["headRefName"]!=record["branch"]:
++                raise retained_admission.AdmissionError("settlement branch differs from admission")
++        elif "admission" in (project.task(record["ticket"]) or {}):
++            raise retained_admission.AdmissionError("retained route requires its exact publication")
++
++    def report_matches(verified):
++        return ("admission" not in record or
++                (verified.get("admission"),verified.get("native_review"))==
++                (record["admission"],record["native_review"]))
++
++    check_admission()
+     if not healthy_claim(record["ticket"],record.get("claimant"),record.get("generation")):
+         readiness=record.get("native_review")
+         if current["state"]!="MERGED" or readiness is None:
+@@ -444,7 +493,7 @@
+         eligible=False
+         for review in REVIEW.glob(f"pr-{record['pr']}-*-{head}-{record['generation']}.json"):
+             verified=review_with_disposition(review)
+-            if verified["head"]==head and verified.get("generation")==record["generation"] and verified.get("reviewed_tree")==tree and verified["ontology_test_exit"]==0 and verified["verdict"]["decision"]=="approve":
++            if report_matches(verified) and verified["head"]==head and verified.get("generation")==record["generation"] and verified.get("reviewed_tree")==tree and verified["ontology_test_exit"]==0 and verified["verdict"]["decision"]=="approve":
+                 eligible=True
+                 break
+         policy=ci_policy(base,head,checks)
+@@ -456,6 +505,7 @@
+                   "The complete verified diff was excluded by the base PR workflow filters; no GitHub status check was required or expected.")
+         acceptance=f"REVIEW ACCEPTED — {url} reviewed at {head} and merged to main as {merged}. "
+         acceptance+="Independent Claude and exact integrated ontology QA passed. "+evidence
++        check_admission()
+         readiness=record.get("native_review")
+         if readiness is not None:
+             disposition=native.current(record["ticket"],readiness).get("disposition")
+@@ -479,7 +529,7 @@
+     if not report.exists():
+         return
+     checked=review_with_disposition(report)
+-    if checked["head"]!=head or checked["base"]!=base or checked.get("generation")!=record["generation"]:
++    if not report_matches(checked) or checked["head"]!=head or checked["base"]!=base or checked.get("generation")!=record["generation"]:
+         return
+     if checked["ontology_test_exit"] or checked["verdict"]["decision"]!="approve":
+         prefix=f"REVIEW NEEDS CHANGES — {url} at {head}"
+@@ -519,6 +569,7 @@
+         return
+     if not healthy_claim(record["ticket"],record.get("claimant"),record.get("generation")):
+         return
++    check_admission()
+     if record.get("native_review") is not None:
+         native.acquire(record["ticket"],record["native_review"])
+     record["ci_policy"]=policy
+@@ -773,6 +824,7 @@
+                         publish(candidate,STATE/f"pr-{candidate['ticket']}-{candidate['head']}-{candidate['generation']}{suffix}.json",validation)
+                 except (OSError,KeyError,ValueError,RuntimeError,subprocess.TimeoutExpired) as error:
+                     event("publish_error",error=type(error).__name__)
++            register_retained_publications()
+             receipts=sorted(STATE.glob("pr-*.json"))
+             scan_integrations(receipts)
+             event("scan",local_receipts=len(proposals),published_receipts=len(receipts))
