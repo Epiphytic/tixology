@@ -69,6 +69,8 @@ jobs:
           cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
           cargo build --locked --manifest-path crates/native/Cargo.toml
           (cd crates/worker && worker-build --release --locked)
+          python3 -m unittest discover -s qa -p test_live_codex_credentials.py
+          python3 -m unittest discover -s qa -p test_phased_worker.py
           python3 qa/test_codex_hook_upgrade.py
           python3 qa/agent_turn.py
           python3 qa/agent_activity.py

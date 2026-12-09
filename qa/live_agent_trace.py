@@ -8,7 +8,9 @@ import sys
 import tempfile
 import time
 
-from live_agent_turn import PLUGIN, LAUNCHER, command, fixture, installed
+from live_agent_turn import (
+    CODEX_TOOL_CREDENTIAL_POLICY, LAUNCHER, PLUGIN, codex_environment, command, fixture, installed,
+)
 
 HOSTS = ("codex", "claude")
 # A cold Sol turn can spend over three minutes between turn.started and Stop.
@@ -44,8 +46,8 @@ def run_host(host, workspace, env, prompt, answer, codex_model):
             response = command([
                 *launcher, "codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-hook-trust",
                 "--ephemeral", "--sandbox", "read-only", "--json",
-                "--model", codex_model, "-c", 'model_reasoning_effort="low"', prompt,
-            ], cwd=workspace, env=env, timeout=CODEX_TIMEOUT_SECONDS)
+                "--model", codex_model, "-c", 'model_reasoning_effort="low"', *CODEX_TOOL_CREDENTIAL_POLICY, prompt,
+            ], cwd=workspace, env=codex_environment(env, execution=True), timeout=CODEX_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired as error:
             summary = codex_event_summary((error.stdout or b"").splitlines())
             raise RuntimeError(f"Codex exceeded the fixture timeout after events {summary}") from None
