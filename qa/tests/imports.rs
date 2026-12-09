@@ -850,3 +850,88 @@ fn staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage() {
         "{outcomes:?}"
     );
 }
+
+#[test]
+fn staged_rediscovery_binds_the_complete_transfer_identity() {
+    const STAGE: &str = "/imports/rdf-stage";
+    const EMPTY_MANIFEST: &str = "54495852444631310000000000000000";
+    let p = Project::new();
+    p.bootstrap();
+    let begin = |project: &Project, actor, body: Value, status| {
+        project.check(actor, "POST", STAGE, Some(body), status)
+    };
+    let payload = json!({
+        "destination": "/spec/c1/",
+        "source": "rediscovery",
+        "expected_version": 0,
+        "manifest": EMPTY_MANIFEST,
+    });
+    let grant = |id, key, branch| {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id, "parent_id":"root-spec", "recipient":common::pubkey(key),
+                "branch":branch, "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    };
+    grant("c1-owner", 2, "/spec/c1/");
+    grant("c1-peer", 3, "/spec/c1/");
+    grant("c1-sibling", 4, "/spec/sibling/");
+    let first = begin(&p, 2, payload.clone(), 200);
+    assert_eq!(begin(&p, 2, payload.clone(), 200), first);
+    let peer = begin(&p, 3, payload.clone(), 200);
+    assert_ne!(peer["id"], first["id"]);
+    let route = format!("{STAGE}/{}", first["id"].as_str().unwrap());
+    let missing = format!("{STAGE}/{}", "0".repeat(64));
+    for actor in [1, 3, 4] {
+        assert_eq!(
+            p.check(actor, "GET", &route, None, 404),
+            p.check(actor, "GET", &missing, None, 404),
+        );
+    }
+    let other_project = Project::new();
+    other_project.bootstrap();
+    other_project.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"c1-owner", "parent_id":"root-spec", "recipient":common::pubkey(2),
+            "branch":"/spec/c1/", "actions":["read", "write"], "delegable":false,
+        })),
+        201,
+    );
+    let other = begin(&other_project, 2, payload.clone(), 200);
+    assert_ne!(other["id"], first["id"]);
+    assert_eq!(
+        other_project.check(2, "GET", &route, None, 404),
+        other_project.check(2, "GET", &missing, None, 404),
+    );
+
+    let mut explicit = payload.clone();
+    explicit["operation"] = json!("explicit-transfer");
+    let named = begin(&p, 1, explicit.clone(), 200);
+    assert_eq!(begin(&p, 1, explicit.clone(), 200), named);
+    explicit["expected_version"] = json!(1);
+    begin(&p, 1, explicit, 409);
+    let named_abort = format!("{STAGE}/{}/abort", named["id"].as_str().unwrap());
+    p.check(1, "POST", &named_abort, None, 200);
+
+    let mut proposal = payload.clone();
+    proposal["mode"] = json!("proposal");
+    let proposal_stage = begin(&p, 1, proposal.clone(), 200);
+    assert_ne!(proposal_stage["id"], begin(&p, 1, payload, 200)["id"]);
+    assert_eq!(begin(&p, 1, proposal, 200), proposal_stage);
+    let proposal_route = format!("{STAGE}/{}/commit", proposal_stage["id"].as_str().unwrap());
+    p.check(1, "POST", &proposal_route, None, 409);
+
+    p.check(1, "POST", "/grants/c1-owner/revoke", None, 200);
+    assert_eq!(
+        p.check(2, "GET", &route, None, 404),
+        p.check(2, "GET", &missing, None, 404),
+    );
+}

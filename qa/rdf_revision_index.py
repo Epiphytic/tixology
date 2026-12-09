@@ -132,7 +132,7 @@ def exercise(origin, signer):
     post(f"{ROUTE}/{abandoned}/parts/0", distinct[0])
     post(f"{ROUTE}/{abandoned}/abort", {})
     restarted = begin("reuse", 0, distinct[:1])
-    assert restarted == abandoned
+    assert restarted != abandoned
     post(f"{ROUTE}/{restarted}/parts/0", distinct[0])
     assert post(f"{ROUTE}/{restarted}/commit", {})["version"] == 1
     assert read("distinct", 1)["turtle"].encode() == distinct[0]
@@ -192,7 +192,7 @@ def check_upgrade(open_old, open_current, state, signer):
         "WHERE source='legacy' GROUP BY ready"
     )
     with sqlite3.connect(db_path) as db:
-        assert schema_version(db) == 46
+        assert schema_version(db) == 47
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'").fetchone()
         assert db.execute(progress).fetchone() == (0, 256)
     with open_current(state) as origin:
