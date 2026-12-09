@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from activity import FLUSH_SECONDS, flush_bound
-from detached_handoff import ENABLED, prepare as prepare_handoff
+from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
 from intake import CONTEXT, require_startup
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
@@ -305,6 +305,11 @@ def enqueue(database, binding, host, turn_id, trace_env):
             "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
             (turn_id, json.dumps(payload), state),
         )
+        if state is None and (attempt := os.environ.get(RECOVERY_ATTEMPT)):
+            database.execute(
+                "UPDATE review_replacement SET stop_turn=? WHERE attempt=? AND payload IS NOT NULL",
+                (turn_id, attempt),
+            )
         if trace_env is not None:
             database.execute("INSERT INTO update_trace VALUES (?, ?)",
                              (turn_id, json.dumps(saved_selectors(trace_env))))
