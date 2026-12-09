@@ -1939,6 +1939,8 @@ r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordi
   :rejectedDetachedReviewRecovery, :slot1DetachedReceiptHeldQualification, <https://github.com/Epiphytic/tixology/pull/123/files>.
 
 :rejectedDetachedReviewRecovery a k:;
+t: qa:detached_recovery_upgrade.py, qa:detached-recovery-upgrade.sh, qa:test_detached_recovery_upgrade.py;
+r:seeAlso :installedDetachedRecoveryUpgradeQualification;
 u: :ordinaryDetachedWorkerHandoff;
 l: 'Recover an armed submission for a rejected legacy review head';
 c: 'The service checks for exact receipt replay first. For a fresh submission with the exact active lease, the service checks the artifact head and its work revision for a legacy rejection. This check occurs before the current work revision check. For a match, the service returns HTTP 409 with legacy review requires a new artifact head. This rejection applies after a coordinator proposes a new revision and after the lease holder acknowledges it.';

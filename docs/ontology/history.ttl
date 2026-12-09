@@ -5861,3 +5861,16 @@ v: 'The native marketplace fixture with qa/codex_hook_upgrade.py verified instal
 ev: b:integrations\/agent-turn\/scripts\/role_guidance.py, b:crates\/cli\/src\/main.rs, qa:test_role_guidance.py,
   qa:codex_hook_upgrade.py, c:6aefae939a56470c4d3048c403ac8517e9ea48b8, c:d4d63e3b56196a5e5a5f73d440ae0024da3c23c7,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1341>, st:, ht:.
+
+:history :includes :installedDetachedRecoveryUpgradeQualification.
+
+:installedDetachedRecoveryUpgradeQualification a :Change;
+l: 'Qualify detached recovery after installing and upgrading the plugin';
+f: :slot1DetachedReceiptHeldQualification;
+on: :rejectedDetachedReviewRecovery, :ordinaryDetachedWorkerHandoff, rg:;
+n: 'This test-only follow-up uses a disposable Linux Secret Service and one private Codex marketplace and home. It compares installed package bytes to pinned inputs, then invokes the installed launcher and hooks with a scripted host. It does not change the plugin runtime.';
+v: 'Ten deterministic tests check supported Linux signing commands, pinned package inputs, version ordering, the exact predecessor error, bounded retry and retained installation. The actual native SQLite predecessor test reproduced signed HTTP 409, an absent receipt, a signed acknowledgment and the missing recovery argument with plugin 0.13.3.';
+v: 'With the installed 0.13.3 package upgraded to 0.13.4, native SQLite and local workerd each retained the same signed claim through a foreign holder refusal and three interrupted receipt reads. Each produced one replacement receipt and byte-identical replay.';
+ev: qa:detached_recovery_upgrade.py, qa:detached-recovery-upgrade.sh, qa:test_detached_recovery_upgrade.py,
+  qa:README.md, c:6aefae939a56470c4d3048c403ac8517e9ea48b8,
+  c:0db847288e9074f1d6c78323a216e5032683b27a, c:0f1b7a5e3fc4124563a96632721b0f159029cf7e, st:, ht:, ot:.

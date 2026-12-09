@@ -8,6 +8,55 @@ Run `python3 qa/test_build_observer.py` for the plugin observer checks, includin
 
 To exercise an already-running disposable server, set `TIXOLOGY_TEST_URL` to its origin and run `cargo test --manifest-path qa/Cargo.toml --locked`. Each invocation writes new test projects.
 
+## Detached review recovery after a plugin upgrade
+
+Use a disposable Linux Secret Service.
+Install Git, Python 3.12 or later, Codex CLI, D-Bus, and GNOME Keyring in the Linux test environment.
+Build the CLI.
+Build the native service.
+For local workerd, install the Rust WebAssembly target, worker-build, and Node.js.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+cargo build --locked --manifest-path crates/native/Cargo.toml
+```
+
+Run `python3 qa/test_detached_recovery_upgrade.py` to check the fixture without a signing session.
+
+Run the acceptance commands from the repository root.
+The qualification below uses the 0.13.3 predecessor and the 0.13.4 candidate.
+Use the same plugin inputs for native SQLite and local workerd.
+
+```sh
+cli=crates/cli/target/debug/tix
+native=crates/native/target/debug/tixology-native
+prior=6aefae939a56470c4d3048c403ac8517e9ea48b8
+current=0db847288e9074f1d6c78323a216e5032683b27a
+qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current" --red
+qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current"
+qa/detached-recovery-upgrade.sh workerd --cli "$cli" --prior "$prior" --current "$current" --red
+qa/detached-recovery-upgrade.sh workerd --cli "$cli" --prior "$prior" --current "$current"
+```
+
+If the current plugin is in an external archive, replace `--current "$current"` with
+`--current-snapshot "$snapshot" --current-sha256 "$snapshot_sha256"`.
+Use a tar archive with `.agents/plugins` and `integrations/agent-turn` at its root.
+Set `snapshot_sha256` to the SHA-256 digest from the archive provider.
+The current plugin must have a higher version than the predecessor.
+
+The `--red` command must exit with code 0 and print `RED CONFIRMED`.
+It checks the exact 409 rejection, the absent receipt, and the signed revision acknowledgment.
+It then requires exit code 2 and the exact `unrecognized arguments: --recover-review-handoff` error with its arguments.
+
+The other commands must exit with code 0 and print `GREEN CONFIRMED`.
+The fixture uses the standard Codex update commands in one private Codex home.
+It compares each installed copy with its input snapshot.
+The scripted host calls the installed launcher and hook scripts.
+The fixture checks the foreign signer refusal.
+It interrupts the first receipt read, the read after resubmission, and the read after the new host turn and resubmission.
+It checks that each refusal preserves the armed handoff and the same signed claim.
+It checks the replacement receipt and compares the response bytes from submission and replay.
+
 ## Local dashboard
 
 Build the native service.
