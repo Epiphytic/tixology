@@ -1842,19 +1842,33 @@ c: 'The supervisor requires a clean host exit, acknowledged informational Stop, 
 c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
 c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
 c: 'A current legacy readiness blocks detached release. An explicit hold is permitted after an independent reviewer records a changes-requested decision. The unconsumed readiness must match the current signer, claim, generation and work revision. A live reviewer acquisition blocks the hold. The named coordinator is distinct from the claimant and needs current scoped read and write authority. The signed release receipt records the original turn, rejected artifact head, review generation, reviewer, and decision time. The hold keeps the decision and its consumption state. After resume, both review submission paths require a different artifact head for that work revision.';
-c: 'For a new detached submission, the service checks the work revision before it checks the artifact head. A pending work revision causes rejection. If either check rejects the submission, the service keeps the claim and records no receipt for that submission.';
 c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
-  qa:agent_turn.py\#L1075, q:detached_receipt_incident.rs;
+  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, q:detached_receipt_incident.rs;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
-  :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReceiptHeldQualification, <https://github.com/Epiphytic/tixology/pull/123/files>,
-  <https://github.com/Epiphytic/tixology/pull/101/files>.
+  :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>,
+  :rejectedDetachedReviewRecovery, :slot1DetachedReceiptHeldQualification, <https://github.com/Epiphytic/tixology/pull/123/files>.
+
+:rejectedDetachedReviewRecovery a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Recover an armed submission for a rejected legacy review head';
+c: 'The service checks for exact receipt replay first. For a fresh submission with the exact active lease, the service checks the artifact head and its work revision for a legacy rejection. This check occurs before the current work revision check. For a match, the service returns HTTP 409 with legacy review requires a new artifact head. This rejection applies after a coordinator proposes a new revision and after the lease holder acknowledges it.';
+c: 'If the head and revision have no legacy rejection, the service checks the work revision. If a revision is pending, the service returns HTTP 409 with detached review ticket revision is no longer current. The service returns the same error if the submitted revision differs from the effective revision. Both conflicts preserve the active lease and effective revision. The original disposition, its consumption state and the original hold receipt also stay the same. Signed lookup for the exact rejected operation returns HTTP 404.';
+c: 'The coordinator proposes a new revision with a different artifact head in task.document.artifact_head. The current lease holder acknowledges that proposal with tix ack. The launcher checks the exact claim ID and generation and the effective revision. The proposal generation must match the current claim generation. A pending revision blocks recovery.';
+c: 'A pending revision also blocks release for the armed replacement. If the author withdraws the pending revision, the holder can replay the exact replacement for the still-effective revision under the same lease.';
+c: 'The operator selects the armed operation, the acknowledged revision and the replacement artifact head with --recover-review-handoff. Recovery requires HTTP 409 for the exact legacy rejection and HTTP 404 for the exact receipt lookup. An accepted receipt or an uncertain result keeps the original operation armed.';
+c: 'The launcher starts a fresh host for the same claim and the acknowledged revision. The host prepares the authorized head. The launcher requires a clean exit and acknowledged activity. It repeats the recovery checks before it replaces the local armed operation. The same local transaction checks that the service accepted the informational Stop from this attempt after the fresh host prepared the replacement. The signed replacement evidence identifies the original operation. A private recovery record preserves the original intent, the proof and the proposed replacement. The new signed receipt confirms release of the exact claim.';
+i: d:task_detached_review.rs, d:task_revisions.rs, h:scripts\/agent-launch.py,
+  h:scripts\/worker_loop.py, h:scripts\/detached_handoff.py, h:scripts\/intake.py, h:scripts\/turn-update.py,
+  h:README.md\#recover-an-armed-submission-for-a-rejected-legacy-head;
+t: q:claim_review.rs\#L508, q:detached_receipt_incident.rs, qa:agent_turn.py, qa:agent_turn.py\#L1292;
+r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange, <https://github.com/Epiphytic/tixology/pull/125/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -1881,13 +1895,14 @@ u: :tasks;
 l: 'Claim revision acknowledgment and force takeover';
 c: 'Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.';
 c: 'An authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.';
+c: 'Signed revision reads show proposal_generation for a coordinator proposal. An effective proposal with the current claim generation supplies evidence that the lease holder acknowledged that revision.';
 c: 'Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.';
 i: <crates/domain/src/workflow_integration_preview/closeout.rs>;
 t: <crates/domain/tests/workflow_integration_storage/closeout.rs>, qa:workflow_closeout_preview.py;
-r:seeAlso :workflowTerminalCloseoutPreview;
+r:seeAlso :workflowTerminalCloseoutPreview, :rejectedDetachedReviewRecovery;
 i: m:0011_claim_revisions.sql, d:task_revisions.rs,
   d:context.rs, d:tasks.rs, cl:claim_commands.rs;
-t: q:claimed_revisions.rs, dt:authority\/claimed_revisions.rs,
+t: q:claimed_revisions.rs, q:claim_review.rs, dt:authority\/claimed_revisions.rs,
   ac:, q:imports.rs, de:, q:cli.rs.
 
 :scopedSecretManagement a k:;
@@ -2060,7 +2075,8 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval, :resumableRdfPublication.
 
 
-:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification, :ordinaryDetachedWorkerHandoff.
+:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification, :ordinaryDetachedWorkerHandoff,
+  :rejectedDetachedReviewRecovery.
 :phaseAcceptanceGates r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :workflowPackageEvaluation r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :handoff r:seeAlso :queueRecoveryGuidance.

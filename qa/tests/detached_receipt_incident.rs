@@ -86,6 +86,7 @@ fn rejected_revision_two_head_keeps_lease_while_revision_three_is_pending() {
     disposition["evidence"] = json!("Historical head requires changes");
     disposition["review_generation"] = acquired["review_generation"].clone();
     let recorded = check(3, "POST", review, Some(disposition), 200);
+    assert_eq!(recorded["disposition"]["decision"], "changes_requested");
     // The explicit hold is permitted after the review lease expires.
     std::thread::sleep(std::time::Duration::from_secs(5));
     let hold = check(
@@ -122,19 +123,20 @@ fn rejected_revision_two_head_keeps_lease_while_revision_three_is_pending() {
         "revision":2,"operation_id":"armed-revision-two","artifact_head":REJECTED_HEAD,
         "evidence":"Attempt to submit the historical head",
     });
-    let assert_rejected = |expected_error: &str| {
+    let assert_rejected = |request: &Value, expected_error: &str| {
         let error = check(
             2,
             "POST",
             "/detached-review/submit",
-            Some(armed.clone()),
+            Some(request.clone()),
             409,
         );
         assert_eq!(error["error"], expected_error);
+        let operation = request["operation_id"].as_str().unwrap();
         check(
             2,
             "GET",
-            "/detached-review/receipts/armed-revision-two",
+            &format!("/detached-review/receipts/{operation}"),
             None,
             404,
         );
@@ -147,12 +149,21 @@ fn rejected_revision_two_head_keeps_lease_while_revision_three_is_pending() {
             check(2, "GET", "/revision/effective", None, 200)["revision"],
             2
         );
+        let legacy = check(1, "GET", review, None, 200);
+        assert_eq!(legacy["disposition"], recorded["disposition"]);
+        assert_eq!(legacy.get("consumed_at"), Some(&Value::Null));
         assert_eq!(
-            check(1, "GET", review, None, 200)["disposition"],
-            recorded["disposition"]
+            check(
+                2,
+                "GET",
+                "/detached-review/receipts/historical-hold",
+                None,
+                200,
+            ),
+            hold
         );
     };
-    assert_rejected("legacy review requires a new artifact head");
+    assert_rejected(&armed, "legacy review requires a new artifact head");
 
     let pending = project.check(
         1,
@@ -164,13 +175,13 @@ fn rejected_revision_two_head_keeps_lease_while_revision_three_is_pending() {
         200,
     );
     assert_eq!(pending["pending_revision"]["revision"], 3);
-    assert_rejected("detached review ticket revision is no longer current");
-    let old_hold: Value = check(
-        2,
-        "GET",
-        "/detached-review/receipts/historical-hold",
-        None,
-        200,
+    assert_rejected(&armed, "legacy review requires a new artifact head");
+
+    let mut different_head = armed.clone();
+    different_head["operation_id"] = json!("different-head-on-revision-two");
+    different_head["artifact_head"] = json!(PROPOSED_HEAD);
+    assert_rejected(
+        &different_head,
+        "detached review ticket revision is no longer current",
     );
-    assert_eq!(old_hold, hold);
 }

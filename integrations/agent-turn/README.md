@@ -491,6 +491,56 @@ for recovery. The signer stays attached to the supervisor across sessions.
 Use `--max-tickets N` before `--` to stop after a finite number of accepted
 completions or handoffs.
 
+#### Recover an armed submission for a rejected legacy head
+
+Use this procedure when a worker has a live claim and the armed submission
+still identifies the exact head rejected by legacy review. Keep the original
+worker state directory. Use a CLI and server that support signed revision
+reads with `proposal_generation`.
+
+The coordinator must propose a later revision to the current holder. Put the
+new full Git SHA in `document.artifact_head` of that revision. From the
+original worktree, use the original worker signer and retained binding to read
+the pending revision. Then acknowledge that exact revision.
+
+```sh
+tix status "$TICKET"
+TIXOLOGY_TURN_BINDING="$RETAINED_BINDING" tix claim-next
+TIXOLOGY_TURN_BINDING="$RETAINED_BINDING" tix ack "$TICKET" --revision "$NEW_REVISION"
+```
+
+Use the operation ID from the launcher's `Retained armed handoff` message.
+If an earlier launcher version did not give the operation ID, start the
+updated loop with the same worker state directory to get this message.
+Run the usual fresh host command with the same signer and state directory.
+Add the recovery option before the host command separator.
+
+```sh
+python3 "$plugin/scripts/agent-launch.py" --loop "$WORKER_STATE_DIRECTORY" \
+  --recover-review-handoff "$OLD_OPERATION" "$NEW_REVISION" "$NEW_HEAD" -- \
+  codex exec
+```
+
+Recovery checks that the same holder still owns the exact lease and
+acknowledged the coordinator's proposal. It checks for the specific HTTP 409
+legacy rejection and HTTP 404 for the original operation's receipt. The fresh
+host must verify the authorized head, prepare its review submission and finish
+with an accepted informational Stop. The launcher repeats the checks before
+it arms the replacement. It exits after the receipt confirms release.
+
+If the host fails before the replacement is armed, repeat the recovery
+command. If the replacement is armed and its reply is interrupted, start the
+usual loop to reconcile that operation. Keep the private `recovery-*.json`
+file with the incident evidence. The file contains the original intent, the
+proof and the replacement intent. Use the signed receipt to confirm release.
+If the original receipt exists, use the usual loop to reconcile it.
+If a later proposal blocks the replacement, the launcher keeps the armed
+replacement. When the later revision is still pending, its author can
+withdraw it with `tix withdraw "$TICKET" --revision "$LATER_REVISION"`.
+Then start the usual loop to retry the armed replacement on the same lease.
+If the holder already acknowledged the later revision, keep the armed record
+and give the coordinator the signed status and receipt lookup result.
+
 When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before
 each claim. After the claim, it checks the inherited binding and lease and

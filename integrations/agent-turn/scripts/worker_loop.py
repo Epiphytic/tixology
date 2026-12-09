@@ -4,18 +4,23 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 
-from detached_handoff import ENABLED, PROTOCOL, StaleHandoff, arm, load as load_handoff, settle, supported
+from codex_preflight import require_bound_claim_read
+from detached_handoff import (
+    ENABLED, PROTOCOL, RECOVERY_ATTEMPT, StaleHandoff, arm, arm_replacement, begin_replacement,
+    load as load_handoff, prove_replacement, settle, supported,
+)
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt
 from turn_binding import read_binding
 
 
-def serve(binary, directory, max_tickets, preflight, launch):
+def serve(binary, directory, max_tickets, preflight, launch, recovery=None):
     if not directory.is_absolute():
         raise ValueError("worker state directory must be absolute")
     metadata = directory.stat()
@@ -24,7 +29,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
     fd = os.open(directory, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return run_worker(binary, directory, max_tickets, preflight, launch)
+        return run_worker(binary, directory, max_tickets, preflight, launch, recovery)
     finally:
         os.close(fd)
 
@@ -52,6 +57,10 @@ def settle_bound(binary, binding, bound, handoff, env):
             raise ValueError("stale handoff archive already exists") from error
         retained.rename(archive)
         raise StaleHandoff(f"{error}; quarantined original evidence in {archive}") from error
+    except ValueError:
+        print(f"Retained armed handoff {handoff['operation_id']} for {bound['ticket']}, "
+              f"revision {handoff['revision']}.", file=sys.stderr)
+        raise
 
 
 def confirm_completion(binary, binding, revision, updates, env):
@@ -76,7 +85,56 @@ def confirm_completion(binary, binding, revision, updates, env):
     return unaccepted
 
 
-def run_worker(binary, directory, max_tickets, preflight, launch):
+def recover_review(binary, directory, recovery, preflight, launch, hook):
+    operation, revision, head = recovery
+    if (not re.fullmatch(r"[0-9a-f]{64}", operation)
+            or not re.fullmatch(r"[1-9][0-9]{0,15}", revision)
+            or not re.fullmatch(r"[0-9a-f]{40}", head)):
+        raise ValueError("recovery requires an exact operation ID, revision and Git head")
+    revision = int(revision)
+    matching = []
+    for path in directory.glob("claim-*/binding.json"):
+        if (payload := load_handoff(path, armed=True)) and payload["operation_id"] == operation:
+            matching.append((path, payload))
+    if len(matching) != 1:
+        raise ValueError("recovery requires one retained armed review with that operation ID")
+    path, original = matching[0]
+    bound = read_binding(path, activity=True)
+    env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(path)}
+    env.pop("TIXOLOGY_LEASE_TOKEN", None)
+    preflight()
+    require_bound_claim_read(binary)
+    proof, task = prove_replacement(binary, bound, original, revision, head, env)
+
+    with tempfile.TemporaryDirectory(prefix="review-recovery-", dir=path.parent) as temporary:
+        attempt = Path(temporary).name
+        begin_replacement(path, attempt)
+        context = Path(temporary) / "context.json"
+        pinned = read_context(binary, bound, env, view="context", revision=revision)
+        intake = read_context(binary, bound, env, view="intake", revision=revision,
+                              scope=pinned.pop("scope_digest"))
+        env.update({CONTEXT: str(context), ENABLED: "1", RECOVERY_ATTEMPT: attempt, "TIXOLOGY_TURN_HOOK": str(hook),
+                    "TIXOLOGY_TRACE_REVISION": str(revision)})
+        save_payload(context, {
+            "task": task, "revision": revision, "resumed": True,
+            "context": pinned, "intake": intake, "handoff_protocol": PROTOCOL,
+            "review_recovery": {"operation_id": operation, "artifact_head": head},
+        })
+        if launch(env, bound) != 0:
+            raise ValueError("agent host failed during review recovery")
+
+    if read_binding(path, activity=True) != bound:
+        raise ValueError("the worker binding changed before handoff")
+    final_proof, _ = prove_replacement(binary, bound, original, revision, head, env)
+    if proof != final_proof:
+        raise ValueError("review recovery proof changed during the host turn")
+    replacement = arm_replacement(path, bound, original, proof, attempt)
+    settle_bound(binary, path, bound, replacement, env)
+    clean(path)
+    return 0
+
+
+def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None):
     os.umask(0o077)
     subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
@@ -92,8 +150,11 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
     hook = Path(__file__).with_name("turn-update.py")
     launched = 0
     for key in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_TURN_BINDING",
-                CONTEXT, HOST, RESUME, DIGEST, "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION", ENABLED):
+                CONTEXT, HOST, RESUME, DIGEST, "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION", ENABLED,
+                RECOVERY_ATTEMPT):
         os.environ.pop(key, None)
+    if recovery:
+        return recover_review(binary, directory, recovery, preflight, launch, hook)
     for retained in sorted(directory.glob("claim-*/binding.json")):
         handoff = load_handoff(retained, armed=True)
         if handoff:

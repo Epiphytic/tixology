@@ -5510,29 +5510,63 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <actions/runs/48190800943>, <actions/runs/48190800712>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
-  qa:agent_turn.py\#L1075, st:, ht:, ot:.
+  <blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, st:, ht:, ot:.
 
 :history :includes :slot1DetachedReceiptHeldQualification.
 
 :slot1DetachedReceiptHeldQualification a pr:;
 l: 'test(workflow): reproduce the retained detached handoff receipt';
-no: 123; :url <pull/123>; s: 'open'; ev: <pull/123/files>, c:a8d06e921d720c68adf907333f2efa1ada854585;
+no: 123; :url <pull/123>; s: 'open'; ev: <pull/123/files>, c:a8d06e921d720c68adf907333f2efa1ada854585, c:9fe92d455b199d8cd4d508e68530ecb3c806873d;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
 i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
 f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :lostTixInvestigation, :verification, rg:;
-n: 'In the local fixture, the prior hold receipt identifies the rejected revision 2 head. Before the revision 3 proposal, the signed submission of that head returns HTTP 409 with legacy review requires a new artifact head. While revision 3 is pending, the same submission returns HTTP 409 with detached review ticket revision is no longer current. Neither response creates a receipt or changes the claim. The prior decision and hold receipt remain readable.';
+n: 'In the local fixture before the recovery fix in PR 125, the prior hold receipt identifies the rejected revision 2 head. Before the revision 3 proposal, the signed submission of that head returns HTTP 409 with legacy review requires a new artifact head. While revision 3 is pending, the same submission returns HTTP 409 with detached review ticket revision is no longer current. Neither response creates a receipt or changes the claim. The prior decision and hold receipt remain readable.';
 n: 'The local fixture uses the artifact heads in the signed investigation. The service response to the original dev operation remains unverified. This change also records the merge commits and times for PR 105 and PR 110.';
 n: 'Signed coordinator comment 1276 records that the original owner read open status after the lease expired. The ready list included the tix. The active receipt identified an older claim generation. The exact original operation had no receipt. The launcher moved the immutable operation journal to quarantine and stopped before dispatch. The operator restarted the launcher in a separate step after these checks.';
-v: 'Set TIXOLOGY_TEST_URL to a disposable native SQLite or local workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_receipt_incident. Run the repository ontology test.';
+v: 'Use the test and host from the pinned PR 123 revision. Set TIXOLOGY_TEST_URL to the disposable native SQLite or local workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_receipt_incident. Run the repository ontology test.';
 v: 'Two pre-existing mocked CLI tests exercise launcher recovery. test_definitive_stale_handoff_is_quarantined_before_any_successor verifies quarantine before dispatch and retention across a separate restart. test_ambiguous_conflict_retains_armed_intent_and_blocks_restart verifies preservation of the armed intent and blocked restart. The new signed service test covers definitive rejections.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=1264>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=1275>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1239>,
   c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, c:5dd6d96f63cbc482223f3ae5c760536d9cc299ca,
-  b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
-  test:detached_receipt_incident.rs, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1154>, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1169>, <pull/105>, <pull/110>, st:, ht:, ot:.
+  <blob/dd364f68b651d88397f98970a25145b39d4de4d2/crates/domain/src/task_claim_review.rs>,
+  <blob/dd364f68b651d88397f98970a25145b39d4de4d2/crates/domain/src/task_detached_review.rs>,
+  <blob/9fe92d455b199d8cd4d508e68530ecb3c806873d/qa/tests/detached_receipt_incident.rs>, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1154>, <https://github.com/Epiphytic/tixology/blob/a8d06e921d720c68adf907333f2efa1ada854585/qa/agent_turn.py#L1169>, <pull/105>, <pull/110>, st:, ht:, ot:.
+
+:history :includes :rejectedDetachedReviewRecoveryChange.
+
+:rejectedDetachedReviewRecoveryChange a pr:;
+l: 'fix(workflow): recover rejected handoffs on an acknowledged revision';
+no: 125; :url <pull/125>; s: 'open'; ev: <pull/125/files>, <pull/123>, c:1b2912196925f3c7628cd3b7f862ae6dee0b1540, c:b9d06c820a921c02fa22ea8e0ec9bf4c8e83762f;
+i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
+f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange,
+  :slot3RetainedHostExitQualification, :slot1DetachedReceiptHeldQualification;
+on: :rejectedDetachedReviewRecovery, :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop,
+  :claimedTicketRevisions, :agentWorkflows, rg:;
+n: 'The slot 1 incident concerns a new claim of the same tix at revision 2. Its armed submission selected the head from the prior changes-requested decision. The fixture reproduces the specific rejection and retention of the claim. The incident record identifies the immutable operation, missing exact receipt and coordinator proposal for revision 3. The response to the original dev submission remains unverified.';
+n: 'Keep the original operation and the prior review decision available for audit. Require the exact active lease, the specific legacy rejection and an absent exact receipt. Use the existing signed revision acknowledgment to authorize a different artifact head on the same claim.';
+n: 'Give each recovery attempt its own Stop reference after the host prepares the replacement. Check that the service accepted that Stop in the local transaction that arms the replacement. Include the original operation ID in the signed replacement evidence.';
+n: 'The launcher records the original operation, the checks and the proposed replacement in a private file before it replaces the armed operation. This file records the evidence for the replacement. Use the signed replacement receipt to verify release.';
+n: 'This change also records the verified merge commits and times of PR 105 and PR 110.';
+v: 'Run rejected_head_replay_keeps_exact_lease_until_acknowledged_replacement from the claim_review suite with TIXOLOGY_TEST_URL set to the disposable native SQLite host. Repeat with local workerd. Before the fix, the fixture received a generic revision conflict after the coordinator proposal. After the fix, both hosts passed the claim_review, claimed_revisions and detached_claim_review suites. Each host passed 15 tests.';
+n: 'PR 123 records the earlier response when revision 3 is pending and the retained signer submits the rejected revision 2 head. PR 125 changes that response from the generic work revision conflict to the specific legacy artifact rejection. Both cases leave the claim in place with no new receipt.';
+v: 'An independent qualification of the exact product tree at 1b29121 reproduced the new service case failing against dd364f6 on both SQLite and workerd. With the implementation, 7 claim review, 6 claimed revision and 2 detached claim review cases passed per host. All 91 plugin adapter cases passed. The new positive recovery test failed on the baseline because its recovery option was absent.';
+v: 'The coordinator ran the combined qualification at f9e776c with the reconciled detached receipt fixture. All 115 cases passed on native SQLite and all 115 passed on local workerd.';
+ev: c:f9e776ca1f7864c7ebe444f798bca160c59cfb8f;
+v: 'The pinned PR 123 test passed on the native SQLite and local workerd hosts at 9fe92d455b199d8cd4d508e68530ecb3c806873d. The same test failed at line 133 on the native SQLite and local workerd hosts at b9d06c820a921c02fa22ea8e0ec9bf4c8e83762f. The test expected detached review ticket revision is no longer current. Each host returned legacy review requires a new artifact head.';
+v: 'Run detached_receipt_incident against each disposable host. It checks the specific rejection for the rejected legacy head and the revision conflict for a different head. For both results, it checks that the exact receipt is absent. It checks that the lease, effective revision, original disposition, disposition consumption state and hold receipt stay the same.';
+v: 'The focused test passed on both hosts with a pending revision 4. The revision 3 submission returns HTTP 409 while revision 4 is pending. Its receipt lookup returns HTTP 404. After the coordinator withdraws revision 4, the same lease can submit the exact revision 3 replacement. The prior review decision stays in effect for its original head.';
+v: 'Run the rejected review recovery cases in qa.agent_turn with the plugin from this checkout. The cases use the existing local outbox format and a simulated service. They check a host crash, exact replacement replay after response loss, an uncertain transport result, missing acknowledgment, artifact head selection and protection of an accepted original operation.';
+v: 'The test_worker_recovery_requires_a_stop_from_its_fresh_host case checks that the original operation stays armed if the fresh host sends no Stop or sends a Stop before it prepares the replacement.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=0>,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, <pull/101>,
+  b:crates\/domain\/src\/task_detached_review.rs, b:crates\/domain\/src\/task_revisions.rs,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  b:integrations\/agent-turn\/scripts\/detached_handoff.py, b:integrations\/agent-turn\/scripts\/turn-update.py,
+  b:integrations\/agent-turn\/README.md, qa:agent_turn.py, qa:agent_turn.py\#L1292, test:claim_review.rs\#L508,
+  <blob/9fe92d455b199d8cd4d508e68530ecb3c806873d/qa/tests/detached_receipt_incident.rs#L133>, test:detached_receipt_incident.rs, st:, ht:, ot:.
 
 :history :includes :taskQueueCompletionSummaryChange.
 
