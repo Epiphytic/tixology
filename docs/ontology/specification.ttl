@@ -1825,7 +1825,7 @@ c: 'The native pool routing listener uses a signed detached review release after
 c: 'The listener compares the signed task path and current detached review record with the original claim. It compares the operation, owner, claim, generation, revision and artifact with the release receipt.';
 c: 'The listener compares the signed review queue with the retained claim scope. The scope stays available after the slot starts new work. The original worker signer reads the release receipt. Fresh enrollment requires awaiting_review or reviewing status.';
 c: 'The listener uses the existing grant authority for the exact task leaf. It gives the reviewer read and approve access. It gives operations read and write access. The two roles use different identities. The grants prevent further delegation.';
-c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs.';
+c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs. On both ordinary and detached routes, the listener requests exact grant replay. If the grant commits but its reply is lost, the listener can verify the existing grant and complete the route.';
 c: 'During retirement, the listener checks the exact grant ID. It can stop the role keeper after the service confirms that a grant is absent if the listener has no record of grant issuance.';
 i: <integrations/native-pool/project-routing-listener.py>, d:task_detached_review.rs;
 t: qa:test_native_pool_routing.py, q:detached_claim_review.rs;

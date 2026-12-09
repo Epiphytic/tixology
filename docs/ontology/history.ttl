@@ -5248,7 +5248,9 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 l: 'fix(workflow): verify pool capacity and route detached reviews';
 no: 107; :url <pull/107>; s: 'open';
 v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
-ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907;
+n: 'The ordinary route also requests exact grant replay. If the grant commits and its reply is lost, a retry checks the same grant and can publish the route. This uses the same request as detached enrollment.';
+v: 'The ordinary lost-reply fixture reproduced the missing route before the correction. All 26 focused operator tests passed after the correction.';
+ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907, c:d3e90b23215a4038e34de5e1de603495c5401bb2;
 i: 'pool-detached-role-enrollment-on-release';
 f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
