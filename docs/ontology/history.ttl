@@ -5566,8 +5566,9 @@ ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hour
 
 :history :includes :hourlyDistinctMilestoneWorkChange.
 
-:hourlyDistinctMilestoneWorkChange a :Change;
-l: 'Count verified work on a separate milestone during a pending review';
+:hourlyDistinctMilestoneWorkChange a pr:;
+l: 'fix(ops): verify newly assigned work while a prior submission awaits review';
+no: 130; :url <pull/130>; s: 'open'; ev: <pull/130/files>, <pull/116>, c:b906aaaf8e18754461d70d35d94c42a984568d1a;
 i: 'pool-slot2-host-exit-20261209-21c98edc';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyBuildSupervision, :hourlyDistinctMilestoneWork;

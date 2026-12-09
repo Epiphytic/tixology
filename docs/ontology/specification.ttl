@@ -820,7 +820,7 @@ c: 'The live host must start the specified test after the assignment in the boun
 c: 'The check preserves the review readiness. A legacy readiness marker or a review disposition cannot use this exception. Polling, stale tests, unrelated tests and ambiguous assignments leave the slot unresolved.';
 i: <deploy/hourly-build-check/native_pool.py>;
 t: qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py;
-r:seeAlso :hourlyDistinctMilestoneWorkChange, <deploy/hourly-build-check/README.md>.
+r:seeAlso :hourlyDistinctMilestoneWorkChange, <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/130/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
