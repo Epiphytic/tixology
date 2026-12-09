@@ -1,5 +1,5 @@
 {
   "name": "agent-turn",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Configure Tixology worktrees, renew active worker leases, and record tix updates and execution traces."
 }

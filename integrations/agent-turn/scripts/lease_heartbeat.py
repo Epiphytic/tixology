@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+from process_identity import process_start
 from tix_command import probe_options, workspace_directory
 from turn_binding import read_binding
 
@@ -21,6 +22,7 @@ RETRY_INTERVAL = 5
 DEADLINE_MARGIN = 30
 POLL_INTERVAL = 0.1
 ATTACHED_FD = "TIXOLOGY_ATTACHED_FD"
+PROCESS_UNREAD = object()
 
 
 def exec_ready(env):
@@ -45,6 +47,7 @@ class LeaseHeartbeat:
         self.binding = binding
         self.renewal = "not_attempted"
         self.last_renewed_at = None
+        self.host_identity = PROCESS_UNREAD
 
     def unchanged(self):
         try:
@@ -53,11 +56,13 @@ class LeaseHeartbeat:
             return False
 
     def record(self, state, pid, status=None):
+        if self.host_identity is PROCESS_UNREAD:
+            self.host_identity = process_start(pid) or None
         if state == "review_required" and not self.unchanged():
             self.renewal = "binding_changed"
         payload = {"state": state, "pid": pid, "supervisor_pid": os.getpid(),
                    "binding": self.binding, "renewal": self.renewal,
-                   "last_renewed_at": self.last_renewed_at}
+                   "last_renewed_at": self.last_renewed_at, "process_start": self.host_identity}
         if status is not None:
             payload["exit_status"] = status if status >= 0 else 128 - status
         try:
