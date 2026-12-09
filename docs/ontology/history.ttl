@@ -5119,8 +5119,11 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :history :includes :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange.
 
-:retainedReviewClaimsEvidenceChange a :Change;
-l: 'Record retained review claims and pool capacity on dev';
+:retainedReviewClaimsEvidenceChange a pr:;
+l: 'docs(workflow): reconcile signed receipts for retained pool claims';
+no: 109; :url <pull/109>; s: 'open';
+v: 'The integration check read 185 signed rows for the three incident records.';
+ev: <pull/109/files>, c:5c0e76c49014cdc856e85e37b5816404ad98b530;
 i: 'pool-capacity-retained-review-claims';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange, :immutableRdfRevisionIndexChange;
 on: :lostTixInvestigation, :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :phasedCoordinatorGuidance, rg:;
@@ -5144,6 +5147,7 @@ ev: <blob/main/docs/retained-review-claims.md>, c:95c202698e47e02581babfb342031d
   <pull/89>, <pull/90>, <pull/98>, <pull/100>, <pull/102>, c:ab13cbf25ead22e47c04af5127d4baf01842d579, st:, ht:, ot:.
 
 :slot1DetachedReplayEvidenceChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
 l: 'Record the unacknowledged slot 1 detached hold replay';
 i: 'pool-slot1-detached-replay-unacknowledged-20261208';
 f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;
@@ -5160,6 +5164,7 @@ ev: <blob/main/docs/slot1-detached-replay-evidence.md>, c:097ac8aa2306f25f46489d
   <pull/101>, st:, ht:, ot:.
 
 :nativePoolSupervisorTimeoutIncidentChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
 l: 'Record the dev supervisor status timeout investigation';
 i: 'pool-supervisor-timeout-reopened-20261208';
 f: :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;

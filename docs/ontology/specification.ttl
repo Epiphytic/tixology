@@ -1777,6 +1777,7 @@ i: h:scripts\/worker_loop.py,
 t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh.
 
 :supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
+  :retainedReviewClaimsEvidenceChange,
   doc:native-pool-supervisor-recovery.md.
 
 :ordinaryDetachedWorkerHandoff a k:;
