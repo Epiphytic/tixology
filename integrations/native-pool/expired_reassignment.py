@@ -169,14 +169,14 @@ def checkpoint_path(slot, generation):
     return slot / f"expired-reassignment-{generation}.json"
 
 
-def activity_settled(git_dir, environment):
-    """Read the existing activity enrollment and its queue without writing."""
+def activity_database(git_dir, environment):
+    """Resolve the activity queue for the enrolled Git directory."""
     directory = Path(git_dir)
     marker = directory / "tixology-activity-worktree"
     try:
         fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return True
+        return None
     with os.fdopen(fd, "rb") as stream:
         metadata = os.fstat(stream.fileno())
         if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
@@ -192,6 +192,15 @@ def activity_settled(git_dir, environment):
     metadata = database.lstat()
     if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
             or metadata.st_mode & 0o077 or not database.is_absolute()):
+        return False
+    return database
+
+
+def activity_settled(git_dir, environment):
+    database = activity_database(git_dir, environment)
+    if database is None:
+        return True
+    if database is False:
         return False
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("BEGIN")
