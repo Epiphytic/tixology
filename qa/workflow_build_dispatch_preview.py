@@ -446,7 +446,7 @@ def replay_legacy_start(host, options, old_options, signer, digest, old_schema=N
             task = "prior-server-build-start"
             path, revision, grant, _ = create_task(send, task, digest)
             lease = send("POST", path + "/leases",
-                         claim_body(digest, revision, grant, 1, 0, "legacy-lease"), actor=3)
+                         claim_body(digest, revision, grant, 1, 0, "legacy-lease", seconds=2), actor=3)
             route = path + "/attempts/1/start"
             start = start_body(digest, revision, grant, lease, "legacy-start")
             receipt = send("POST", route, start, actor=3, raw=True)
@@ -461,6 +461,23 @@ def replay_legacy_start(host, options, old_options, signer, digest, old_schema=N
             signed(origin, signer, "POST", route, {**start, "expected_sequence": 1}, actor=3, expect=409)
         check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
         assert stored_start_state(state, task, legacy_projection=True) == before
+        sleep(max(0, lease["expires_at"] / 1_000_000 - time() + 0.05))
+        with host(state, crash_on_exit=True, **options) as origin:
+            next_lease = signed(origin, signer, "POST", path + "/leases",
+                                claim_body(digest, revision, grant, 1, lease["generation"], "next-lease"), actor=3)
+            next_start = start_body(digest, revision, grant, next_lease, "next-start")
+            stale = signed(origin, signer, "POST", route, {**next_start, "expected_sequence": 1},
+                           actor=3, expect=409)
+            assert stale["error"] == "workflow build start sequence is stale", stale
+            current = {**next_start, "expected_sequence": 2}
+            next_receipt = signed(origin, signer, "POST", route, current, actor=3, raw=True)
+            assert json.loads(next_receipt)["transition"] == BUILD + "start-build-transition"
+        with host(state, **options) as origin:
+            assert signed(origin, signer, "POST", route, current, actor=3, raw=True) == next_receipt
+            assert signed(origin, signer, "POST", route, start, actor=3, raw=True) == receipt
+            assert signed(origin, signer, "GET", path)["build_starts"] == [
+                json.loads(receipt), json.loads(next_receipt),
+            ]
     version = f" from schema {old_schema}" if old_schema is not None else ""
     print(f"A legacy start receipt replayed after upgrading{version} to schema {CURRENT_PREVIEW_SCHEMA}")
 
