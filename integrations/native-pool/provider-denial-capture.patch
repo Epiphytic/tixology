@@ -1,0 +1,15 @@
+--- a/bin/codex
++++ b/bin/codex
+@@ -138,4 +138,12 @@
+         arguments[-1]+=(' For review, the signed tix comment must include “Ready for independent implementation review”, followed by the full lowercase Git SHA, current branch (or detached status), exact local worktree, reproducible tests and results, and any independently reconciled specification and history ontology evidence. If a required ontology change needs additional authorization, provide the missing scope and proposed evidence to the coordinator; do not edit ontologies directly. The verified exact local candidate will be published by the independent integrator, who owns the remote PR. Post progress and READY FOR REVIEW as claimant-bound signed in_progress updates via python3 ~/.local/state/tixology/native-pool/native-progress.py followed by the quoted evidence. For code changes, coordinate paired ontology reconciliation before re-signing the final exact candidate. Never publish readiness while that handoff remains outstanding.')
+ elif arguments and arguments[0]=='app-server':
+     arguments.extend(['-c',filesystem])
++if arguments[:3]==['-a','never','exec'] and os.environ.get('TIXOLOGY_TURN_BINDING'):
++    try:
++        from provider_capacity import capture_launch
++    except ModuleNotFoundError as error:
++        if error.name != 'provider_capacity':
++            raise
++    else:
++        capture_launch(slot,Path(host),Path(os.environ['TIXOLOGY_TURN_BINDING']),os.environ,sys.stdout)
+ os.execv(host,[host,*arguments])
