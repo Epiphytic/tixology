@@ -1,0 +1,25 @@
+{
+  "sha": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+  "tree": "720e8b5c45d3bae6278998ffbfa75d80b3da085b",
+  "host": "native",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--manifest-path",
+    "qa/Cargo.toml",
+    "--test",
+    "workflow_preview_default",
+    "default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission",
+    "--",
+    "--exact"
+  ],
+  "started_unix": 1796762113.6186628,
+  "ended_unix": 1796762152.8934138,
+  "exit": 0,
+  "log_sha256": "108e4dc16d3ddd9ad8cf739d4d037e7a996399c5f7df6fd7c75b9dd1a8dae373",
+  "binary_sha256": {
+    "tixology-native": "5cc1443c8dc0ac22e7a9da3a8da0adf39edbbbf7aed9af6db2d7f15b88ae3abb"
+  },
+  "clean_tree": true
+}

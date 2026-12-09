@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 
+from process_identity import process_start
 from tix_command import probe_options, tix_binary
 
 PROBE_TIMEOUT = 5
@@ -52,7 +53,7 @@ class ProbeError(Exception):
     """A summary-safe failure category."""
 
 
-def command(args, *, allow_missing=False, tix=False):
+def command(args, *, tix=False):
     env = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
     options = probe_options(timeout=PROBE_TIMEOUT, env=env) if tix else {"timeout": PROBE_TIMEOUT, "env": env}
     try:
@@ -64,8 +65,6 @@ def command(args, *, allow_missing=False, tix=False):
         raise ProbeError("timeout") from None
     except (OSError, UnicodeError):
         raise ProbeError("unavailable") from None
-    if allow_missing and result.returncode == 1 and not result.stdout:
-        return None
     if result.returncode:
         raise ProbeError("nonzero_exit")
     return result.stdout.strip()
@@ -79,18 +78,6 @@ def json_command(args, *, tix=False):
     if not isinstance(result, dict):
         raise ProbeError("invalid_response")
     return result
-
-
-def process_start(pid):
-    try:
-        ps = "/bin/ps" if Path("/bin/ps").exists() else "/usr/bin/ps"
-        result = command([ps, "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid)],
-                         allow_missing=True)
-    except ProbeError:
-        return None
-    if not result or result.startswith("Z"):
-        return ""
-    return " ".join(result.split()[1:])
 
 
 def worker_state(pid, expected_start):
