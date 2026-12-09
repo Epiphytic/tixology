@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 sandbox=$(mktemp -d)
+sandbox=$(cd "$sandbox" && pwd -P)
 trap 'rm -rf "$sandbox"' EXIT
 export HOME="$sandbox/home"
 export PATH="$sandbox/tools:$PATH"
@@ -205,7 +206,11 @@ export TEST_CODEX_LOG="$sandbox/codex-invocations"
 export TEST_CODEX_STATUS=modified
 export TEST_CODEX_PROJECT
 TEST_CODEX_PROJECT=$(pwd -P)
-export TEST_CODEX_PLUGIN="$sandbox/installed plugin"
+export CODEX_HOME="$sandbox/codex home"
+plugin_version=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' \
+    < "$repo_root/integrations/agent-turn/plugin.json")
+export TEST_CODEX_PLUGIN="$CODEX_HOME/plugins/cache/tixology/agent-turn/$plugin_version"
+mkdir -p "$(dirname "$TEST_CODEX_PLUGIN")"
 export TEST_CODEX_CHECKOUT="$sandbox/release checkout"
 mkdir -p "$TEST_CODEX_CHECKOUT/.agents/plugins" "$TEST_CODEX_CHECKOUT/integrations"
 cp "$repo_root/.agents/plugins/marketplace.json" "$TEST_CODEX_CHECKOUT/.agents/plugins/"
@@ -219,7 +224,6 @@ export TEST_RELEASE_COMMIT
 TEST_RELEASE_COMMIT=$(git -C "$TEST_CODEX_CHECKOUT" rev-parse HEAD)
 cp -R "$TEST_CODEX_CHECKOUT/integrations/agent-turn" "$TEST_CODEX_PLUGIN"
 export TEST_CODEX_HOME_CONTENT="$sandbox/original-config"
-export CODEX_HOME="$sandbox/codex home"
 mkdir -p "$CODEX_HOME"
 printf 'trust belongs to Codex\n' > "$TEST_CODEX_HOME_CONTENT"
 cp "$TEST_CODEX_HOME_CONTENT" "$CODEX_HOME/config.toml"
@@ -272,7 +276,7 @@ for line in sys.stdin:
             "pluginId": "agent-turn@tixology",
             "trustStatus": status,
             "eventName": "postToolUse",
-            "sourcePath": os.path.join(os.environ["TEST_CODEX_PLUGIN"], "hooks", "hooks.json"),
+            "sourcePath": os.environ.get("TEST_CODEX_HOOK_SOURCE", os.path.join(os.environ["TEST_CODEX_PLUGIN"], "hooks", "hooks.json")),
         }
         hooks = [
             dict(hook, pluginId="unrelated@other", trustStatus="modified"),
@@ -394,5 +398,83 @@ review_in_terminal || fail 'Opt-in Codex review did not recheck trust'
 [[ -f "$TEST_CODEX_LOG.reviewed" ]] || fail 'Explicit review did not open Codex'
 install_script --check-codex-hooks || fail 'Trusted plugin hooks did not pass the check'
 cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer trusted new hooks'
+
+(
+    unset CODEX_HOME
+    TEST_REAL_HOME="$HOME"
+    TEST_HOME_ALIAS="$sandbox/home alias"
+    ln -s "$TEST_REAL_HOME" "$TEST_HOME_ALIAS"
+    export HOME="$TEST_HOME_ALIAS"
+    cache_suffix="plugins/cache/tixology/agent-turn/$plugin_version"
+    real_plugin="$TEST_REAL_HOME/.codex/$cache_suffix"
+    alias_plugin="$TEST_HOME_ALIAS/.codex/$cache_suffix"
+    mkdir -p "$(dirname "$real_plugin")"
+    cp -R "$TEST_CODEX_PLUGIN" "$real_plugin"
+
+    for installed_path in "$alias_plugin" "$real_plugin"; do
+        for hook_root in "$alias_plugin" "$real_plugin"; do
+            TEST_CODEX_PLUGIN="$installed_path" TEST_CODEX_HOOK_SOURCE="$hook_root/hooks/hooks.json" \
+                install_script --codex-plugin "$TEST_CODEX_CHECKOUT" ||
+                fail "Plugin install rejected HOME alias with install path $installed_path and hook source $hook_root"
+            TEST_CODEX_HOOK_SOURCE="$hook_root/hooks/hooks.json" install_script --check-codex-hooks ||
+                fail "Standalone check rejected HOME alias with hook source $hook_root"
+        done
+    done
+
+    mv "$real_plugin" "$sandbox/redirected version"
+    ln -s "$sandbox/redirected version" "$real_plugin"
+    for plugin_path in "$alias_plugin" "$real_plugin"; do
+        if TEST_CODEX_PLUGIN="$plugin_path" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+            fail "Plugin install accepted a linked cache version at $plugin_path"
+        fi
+        if TEST_CODEX_HOOK_SOURCE="$plugin_path/hooks/hooks.json" install_script --check-codex-hooks; then
+            fail "Standalone check accepted a linked cache version at $plugin_path"
+        fi
+    done
+)
+
+for metadata_field in name version; do
+    python3 - "$TEST_CODEX_PLUGIN/plugin.json" "$metadata_field" <<'METADATA'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+metadata = json.loads(path.read_text())
+metadata[sys.argv[2]] = "mismatch"
+path.write_text(json.dumps(metadata))
+METADATA
+    if install_script --check-codex-hooks; then
+        fail "Standalone check accepted mismatched plugin metadata $metadata_field"
+    fi
+    cp "$TEST_CODEX_CHECKOUT/integrations/agent-turn/plugin.json" "$TEST_CODEX_PLUGIN/plugin.json"
+done
+
+for invalid_path in '' $'\n'; do
+    if TEST_CODEX_HOOK_SOURCE="$TEST_CODEX_PLUGIN/hooks/hooks.json" TEST_CODEX_PLUGIN="$invalid_path" \
+        install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+        fail 'Plugin install reported readiness without a usable installed path'
+    fi
+done
+
+cp -R "$TEST_CODEX_PLUGIN" "$sandbox/copied plugin"
+if TEST_CODEX_PLUGIN="$sandbox/copied plugin" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Plugin install reported readiness for a cache outside CODEX_HOME'
+fi
+ln -s "$TEST_CODEX_PLUGIN" "$sandbox/plugin alias"
+if TEST_CODEX_PLUGIN="$sandbox/plugin alias" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Plugin install reported readiness for a symlinked cache path'
+fi
+if TEST_CODEX_HOOK_SOURCE="$sandbox/plugin alias/hooks/hooks.json" install_script --check-codex-hooks; then
+    fail 'Standalone check reported readiness for a symlinked manifest path'
+fi
+mv "$TEST_CODEX_PLUGIN/scripts/turn-update.py" "$sandbox/turn-update.py"
+if install_script --check-codex-hooks; then
+    fail 'Standalone check reported readiness after the hook script disappeared'
+fi
+ln -s "$sandbox/turn-update.py" "$TEST_CODEX_PLUGIN/scripts/turn-update.py"
+if install_script --check-codex-hooks; then
+    fail 'Standalone check reported readiness with a symlinked hook script'
+fi
 
 printf 'Installer checks passed\n'

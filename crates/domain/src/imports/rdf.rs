@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use oxrdf::{BlankNodeRef, NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
 use oxttl::{NTriplesParser, TurtleParser};
@@ -24,6 +24,7 @@ struct StoredGraph {
     document: String,
     updated_at: Option<i64>,
     version: i64,
+    assertion_index: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -108,7 +109,7 @@ impl Operation<'_> {
 
     pub(super) fn import_rdf(&self, input: Import) -> Result<Value, Failure> {
         let incoming = parse_graph(&input.content)?;
-        let result = self.apply_import_graph(input, &incoming, false)?;
+        let result = self.apply_import_graph(input, &incoming, false, None)?;
         self.sweep_rdf_index()?;
         self.advance_rdf_backfill()?;
         Ok(result)
@@ -119,6 +120,7 @@ impl Operation<'_> {
         input: Import,
         incoming: &HashSet<Triple>,
         staged: bool,
+        candidate_index: Option<&str>,
     ) -> Result<Value, Failure> {
         self.check_graph_terms(incoming, &input.destination)?;
         let stored = self.load_import_graph(&input.destination, &input.source)?;
@@ -127,7 +129,13 @@ impl Operation<'_> {
             // The old assertions may be retracted, so reauthorize their subjects
             // and references before comparing records or applying a policy.
             self.check_graph_terms(&current, &input.destination)?;
-            equivalent(incoming, &current)?
+            match (candidate_index, stored.assertion_index.as_deref()) {
+                (Some(candidate), Some(active)) => {
+                    self.indexed_named_assertions_equal(candidate, active)?
+                        && equivalent_blank_components(incoming, &current)?
+                }
+                _ => equivalent(incoming, &current)?,
+            }
         } else {
             false
         };
@@ -268,10 +276,18 @@ impl Operation<'_> {
         destination: &str,
         source: &str,
     ) -> Result<Option<StoredGraph>, Failure> {
-        let Some(row) = self.query(
-            "SELECT document, updated_at, version, staged FROM import_graphs WHERE destination = ?1 AND source = ?2",
-            &[json!(destination), json!(source)],
-        )?.pop() else {
+        let Some(row) = self
+            .query(
+                "SELECT head.document,head.updated_at,head.version,head.staged,
+                    revision.id AS assertion_index
+             FROM import_graphs head LEFT JOIN rdf_index_revisions revision
+             ON revision.destination=head.destination AND revision.source=head.source
+                 AND revision.version=head.version AND revision.ready=1
+             WHERE head.destination=?1 AND head.source=?2",
+                &[json!(destination), json!(source)],
+            )?
+            .pop()
+        else {
             return Ok(None);
         };
         let staged = row["staged"] == 1;
@@ -503,6 +519,11 @@ fn incidence(graph: &HashSet<Triple>) -> Incidence<'_> {
             }
         }
     }
+    // Search charges each attempted triple. Use a stable order so early
+    // rejection and budget exhaustion do not depend on hash iteration.
+    for triples in nodes.values_mut() {
+        triples.sort_by_cached_key(TripleRef::to_string);
+    }
     nodes
 }
 
@@ -528,45 +549,162 @@ fn signature(node: BlankNodeRef<'_>, triples: &[TripleRef<'_>]) -> Signature {
 }
 
 fn equivalent(left: &HashSet<Triple>, right: &HashSet<Triple>) -> Result<bool, Failure> {
-    if left == right {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    let named = |triple: &&Triple| blank_nodes(triple.as_ref()).next().is_none();
+    if left.iter().filter(named).count() != right.iter().filter(named).count()
+        || left
+            .iter()
+            .filter(named)
+            .any(|triple| !right.contains(triple))
+    {
+        return Ok(false);
+    }
+    equivalent_blank_components(left, right)
+}
+
+struct BlankComponent<'a> {
+    nodes: Vec<BlankNodeRef<'a>>,
+    triples: HashSet<TripleRef<'a>>,
+}
+
+type ComponentGroups<'a, 'b> = BTreeMap<Vec<&'b Signature>, Vec<BlankComponent<'a>>>;
+
+fn blank_components<'a, 'b>(
+    incidence: &Incidence<'a>,
+    signatures: &'b HashMap<BlankNodeRef<'a>, Signature>,
+) -> ComponentGroups<'a, 'b> {
+    let mut roots: Vec<_> = incidence.keys().copied().collect();
+    roots.sort_unstable_by_key(|node| node.as_str());
+    let mut visited = HashSet::new();
+    let mut groups = BTreeMap::new();
+    for root in roots {
+        if !visited.insert(root) {
+            continue;
+        }
+        let mut nodes = Vec::new();
+        let mut triples = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            nodes.push(node);
+            for &triple in &incidence[&node] {
+                triples.insert(triple);
+                pending.extend(blank_nodes(triple).filter(|other| visited.insert(*other)));
+            }
+        }
+        nodes.sort_unstable_by_key(|node| node.as_str());
+        let mut key: Vec<_> = nodes.iter().map(|node| &signatures[node]).collect();
+        key.sort_unstable();
+        groups
+            .entry(key)
+            .or_insert_with(Vec::new)
+            .push(BlankComponent { nodes, triples });
+    }
+    groups
+}
+
+fn signatures<'a>(incidence: &Incidence<'a>) -> HashMap<BlankNodeRef<'a>, Signature> {
+    incidence
+        .iter()
+        .map(|(&node, triples)| (node, signature(node, triples)))
+        .collect()
+}
+
+fn equivalent_blank_components(
+    left: &HashSet<Triple>,
+    right: &HashSet<Triple>,
+) -> Result<bool, Failure> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    // Named statements already match. If the identity mapping also
+    // preserves the blank statements, no matching search is necessary.
+    if left
+        .iter()
+        .filter(|triple| blank_nodes(triple.as_ref()).next().is_some())
+        .all(|triple| right.contains(triple))
+    {
         return Ok(true);
+    }
+    let left = incidence(left);
+    let right = incidence(right);
+    if left.len().max(right.len()) > MAX_BLANK_NODES {
+        return Err(rdf_limit());
     }
     if left.len() != right.len() {
         return Ok(false);
     }
-    let left_nodes = incidence(left);
-    let right_nodes = incidence(right);
-    if left_nodes.len() != right_nodes.len() {
+    let left_signatures = signatures(&left);
+    let right_signatures = signatures(&right);
+    let left_groups = blank_components(&left, &left_signatures);
+    let right_groups = blank_components(&right, &right_signatures);
+    if !left_groups
+        .iter()
+        .map(|(key, components)| (key, components.len()))
+        .eq(right_groups
+            .iter()
+            .map(|(key, components)| (key, components.len())))
+    {
         return Ok(false);
     }
-    let right: HashSet<_> = right.iter().map(Triple::as_ref).collect();
-    for triple in left.iter().map(Triple::as_ref) {
-        if blank_nodes(triple).next().is_none() && !right.contains(&triple) {
-            return Ok(false);
+    let mut budget = MAX_ISOMORPHISM_STEPS;
+    // Isomorphic components are interchangeable. Remove one matching
+    // component at a time so any extra copy still changes the graph.
+    for ((_, left_components), (_, mut right_components)) in
+        left_groups.into_iter().zip(right_groups)
+    {
+        for component in left_components {
+            let mut matched = None;
+            for (index, candidate) in right_components.iter().enumerate() {
+                if match_component(
+                    &component,
+                    candidate,
+                    &left,
+                    &left_signatures,
+                    &right_signatures,
+                    &mut budget,
+                )? {
+                    matched = Some(index);
+                    break;
+                }
+            }
+            let Some(index) = matched else {
+                return Ok(false);
+            };
+            right_components.remove(index);
         }
     }
+    Ok(true)
+}
 
-    let mut buckets: HashMap<Signature, Vec<_>> = HashMap::new();
-    for (node, triples) in right_nodes {
+fn match_component<'a>(
+    left: &BlankComponent<'a>,
+    right: &BlankComponent<'a>,
+    left_incidence: &Incidence<'a>,
+    left_signatures: &HashMap<BlankNodeRef<'a>, Signature>,
+    right_signatures: &HashMap<BlankNodeRef<'a>, Signature>,
+    budget: &mut usize,
+) -> Result<bool, Failure> {
+    if left.triples.len() != right.triples.len() {
+        return Ok(false);
+    }
+    let mut buckets: HashMap<&Signature, Vec<_>> = HashMap::new();
+    for &node in &right.nodes {
         buckets
-            .entry(signature(node, &triples))
+            .entry(&right_signatures[&node])
             .or_default()
             .push(node);
     }
-    for nodes in buckets.values_mut() {
-        nodes.sort_unstable_by_key(|node| node.as_str());
-    }
-    let mut assignments = Vec::new();
-    for (node, triples) in left_nodes {
-        let Some(candidates) = buckets.get(&signature(node, &triples)) else {
-            return Ok(false);
-        };
-        assignments.push(Assignment {
+    let mut assignments: Vec<_> = left
+        .nodes
+        .iter()
+        .map(|&node| Assignment {
             node,
-            triples,
-            candidates,
-        });
-    }
+            triples: &left_incidence[&node],
+            candidates: &buckets[&left_signatures[&node]],
+        })
+        .collect();
     assignments.sort_unstable_by_key(|assignment| {
         (
             assignment.candidates.len(),
@@ -575,17 +713,17 @@ fn equivalent(left: &HashSet<Triple>, right: &HashSet<Triple>) -> Result<bool, F
         )
     });
     Isomorphism {
-        right: &right,
+        right: &right.triples,
         mapping: HashMap::new(),
         occupied: HashSet::new(),
-        budget: MAX_ISOMORPHISM_STEPS,
+        budget,
     }
     .search(&connected_order(assignments))
 }
 
 struct Assignment<'a, 'b> {
     node: BlankNodeRef<'a>,
-    triples: Vec<TripleRef<'a>>,
+    triples: &'b [TripleRef<'a>],
     candidates: &'b [BlankNodeRef<'a>],
 }
 
@@ -643,13 +781,13 @@ struct Isomorphism<'a, 'b> {
     right: &'b HashSet<TripleRef<'a>>,
     mapping: HashMap<BlankNodeRef<'a>, BlankNodeRef<'a>>,
     occupied: HashSet<BlankNodeRef<'a>>,
-    budget: usize,
+    budget: &'b mut usize,
 }
 
 impl<'a> Isomorphism<'a, '_> {
     fn charge(&mut self, term_bytes: usize) -> Result<(), Failure> {
         // Bound hashing of expanded IRIs and long literal values during search.
-        self.budget = self
+        *self.budget = self
             .budget
             .checked_sub(1 + term_bytes / 128)
             .ok_or_else(rdf_limit)?;
@@ -667,7 +805,7 @@ impl<'a> Isomorphism<'a, '_> {
             }
             self.mapping.insert(assignment.node, candidate);
             let mut consistent = true;
-            for &triple in &assignment.triples {
+            for &triple in assignment.triples {
                 self.charge(blank_nodes(triple).map(|node| node.as_str().len()).sum())?;
                 if let Some(mapped) = relabel(triple, |node| self.mapping.get(&node).copied()) {
                     self.charge(triple_bytes(mapped))?;

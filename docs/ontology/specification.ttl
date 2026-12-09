@@ -323,7 +323,8 @@ t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_co
 :leaseRecovery a k:;
 u: :tasks;
 l: 'Lease expiry, fencing and completion';
-  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody, :deterministicClaimConformanceChange;
+  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody, :deterministicClaimConformanceChange,
+    :nativePoolSupervisorTimeoutIncidentChange;
 c: 'Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer.';
 i: d:tasks.rs, d:authority.rs,
   d:forest.rs, d:history.rs, n:store.rs,
@@ -439,6 +440,7 @@ l: 'Attestation-verified CLI installation and upgrades';
 c: "Download the root setup.sh from the public main branch and run it with authenticated GitHub CLI access to fetch the latest stable vMAJOR.MINOR.PATCH release and select the matching tix target on x86-64 or ARM64 macOS or GNU/Linux. The installer resolves the Git tag to its commit using the GitHub API. Verification requires an attestation for the downloaded bytes from this repository's release.yml on refs/heads/main, with a source digest equal to that tag's commit, issued by GitHub Actions OIDC. The installer requires the verifying certificate to identify a self-hosted runner. The release workflow routes jobs to the Epiphytic runner group. After verification, the installer installs the tixology alias and replaces tix. The default destination is the user's ~/.local/bin and TIX_INSTALL_DIR overrides it. A missing or rejected attestation leaves an existing executable in place.";
 c: 'After both installation steps succeed, setup runs the help probe on the installed tix from / with empty standard input. Setup suppresses the probe diagnostics. The probe must succeed and show both Usage: tix workflow catalog upgrade and --preview. If the probe fails or a marker is absent, setup skips the catalog update without an upgrade warning and completes installation. If attestation or executable replacement fails, setup runs neither the probe nor the update.';
 c: 'When the probe succeeds with both markers, setup runs tix workflow catalog upgrade from / with empty standard input and uses the configuration of the account that runs setup. Both calls run from / to avoid diagnostics from the caller’s checkout. The command applies the existing offline consent and compatibility checks. If the command fails, setup keeps the verified CLI, returns success and prints a warning with the offline retry command tix workflow catalog upgrade.';
+c: 'The optional Codex plugin installation does a check of the copy in the version directory of the native Codex cache. Setup accepts the configured Codex home path and its resolved path for this check.';
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>,
   <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>, <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>;
 t: qa:installer.sh, <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>, rc:;
@@ -450,9 +452,14 @@ l: 'Codex hook review after CLI installation';
 c: 'After installing the verified CLI, setup can ask Codex for hook status in the current working directory. It lists enabled untrusted or modified hooks from agent-turn@tixology and directs the operator to start a fresh Codex session and open /hooks. If Codex is installed but the check cannot run, setup reports that hook readiness is unknown and still completes the CLI update. The operator reviews the definition and makes any trust decision in Codex. Setup leaves existing hook trust in place.';
 c: 'With --codex-plugin and an explicit local Tixology checkout, setup registers that marketplace and installs agent-turn@tixology after CLI installation. It compares the marketplace and every plugin file with the Git tree of the attested CLI release commit before installation and verifies the installed copy again after the readiness check. The operator reviews hook commands in Codex separately. Setup without the option keeps the installed plugin as it is.';
 c: 'An explicit plugin installation or --check-codex-hooks requires Codex to load the complete enabled plugin hook manifest and report the hooks trusted. Failure to establish readiness leaves the verified CLI installed. Rerunning the combined installation after review checks the release again. --review-codex-hooks can also open Codex in an interactive terminal for the operator to review hooks. Setup checks readiness again after that session exits.';
-i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install;
+c: 'At the time of the check, the plugin directory must be in the native Codex cache for agent-turn@tixology under CODEX_HOME. If CODEX_HOME has no value, setup uses ~/.codex. Setup accepts the configured Codex home path and its resolved path. The cache path below the Codex home must contain no symbolic links. Setup reads plugin.json to make sure that the plugin name is agent-turn and the version is the directory name. The plugin metadata, hook manifest and Python hook scripts must be at their specified paths without symbolic links.';
+c: 'Wait for active Codex turns to complete. Close each Codex session that uses the plugin before you replace it with the marketplace or setup. Start a new session in the worker directory after the update. Use /hooks to review each hook that Codex shows for review. Run the readiness check again after review.';
+c: 'If a hook fails because a file is missing after an update, read the signed status and turn updates for the claimed tix before you repeat its work.';
+i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install, h:README.md\#update-or-recover-the-codex-plugin;
 t: qa:installer.sh, rc:;
-r:seeAlso :hostTurnHooks, :codexHookUpgradeChange.
+c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete.';
+t: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification.
 
 :cli a k:;
 u: :release;
@@ -589,12 +596,15 @@ r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/be
 :rdfImports a k:;
 u: :imports;
 l: 'Source-owned RDF assertions and scoped Turtle export';
-c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 weighted search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: 'The service skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect.';
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
+t: qa:rdf_semantic_revisions.py, qa:run.py;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
-  :geasProjectionQualification, :immutableRdfRevisionIndex.
+  :geasProjectionQualification, :immutableRdfRevisionIndex, <docs/ontology/README.md>,
+  :semanticRdfRevisionComparisonChange.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -618,7 +628,7 @@ c: 'Claim intake describes a staged source by destination, source, version and d
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
-t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
+t: qa:rdf_semantic_revisions.py, ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
@@ -632,11 +642,12 @@ c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares ident
 c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
 c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
 c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
+c: 'A staged commit can compare indexes when every part has an index row and the active source version has a ready index revision. It then compares the named assertions of the two revisions in key order, in pages of 256 rows. Blank-node components are compared from the parsed graphs. If either index is unavailable, the service compares the parsed graphs, with the same result and budget. If a duplicate assertion occurs in more than one part, the index records the lowest part number for any part arrival order.';
 i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
   d:imports\/rdf.rs, d:imports\/stage.rs;
 t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
-  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>;
-r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :migrations.
+  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>, qa:rdf_semantic_revisions.py;
+r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :semanticRdfRevisionComparisonChange, :migrations.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
@@ -705,7 +716,7 @@ i: cl:dashboard.rs;
 t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :lostTixInvestigation.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification, :lostTixInvestigation.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -716,8 +727,21 @@ c: 'A watch signals status changes. The dashboard also polls while the page is v
 i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashboard\/local.rs, cl:dashboard\/invalidation.rs,
   cl:dashboard\/dashboard.js, cl:agent.rs, cl:lifecycle.rs, <crates/cli/README.md#open-the-local-dashboard>;
 t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
-  qa:dashboard_browser.mjs, q:watch.rs;
-r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity.
+  qa:dashboard_browser.mjs, q:watch.rs,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>;
+r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+  :agentActivityDashboardQualification.
+
+:agentActivityDashboardQualification a k:;
+u: :agentWorkflows;
+l: 'Agent activity dashboard qualification';
+c: 'Use separate scoped claims and worktrees to check Codex and Claude Code activity. Check the accepted comment, commit and file paths in the dashboard with a separate read-only viewer. Check that each file batch stays with its original claim generation when the worker changes tasks before the file timer expires. After service and collector restart, check that a pending batch is sent and that a replay returns its original cursor.';
+i: h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/agent-launch.py, cl:dashboard.rs;
+t: qa:agent_activity.py, qa:agent_turn.py, qa:dashboard_browser.mjs, qa:file_activity.py, qa:git_activity.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>;
+r:seeAlso :localAgentActivityDashboard, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+  :agentActivityDashboardQualificationChange.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
@@ -728,7 +752,8 @@ i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
 r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
-  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, <https://github.com/Epiphytic/tixology/pull/87/files>.
+  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
+  <https://github.com/Epiphytic/tixology/pull/87/files>.
 
 :lostTixInvestigation a k:;
 u: :agentWorkflows;
@@ -739,7 +764,9 @@ c: 'Reproduce the failure in a handoff test. Correct the plugin or transition co
 c: 'At each hourly check, compare signed receipts and observed worker activity with the previous check. Include each required review, approval and integration role. Investigate each new loss and dispatch eligible work within the phase limit.';
 i: <AGENTS.md#recover-a-lost-tix>;
 t: q:repository_ontology.rs;
-r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange.
+r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange,
+  doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md, doc:native-pool-supervisor-recovery.md.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
@@ -1674,7 +1701,10 @@ c: 'The review-ready command takes a full Git commit ID and verification text un
 c: 'A signer with task read and approve authority, distinct from the claimant, can acquire the exact current artifact, claimant, generation and revision for review for up to 900 seconds. The acquisition is exclusive while current. The signer records a disposition with that acquisition generation before expiry. Acceptance includes an attested merge commit and verification evidence. An exact repeat returns the saved decision. After changes requested, a successor must use a new artifact head. A deferred artifact can be submitted again with fresh readiness evidence and a new turn ID. Completion of a tix with structured readiness requires a current, accepted, unconsumed decision. A different generation cannot use a prior claim decision. Successful completion records consumption.';
 i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
 t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
-r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange, <https://github.com/Epiphytic/tixology/pull/84/files>.
+c: 'After an explicit detached hold records a retained-claim changes-requested disposition, both review paths reject the rejected head at that work revision. The disposition remains readable under its original binding.';
+r:seeAlso :boundHostIntake, :continuousOntologyReview, :ordinaryDetachedWorkerHandoff,
+  :poolClaimantHandoffChange, :retainedReviewClaimsEvidenceChange,
+  <https://github.com/Epiphytic/tixology/pull/84/files>.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;
@@ -1773,7 +1803,9 @@ i: h:scripts\/worker_loop.py,
 t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh,
   qa:agent_turn.py\#L1075.
 
-:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
+  :retainedReviewClaimsEvidenceChange,
+  doc:native-pool-supervisor-recovery.md.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -1782,14 +1814,18 @@ c: 'For a supported ordinary claim, the supervised launcher requires detached-re
 c: 'The supervisor requires a clean host exit, acknowledged informational Stop, and durable enqueue and acknowledged delivery of final activity before arming the stored release. A final file write that fails transiently gets one retry of the deferred batch. Failed final enqueue or abnormal collector termination leaves the handoff unarmed. Durably recorded and delivered coverage gaps account for unavailable observation. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer replays the exact armed operation through the CLI so successful acknowledgement also retires the old local lease custody. A matching signed receipt readback can authorize another exact replay. If release conflicts, the exact receipt is absent, and fresh signed task and role status exclude the original generation and effect, the launcher quarantines the original local evidence and stops that invocation. Ambiguous failures remain armed. If the restarted CLI lacks the transport capability, the launcher preserves the armed operation, sends no release and stops before dispatch.';
 c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
 c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
+c: 'A current legacy readiness blocks detached release. An explicit hold is permitted after an independent reviewer records a changes-requested decision. The unconsumed readiness must match the current signer, claim, generation and work revision. A live reviewer acquisition blocks the hold. The named coordinator is distinct from the claimant and needs current scoped read and write authority. The signed release receipt records the original turn, rejected artifact head, review generation, reviewer, and decision time. The hold keeps the decision and its consumption state. After resume, both review submission paths require a different artifact head for that work revision.';
 c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
-  h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
-t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
+  h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
+t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
   qa:agent_turn.py\#L1075;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
-  <https://github.com/Epiphytic/tixology/pull/89/files>.
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
+  doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
+  <https://github.com/Epiphytic/tixology/pull/89/files>,
+  :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -1995,7 +2031,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval, :resumableRdfPublication.
 
 
-:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification.
+:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification, :ordinaryDetachedWorkerHandoff.
 :phaseAcceptanceGates r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :workflowPackageEvaluation r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :handoff r:seeAlso :queueRecoveryGuidance.
