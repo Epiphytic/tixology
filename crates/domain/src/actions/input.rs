@@ -111,6 +111,7 @@ pub(super) enum Kind {
     RunEnd,
     GitRefUpdate,
     GitCommand,
+    CommandExecution,
     FileBatch,
     CoverageGap,
 }
@@ -122,6 +123,7 @@ impl Kind {
             Self::RunEnd => "run_end",
             Self::GitRefUpdate => "git_ref_update",
             Self::GitCommand => "git_command",
+            Self::CommandExecution => "command_execution",
             Self::FileBatch => "file_batch",
             Self::CoverageGap => "coverage_gap",
         }
@@ -182,6 +184,46 @@ struct GitCommand {
     #[serde(rename = "ref")]
     reference: Option<String>,
     head: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandExecution {
+    command: String,
+    completed_at_ms: i64,
+    #[serde(default, deserialize_with = "non_null")]
+    exit_code: Option<u32>,
+    #[serde(default, deserialize_with = "non_null")]
+    signal: Option<u32>,
+    #[serde(default, deserialize_with = "non_null")]
+    duration_ms: Option<i64>,
+}
+
+fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+impl CommandExecution {
+    fn valid(self) -> bool {
+        self.command.len() <= 1024
+            && !self.command.trim().is_empty()
+            && !self.command.chars().any(|c| {
+                c.is_control()
+                    || matches!(
+                        c,
+                        '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                            | '\u{2066}'..='\u{206f}'
+                    )
+            })
+            && safe_time(self.completed_at_ms)
+            && self.duration_ms.is_none_or(safe_time)
+            && matches!(
+                (self.exit_code, self.signal),
+                (Some(_), None) | (None, Some(1..))
+            )
+    }
 }
 
 #[derive(Deserialize)]
@@ -308,6 +350,9 @@ impl Event {
                         } = command;
                         reference.as_deref().is_none_or(git_ref) && valid_oid(head.as_deref())
                     }),
+                Kind::CommandExecution => {
+                    serde_json::from_value(payload.clone()).is_ok_and(CommandExecution::valid)
+                }
                 Kind::FileBatch => {
                     serde_json::from_value::<FileBatch>(payload.clone()).is_ok_and(|batch| {
                         !batch.changes.is_empty()

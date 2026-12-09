@@ -1,3 +1,4 @@
+mod command_executions;
 mod input;
 
 use std::collections::BTreeMap;
@@ -272,7 +273,7 @@ impl Operation<'_> {
 
     pub(super) fn list_actions(&self, id: &str) -> Result<Value, Failure> {
         self.readable_action_task(id)?;
-        let page = Page::parse(&self.req.route)?;
+        let page = Page::parse(&self.req.route, MAX_PAGE, true)?;
         // Each scope gets independent opaque tokens. A receipt is a task-wide
         // cursor; a run-filtered page issues a different cursor for the same row.
         let (cursor_column, key_column, key) = if let Some(run_id) = page.run_id {
@@ -473,11 +474,11 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    fn parse(route: &'a str) -> Result<Self, Failure> {
+    fn parse(route: &'a str, max_page: i64, allow_run: bool) -> Result<Self, Failure> {
         let mut page = Self {
             after: None,
             run_id: None,
-            limit: MAX_PAGE,
+            limit: max_page,
         };
         let Some((_, query)) = route.split_once('?') else {
             return Ok(page);
@@ -488,7 +489,7 @@ impl<'a> Page<'a> {
             let (key, value) = component.split_once('=').ok_or_else(invalid)?;
             match key {
                 "after" if page.after.is_none() && lower_hex(value, 32) => page.after = Some(value),
-                "run_id" if page.run_id.is_none() => {
+                "run_id" if allow_run && page.run_id.is_none() => {
                     run_timestamp(value)?;
                     page.run_id = Some(value);
                 }
@@ -497,14 +498,14 @@ impl<'a> Page<'a> {
                         value
                             .parse::<i64>()
                             .ok()
-                            .filter(|x| (1..=MAX_PAGE).contains(x))
+                            .filter(|x| (1..=max_page).contains(x))
                             .ok_or_else(invalid)?,
                     );
                 }
                 _ => return Err(invalid()),
             }
         }
-        page.limit = limit.unwrap_or(MAX_PAGE);
+        page.limit = limit.unwrap_or(max_page);
         Ok(page)
     }
 }

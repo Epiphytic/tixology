@@ -4968,7 +4968,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :workflowRoleStartupIntakeChange a pr:;
 l: 'fix(workflow): give each agent actionable Tix intake';
-no: 91; :url <pull/91>; s: 'open';
+no: 91; :url <pull/91>; s: 'merged';
+m: c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79; at: '2026-12-08T22:13:30Z'^^dt:;
 f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
 on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, :executionTraces, :executionTraceReports, :verification, :privateRunnerFleetRecovery, rg:;
 n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
@@ -5120,7 +5121,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :optionalBeadsSyncChange a pr:;
 l: 'feat(integrations): add opt-in Beads sync';
-no: 102; :url <pull/102>; s: 'open';
+no: 102; :url <pull/102>; s: 'merged';
+m: c:9f6d591ddacf146575cec80525a6c6fccb9f4076; at: '2026-12-08T23:02:19Z'^^dt:;
 i: 'optional-beads-sync';
 on: :outboundBeadsSync, :tasks, :beadsImports, rg:;
 n: 'Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. Pass the task ID to tix status after an argument terminator. A valid task ID that starts with a hyphen is then read as a literal ID and not as an option. This record includes both ontology updates and the merge details for PR 100.';
@@ -5239,3 +5241,24 @@ n: 'Disable plugins for the disposable run. Cap the request before reading its c
 ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
+
+:history :includes :taskCommandExecutionHistoryChange.
+
+:taskCommandExecutionHistoryChange a :Change;
+l: 'Add a scoped command execution graph for each tix';
+i: 'dashboard-command-history-model';
+on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
+n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91 and 102.';
+v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
+  <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
+  <blob/main/crates/domain/src/actions/command_executions.rs>, ms:0047_command_execution_index.sql,
+  test:command_executions.rs, st:, ht:, ot:.
+
+:readCommandExecutionsFromActionEvidence a d:;
+l: 'Use signed action evidence as the source of command execution graphs';
+in: :taskCommandExecutionHistoryChange;
+on: :taskCommandExecutionHistory, :taskActionEvidence;
+n: 'Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times.';
+ev: <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/command_executions.rs>,
+  ms:0047_command_execution_index.sql.
