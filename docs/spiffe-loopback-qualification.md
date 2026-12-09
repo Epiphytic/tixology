@@ -2,7 +2,7 @@
 
 The local test meets the qualification in signed decision 1029 for this build.
 Cloudflare-specific behavior remains untested and is optional for this qualification.
-Keep the PR 115 integration gate until the hosted check and integration review are complete.
+PR 115 passed its hosted handoff check and merged at `877984aab3a1426f5e46251a3bc506ef280ac01e`, which contains the tested sources.
 
 | Evidence | Result |
 | --- | --- |
