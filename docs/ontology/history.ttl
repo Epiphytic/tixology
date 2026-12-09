@@ -5563,3 +5563,28 @@ on: :hourlyBuildSupervision, :lostTixInvestigation;
 n: 'One productive slot does not show that the pool is full. Keep a partly filled pool unresolved and retry recovery. Accept an idle pool only after signed readback shows that the full task root is completed.';
 ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
   qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyEnrolledBuildActivityChange.
+
+:hourlyEnrolledBuildActivityChange a :Change;
+l: 'Use command evidence from a registered checkout';
+i: 'hourly-verify-enrolled-build-activity';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision, rg:;
+n: 'The previous hourly build check used test output from the slot worktree. It did not use test output from a separate checkout for the same tix.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. The fixture uses output from a test command in a temporary Git checkout. The hourly build check counts one productive slot for duplicate output from the current claim. It rejects output from a checkout with no registration or a previous claim generation. The fixture also includes symbolic links, a different Git directory inode and slot worktree output without registration.';
+v: 'Before the correction, the new case gave an error because the hourly build check counted zero productive slots for the registered checkout. After the correction, the 24 occupancy tests and the 22 hourly supervision tests gave no errors.';
+ev: c:54a7b414258bb1ada72f7a43b62ebcfa500d062e, <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_strict_occupancy.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1292>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1270>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1290>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1300>, st:, ht:, ot:.
+
+:checkEnrollmentForHourlyCommandEvidence a d:;
+l: 'Checkout registration check for command evidence';
+in: :hourlyEnrolledBuildActivityChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
+:supersedes :countCompletedHostCommands;
+n: 'The operator supplies the checkout registration for one claim. The hourly build check uses that registration with the command output, live host and signed claim checks.';
+ev: <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.

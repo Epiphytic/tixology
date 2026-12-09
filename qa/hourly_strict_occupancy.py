@@ -1,6 +1,7 @@
 """Acceptance checks for the hourly occupancy and activity gates."""
 
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -349,6 +350,72 @@ def action(**changes):
 
 
 class ActivityContractTests(unittest.TestCase):
+    def test_enrolled_checkout_counts_once_for_the_exact_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            slot = root / "slot-1"
+            primary = slot / "work"
+            enrolled = root / "enrolled checkout"
+            sibling = root / "sibling"
+            binding_path = slot / "loop" / "claim-current" / "binding.json"
+            binding_path.parent.mkdir(parents=True)
+            for checkout in (primary, enrolled, sibling):
+                checkout.mkdir()
+                subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+            binding = dict(worker(1)["binding"], origin=native.DEV[0], project=native.DEV[1])
+            pool = object.__new__(native.Pool)
+            pool.state = root
+            git_dir = enrolled / ".git"
+            metadata = git_dir.stat()
+            registration = dict(slot=slot.name, binding=binding, checkout=str(enrolled),
+                                git_dir=str(git_dir), git_device=metadata.st_dev, git_inode=metadata.st_ino)
+            registrations = root / "enrolled-checkouts.json"
+            host = worker(1)["host"]
+            actual = {"binding": str(binding_path)}
+            trace = root / "rollout.jsonl"
+            (enrolled / "fixture_test.py").write_text(
+                "import unittest\n\nclass BuildTest(unittest.TestCase):\n"
+                "    def test_build(self):\n        self.assertEqual(2 + 2, 4)\n"
+            )
+            command = ["python3", "-B", "-m", "unittest", "fixture_test"]
+            output = subprocess.run(
+                command, executable=sys.executable, cwd=enrolled, capture_output=True,
+                text=True, check=True,
+            ).stderr
+            alias = root / "alias"
+            alias.symlink_to(enrolled, target_is_directory=True)
+            for cwd, observed_binding, generation, records, expected in (
+                (enrolled, binding, GEN, [registration], 1),
+                (sibling, binding, GEN, [registration], 0),
+                (alias, binding, GEN, [registration], 0),
+                (alias, binding, GEN, [dict(registration, checkout=str(alias))], 0),
+                (enrolled, binding, GEN, [dict(registration, git_inode=metadata.st_ino + 1)], 0),
+                (enrolled, binding, GEN, None, 0),
+                (enrolled, dict(binding, generation="d" * 64), "d" * 64, [registration], 0),
+                (enrolled, binding, "d" * 64, [registration], 0),
+                (primary, binding, GEN, None, 1),
+            ):
+                with self.subTest(cwd=cwd.name, generation=generation, enrolled=records is not None):
+                    registrations.unlink(missing_ok=True)
+                    if records is not None:
+                        registrations.write_text(json.dumps(records))
+                        os.chmod(registrations, 0o600)
+                    item = dict(type="CommandExecution", status="completed", exit_code=0,
+                                cwd=cwd.as_uri(), command=command, aggregated_output=output)
+                    record = dict(type="event_msg", timestamp=hourly.utc(NOW - 1),
+                                  payload=dict(type="item_completed", item=item,
+                                               started_at_ms=(NOW - 2) * 1000, completed_at_ms=(NOW - 1) * 1000))
+                    trace.write_text((json.dumps(record) + "\n") * 2)
+                    read = Mock(side_effect=AssertionError("unexpected signed activity read"))
+                    with patch.object(native, "open_transcript", return_value=trace), \
+                         patch.object(native, "slot_transcript", return_value=None), \
+                         patch.object(native.time, "time", return_value=NOW):
+                        activity = pool.activity(read, host, actual, observed_binding, slot)
+                    row = current(now=NOW, host=host, binding=observed_binding,
+                                  signed=dict(worker(1)["signed"], generation=generation), command_at=None)
+                    result = hourly.assess(snapshot(dict(row, **(activity or {})), now=NOW))
+                    self.assertEqual(result["productivity"], expected)
+
     def signed(self, events):
         return native.signed_command_activity(events, BINDING, RUN, WORKTREE, NOW - 200, NOW)
 
