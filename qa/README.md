@@ -8,6 +8,21 @@ Run `python3 qa/test_build_observer.py` for the plugin observer checks, includin
 
 To exercise an already-running disposable server, set `TIXOLOGY_TEST_URL` to its origin and run `cargo test --manifest-path qa/Cargo.toml --locked`. Each invocation writes new test projects.
 
+## Loopback SPIFFE mTLS
+
+Run this command from the repository root.
+
+```sh
+cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback::
+```
+
+Each test starts the native TLS listener on an available loopback port.
+The test creates a private test CA and a temporary directory.
+The client uses the test CA to verify the server certificate.
+The server checks the client certificate and gives the verified SPIFFE identity to the test application.
+The tests check certificate rejection and access through alternate hostnames and routes.
+The listener stops and the test removes the temporary files when the test ends.
+
 ## Local dashboard
 
 Build the native service.
