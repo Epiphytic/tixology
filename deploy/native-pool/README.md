@@ -4,15 +4,33 @@ The reviewer reads pending proposals with its scoped signer. The local monitor e
 
 ## Phase setup
 
-Use the public key of the monitor designated by the coordinator. Register that monitor with the approved dev grants before you enroll it in the reviewer configuration.
+Use the public key of the monitor designated by the coordinator. Register
+that monitor with the approved dev grants.
 
-Set `REVIEW_ROOT` to the native pool reviewer directory. Set `MONITOR_PUBLIC_KEY` to the designated monitor's public key. Run the enrollment command as the owner of the reviewer configuration.
+Set `REVIEW_ROOT` to the configured native pool reviewer directory. This
+directory must contain the existing `repository-proposer` file with the
+repository proposer's 64-digit lowercase hexadecimal public key. Set
+`LISTENER_SOURCE` to the approved reviewer listener file. Set
+`MONITOR_PUBLIC_KEY` to the designated monitor's public key. Run the setup
+command as the owner of the reviewer directory.
 
 ```sh
-python3 deploy/native-pool/enroll-monitor.py "$REVIEW_ROOT/tix" "$MONITOR_PUBLIC_KEY"
+python3 deploy/native-pool/setup-phase.py "$REVIEW_ROOT" "$LISTENER_SOURCE" "$MONITOR_PUBLIC_KEY"
 ```
 
-The command adds one entry to `approved-external-proposers.json`. The configuration change takes effect on the next proposal scan.
+Setup checks the `repository-proposer` file before it changes any files.
+Setup applies the intake patch to the listener. It calls `enroll-monitor.py`
+to add a scoped entry to `tix/approved-external-proposers.json`. It puts the
+patched file at `$REVIEW_ROOT/listener.py` after enrollment. You can run the
+same setup command again. Use the existing reviewer launcher after setup.
+
+Run the first-install test with a copy of the operational listener. The test
+starts the installed listener with a stop file in the test directory. This
+checks startup without a signed approvals watch.
+
+```sh
+NATIVE_POOL_LISTENER_SOURCE="$LISTENER_SOURCE" python3 qa/test_native_pool_phase_setup.py
+```
 
 ## Verify the listener patch
 

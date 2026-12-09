@@ -767,9 +767,10 @@ u: :agentWorkflows;
 l: 'Operating guidance for phased coordination';
 c: 'Assign one coordinator to each authorized phase and record prerequisites, role assignments, review destinations, the worker limit and handoff evidence on the phase tix. For each eligible implementation tix, start a fresh bound session with a scoped signer and linked worktree. Check dependencies, active claims and available slots before dispatch. By default share suggestion approval and independent code review across phases and share integration per target branch. Use the scoped project builder pool by default. Use a dedicated subtree signer when isolation is required. Assign coordination-only tix before enabling shared claims. Route suggestions by proposal ID and code review by exact commit SHA. Verify the reviewed revision and merge authorization before integration, then record the resulting commit and remaining rollout gates. On resume, reconcile ready work, live claims, pending proposals and open PRs alongside the phase status watch. The coordinator manages worker slots, dispatch and role routing using the current CLI and plugin.';
 c: 'From the configured project, the repository supervisor runs scripts/phased-worker.sh with a unique stable operation ID and a private absolute identity pointer for each slot. The helper rejects relative pointer paths and explicit TIXOLOGY_PROFILE or TIXOLOGY_IDENTITY_FILE selections. It runs tix from PATH unless an absolute TIXOLOGY_TURN_BINARY is supplied. The helper provisions read, claim and suggest under /task/ and read and suggest under /spec/ with no onward delegation. The worker launcher selects that pointer with TIXOLOGY_IDENTITY_FILE. Each claim starts its own fresh bound session. An active claim resumes under its original signer. Confirm dispatcher capacity and independent review and integration scope before enabling the pool.';
+c: 'For the native build pool, use the phase setup command in the configured reviewer directory. Supply the public key of the registered monitor that the coordinator specifies. The command installs the tix reviewer listener and adds the monitor to the reviewer configuration.';
 i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
-  h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
-t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
+  h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md, <deploy/native-pool/setup-phase.py>;
+t: q:repository_ontology.rs, qa:test_phased_worker.py, qa:test_native_pool_phase_setup.py, <Makefile>;
 r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :nativePoolTixProposalRecheck, :watches,
   :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/87/files>.
@@ -1731,11 +1732,12 @@ r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionI
 :nativePoolTixProposalRecheck a k:;
 u: :reviewedProposals;
 l: 'Repeat checks for pending native pool tix proposals';
-c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The native pool phase setup command applies the reviewer listener patch and adds the registered monitor public key to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The command keeps the other entries. Repeated setup keeps one copy of the same entry.';
+c: 'Before it writes files, the command reads the repository-proposer file in the configured reviewer directory. The file must contain a 64-digit lowercase hexadecimal public key. A missing, unreadable or invalid file stops setup. A patch failure leaves the installed listener and reviewer configuration in their previous state.';
 c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
 c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
-i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
-t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
+i: <deploy/native-pool/setup-phase.py>, <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, q:repository_ontology.rs;
 r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
 
 :recoverReviewedTicketEdit a k:;

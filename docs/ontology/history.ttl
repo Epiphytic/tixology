@@ -5464,7 +5464,8 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
-no: 107; :url <pull/107>; s: 'open';
+no: 107; :url <pull/107>; s: 'merged';
+m: c:7147292af61a4017d96875486fc2b3f9f4e887e3; at: '2026-12-09T09:45:42Z'^^dt:;
 on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
 n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
 v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
@@ -5532,15 +5533,23 @@ l: 'Repeat intake checks after a native pool tix proposal deferral';
 i: 'reviewer-retry-deferred-intake';
 on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
 n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
-n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+n: 'The first candidate supplied the operator patch and a separate monitor enrollment command. Phase setup now applies the listener patch and adds the designated monitor to the reviewer configuration in the same command.';
+n: 'Independent review of f3eb3ef found that setup could complete with an empty reviewer directory. The installed listener then stopped because the repository-proposer file was absent. Phase setup now checks the repository proposer public key before it writes files.';
+n: 'The coordinator recorded signed dev reads under the independent reviewer identity. Proposal 325661f7 was approved. Proposal 10f144e1 was pending with an evidence deferral. The canary for a new assessment after an evidence or authorization change remains pending.';
 v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
 v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
 v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
-ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
+v: 'Set NATIVE_POOL_LISTENER_SOURCE to the path of the operational listener source. Run python3 -B -m unittest qa.test_native_pool_phase_setup. The test checks enrollment on first installation, the monitor scope and a repeated installation. It also checks that a patch failure keeps the installed listener and reviewer configuration.';
+v: 'The setup tests check that a missing or invalid repository proposer public key prevents changes. They start the installed listener with a stop marker in the disposable reviewer directory. The start event confirms startup without a signed watch.';
+ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, c:7147292af61a4017d96875486fc2b3f9f4e887e3,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=957>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=958>,
-  b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
-  b:deploy\/native-pool\/README.md, qa:test_native_pool_listener.py, st:, ht:, ot:.
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1040>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1082>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1243>,
+  b:deploy\/native-pool\/setup-phase.py, b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
+  b:deploy\/native-pool\/README.md, qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, st:, ht:, ot:.
 
 :recheckPendingNativePoolTixProposals a d:;
 l: 'Use current intake evidence for each pending tix proposal';
@@ -5638,7 +5647,8 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'open'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
