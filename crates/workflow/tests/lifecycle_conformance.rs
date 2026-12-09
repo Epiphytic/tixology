@@ -229,9 +229,10 @@ mod preview {
     #[test]
     fn fresh_event_is_a_positive_only_guard() {
         let negative = PREVIEW.replace(
-            "w:requireFalse w:activeRoleLease",
-            "w:requireFalse w:freshEvent",
+            "w:independentHoldController, w:freshEvent ;\n    w:requireFalse w:activeRoleLease .",
+            "w:independentHoldController ;\n    w:requireFalse w:activeRoleLease, w:freshEvent .",
         );
+        assert_ne!(negative, PREVIEW);
         assert_eq!(
             Package::parse_turtle(&negative).unwrap_err(),
             ValidationError::Schema
@@ -463,6 +464,32 @@ mod preview {
                 .unwrap_err(),
                 Denied::EventKind
             );
+            for inactive_state in [
+                SelectionState {
+                    lease: None,
+                    ..state
+                },
+                SelectionState {
+                    now: lease().expires_at,
+                    ..state
+                },
+            ] {
+                assert_eq!(
+                    package
+                        .evaluate_event(
+                            inactive_state,
+                            SelectionEvent {
+                                lease_generation: None,
+                                ..event
+                            },
+                            facts(),
+                            evidence,
+                        )
+                        .unwrap_err(),
+                    Denied::Guard,
+                    "{review} rejection accepted without a live lease"
+                );
+            }
             let transition = select(event, facts(), evidence).unwrap();
             assert_eq!(transition.next_state(), iri("rework-enrollment"));
             assert_eq!(
