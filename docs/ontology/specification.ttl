@@ -1915,7 +1915,6 @@ t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.
   qa:agent_turn.py\#L1075;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :linkedWorktreeHandoffCheckpoint, :acceptedTurnOutboxSelectorRecovery, :interruptedWorkerSupervisionRecoveryChange,
-
   :detachedReviewRoleEnrollment,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,

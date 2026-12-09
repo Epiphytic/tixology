@@ -5471,7 +5471,7 @@ n: 'The two plugin manifests now specify 0.13.2 so the recovery update can follo
 ev: c:349f6081c49536d7af2412e95b3c472ca25af0d7, <pull/107>;
 v: 'The hold replay regression verifies that the supervisor archives the acknowledged original journal and preserves its exit record after the same claim resumes and releases.';
 ev: c:2277685de2fc0a161f07ee6c9b103622b9466348, qa:agent_turn.py;
-v: 'The 92 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.1 installation. The plugin manifests specify the same version.';
+v: 'All 94 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.2 installation. The native upgrade fixture verified ordinary trust and fresh-turn delivery after upgrading from 0.13.1 to 0.13.2. Both manifests specify 0.13.2.';
 ev: <pull/108/files>, c:0bd2d8d8dc7d80abd4c80f9689bc71c162276e0f;
 f: :workflowRoleStartupIntakeChange, :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :managedCodexHookPreflight, :supervisedWorkerLoop, :linkedWorktreeHandoffCheckpoint,
@@ -5491,7 +5491,8 @@ on: :managedCodexHookPreflight, :supervisedWorkerLoop, :boundHostIntake, hooks:;
 n: 'Use the worker options to read Codex hook status. Check native trust, both manifest files and handler counts. Keep the private binding when the check fails after the claim. A stale plugin can have the same hook manifest as the launcher. Compare plugin.json to detect this case.';
 v: 'Run python3 qa/codex_startup_receipt.py for the local Codex and SQLite fixture. The fixture disables hooks for a worker and checks that its launch has no startup receipt. It enables the hooks and checks the startup receipt and delivery of the fixture intake. The first Stop delivery writes one SQLite receipt and simulates loss of the response. Two retry commands produce one replay and one accepted outbox entry.';
 v: 'Run python3 qa/agent_turn.py AgentTurn.test_codex_hook_preflight_blocks_missing_or_modified_hooks_before_claim AgentTurn.test_codex_hook_preflight_retains_binding_if_hooks_disappear AgentTurn.test_codex_hook_preflight_blocks_trusted_stale_plugin_with_same_manifest. These cases check refusal before claim and preservation of the binding after claim.';
-ev: c:9dcaebd3c0e0cfd76d626414f18ce21870189194,
+n: 'The signed worker checkpoint was 9dcaebd3c0e0cfd76d626414f18ce21870189194. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/b2-codex-startup-receipt-missing/turns?after=913>,
   b:integrations\/agent-turn\/scripts\/codex_preflight.py, b:integrations\/agent-turn\/scripts\/agent-launch.py,
   qa:agent_turn.py, qa:codex_startup_receipt.py.
@@ -5512,7 +5513,8 @@ f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop, :lostTixInvestigation;
 n: 'The test covers the incident where the supervisor and worker stopped after Stop. The saved exit record still showed running. The test passed on the integration base and adds coverage of existing behavior.';
 v: 'Run python3 qa/agent_turn.py AgentTurn.test_worker_loop_recovers_stale_running_marker_after_supervisor_and_host_death. The test stops both processes. A fresh supervisor resumes the original generation. The test checks one release for that generation before a fresh worker starts.';
-ev: c:1402e8e84c9858b29076ce8624206a641e7b2c5a, qa:agent_turn.py, <pull/103>,
+n: 'The signed worker checkpoint was 1402e8e84c9858b29076ce8624206a641e7b2c5a. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd, qa:agent_turn.py, <pull/103>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=841>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/hook-continuity-interrupted-worker/turns?after=872>.
 
@@ -5524,7 +5526,8 @@ f: :ordinaryWorkerHandoffReleaseChange;
 on: :linkedWorktreeHandoffCheckpoint, :ordinaryDetachedWorkerHandoff;
 n: 'Create the temporary ref in a private bare repository. Read source objects through a Git alternate. Remove the bare repository after the bundle operation. The linked worktree shared Git directory can remain read-only.';
 v: 'Run python3 qa/agent_turn.py AgentTurn.test_detached_checkpoint_contains_only_exact_head_and_can_be_imported. The fixture blocks writes to shared refs. A separate repository restores the exact commit and its parent. The fixture also checks the size limit, file mode, symlink refusal and removal of temporary files.';
-ev: c:389534290021ab0c56525043d09d9192e92c650b,
+n: 'The signed worker checkpoint was 389534290021ab0c56525043d09d9192e92c650b. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-handoff-checkpoint-linked-worktree-sandbox>,
   b:integrations\/agent-turn\/scripts\/detached_handoff.py, qa:agent_turn.py.
 
@@ -5537,7 +5540,8 @@ on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop, :ordinaryDetache
 n: 'After PR 89, a named profile could no longer select the assigned signer. An approved identity pointer selected the same signer. The supervisor stopped before release because earlier outboxes recorded the named profile.';
 n: 'Check the original binding and compare the signed task status, intake and receipts before release. Check that the generation stays the same across the reads. Keep earlier acknowledged journals after release.';
 v: 'Run python3 qa/agent_turn.py AgentTurn.test_supervisor_status_reconciles_only_exact_accepted_profile_rows AgentTurn.test_worker_loop_reconciles_retained_profile_outbox_after_pointer_restart AgentTurn.test_worker_loop_refuses_changed_retained_binding_after_pointer_restart. The status fixture checks two receipt pages and refuses a different signer, scope, claim or receipt. The restart fixture checks one hold release and compares the archived bytes with the original outbox bytes. The changed generation test checks that release stops and the binding remains.';
-ev: c:c434861314adbfc561b61ea1506d6aa293d457c9, <pull/89>,
+n: 'The signed worker checkpoint was c434861314adbfc561b61ea1506d6aa293d457c9. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd, <pull/89>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-outbox-selector-mismatch>,
   b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
   qa:agent_turn.py.
