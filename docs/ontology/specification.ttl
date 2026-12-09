@@ -877,7 +877,18 @@ c: 'The typed evaluator compares the event revision with the current revision. A
 c: 'An independent ontology reviewer or technical reviewer can request changes during the applicable review. The transition requires the evidence for that review, an active lease, and available rework. It selects rework-enrollment. The selector denies the request when the lease is absent or has expired. The builder can return the work to ready with worktree enrollment and rework basis evidence.';
 i: <crates/workflow/src/lib.rs>, <crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl>;
 t: <crates/workflow/tests/lifecycle_conformance.rs>;
-r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, :workflowLifecycleQualificationChange.
+r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, :workflowLifecycleQualificationChange, :workflowRoleHoldQualification.
+
+:workflowRoleHoldQualification a k:;
+u: :workflowLifecycleQualification;
+l: 'Hold qualification for review and integration roles';
+c: 'Version 0.2.0-role-hold-qualification adds signed hold transitions for ontology review, technical review and integration. An independent hold controller can request a hold with holdRequest evidence and the current lease generation. The role that has the active lease can send the acknowledgment with holdCheckpoint evidence and the same generation.';
+c: 'The expiry event requires resolvedHold evidence and an inactive lease. A forced stop requires holdRequest evidence and the current lease generation. Each event gives the unconfirmed hold state for that role. The caller verifies the evidence and keeps the last verified checkpoint.';
+c: 'A resume event requires resolvedHold evidence, an inactive lease and ready phase prerequisites. The transition goes to the applicable ready state. The original role can claim the work with a new lease generation and return to its prior stage.';
+c: 'The selector uses the time, lease and evidence that the caller supplies. The caller fences the prior lease before resume. The fixture tests transition selection. The host owns checkpoint storage and notifications.';
+i: <crates/workflow/tests/fixtures/predetermined-tree-role-hold.ttl>;
+t: <crates/workflow/tests/lifecycle_conformance.rs>;
+r:seeAlso :workflowBuilderHoldPreview, :workflowRoleHoldQualificationChange.
 
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
