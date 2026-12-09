@@ -31,7 +31,10 @@ BINDING = dict(origin=SCOPE[0], project=SCOPE[1], ticket="build", generation=GEN
 HOST = dict(pid=111, birth=NOW - 60, parent=110, uid=502, executable="/bin/codex")
 BROKER = dict(pid=109, birth=NOW - 120, parent=1, uid=502, executable="/bin/tix")
 PARENT = dict(pid=110, birth=NOW - 100, parent=109, uid=502, executable="/usr/bin/python3")
-COMPLETE = {"state": "complete", "source": "signed_task_root", "task_count": 1}
+def complete_queue(now, total=1):
+    return dict(state="complete", source="signed_queue_summary", scope="/task/",
+                origin=native.DEV[0], project=native.DEV[1], observed_at=now,
+                total=total, completed=total, remaining=0)
 
 
 def current(now=NOW, **changes):
@@ -448,11 +451,12 @@ class OperatorTests(unittest.TestCase):
         for match in (False, True):
             with self.subTest(match=match), tempfile.TemporaryDirectory() as directory:
                 observed = iter([snapshot(dead), {
-                    **snapshot(idle, now=NOW + 2, queue=COMPLETE), "settled": [
+                    **snapshot(idle, now=NOW + 2, queue=complete_queue(NOW + 2)), "settled": [
                         {**BINDING, "generation": GEN if match else "old", "kind": "completed"}],
                 }])
+                times = iter((NOW, NOW + 2))
                 final = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0,
-                                     lambda: NOW, wait=lambda: False)
+                                     lambda: next(times), wait=lambda: False)
                 self.assertEqual(final["state"], "queue_complete" if match else "unresolved")
 
     def test_completed_ticket_reads_exact_release_and_rejects_unrelated_receipts(self):
@@ -620,6 +624,7 @@ supervision.cycle(state, inspect, observe.Coordinator(state, None))
     def test_cron_uses_durable_health_and_retry_deadline(self):
         self.assertTrue(hourly.kick_due({}, NOW))
         self.assertFalse(hourly.kick_due({"sampled_at": NOW, "state": "queue_complete",
+                                        "queue": complete_queue(NOW),
                                         "verification_version": hourly.VERIFICATION_VERSION}, NOW))
         row = {"sampled_at": NOW, "state": "unresolved", "retry_after": NOW + 60,
                "verification_version": hourly.VERIFICATION_VERSION}
