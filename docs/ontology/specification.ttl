@@ -2203,6 +2203,7 @@ t: <../ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_
 :migrations r:seeAlso :workflowBuilderReadyPreview.
 
 :stackIntegrationEvidenceVerification a k:;
+c: 'The verifier requires the complete set of seven retained main release attempts. The retained readiness and hold must identify the pinned claim generation and revision. The signed DEV export must name the designated reviewer, distinct from the proposer.';
 u: :verification;
 l: 'Verify the retained evidence for the reviewed PR 79 stack integration';
 c: 'Run python3 qa/stack_integration_evidence.py to check the retained records offline. The command reads the pins in pins.json and the GitHub receipts in github.json. For each pinned PR, the check requires the pinned head, merge, merge time and main base. It requires the merge parents, the same tree at head and merge, merge ancestry of the artifact base and the exact changed path set and count. The Release checks workflow must be the same at the first parent and the head and must have 20 pull request path rules. No changed path can match these rules. The head must have zero check runs and zero commit statuses.';

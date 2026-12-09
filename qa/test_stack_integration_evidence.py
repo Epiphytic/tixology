@@ -14,6 +14,29 @@ from stack_integration_evidence import (
 
 
 class StackIntegrationEvidence(unittest.TestCase):
+    def test_github_rejects_omitted_release_runs(self):
+        pins = read_json(EVIDENCE / "pins.json")
+        receipts = read_json(EVIDENCE / "github.json")
+        for omitted in (
+            ("47875666696/1",),
+            ("47867404617/2",),
+            ("47867404617/1", "47867404617/2", "47871283000/1", "47873668930/1", "47875666696/1"),
+        ):
+            with self.subTest(omitted=omitted):
+                changed_pins = copy.deepcopy(pins)
+                changed_receipts = copy.deepcopy(receipts)
+                for key in omitted:
+                    del changed_pins["runs"][key]
+                    del changed_receipts["runs"][key]
+                versions = {pin["version"] for pin in changed_pins["runs"].values()
+                            if "version" in pin}
+                changed_receipts["historical_tag_refs"] = {
+                    version: refs for version, refs in receipts["historical_tag_refs"].items()
+                    if version in versions
+                }
+                with self.assertRaisesRegex(ValueError, "unexpected main release run set"):
+                    evidence.check_github(changed_pins, changed_receipts)
+
     def test_historical_versions_match_each_attempt_and_exact_tag_must_be_absent(self):
         pins = {"runs": {
             "1/1": {"version": "v0.22.0"}, "1/2": {"version": "v0.22.0"},
@@ -154,12 +177,30 @@ on:
         with self.assertRaisesRegex(ValueError, "retained service review"):
             check_review(provenance)
 
+    def test_retained_review_and_hold_must_match_the_original_generation_and_revision(self):
+        provenance = read_json(EVIDENCE / "tix-provenance.json")
+        for fields in ({"generation": "0" * 64, "revision": 9},
+                       {"generation": "0" * 64}, {"revision": 9}):
+            with self.subTest(fields=fields):
+                changed = copy.deepcopy(provenance)
+                changed["retained_review_readback"].update(fields)
+                changed["hold_readback"].update(fields)
+                with self.assertRaisesRegex(ValueError, "original generation and revision"):
+                    check_review(changed)
+
     def test_export_rejects_changed_bytes(self):
         approval = read_json(EVIDENCE / "dev-approval.json")
         export = (EVIDENCE / "dev-readback.ttl").read_bytes()
         self.assertEqual(check_export(export, approval), 27)
         with self.assertRaisesRegex(ValueError, "readback digest"):
             check_export(export + b"\n", approval)
+
+    def test_export_rejects_approval_by_the_proposer(self):
+        approval = read_json(EVIDENCE / "dev-approval.json")
+        export = (EVIDENCE / "dev-readback.ttl").read_bytes()
+        approval["reviewer"] = approval["proposer"]
+        with self.assertRaisesRegex(ValueError, "DEV approval is not independent"):
+            check_export(export, approval)
 
     def test_export_requires_the_approved_graph(self):
         approval = copy.deepcopy(read_json(EVIDENCE / "dev-approval.json"))

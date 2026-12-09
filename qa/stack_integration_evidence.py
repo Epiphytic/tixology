@@ -27,6 +27,12 @@ HOST_LOGS = {
 }
 HOST_BINARIES = {"native": "tixology-native", "worker": "index_bg.wasm"}
 COORDINATOR = "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91"
+DEV_REVIEWER = "a08b302c454fdaf50c789c607e4dba988a2212aaf6596e5fdfdfab755da90c04"
+REVIEW_GENERATION = "25e5fdd3dbf2e2e9140668b13cae9fb542e1db5fa2039f983645fbd12cfe4bb1"
+MAIN_RELEASE_RUNS = {
+    "47878968636/1", "47882382349/1", "47867404617/1", "47867404617/2",
+    "47871283000/1", "47873668930/1", "47875666696/1",
+}
 PHASE_RECEIPTS = {
     "native": "feba833c7876422fbfef24a6dc4fba764942dc4b98f84cfcc901c23876bb5f45",
     "worker": "bc2efc7817552edf4ebc6941397842c5f157b56b94231408254dd172758e9ade",
@@ -163,6 +169,7 @@ def check_historical_versions(pins, receipts):
 
 
 def check_github(pins, receipts):
+    require(set(pins["runs"]) == MAIN_RELEASE_RUNS, "unexpected main release run set")
     check_historical_versions(pins, receipts)
     for number, pin in pins["pulls"].items():
         pull = receipts["pulls"][number]
@@ -205,6 +212,8 @@ def check_review(provenance):
     require(review["readiness_sequence"] == 697 and review["artifact_head"] == PR79
             and review["disposition"]["decision"] == "changes_requested"
             and review["consumed_at"] is None, "retained service review does not match")
+    require(review.get("generation") == REVIEW_GENERATION and review.get("revision") == 2,
+            "retained service review does not match the original generation and revision")
     require(hold["state"] == "held" and hold["supported"] is True
             and hold["generation"] == review["generation"] and hold["revision"] == review["revision"],
             "hold does not match the retained service review")
@@ -223,6 +232,8 @@ def check_export(export, approval):
             and revision == {"destination": "/spec/repository/", "source": SOURCE, "version": 1}
             and edit["destination"] == revision["destination"] and edit["source"] == SOURCE,
             "unexpected approved DEV source")
+    require(approval.get("proposer") == COORDINATOR and approval.get("reviewer") == DEV_REVIEWER,
+            "DEV approval is not independent or does not match the recorded signers")
     # Both retained serializations contain one complete ground triple per line.
     require(edit["content"].encode() == export and len(set(export.splitlines())) == 27,
             "readback differs from approved graph")

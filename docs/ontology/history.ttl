@@ -5578,12 +5578,13 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-histor
 :stackIntegrationEvidenceReviewCorrection a :Change;
 l: 'Correct provenance and reproduce the checks for the PR 79 stack integration evidence';
 i: 'workflow-reviewed-stack-integration';
+in: :stackIntegrationEvidenceChange;
 f: :stackIntegrationEvidenceChange;
 on: :stackIntegrationEvidenceVerification, :verification, rg:;
 n: 'The independent Opus review stack-evidence-opus-dec09.txt examined PR 119 at head 4524c231b81d8d834ad8b77fd0732cc52924f903. The review has SHA-256 f851491fb6efebf09a289e252f3ced0ebde1f96ad451d63ddcc0b5e5ea1c5f88. It confirms the evidence for the three requests in review 697 and identifies four corrections for the packet. The service verdict for review 697 is changes_requested.';
 n: 'The signed readback stack-831-838-readback.json has SHA-256 ce6911b1b431f7922e26d40fb3507efb83e746521d21f673e33e2402d2eb8b5c. The coordinator key f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91 signed comments 831 and 838. Comment 831 records the maintainer decision. Comment 838 relays the independent Opus assessment. Comment 1193 gives the instruction to proceed with the previously authorized hold. Sequence 1195 belongs to pool-capacity-retained-review-claims.';
 n: 'Preserve the canonical host fixture log bytes and digests. Check new host receipts against their own logs. Verify the historical release versions and tag absence with read-only GitHub evidence. Use SHA-256 to check each private archived review transcript. The packet contains the transcript digests and provenance.';
-v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py to check the coordinator signer fields, the historical version checks, the archive digest checks and the new host receipt format. Run python3 qa/stack_integration_evidence.py --github --transcripts DIR to compare the packet with the GitHub responses and private archive digests.';
+v: 'The first correction passed 15 unit checks and the offline packet verifier. Three additional tests reject an omitted release run, a changed retained generation or revision, and an export approved by its proposer. All 18 passed after the verifier correction. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py to check the coordinator signer fields, the historical version checks, the archive digest checks and the new host receipt format. Run python3 qa/stack_integration_evidence.py --github --transcripts DIR to compare the packet with the GitHub responses and private archive digests.';
 v: 'Run cargo test --offline --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
 ev: c:4524c231b81d8d834ad8b77fd0732cc52924f903, <pull/119/files>,
   qa:stack_integration_evidence.py, qa:test_stack_integration_evidence.py,
