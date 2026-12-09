@@ -1822,6 +1822,8 @@ ev: linkedRdfPlan:.
 
 :pullRequestReleaseCheckConcurrencyChange a pr:;
 no: 159; :url <pull/159>; s: 'open';
+v: 'Signed 1789 records the subsequent result of the historical job-only retry. Job 148438497313 ran from 18:59:42 to 19:02:13 UTC on December 9 and passed the RDF vectors, container cleanup and runner completion. Attempt 2 of run 48340602904 retained its cancelled result because its four other jobs remained cancelled.';
+ev: <actions/runs/48340602904/job/148438497313>, <actions/runs/48340602904/attempts/2>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1788>;
 v: 'The integration with main at 439404da passed the full workflow script suite, 22 tests in 3.149 seconds.';
 ev: c:439404da1e223cdf059b9902ec4ad8b4c18fd107;
 ev: <pull/159/files>, c:d8af275d41f136fb7a6d89f74edcabc722631402;
