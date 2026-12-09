@@ -6198,10 +6198,10 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 :prHandoffQueueConcurrencyChange a pr:;
 l: 'fix(ci): cancel superseded pull request handoff runs';
 no: 155; :url <pull/155>; s: 'open';
-ev: <pull/155/files>, c:567a7a8b37a3b14ed33e447e112c56c6f25527e6, <actions/runs/48323713571>;
-v: 'The first published implementation head scheduled ordinary handoffs run 48323713571 and retained the installer and four platform checks. The replacement-head cancellation outcome requires a subsequent observed run.';
+ev: <pull/155/files>, c:567a7a8b37a3b14ed33e447e112c56c6f25527e6, <actions/runs/48323713571>, <actions/runs/48323713596>, <actions/runs/48324338640>, <actions/runs/48324338623>;
+v: 'On the first implementation head 567a7a8b, GitHub scheduled ordinary Workflow handoffs run 48323713571 and separate Release checks run 48323713596. During the fleet repair the coordinator cancelled only the queued release run. On replacement head 698a1f7e, GitHub queued ordinary handoffs run 48324338640 and separate release run 48324338623. The original handoffs run recorded automatic cancellation at 14:28:55 UTC. Both replacement runs were still queued at verification.';
 i: 'ci-superseded-pr-handoff-queue';
-v: 'Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Live cancellation of a future superseded run remains to be observed.';
+v: 'Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Those unit tests preceded the first live replacement-head evidence.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644>;
 on: :workflowHandoffsConcurrency, :verification, rg:;
 n: 'The coordinator recorded that a superseded PR 149 run used the Bel runner while the replacement run waited. The coordinator also recorded four superseded pending runs. The coordinator cancelled the five superseded runs after checks of their repository, pull request branch, event, workflow and replacement head.';
