@@ -5983,6 +5983,7 @@ ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
 l: 'fix(installer): defer plugin upgrades during active Codex sessions';
 no: 131; :url <pull/131>; s: 'open'; ev: <pull/131/files>, c:6804d8d11e53548f7394042ae1fdab93af8acf04, c:49566014e6d2eb050de24d321832d34665076473;
 i: 'codex-plugin-install-active-session-continuity';
+v: 'After PR 121 landed, the unguarded strict control reported missing_original_cache on the same-cache upgrade. On the integrated installer path, --installer --require-continuity passed in the isolated native PTY with the original hooks, subsequent upgrade and rollback.';
 f: :nativeCodexHookUpgradeQualification;
 on: :codexPluginActiveSessionDeferral, :codexHookUpgradeReview, :cliInstaller, rg:;
 n: 'In disposable Codex 0.174 and 0.175 sessions, replacement of the cache removed the approved hook path. Codex reported trust_error before it started the hook command.';
