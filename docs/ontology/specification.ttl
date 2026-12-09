@@ -705,7 +705,7 @@ i: cl:dashboard.rs;
 t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :lostTixInvestigation.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification, :lostTixInvestigation.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -716,8 +716,21 @@ c: 'A watch signals status changes. The dashboard also polls while the page is v
 i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashboard\/local.rs, cl:dashboard\/invalidation.rs,
   cl:dashboard\/dashboard.js, cl:agent.rs, cl:lifecycle.rs, <crates/cli/README.md#open-the-local-dashboard>;
 t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
-  qa:dashboard_browser.mjs, q:watch.rs;
-r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity.
+  qa:dashboard_browser.mjs, q:watch.rs,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>;
+r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+  :agentActivityDashboardQualification.
+
+:agentActivityDashboardQualification a k:;
+u: :agentWorkflows;
+l: 'Agent activity dashboard qualification';
+c: 'Use separate scoped claims and worktrees to check Codex and Claude Code activity. Check the accepted comment, commit and file paths in the dashboard with a separate read-only viewer. Check that each file batch stays with its original claim generation when the worker changes tasks before the file timer expires. After service and collector restart, check that a pending batch is sent and that a replay returns its original cursor.';
+i: h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/agent-launch.py, cl:dashboard.rs;
+t: qa:agent_activity.py, qa:agent_turn.py, qa:dashboard_browser.mjs, qa:file_activity.py, qa:git_activity.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>;
+r:seeAlso :localAgentActivityDashboard, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+  :agentActivityDashboardQualificationChange.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;

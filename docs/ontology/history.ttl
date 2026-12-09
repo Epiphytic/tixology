@@ -2383,6 +2383,37 @@ n: 'Read current ownership from the scoped status endpoint. Keep accepted run at
 ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
   cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
 
+:history :includes :agentActivityDashboardQualificationChange.
+
+:agentActivityDashboardQualificationChange a pr:;
+l: 'docs(ontology): record agent activity dashboard qualification';
+no: 111; :url <pull/111>; s: 'open';
+ev: <pull/111/files>, c:327452a1201f2b150980ff0cfc8359e4903e9440;
+n: 'This graph update also records the verified merge commits and times for pull requests 91 and 102.';
+i: 'agent-activity-dashboard-qualification';
+f: :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange,
+  :boundFileActivityChange, :localAgentActivityDashboardChange;
+on: :agentActivityDashboardQualification, :localAgentActivityDashboard, :taskActionEvidence,
+  :boundHostActivity, :boundGitActivity, :boundFileActivity, rg:;
+n: 'Independent Claude Opus review accepted the phase 6 evidence. The paired Codex and Claude Code checks used distinct scoped claims and worktrees on disposable SQLite. The checks used agent-turn versions 0.11.0, 0.12.0 and 0.13.0. The 0.12.0 check used the slot plugin binary with a different outer session binary. The signed records retain earlier gaps in automatic Stop receipts and one Git ref update.';
+v: 'The scoped viewer followed the phase to the claimed tix and its worktree. It showed the accepted comment, observed commit and file paths. Signed DEV reads confirmed activity in the existing repository-only rollout.';
+v: 'The same-signer Codex handoff took 1,222.50 ms from the first file write to the second signed claim. Each file appeared once under its original generation. After service and collector restart, the pending batch drained 228.68 ms after the service was ready. Replay kept its original cursor and action count.';
+v: 'The collector comparison used three paired runs with 20 Git status measurements per run. The loads were idle, 50 paced writes and a burst of 2,000 files.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=587>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1023>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1011>,
+  qa:agent_activity.py, qa:agent_turn.py, qa:dashboard_browser.mjs, qa:file_activity.py, qa:git_activity.py, st:, ht:, ot:.
+
+:retainAgentActivityDashboardRolloutLimits a d:;
+l: 'Keep the existing repository-only rollout limits';
+in: :agentActivityDashboardQualificationChange;
+on: :agentActivityDashboardQualification;
+n: 'Keep the rollout within the Tixology DEV repository. Keep three worker slots and the 10-second file timer.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>.
+
 :history :includes :pendingApprovalWaitChange.
 
 :pendingApprovalWaitChange a pr:;
@@ -4968,7 +4999,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :workflowRoleStartupIntakeChange a pr:;
 l: 'fix(workflow): give each agent actionable Tix intake';
-no: 91; :url <pull/91>; s: 'open';
+no: 91; :url <pull/91>; s: 'merged';
+m: c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79; at: '2026-12-08T22:13:30Z'^^dt:;
 f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
 on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, :executionTraces, :executionTraceReports, :verification, :privateRunnerFleetRecovery, rg:;
 n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
@@ -5120,7 +5152,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :optionalBeadsSyncChange a pr:;
 l: 'feat(integrations): add opt-in Beads sync';
-no: 102; :url <pull/102>; s: 'open';
+no: 102; :url <pull/102>; s: 'merged';
+m: c:9f6d591ddacf146575cec80525a6c6fccb9f4076; at: '2026-12-08T23:02:19Z'^^dt:;
 i: 'optional-beads-sync';
 on: :outboundBeadsSync, :tasks, :beadsImports, rg:;
 n: 'Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. Pass the task ID to tix status after an argument terminator. A valid task ID that starts with a hyphen is then read as a literal ID and not as an option. This record includes both ontology updates and the merge details for PR 100.';
