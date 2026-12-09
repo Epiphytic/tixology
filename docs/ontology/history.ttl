@@ -5514,13 +5514,14 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :stackIntegrationEvidenceChange.
 
-:stackIntegrationEvidenceChange a :Change;
-l: 'Add a reproducible evidence packet for the reviewed PR 79 stack integration';
+:stackIntegrationEvidenceChange a pr:;
+no: 119; :url <pull/119>; s: 'open'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+l: 'test(workflow): verify reviewed stack integration evidence';
 i: 'workflow-reviewed-stack-integration';
 f: :w2dBuilderScopeWakePreviewChange, :slot3RetainedHostExitQualification, :workflowLifecycleQualificationChange;
 on: :stackIntegrationEvidenceVerification, :workflowBuilderScopeWakePreview, :workflowRuntimePinning,
   :cliReleasePublication, :verification, rg:;
-n: 'The change starts from main at dd364f68b651d88397f98970a25145b39d4de4d2 on branch docs/stack-integration-evidence-dec09. On 2026-12-09 it had no commit and no pull request. Use this IRI for the change until a pull request is open.';
+n: 'The change starts from main at dd364f68b651d88397f98970a25145b39d4de4d2 on branch docs/stack-integration-evidence-dec09. The signed evidence packet is in PR 119 at commit f7973c2.';
 n: 'The reviewed source has 15 new files and no changes to tracked files. The SHA-256 of the sorted sha256 manifest of these files is 7ca61144d64afc8394e651dfbcca65526d4814a56dbf365e5acfab49346d452c. The verifier qa/stack_integration_evidence.py has SHA-256 1eade4cefa4798209a691a1236814574a87d433b49edabc2cdf4643bbc5a5b63. Its tests qa/test_stack_integration_evidence.py have SHA-256 c681b5a9558d7d935b913882d59615f0e0f0c5af6d2ffa665477dcc1466432cb. The pins have SHA-256 59130a16bcff6fc59342be87b5b2f404f4255c9088e692d489009a5232e6322d. The GitHub receipts have SHA-256 45036b2494fa67d644d1cd04df2817a21db74a835370e9c24c82828741c6fda3.';
 n: 'The packet supports the rework of workflow-reviewed-stack-integration in comment 1199. It adds the verifier, its tests and retained receipts under qa/fixtures/stack-integration-evidence. The fixture README describes each record and the reproduction commands. The retained service readback records the unconsumed changes_requested review at readiness 697 for revision 2 at the PR 79 head. It also records the supported hold 69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e for the same generation and revision. The prior verdict stays in effect. Only an authorized service transition can settle it.';
 n: 'PR 78 merged reviewed head 55250356f4f985ee0691bf415141ce4b20729080 as ce2494b297ddcee161e6a2169875200a7e8a8e6b at 2026-12-07T17:27:20Z, with first parent eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e. PR 79 merged reviewed head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 as 0612e111264573b3685f9e1bf30ae5643314b329 at 2026-12-07T17:44:26Z, with first parent ce2494b297ddcee161e6a2169875200a7e8a8e6b. Each reviewed head has the same tree as its merge. Both merges are ancestors of dd364f68b651d88397f98970a25145b39d4de4d2. The merges changed 15 and 6 paths. None of these paths matches the 20 Release checks pull request path rules. GitHub reports zero check runs and zero commit statuses on each reviewed head.';

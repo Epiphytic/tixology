@@ -2216,7 +2216,7 @@ i: qa:stack_integration_evidence.py, qa:fixtures\/stack-integration-evidence\/RE
   qa:fixtures\/stack-integration-evidence\/phase-native.json, qa:fixtures\/stack-integration-evidence\/phase-worker.json;
 t: qa:test_stack_integration_evidence.py;
 r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliReleasePublication,
-  :stackIntegrationEvidenceChange, :retainHistoricalReleaseFailures.
+  :stackIntegrationEvidenceChange, :retainHistoricalReleaseFailures, <https://github.com/Epiphytic/tixology/pull/119/files>.
 
 :workflowBuilderScopeWakePreview r:seeAlso :stackIntegrationEvidenceVerification.
 :workflowRuntimePinning r:seeAlso :stackIntegrationEvidenceVerification.
