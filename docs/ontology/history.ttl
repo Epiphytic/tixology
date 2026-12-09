@@ -1235,6 +1235,38 @@ on: :taskActionEvidence,wf:,rg:;
 n: 'The signed review of proposal 9b7652b6895bbe1136966743d55d13c5ad52ab304ceda79be65a235f1658d822 was approved by reviewer public signer 68e939a39ccf for proposer public signer 61dd151d8109. The receipt records version 5 of source specification at /spec/repository/. Preserve the five approved design assertions and link the delivered capability separately.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>, <pull/35/files>, st:.
 
+:history :includes :taskCommandExecutionHistoryChange.
+
+:taskCommandExecutionHistoryChange a pr:;
+l: 'feat(actions): add scoped tix command execution history';
+no: 112; :url <pull/112>; s: 'open';
+n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
+v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
+v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
+ev: c:96540464eef301e9d3484cac013cd053eecad069, c:77287ea949a8147e4b1e110c33c9486ba14367bd, qa:command_history_upgrade.py, test:command_executions.rs;
+ev: <pull/112/files>, c:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea;
+v: 'Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
+v: 'The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.';
+ev: c:3a099a740c71a5c5749c2d342ea4f27b57cffd04, qa:rdf_revision_index.py;
+v: 'The native schema 23 pin migration test reproduced a duplicate command history index after the fixture restored the older schema. The fixture now drops that index before replay. The migration test and all 17 active native unit tests passed.';
+ev: <blob/main/qa/fixtures/restore_workflow_schema_25.sql>, <pull/112/files>;
+i: 'dashboard-command-history-model';
+on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
+n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.';
+v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
+  <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
+  <blob/main/crates/domain/src/actions/command_executions.rs>, ms:0047_command_execution_index.sql,
+  test:command_executions.rs, st:, ht:, ot:.
+
+:readCommandExecutionsFromActionEvidence a d:;
+l: 'Use signed action evidence as the source of command execution graphs';
+in: :taskCommandExecutionHistoryChange;
+on: :taskCommandExecutionHistory, :taskActionEvidence;
+n: 'Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times.';
+ev: <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/command_executions.rs>,
+  ms:0047_command_execution_index.sql.
+
 :workflowHandoffPlan a pr:;
 l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
 no: 31; :url <pull/31>; s: 'merged';
@@ -5464,7 +5496,8 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
-no: 107; :url <pull/107>; s: 'open';
+no: 107; :url <pull/107>; s: 'merged';
+m: c:7147292af61a4017d96875486fc2b3f9f4e887e3; at: '2026-12-09T09:45:42Z'^^dt:;
 on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
 n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
 v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
@@ -5637,7 +5670,8 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 :history :includes :stackIntegrationEvidenceChange.
 
 :stackIntegrationEvidenceChange a pr:;
-no: 119; :url <pull/119>; s: 'open'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+no: 119; :url <pull/119>; s: 'merged'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+m: c:c02564cc2b5692614c39e53744e19692d342a609; at: '2026-12-09T10:28:21Z'^^dt:;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
 l: 'test(workflow): verify reviewed stack integration evidence';

@@ -748,7 +748,7 @@ i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashb
 t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
   qa:dashboard_browser.mjs, q:watch.rs,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>;
-r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+r:seeAlso :cli, :watches, :taskActionEvidence, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity,
   :agentActivityDashboardQualification.
 
 :agentActivityDashboardQualification a k:;
@@ -1631,7 +1631,20 @@ c: 'Signed run registration binds the reporter and current tix claim generation.
 i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
 t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
 c: 'The version 1 Git ref update payload accepts an optional scope. Worktree scope requires HEAD. Repository scope requires a named ref and omits the worktree HEAD. Existing payloads without scope remain valid. The payload allows optional old_target and new_target fields for a HEAD observation. Each supplied target must be a valid refs/heads/ name. A ref observation can describe a symbolic target change while the object IDs stay the same or are absent. The payload carries separate commit and author times when supplied.';
-r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+r:seeAlso :agentActivityDashboardActionApiPlan, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+
+:taskCommandExecutionHistory a k:;
+u: :taskActionEvidence;
+l: 'Read the named command execution graph for a tix';
+c: 'Register a signed action run for the current tix claim. Append a version 1 command_execution event with POST /tasks/{id}/actions. Supply display text in command. Supply the completion time in completed_at_ms as Unix epoch milliseconds. Supply either exit_code or signal. Supply duration_ms when available. Remove secrets from the display text before submission. Use 1 to 1,024 bytes of UTF-8 text that has at least one non-whitespace character. The server refuses control characters, line separators and bidirectional formatting characters in the display text.';
+c: 'The server stores each distinct execution under its event ID and registered run ID. The run records the originating claim generation. With current tix read access, the original reporter can submit an exact retry to get its first receipt. A retry with different content fails. New appends require the original reporter and current claim generation. The action evidence limits, expiration and purge also apply to command executions.';
+c: 'Use GET /tasks/{id}/command-executions to read pages. Set limit to a number from 1 through 20. The default is 20. Use GET /tasks/{id}/command-executions/latest to read at most one execution. Both routes require current tix read access. The graph field contains the JSON-LD context and named graph urn:tixology:command-executions:{project}:{tix}. Each execution has type CommandExecution. Each execution IRI adds its run ID and event ID to the graph IRI. History sorts by decreasing completion time. For equal completion times, the most recently stored execution comes first.';
+c: 'Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.';
+i: d:actions.rs, d:actions\/input.rs, d:actions\/command_executions.rs, d:lib.rs, m:0047_command_execution_index.sql;
+c: 'For a new command event, the completion time may be at most (server receipt time in whole seconds + 300) times 1,000 milliseconds. The boundary is inclusive. Exact replay returns the original receipt, including for an older stored event, while conflicting replay fails.';
+c: 'The latest endpoint excludes historical executions whose completion time exceeded that limit at their original receipt. History pages retain the original records and order. The latest graph can therefore differ from the first history entry or be empty if every retained entry exceeds the limit.';
+t: q:command_executions.rs, qa:rdf_revision_index.py, qa:command_history_upgrade.py, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange, <https://github.com/Epiphytic/tixology/pull/112>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
