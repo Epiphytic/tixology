@@ -5244,8 +5244,11 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :taskCommandExecutionHistoryChange.
 
-:taskCommandExecutionHistoryChange a :Change;
-l: 'Add a scoped command execution graph for each tix';
+:taskCommandExecutionHistoryChange a pr:;
+l: 'feat(actions): add scoped tix command execution history';
+no: 112; :url <pull/112>; s: 'open';
+ev: <pull/112/files>, c:a4907366c95d4dd39eb108ed5b96d3aef6fd4294, c:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea;
+v: 'Two new behavior tests failed on the base. The command history and action suites passed ten tests on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
 i: 'dashboard-command-history-model';
 on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
 n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91 and 102.';

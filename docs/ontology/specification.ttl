@@ -1580,7 +1580,7 @@ c: 'Use GET /tasks/{id}/command-executions to read pages. Set limit to a number 
 c: 'Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.';
 i: d:actions.rs, d:actions\/input.rs, d:actions\/command_executions.rs, d:lib.rs, m:0047_command_execution_index.sql;
 t: q:command_executions.rs;
-r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange.
+r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange, <https://github.com/Epiphytic/tixology/pull/112>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
