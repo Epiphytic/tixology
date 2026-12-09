@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5509,3 +5511,30 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :loopbackSpiffeMtlsQualificationChange.
+
+:loopbackSpiffeMtlsQualificationChange a :Change;
+i: 'spiffe-loopback-mtls-test-service', 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4';
+ev: c:911a0529f57a8d095a990dc2eba2f04d12d653c9,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>;
+l: 'test(native): qualify SPIFFE mTLS through a loopback handshake';
+f: fp:;
+on: :spiffe, :verification, rg:;
+n: 'A test-only module starts the native X.509 listener on an available IPv4 loopback port. The production listener code does not change. Each test creates a root CA, an intermediate CA, a server certificate for two host names and a client SPIFFE leaf. The test client uses TLS 1.3 and verifies the server certificate with the test root.';
+n: 'The handshake rejects a missing client certificate with certificate_required, an untrusted issuer and a URI SAN outside the configured trust domain with unknown_ca, and an expired or not yet valid leaf with certificate_expired. A trusted leaf with a different workload ID completes the handshake. The test application then returns HTTP 403. The client rejects a server name that is not in the server certificate.';
+n: 'The test application receives the SPIFFE ID from the verified peer and ignores an X-SPIFFE-ID request header. Each combination of two TLS server names, two Host headers and two routes returns the verified ID with a valid certificate and certificate_required without one.';
+n: 'The runtime stops before the test removes the server key and the temporary directory. After a successful scenario and after an injected panic, the tests verify that the key and directory are removed and that the port refuses connections. On Unix the directory and key have no group or other permissions.';
+n: 'The tests use the read-only peer authentication path and a test router. They do not send signed mutation headers, use TLS 1.2, rotate certificates or exercise the project routes. Deployed edge ingress and production certificates are optional for this qualification and remain untested.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: from the repository root. On December 9, 2026 on macOS at base dd364f6 with the staged candidate, the x509:: filter ran 13 tests, including the 12 loopback tests, and all passed in 0.05 seconds.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology after the candidate files are present.';
+n: 'This change records the merge commits and times of PR 105 and PR 110 in the history graph.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, b:crates\/native\/src\/x509.rs, qa:README.md\#loopback-spiffe-mtls,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, st:, ht:, ot:.
+
+:qualifySpiffeMtlsOnLoopback a d:;
+l: 'Qualify native SPIFFE mTLS with a real loopback handshake';
+in: :loopbackSpiffeMtlsQualificationChange;
+on: :spiffe, :verification;
+n: 'Use a real TLS handshake between a test client and the native listener on loopback to qualify certificate rejection and the verified peer identity. Keep the test CA, keys and listener private to each test and remove them at the end. Do not require a deployed edge or production certificates for this qualification.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, qa:README.md\#loopback-spiffe-mtls.
