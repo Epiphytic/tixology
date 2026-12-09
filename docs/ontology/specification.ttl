@@ -1738,7 +1738,7 @@ c: 'The operator patch uses the current reviewer configuration for each intake c
 c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
 i: <deploy/native-pool/setup-phase.py>, <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
 t: qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, q:repository_ontology.rs;
-r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange, :configuredNativePoolReviewerSetupChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
