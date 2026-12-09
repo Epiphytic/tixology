@@ -828,8 +828,12 @@ if os.environ.get("TEST_DETACHED_HANDOFF") and ticket == "ticket-1":
     mode = os.environ["TEST_DETACHED_HANDOFF"]
     operation = "review-ready" if mode == "alias" else f"prepare-{mode}-handoff"
     assert context["handoff_protocol"] == "detached-review-v1"
-    subprocess.run([sys.executable, hook, operation, "a" * (64 if mode == "hold" else 40),
-                    "Verified fixture evidence."], check=True)
+    if not os.environ.get("TEST_HOLD_WITHOUT_SUCCESSOR"):
+        owner = os.environ.get("TEST_HOLD_NEXT_OWNER", "a" * 64)
+        argument = owner if mode == "hold" else subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True).strip()
+        subprocess.run([sys.executable, hook, operation, argument,
+                        "Verified fixture evidence."], check=True)
 elif action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
@@ -843,8 +847,14 @@ if death == "after-stop":
             fake_host.chmod(0o700)
             command = [fake_host]
             cwd = self.directory / "repo"
-            cwd.mkdir(exist_ok=True)
-            subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
+            if not cwd.exists():
+                cwd.mkdir()
+                subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Fixture base"],
+                    cwd=cwd, check=True,
+                )
         args = ["--loop", state_dir, "--max-tickets", str(max_tickets), "--",
                 *command, HOOK, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]
@@ -1085,6 +1095,39 @@ if death == "after-stop":
         self.assertEqual(release["action"], "hold")
         self.assertEqual(release["next_owner"], "a" * 64)
         self.assertEqual(next_turn["ticket"], "ticket-2")
+
+    def test_clean_exit_without_successor_recovers_same_claim_and_replays_hold(self):
+        self.detached_handoff("hold")
+        self.env["TEST_HOLD_WITHOUT_SUCCESSOR"] = "1"
+        first, directory = self.worker_loop(complete=False, activity=True)
+        self.assertNotEqual(first.returncode, 0)
+        [exit_path] = directory.glob("claim-*/binding.json.exit.json")
+        exit_record = json.loads(exit_path.read_text())
+        self.assertEqual(exit_record["state"], "review_required")
+        self.assertEqual(exit_record["exit_status"], 0)
+        previous_turns = [payload for _, payload in self.deliveries()]
+        self.assertEqual([turn.get("action") for turn in previous_turns], [None])
+        receipt_path = self.binary_log.with_suffix(".release")
+        self.assertFalse(receipt_path.exists())
+
+        self.env.pop("TEST_HOLD_WITHOUT_SUCCESSOR")
+        self.env.update(TEST_RESUME_FIRST="1", TEST_HANDOFF_LOST_RESPONSE="1",
+                        TEST_HOLD_NEXT_OWNER="c" * 64)
+        recovered, _ = self.worker_loop(complete=False, activity=True, state_dir=directory,
+                                        max_tickets=1)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        first_stop, second_stop, hold, replay = [payload for _, payload in self.deliveries()]
+        self.assertNotEqual(first_stop["turn_id"], second_stop["turn_id"])
+        self.assertEqual(hold, replay)
+        binding = exit_record["binding"]
+        self.assertEqual((hold["ticket"], hold["claim"], hold["generation"]),
+                         (binding["ticket"], binding["claim"], binding["generation"]))
+        self.assertEqual((hold["action"], hold["revision"], hold["next_owner"]),
+                         ("hold", 1, "c" * 64))
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual((receipt["state"], receipt["operation_id"], receipt["next_owner"]),
+                         ("held", hold["operation_id"], hold["next_owner"]))
+        self.assertFalse(list(directory.iterdir()))
 
     def test_worker_loop_recovers_accepted_release_after_supervisor_death(self):
         self.detached_handoff()

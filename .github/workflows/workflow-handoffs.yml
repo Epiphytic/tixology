@@ -64,5 +64,6 @@ jobs:
           cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
           cargo build --locked --manifest-path crates/native/Cargo.toml
           (cd crates/worker && worker-build --release --locked)
+          python3 qa/test_codex_hook_upgrade.py
           python3 qa/agent_turn.py
           bash qa/ordinary-handoff.sh "$CARGO_TARGET_DIR/debug/tix" "$CARGO_TARGET_DIR/debug/tixology-native"

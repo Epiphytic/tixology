@@ -371,8 +371,15 @@ impl Operation<'_> {
             ));
         }
         self.check_detached_work_revision(id, input.revision)?;
-        if self.has_current_claim_review_readiness(id, &input.generation)? {
-            return Err(conflict("existing claim review controls this lease"));
+        let legacy = self.legacy_review_for_detachment(
+            &node,
+            &input.claim_id,
+            &input.generation,
+            input.revision,
+            input.next_owner.as_deref(),
+        )?;
+        if let Some(head) = &input.artifact_head {
+            self.check_detached_legacy_rejected_head(id, input.revision, head)?;
         }
         self.detached_watch(id)?;
         let released = self.query(
@@ -405,6 +412,9 @@ impl Operation<'_> {
         let mut reply = self.detached_current(id)?;
         reply["operation_id"] = json!(input.operation_id);
         reply["released"] = json!(true);
+        if let Some(legacy) = legacy {
+            reply["legacy_review"] = legacy;
+        }
         self.save_detached_receipt(id, &input.operation_id, action, &exact, reply)
     }
 
