@@ -1239,7 +1239,8 @@ ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>,
 
 :taskCommandExecutionHistoryChange a pr:;
 l: 'feat(actions): add scoped tix command execution history';
-no: 112; :url <pull/112>; s: 'open';
+no: 112; :url <pull/112>; s: 'merged';
+m: c:11a06d8eb3b5909d292abd765e34837884ed8019; at: '2026-12-09T11:13:25Z'^^dt:;
 n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
 v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
 v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
@@ -2421,7 +2422,8 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :hourlyBuildSupervisionChange a pr:;
 l: 'feat(ops): verify hourly build recovery';
-no: 116; :url <pull/116>; s: 'open';
+no: 116; :url <pull/116>; s: 'merged';
+m: c:b016790948d66c718f14f4ac36191eedfad690ea; at: '2026-12-09T12:36:18Z'^^dt:;
 f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
@@ -5243,7 +5245,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowSuggestionPoolReplayQualificationChange a pr:;
 l: 'test(workflow): compare signed suggestion replay across both hosts';
-no: 129; :url <pull/129>; s: 'open'; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
+no: 129; :url <pull/129>; s: 'merged';
+m: c:8616e9ddd4843632a4edc349c21e3f4c81bff427; at: '2026-12-09T11:44:17Z'^^dt:; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
 i: 'workflow-handoffs-2a';
 f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
 on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;
@@ -5541,7 +5544,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :nativePoolSubmittedArtifactReviewChange a pr:;
 l: 'fix(pool): review the exact signed implementation artifact';
-no: 113; :url <pull/113>; s: 'open';
+no: 113; :url <pull/113>; s: 'merged';
+m: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf; at: '2026-12-09T12:00:33Z'^^dt:;
 i: 'pool-slot2-review-routing-source-21c98edc';
 f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
   :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
@@ -5897,6 +5901,18 @@ ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df83
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-quarantined-ready-eligibility/turns?after=1035>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dev-detached-canary-08201642-review/turns?after=806>,
   b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, qa:test_native_pool_slot_capacity.py.
+
+:history :includes :boundClaimCanonicalTempChange.
+
+:boundClaimCanonicalTempChange a pr:;
+no: 148; :url <pull/148>; s: 'open';
+l: 'test(qa): run bound claim checks under symlinked temporary roots';
+on: :workflowRoleStartupIntake, rg:;
+i: 'qa-bound-claim-canonical-temp';
+n: 'The signed bound-claim fixture resolves its own temporary directory before setting its XDG config and state roots. The normal workflow runner deliberately supplies a directory alias. This changes the fixture and keeps the CLI directory checks intact.';
+v: 'The standalone fixture previously failed trace enable with ENOTDIR on native SQLite and local workerd when the temporary directory had a symlink component. Both passed after canonicalization. Both hosts completed the full workflow with ordinary and aliased roots. Direct CLI use with a symlinked config still failed with ENOTDIR without creating state or config.';
+ev: <pull/148/files>, c:e0e4d341fce0c2dbbb62197bbcb2675cecf9eb40, qa:bound_claim_next.py, qa:run.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/qa-bound-claim-canonical-temp/turns?after=1520>.
 
 :history :includes :nativeBoundHostReceiptIdentityChange.
 
