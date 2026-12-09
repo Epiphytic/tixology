@@ -1,0 +1,21 @@
+{
+  "host": "Workerd",
+  "reviewed_head": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+  "argv": [
+    "python3",
+    "/tmp/tix-stack-witness.80j1Aa/work/qa/workflow_builder_direct_wake_preview.py",
+    "worker",
+    "/Users/newuser/repos/tixology/crates/identity/target/release/tixology-sign",
+    "/tmp/tix-stack-witness.80j1Aa/work/crates/worker/wrangler.phase-repeat.toml",
+    "--phase-wake"
+  ],
+  "started": "2026-12-07T23:30:25.900575+00:00",
+  "completed": "2026-12-07T23:30:29.423496+00:00",
+  "seconds": 3.523,
+  "exit": 0,
+  "fixture_sha256": "01e6781e4eea5b87d2eb772187662a1424893c3c1e6b909b8f3e018c4013df7e",
+  "wasm_sha256": "b82f97286b84e09894826211be77358d4876523ad49c94d1c70c8144d90a6f67",
+  "config_sha256": "1d0fa62dd45c92442b8a04f2a43f1aff43cada64f40ce191b8fbbeecd2b8f753",
+  "stdout": "Scoped builder changes matched phase-blocked, restored, claimed and revoked readiness after restart\n",
+  "stderr": ""
+}
