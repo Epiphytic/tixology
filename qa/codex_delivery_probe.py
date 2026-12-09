@@ -57,9 +57,9 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.read(size), self.headers.get("x-codex-turn-metadata"), {RULE, PROMPT},
             fixture_handoff=HANDOFF,
         )
-        with self.server.records_lock:
-            self.server.records.append(record | {"receipt": receipt})
         if "gap" in record:
+            with self.server.records_lock:
+                self.server.records.append(record | {"receipt": receipt})
             self.send_error(400)
             return
         if receipt == 1:
@@ -79,15 +79,18 @@ class Handler(BaseHTTPRequestHandler):
                 "content": [{"type": "output_text", "text": "Fixture done.", "annotations": []}],
                 "status": "completed",
             }
-        self.respond(receipt, item)
+        response_id = f"resp_{receipt}"
+        self.respond(response_id, item)
+        with self.server.records_lock:
+            self.server.records.append(record | {"receipt": receipt, "response_id": response_id})
         if "parent_turn" in record:
             self.server.child_received.set()
 
-    def respond(self, attempt, item):
+    def respond(self, response_id, item):
         events = [
             {"type": "response.output_item.added", "output_index": 0, "item": item},
             {"type": "response.output_item.done", "output_index": 0, "item": item},
-            {"type": "response.completed", "response": {"id": f"resp_{attempt}", "output": [item]}},
+            {"type": "response.completed", "response": {"id": response_id, "output": [item]}},
         ]
         wire = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
         self.send_response(200)
@@ -138,7 +141,8 @@ def summarize(records, exit_status):
     }
 
 
-def scan_profile(root, canaries):
+def scan_profile(root, canaries, *, seeded_files=None):
+    seeded_files = seeded_files or {}
     markers = {form.encode() for value in canaries for form in (value, json.dumps(value)[1:-1])}
     hits = 0
     for folder, _, files in os.walk(root):
@@ -146,12 +150,14 @@ def scan_profile(root, canaries):
             path = Path(folder) / name
             if not path.is_symlink() and path.is_file():
                 data = path.read_bytes()
-                hits += any(marker in data for marker in markers)
+                if data != seeded_files.get(path):
+                    hits += any(marker in data for marker in markers)
     return hits
 
 
-def probe(*, overrides=(), extra_environment=None, scan_canaries=()):
-    codex = shutil.which("codex")
+def probe(*, executable=None, overrides=(), extra_environment=None, scan_canaries=(),
+          inspect_receipts=None):
+    codex = executable or shutil.which("codex")
     if not codex:
         return {"result": "unconfirmed", "reason": "codex_unavailable"}
     with tempfile.TemporaryDirectory(prefix="codex-delivery-") as temporary, FixtureServer() as server:
@@ -160,13 +166,15 @@ def probe(*, overrides=(), extra_environment=None, scan_canaries=()):
         fixture = root / "fixture"
         state.mkdir()
         fixture.mkdir()
-        (fixture / "AGENTS.md").write_text(f"{RULE}\n", encoding="utf-8")
+        rules = fixture / "AGENTS.md"
+        rule_contents = f"{RULE}\n".encode()
+        rules.write_bytes(rule_contents)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             process = subprocess.run([
                 codex, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
-                "--enable", "multi_agent_v2", "--disable", "plugins",
+                "--enable", "multi_agent_v2", "--disable", "plugins", "--disable", "shell_snapshot",
                 "-c", 'model_provider="fixture"',
                 "-c", 'model_providers.fixture.name="fixture"',
                 "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{server.server_port}/v1"',
@@ -178,6 +186,9 @@ def probe(*, overrides=(), extra_environment=None, scan_canaries=()):
                 *overrides, "--model", "gpt-5", PROMPT,
             ], cwd=fixture, env={
                 "PATH": os.environ["PATH"], "HOME": temporary, "CODEX_HOME": str(state),
+                "TMPDIR": str(state), "XDG_CONFIG_HOME": str(state / "config"),
+                "XDG_DATA_HOME": str(state / "data"), "XDG_CACHE_HOME": str(state / "cache"),
+                "XDG_STATE_HOME": str(state / "state"),
                 "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
                 "NO_PROXY": "127.0.0.1", **(extra_environment or {}),
             }, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -190,7 +201,10 @@ def probe(*, overrides=(), extra_environment=None, scan_canaries=()):
             server.shutdown()
             worker.join()
         if scan_canaries:
-            report["profile_canary_hits"] = scan_profile(state, scan_canaries)
+            report["profile_canary_hits"] = scan_profile(
+                root, scan_canaries, seeded_files={rules: rule_contents})
+        if inspect_receipts is not None:
+            report.update(inspect_receipts(sorted(server.records, key=lambda record: record["receipt"])))
         return report
 
 

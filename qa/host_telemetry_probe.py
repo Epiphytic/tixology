@@ -272,7 +272,7 @@ class Messages(QuietHandler):
             self.reply(401, b"{}")
             return
         body = self.read_json()
-        projected = project_input(json.dumps(body))
+        projected = provider.project_input(json.dumps(body))
         messages = body["messages"]
         tools = {tool["name"] for tool in body.get("tools", [])}
         agent_tool = next((name for name in ("Agent", "Task") if name in tools), None)
@@ -288,7 +288,7 @@ class Messages(QuietHandler):
             return
         last = messages[-1]["content"]
         first_parent_request = (
-            any(block.get("text") == PROMPT for block in projected.get("blocks", []))
+            provider.is_parent(projected)
             and not (isinstance(last, list) and any(item["type"] == "tool_result" for item in last))
         )
         if agent_tool and first_parent_request:
@@ -296,7 +296,7 @@ class Messages(QuietHandler):
                 {"type": "tool_use", "id": f"toolu_fixture_{index}", "name": agent_tool,
                  "input": {"description": f"Fixture child {index}", "subagent_type": "fixture",
                            "prompt": prompt, "run_in_background": False}}
-                for index, prompt in enumerate(CHILDREN)
+                for index, prompt in enumerate(provider.children)
             ]
         elif "Bash" in tools and first_parent_request:
             content = [{"type": "tool_use", "id": "toolu_fixture_bash", "name": "Bash",
@@ -341,9 +341,14 @@ class Messages(QuietHandler):
 
 
 class Provider(LocalServer):
-    def __init__(self, drop_first):
-        super().__init__(Messages)
-        self.key = secrets.token_hex(32)
+    def __init__(self, drop_first, *, handler=Messages, key=None, projector=project_input,
+                 children=CHILDREN, is_parent=None):
+        super().__init__(handler)
+        self.key = key or secrets.token_hex(32)
+        self.project_input = projector
+        self.children = children
+        self.is_parent = is_parent or (lambda record: any(
+            block.get("text") == PROMPT for block in record.get("blocks", [])))
         self.lock = Lock()
         self.drop_first = drop_first
         self.receipts = 0
