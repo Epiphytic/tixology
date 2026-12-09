@@ -5122,10 +5122,11 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 :retainedReviewClaimsEvidenceChange a pr:;
 l: 'docs(workflow): reconcile signed receipts for retained pool claims';
 no: 109; :url <pull/109>; s: 'open';
-v: 'The integration check read 185 signed rows for the three incident records.';
+v: 'The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence.';
 ev: <pull/109/files>, c:5c0e76c49014cdc856e85e37b5816404ad98b530;
 i: 'pool-capacity-retained-review-claims';
-f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange, :immutableRdfRevisionIndexChange;
+f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange, :workflowRoleStartupIntakeChange, :optionalBeadsSyncChange;
+n: 'This change records the merged states, merge commits and merge times of PR 91 and PR 102.';
 on: :lostTixInvestigation, :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :phasedCoordinatorGuidance, rg:;
 n: 'On December 8, 2026, the signed dashboard hold released slot 3. The claim contention tix completed. The stack integration and W2a leases kept their original generations.';
 n: 'The signed review records show changes requested for stack integration and deferral for W2a. The status reads confirm claim state. Host activity requires separate evidence.';
@@ -5144,7 +5145,8 @@ ev: <blob/main/docs/retained-review-claims.md>, c:95c202698e47e02581babfb342031d
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/deterministic-race-lease-conformance/turns?after=784>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
-  <pull/89>, <pull/90>, <pull/98>, <pull/100>, <pull/102>, c:ab13cbf25ead22e47c04af5127d4baf01842d579, st:, ht:, ot:.
+  <pull/89>, <pull/90>, <pull/91>, <pull/98>, <pull/102>, c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79,
+  c:9f6d591ddacf146575cec80525a6c6fccb9f4076, st:, ht:, ot:.
 
 :slot1DetachedReplayEvidenceChange a :Change;
 in: :retainedReviewClaimsEvidenceChange;
