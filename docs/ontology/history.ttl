@@ -1239,7 +1239,8 @@ ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>,
 
 :taskCommandExecutionHistoryChange a pr:;
 l: 'feat(actions): add scoped tix command execution history';
-no: 112; :url <pull/112>; s: 'open';
+no: 112; :url <pull/112>; s: 'merged';
+m: c:11a06d8eb3b5909d292abd765e34837884ed8019; at: '2026-12-09T11:13:25Z'^^dt:;
 n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
 v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
 v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
@@ -2421,7 +2422,8 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :hourlyBuildSupervisionChange a pr:;
 l: 'feat(ops): verify hourly build recovery';
-no: 116; :url <pull/116>; s: 'open';
+no: 116; :url <pull/116>; s: 'merged';
+m: c:b016790948d66c718f14f4ac36191eedfad690ea; at: '2026-12-09T12:36:18Z'^^dt:;
 f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
@@ -5224,7 +5226,9 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowSuggestionPoolReplayQualificationChange a pr:;
 l: 'test(workflow): compare signed suggestion replay across both hosts';
-no: 129; :url <pull/129>; s: 'open'; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
+no: 129; :url <pull/129>; s: 'merged';
+m: c:8616e9ddd4843632a4edc349c21e3f4c81bff427; at: '2026-12-09T11:44:17Z'^^dt:;
+ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
 i: 'workflow-handoffs-2a';
 f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
 on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;
@@ -5522,7 +5526,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :nativePoolSubmittedArtifactReviewChange a pr:;
 l: 'fix(pool): review the exact signed implementation artifact';
-no: 113; :url <pull/113>; s: 'open';
+no: 113; :url <pull/113>; s: 'merged';
+m: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf; at: '2026-12-09T12:00:33Z'^^dt:;
 i: 'pool-slot2-review-routing-source-21c98edc';
 f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
   :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
@@ -6062,3 +6067,23 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :spiffeLoopbackEdgeEvidenceChange.
+
+:spiffeLoopbackEdgeEvidenceChange a :Change;
+l: 'Record loopback SPIFFE mTLS evidence for the original edge qualification';
+on: :spiffe, :verification, rg:;
+i: 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4', 'spiffe-loopback-mtls-test-service';
+n: 'Signed decision 1029 accepts the loopback qualification for this build. Cloudflare tests are optional for this build. PR 115 supplies the local test fixture. Hosted checks and integration still apply to that PR.';
+n: 'The test-first evidence from companion comment 1181 records 11 expected failures before the fixture implementation and a separate expected failure for private file permissions.';
+n: 'The independent signed check in companion comment 1287 records 12 passing tests at 9052539f601279f8bed304e5bec17aa2b1bbe673. The X.509 module, loopback fixture and QA instructions are identical at 7326c68e880e4843b9656fd6130398144abc43de.';
+n: 'This history update records the verified merge commits and times for PR 112, PR 113, PR 116 and PR 129.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: in a clean checkout of 7326c68e880e4843b9656fd6130398144abc43de. The suite passed all 12 tests in 0.07 seconds on macOS 26.6 arm64 with Rust 1.96.1.';
+v: 'Run three pairs of suites in parallel with a separate temporary directory for each process. All six suites passed all 12 tests. Each temporary directory was empty at exit. Each suite took 0.075 to 0.081 seconds of elapsed time.';
+ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e4843b9656fd6130398144abc43de,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1180>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1028>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
+  <blob/main/docs/spiffe-loopback-qualification.md>, st:, ht:, ot:.

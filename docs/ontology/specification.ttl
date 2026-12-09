@@ -2418,3 +2418,6 @@ r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliRelease
 :cliReleasePublication r:seeAlso :stackIntegrationEvidenceVerification.
 
 :taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.
+
+:spiffe t: <https://github.com/Epiphytic/tixology/blob/7326c68e880e4843b9656fd6130398144abc43de/crates/native/src/x509/loopback.rs>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>, doc:spiffe-loopback-qualification.md.
