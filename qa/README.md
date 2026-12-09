@@ -359,8 +359,8 @@ Compare their times with the job and cleanup records.
 
 Use Ubuntu 24.04 with systemd as PID 1.
 Use the Ubuntu `needrestart` package from the 3.6-7ubuntu4 series.
-Install Python 3, a C compiler, and the standard APT and dpkg tools in the guest image.
-Start `bel-ci-supervisor.service` with the upstream installer.
+Install Python 3, a C compiler, GnuPG, and the Ubuntu `unattended-upgrades` package in the guest image.
+Use the offline installer below to start the test supervisor.
 Make sure the runner is idle before you prepare the fixture.
 Run this command as root in the guest.
 
@@ -371,7 +371,9 @@ python3 qa/bel_package_restart.py --disposable-guest prepare
 The fixture adds a systemd drop-in and starts an unrelated control unit.
 Both units load a library from a fixture Debian package.
 The update command replaces only that package.
-APT runs the Ubuntu `needrestart` hook in automatic mode.
+The fixture signs a local APT origin with a temporary key.
+The Ubuntu `unattended-upgrade` command reads only that origin for this test.
+The installed `needrestart` configuration controls the package restart.
 The command sends the APT log to standard error.
 Standard output contains one JSON record with the `needrestart` version, the package version, and the systemd invocation IDs before and after the update.
 
@@ -405,4 +407,134 @@ Use a fresh guest for the idle, unexpected-exit, reboot, and rollback tests.
 For the idle test, use `--expect eventual`. This command waits up to 60 seconds for the restart.
 For the reboot test, enable persistent journal storage in the guest image.
 Use the job record to verify cleanup.
-Use the Ubuntu unattended-upgrade log to verify the separate unattended update test.
+Use the unattended-upgrade log to verify the package transaction.
+
+### Optional GitHub test runner and held job
+
+Use a dedicated test GitHub App installation and a private test repository.
+Give the test runner access to the test repository only.
+Use the same upstream Git revision for the installer and supervisor.
+Use the Bel example configuration as the source for the test configuration.
+Set the App, account, paths, network, worker image, and verified asset values for the isolated test installation.
+Use the default `bel-ci` installation name for this fixture.
+Install the supervisor and worker from the upstream checkout as root.
+
+```sh
+bash scripts/runners/setup-bel-container.sh --config "$BEL_FIXTURE_CONFIG" --dry-run
+bash scripts/runners/setup-bel-container.sh --config "$BEL_FIXTURE_CONFIG"
+```
+
+`BEL_FIXTURE_CONFIG` is the path to the root-owned test configuration.
+The installer needs LXD with its own storage and network in the Ubuntu guest.
+The worker image and the Ubuntu package host can have different versions.
+The test App key, rootless Docker archives, runner assets, and test repository are installer inputs.
+
+Copy the contents of `qa/fixtures/bel-handoff-workload` to the root of the test repository.
+Put the workflow on the default branch of that repository.
+Run the workflow with a new gate ID for each job.
+
+```sh
+gate=$(openssl rand -hex 16)
+gh workflow run bel-update.yml --repo "$BEL_FIXTURE_REPOSITORY" -f "gate=$gate"
+```
+
+`BEL_FIXTURE_REPOSITORY` is the test repository in `OWNER/REPO` format.
+Use the test worker guest for the next steps.
+The gate directory in that guest is `/var/tmp/tix-bel-GATE_ID`.
+The action makes an `active.entered` file during the job.
+Wait for `active.entered` before the active job test.
+Use `touch active.release` in the gate directory to release the job.
+The action makes a `post.entered` file when the post action starts.
+Wait for `post.entered` before the post-job test.
+Use `touch post.release` in the gate directory to release the post action.
+A five-minute limit applies to each gate.
+The `post.complete` file records completion of the post action.
+Get the job record from GitHub to verify full cleanup and completion.
+
+For the active job test, run the package update after `active.entered` and before `active.release`.
+For the post-job test, release the active gate first.
+Run the package update after `post.entered` and before `post.release`.
+In both tests, compare the supervisor invocation ID with the ID from before the update.
+Release the held gate only after the package update ends.
+For the candidate, verify a successful post action, a successful job, and one subsequent supervisor start.
+
+Run the local gate test with this command.
+
+```sh
+python3 -m unittest discover -s qa -p test_bel_workload.py
+```
+
+
+### Offline supervisor and held workload
+
+Use a fresh Ubuntu 24.04 virtual machine for each scenario.
+Run the commands in the virtual machine as root.
+Record the exact upstream Git revisions used for the baseline and candidate.
+The baseline revision is `d2286b91f86be965b73f4bf72527351bb968ecc7`.
+
+Make the qualification marker after you confirm the virtual machine is disposable.
+The marker applies only to this boot.
+
+```sh
+install -m 600 /etc/machine-id /run/tixology-bel-qualification
+```
+
+Set `BEL_UPSTREAM_CHECKOUT` to the upstream checkout inside the virtual machine.
+Install the baseline with this command.
+
+```sh
+python3 qa/bel_offline_supervisor.py install --disposable-guest --upstream "$BEL_UPSTREAM_CHECKOUT"
+```
+
+For a candidate that supports the restart policy, add `--enable-restart`.
+The adapter uses the upstream remote supervisor installer, service, pool, broker, and worker HTTP requests.
+It supplies a local registration inventory and a local worker process.
+It supplies the supervisor command through a systemd drop-in.
+It uses no GitHub App key, runner registration, SSH service, or Docker service.
+Use a separate GitHub test to verify the complete worker installation and actual runner cleanup.
+
+Run the package fixture `prepare` command while the supervisor is idle.
+Make one workload offer with a new name.
+
+```sh
+work=/var/lib/tix-bel-offline/workload
+printf 'job1\n' > "$work/offer.tmp"
+mv "$work/offer.tmp" "$work/offer"
+```
+
+Wait for `job1/active.entered` in the workload directory.
+Run the package fixture `update --expect preserved` command.
+The baseline must report a restart and exit with status 1.
+The baseline workload must report interruption.
+For the candidate, verify that the package fixture exits with status 0.
+Verify that the workload has an active admission lease in `/var/lib/tix-bel-offline/state/admission.json`.
+Release the active phase with `touch "$work/job1/active.release"`.
+Wait for `job1/post.entered`.
+Read the admission record again.
+The lease must stay active during the post phase.
+
+For the separate post-phase test, run the update after `post.entered` in a fresh virtual machine.
+For the repeated update test, run a second update before releasing the held phase.
+For the candidate, the supervisor must keep its invocation ID while the post phase is held.
+Release the post phase with `touch "$work/job1/post.release"`.
+Wait for `job1/cleanup.complete`.
+Use the snapshot command with the first update timestamp to count subsequent supervisor starts.
+Verify that the lease is released and that there is one start.
+Offer a second workload with a new name.
+Release its active and post phases to verify that admission works again.
+
+For the unexpected-exit test, use `systemctl kill --kill-whom=all --signal=SIGKILL bel-ci-supervisor.service` in the disposable virtual machine.
+Record the interruption and the new invocation ID.
+For the reboot test, reboot the disposable virtual machine while the update request is pending.
+Restore the boot-local qualification marker before you run the package fixture again.
+Verify recovery and subsequent admission with a new workload.
+For the idle test, run the package fixture with `--expect eventual` and no offer.
+For the rollback test, wait for idle and run the candidate installer without `--enable-restart`.
+Compare the generated service and restart hook before and after rollback.
+Keep the package, journal, admission, and workload records for each scenario.
+
+To test the offline broker and worker without systemd, point `BEL_UPSTREAM_RUNNERS` at the upstream `scripts/runners` directory.
+
+```sh
+BEL_UPSTREAM_RUNNERS="$BEL_UPSTREAM_CHECKOUT/scripts/runners" python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py
+```

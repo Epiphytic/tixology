@@ -466,11 +466,30 @@ r:seeAlso :belSupervisorUpdateDrainVerificationChange.
 r:seeAlso <https://github.com/Epiphytic/tixology/pull/152/files>;
 u: :privateRunnerFleetRecovery;
 l: 'Observe a package restart in a disposable Ubuntu guest';
-c: 'The fixture prepares an installed Bel supervisor and a control service on Ubuntu 24.04 with systemd. It installs a test package with a shared library. The two services load the library. A local APT upgrade replaces the library and runs the installed needrestart hook. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.';
+c: 'The fixture requires an Ubuntu 24.04 virtual machine, a qualification marker for this boot and the offline supervisor unit drop-in. It prepares the Bel supervisor and a control service. The two services load a library from a test package. The fixture signs a local APT origin. The installed unattended-upgrade command replaces the package from that origin and uses the installed needrestart configuration. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.';
 c: 'The fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.';
 i: qa:bel_package_restart.py, <qa/README.md#bel-supervisor-restart-policy>;
 t: qa:test_bel_package_restart.py;
-r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence.
+r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence, :belHeldJobFixture, :belOfflineSupervisorFixture.
+
+:belOfflineSupervisorFixture a k:;
+u: :belPackageRestartFixture;
+l: 'Run a local workload with the Bel supervisor';
+c: 'The offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease, report job completion and report cleanup. The worker has independent active and post-job phases. The local test checks that the lease stays active through the post-job phase and is released after cleanup.';
+i: qa:bel_offline_supervisor.py, <qa/README.md#offline-supervisor-and-held-workload>;
+t: qa:test_bel_offline_supervisor.py;
+r:seeAlso :belHeldJobFixture, :belSupervisorUpdateDrainVerificationChange.
+
+:belHeldJobFixture a k:;
+u: :belPackageRestartFixture;
+l: 'Hold the Bel test job and its post action';
+c: 'The isolated test repository supplies a manually started workflow for a Linux x64 Bel test runner. The workflow starts a Node action with a new gate ID. The main action records the active phase. The post action reads the saved gate ID and records the post phase. Each phase writes an entry marker and waits for its own release marker before it writes its completion marker. A phase fails after five minutes without a release.';
+c: 'Use the two entry markers to select when to run the package upgrade. Use the completion markers and the GitHub job record to check the action after the upgrade.';
+i: <qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>;
+t: qa:test_bel_workload.py;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange.
 
 :cliInstaller a k:;
 u: :release;

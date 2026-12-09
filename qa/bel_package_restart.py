@@ -1,11 +1,14 @@
-"""Run the packaged needrestart APT hook in a disposable Ubuntu guest."""
+"""Run an unattended update from a signed local origin in a disposable Ubuntu guest."""
 
 import argparse
+from email.utils import formatdate
+import hashlib
 import json
 import os
 import platform
 from pathlib import Path
 import subprocess
+import stat
 import sys
 import tempfile
 import time
@@ -16,6 +19,8 @@ PACKAGE = "tixology-bel-restart-fixture"
 LIBRARY = Path(f"/usr/lib/{PACKAGE}/librestart-fixture.so")
 CONTROL_FILE = Path("/etc/systemd/system") / CONTROL
 DROP_IN = Path(f"/etc/systemd/system/{SUPERVISOR}.d/90-{PACKAGE}.conf")
+GUEST_MARKER = Path("/run/tixology-bel-qualification")
+OFFLINE_DROP_IN = DROP_IN.with_name("10-offline-fixture.conf")
 START_MESSAGE = "39f53479d3a045ac8e11786248231fbf"
 
 
@@ -53,10 +58,24 @@ def verify_guest():
         raise ValueError("Expected Ubuntu 24.04")
     if run("ps", "-p", "1", "-o", "comm=").strip() != "systemd":
         raise ValueError("Expected systemd as PID 1")
+    run("systemd-detect-virt", "--vm")
+    marker = GUEST_MARKER.lstat()
+    if (
+        not stat.S_ISREG(marker.st_mode) or marker.st_uid != 0 or marker.st_nlink != 1
+        or stat.S_IMODE(marker.st_mode) != 0o600
+        or GUEST_MARKER.read_text().strip() != Path("/etc/machine-id").read_text().strip()
+    ):
+        raise ValueError("Missing boot-local qualification marker for this guest")
     try:
         return package_version("needrestart")
     except ValueError as error:
         raise ValueError("Install the Ubuntu needrestart package in the test image") from error
+
+
+def verify_fixture_unit():
+    drop_ins = run("systemctl", "show", "-p", "DropInPaths", "--value", SUPERVISOR)
+    if str(OFFLINE_DROP_IN) not in drop_ins.split() or not OFFLINE_DROP_IN.is_file():
+        raise ValueError("Expected the offline fixture supervisor")
 
 
 def make_package(directory, version):
@@ -125,6 +144,65 @@ def classify(before, after, installed_version, expected_version=2):
     return "restarted"
 
 
+def publish_origin(directory, version):
+    repo = directory / "repo"
+    repo.mkdir(mode=0o755)
+    package = make_package(repo, version)
+    architecture = run("dpkg", "--print-architecture").strip()
+    record = run("dpkg-deb", "-f", str(package))
+    index = repo / "Packages"
+    index.write_text(
+        f"{record.rstrip()}\nFilename: ./{package.name}\n"
+        f"Size: {package.stat().st_size}\nSHA256: {hashlib.sha256(package.read_bytes()).hexdigest()}\n"
+    )
+    release = repo / "Release"
+    release.write_text(
+        f"Origin: TixologyBelFixture\nLabel: TixologyBelFixture\nSuite: fixture\n"
+        f"Codename: fixture\nDate: {formatdate(usegmt=True)}\n"
+        f"Architectures: {architecture}\nSHA256:\n"
+        f" {hashlib.sha256(index.read_bytes()).hexdigest()} {index.stat().st_size} Packages\n"
+    )
+    key_home = directory / "gnupg"
+    key_home.mkdir(mode=0o700)
+    gpg = ("gpg", "--batch", "--homedir", str(key_home))
+    run(*gpg, "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key",
+        "Tixology QA <qa@example.invalid>", "ed25519", "sign", "1d")
+    run(*gpg, "--output", str(directory / "fixture.gpg"), "--export")
+    run(*gpg, "--output", str(repo / "InRelease"), "--clearsign", str(release))
+    return repo
+
+
+def unattended_update(directory, version):
+    repo = publish_origin(directory, version)
+    source = directory / "fixture.list"
+    source.write_text(f"deb [signed-by={directory / 'fixture.gpg'}] file:{repo} ./\n")
+    (directory / "lists").mkdir()
+    main_config = directory / "fixture-main.conf"
+    main_config.write_text(
+        f'Dir::Etc::sourcelist "{source}";\n'
+        f'Dir::Etc::sourceparts "{directory / "no-source-parts"}";\n'
+        f'Dir::State::Lists "{directory / "lists"}";\n'
+        '#clear Unattended-Upgrade::Allowed-Origins;\n'
+        '#clear Unattended-Upgrade::Origins-Pattern;\n'
+        'Unattended-Upgrade::Origins-Pattern { "origin=TixologyBelFixture"; };\n'
+        'Unattended-Upgrade::Remove-Unused-Dependencies "false";\n'
+        'Unattended-Upgrade::Remove-New-Unused-Dependencies "false";\n'
+        'Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";\n'
+    )
+    apt_config = directory / "apt.conf"
+    apt_config.write_text(f'Dir::Etc::main "{main_config}";\n')
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NEEDRESTART_")}
+    env.update(APT_CONFIG=str(apt_config), DEBIAN_FRONTEND="noninteractive")
+    print(run("apt-get", "update", env=env), file=sys.stderr)
+    result = subprocess.run(
+        ["/usr/bin/unattended-upgrade", "--verbose"],
+        capture_output=True, text=True, env=env, timeout=300,
+    )
+    sys.stderr.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    result.check_returncode()
+
+
 def update(expect):
     version = int(package_version(PACKAGE)) + 1
     if version == 2:
@@ -133,17 +211,7 @@ def update(expect):
     with tempfile.TemporaryDirectory(prefix="bel-package-") as temporary:
         directory = Path(temporary)
         directory.chmod(0o755)
-        package = make_package(directory, version)
-        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", NEEDRESTART_MODE="a")
-        env.pop("NEEDRESTART_SUSPEND", None)
-        result = subprocess.run(
-            ["apt-get", "-y", "--no-download", "--no-install-recommends", "--no-remove",
-             "--only-upgrade", "install", str(package)],
-            capture_output=True, text=True, env=env, timeout=180
-        )
-        sys.stderr.write(result.stdout)
-        sys.stderr.write(result.stderr)
-        result.check_returncode()
+        unattended_update(directory, version)
     after = snapshot()
     installed_version = int(package_version(PACKAGE))
     result = classify(before, after, installed_version, version)
@@ -185,6 +253,8 @@ def main():
     args = parser.parse_args()
     try:
         needrestart = verify_guest()
+        unattended = package_version("unattended-upgrades")
+        verify_fixture_unit()
         if args.operation == "prepare":
             evidence = prepare()
         elif args.operation == "update":
@@ -196,7 +266,7 @@ def main():
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Fixture error: {error}", file=sys.stderr)
         return 2
-    print(json.dumps({"operation": args.operation, "needrestart": needrestart, **evidence}))
+    print(json.dumps({"operation": args.operation, "needrestart": needrestart, "unattended_upgrades": unattended, **evidence}))
     if args.operation != "update":
         return 0
     expected = "restarted" if args.expect == "eventual" else args.expect
