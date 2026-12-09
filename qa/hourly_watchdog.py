@@ -101,7 +101,8 @@ class Watchdog(unittest.TestCase):
         self.assertFalse(requests.exists())
         tick(62)
         self.assertEqual(len(requests.read_text().splitlines()), 1)
-        record(62 * 60, "queue_complete")
+        from hourly_build_supervision import complete_queue
+        record(62 * 60, "queue_complete", queue=complete_queue(62 * 60, 0))
         for minute in range(67, 120, 5):
             tick(minute)
         self.assertEqual(len(requests.read_text().splitlines()), 1)

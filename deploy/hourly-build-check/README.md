@@ -11,12 +11,21 @@ From the root of the repository, run these commands.
 ```sh
 /usr/bin/python3 -B qa/hourly_build_supervision.py
 /usr/bin/python3 -B qa/hourly_strict_occupancy.py
+/usr/bin/python3 -B qa/hourly_queue_summary.py
 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology
 ```
 
 The Python tests use temporary state and local child processes. They check
 the configured slots, activity evidence, queue completion, recovery, and
 installation and rollback.
+
+To test the signed HTTP path, set `QUEUE_TEST_CLI` to the Tix CLI path.
+Set `QUEUE_TEST_OLD` and `QUEUE_TEST_CURRENT` to local SQLite service
+binaries from before and after the summary route. Run
+`/usr/bin/python3 -B qa/hourly_queue_summary.py`. The test starts two
+disposable services and uses fixture keys. It tests a signed 404 and a
+signed 403 where separate grants cover all existing task roots. It then
+tests a signed 200 after a grant for `/task/`.
 
 ## Install or update
 
@@ -72,13 +81,45 @@ configuration changes. The `approval_roles` field lists the approved native
 role directories. The `builder_capacity` field gives the number of builder
 slots. Its default value is 3. Set this field to the native pool capacity.
 
-The optional `queue_root` field gives the ID of the existing node at
-`/task/`. Use a native read identity with access to that node. The observer
-requests a signed export of the full subtree. It reads the signed status of
-each ticket, including the root. It checks that the same tickets remain in
-the export. When all tickets are complete, the check can report
-`queue_complete` and stop dispatch. When the observer cannot verify the
-full subtree, an empty ready list leaves the check unresolved.
+To use the project queue summary, add `--queue-reader` to the install
+command in step 3. Use the approved native Nostr profile and its public key.
+The profile must have current READ access to `/task/`. Make sure that the
+job user can open the profile without a prompt.
+
+```sh
+queue_reader_profile='APPROVED_PROFILE'
+queue_reader_public_key='APPROVED_PUBLIC_KEY'
+/usr/bin/python3 -B deploy/hourly-build-check/install.py "$state" \
+  --queue-reader https://tix.dev.epiphytic.org tixology \
+  "$queue_reader_profile" "$queue_reader_public_key"
+```
+
+Replace `APPROVED_PROFILE` and `APPROVED_PUBLIC_KEY` with the approved values.
+The public key must have 64 lowercase hexadecimal digits. The installer
+sets `queue_reader` in `supervision-config.json`. It keeps the other fields,
+including `builder_capacity` and `queue_root`. The new observer ignores
+`queue_root`. A regular install without this option keeps the configuration
+file as it is. A repeat install with the same reader also keeps the file
+as it is.
+
+The observer gives the signing session and the request the dev origin and
+project. It checks the public key in the same session. The session and
+`GET /tasks/queue-summary` have an eight-second limit in total. The request
+uses the configured reader. The request uses no builder credentials.
+
+Read `queue` in the observation. HTTP 401 or 403 gives `permission_denied`.
+HTTP 404 gives `endpoint_unavailable`. Check that dev has the summary route
+if the result is `endpoint_unavailable`. A missing reader gives
+`reader_not_configured`. These results leave queue completion unverified.
+
+A valid summary has HTTP 200, the exact scope `/task/`, and nonnegative
+integer counts. The total equals the completed count plus the remaining
+count. A valid summary with zero remaining includes a project with zero
+tickets. The check reports `queue_complete` only when the current host and
+role checks agree and there are no unresolved receipts. When the summary
+shows zero remaining and some evidence is still unresolved, the operator
+checks the existing work and receipts only. Earlier queue results cannot
+stop a new check after upgrade.
 
 An optional `human_block_author` field gives the public key of the
 maintainer who can identify a human-only hold. The observer requires a
@@ -102,6 +143,12 @@ Wait for the hourly job to stop. Use the backup path from the installer.
 
 The restore keeps the evidence from the last run. The backup contains the
 observation files from before installation for comparison.
+
+If the installer changed `queue_reader`, its backup records the previous
+configuration. Restore that backup to get the exact previous file. If the
+install created the configuration file, this restore removes the file.
+Backups from a regular install keep the current configuration in place
+during restore.
 
 ## Set the watchdog schedule
 
