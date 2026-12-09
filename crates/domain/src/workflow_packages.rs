@@ -267,7 +267,6 @@ impl Operation<'_> {
                             "operation": step.operation.as_deref().and_then(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)),
                             "required_evidence": step.evidence.iter().filter_map(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)).collect::<Vec<_>>(),
                             "unavailable": "preview_host_required",
-                            "required_host_feature": "workflow-role-preview",
                         })
                     }).collect::<Vec<_>>());
                     result["receipts"] = json!(self.workflow_receipts(id)?);

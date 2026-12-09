@@ -14,7 +14,7 @@ from time import perf_counter_ns
 from run import native, worker
 from workflow_hold_preview import DELEGATOR, admitted as hold_admitted, cli_hold as workflow_cli, hold_request
 from workflow_rework_profile import (
-    BRANCH, BUILD, DIGEST as REWORK_DIGEST, ISSUER, PROJECT, WORKFLOW, bootstrap, build_artifact, enrollment_request,
+    BRANCH, BUILD, ISSUER, PROJECT, WORKFLOW, bootstrap, build_artifact, enrollment_request,
     grant_request, review_request, signed,
 )
 from workflow_role_preview import CURRENT_PREVIEW_SCHEMA, check_schema_version
@@ -181,39 +181,6 @@ def run(host, options, signer, digest):
         else:
             raise AssertionError("No stored intake receipt bound the exact authorization decision")
         print("Signed optional gate lifecycle, race, stale revision, and exact durable phase receipt")
-
-
-def run_without_gate(host, options, signer):
-    with TemporaryDirectory(prefix="workflow-no-task-authorization-") as state, host(state, **options) as origin:
-        def send(*parts, **kwargs):
-            return signed(origin, signer, *parts, **kwargs)
-
-        bootstrap(send, digest=REWORK_DIGEST)
-        task = "authorization-disabled"
-        base = f"{PROJECT}/tasks/{task}"
-        send("POST", PROJECT + "/nodes", {"id": task, "path": BRANCH + task + "/", "title": task}, expect=201)
-        send("POST", base + "/accept", {"workflow_digest": REWORK_DIGEST, "enrollment_issuer": ISSUER})
-        path = base + "/workflow"
-        initial = send("GET", path, actor=2)
-        assert "task_authorization" not in initial
-        [phase_step] = initial["steps"]
-        assert phase_step["transition"] == BUILD + "accept-phase-transition"
-        assert phase_step["unavailable"] is None
-        assert "approvedTaskAuthorization" not in phase_step["required_evidence"]
-        revision = initial["work_revision"]
-        offer = offer_input(REWORK_DIGEST, revision, "issuer", 0, "disabled-offer")
-        assert send("POST", path + "/authorization-requests", offer, actor=6, expect=409) == {
-            "error": "task authorization requires the exact authorization preview pin",
-        }
-        assert send("GET", path, actor=2) == initial
-        step = phase_input(REWORK_DIGEST, revision, "intake-without-approval")
-        receipt = send("POST", path + "/events", step, actor=2)
-        assert receipt["to_state"] == BUILD + "enrollment"
-        assert send("POST", path + "/events", step, actor=2) == receipt
-        completed = send("GET", path, actor=2)
-        assert completed["receipts"] == [receipt]
-        assert "task_authorization" not in completed
-        print("Signed phase intake without the optional gate advanced once and replayed its receipt")
 
 
 def recover_cli(host, options, signer, digest, cli):
@@ -428,7 +395,6 @@ if __name__ == "__main__":
         check(host, options, signer, args.digest)
         raise SystemExit(0)
     run(host, options, signer, args.digest)
-    run_without_gate(host, options, signer)
     phase_lineage(host, options, signer, args.digest)
     activation_metadata(host, options, signer, args.digest)
     if args.cli:

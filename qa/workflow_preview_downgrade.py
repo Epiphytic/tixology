@@ -100,7 +100,6 @@ def qualify(open_preview, open_default, signer):
             prior = send("GET", WORKFLOW)
             assert prior["receipts"] == [reviewed, enrolled]
             assert prior["attempt_receipts"] == [submitted]
-            assert prior["steps"] and all("required_host_feature" not in step for step in prior["steps"])
             prior_selections = {row["workflow"]: row for row in send("GET", ACTIVATIONS)}
 
         with open_default(state) as origin:
@@ -119,7 +118,6 @@ def qualify(open_preview, open_default, signer):
             for field in ("workflow", "work_revision", "receipts", "attempts", "role_leases", "attempt_receipts"):
                 assert parked[field] == prior[field], field
             assert parked["steps"] and all(step["unavailable"] == "preview_host_required" for step in parked["steps"])
-            assert all(step["required_host_feature"] == "workflow-role-preview" for step in parked["steps"])
             assert send("POST", TASK + "/accept", selection)["workflow"] == parked["workflow"]
 
             assert send("POST", EVENTS, review, actor=2) == reviewed
