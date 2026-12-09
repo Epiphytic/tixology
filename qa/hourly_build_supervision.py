@@ -1,0 +1,350 @@
+"""Deterministic and disposable-process checks for hourly build supervision."""
+
+from copy import deepcopy
+from pathlib import Path
+import subprocess
+import json
+import os
+import sys
+import time
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/hourly-build-check"))
+
+import native_pool as native
+import supervision as hourly
+
+NOW = 20_000
+SCOPE = ("https://fixture.invalid", "fixture")
+GEN = "a" * 64
+OWNER = "b" * 64
+CLAIM = "c" * 64
+BINDING = dict(origin=SCOPE[0], project=SCOPE[1], ticket="build", generation=GEN,
+               signer=OWNER, claim=CLAIM)
+HOST = dict(pid=111, birth=NOW - 60, parent=110, uid=502, executable="/bin/codex")
+BROKER = dict(pid=109, birth=NOW - 120, parent=1, uid=502, executable="/bin/tix")
+PARENT = dict(pid=110, birth=NOW - 100, parent=109, uid=502, executable="/usr/bin/python3")
+
+
+def current(now=NOW, **changes):
+    row = dict(slot="slot-1", binding=BINDING, scope_verified=True, owner=OWNER,
+               signed=dict(id="build", status="claimed", claimant=OWNER,
+                           generation=GEN, expires_at=now + 800),
+               host_state="live", host=HOST, command_at=now - 10, ready=[])
+    return {**row, **changes}
+
+
+def snapshot(*rows, now=NOW, **extra):
+    return dict(sampled_at=now, slots=list(rows), settled=[], **extra)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_fresh_exact_claim_and_command_required(self):
+        self.assertEqual(hourly.assess(snapshot(current()))["productivity"], 1)
+        for changes, reason in [
+            (dict(signed=None), "claim_unverified"),
+            (dict(scope_verified=False), "scope_unverified"),
+            (dict(owner="other"), "claim_mismatch"),
+            (dict(signed={**current()["signed"], "claimant": "other"}), "claim_mismatch"),
+            (dict(signed={**current()["signed"], "generation": "other"}), "claim_mismatch"),
+            (dict(signed={**current()["signed"], "expires_at": NOW + 10}), "lease_not_fresh"),
+            (dict(host_state="dead"), "claimed_without_host"),
+            (dict(host_state="unknown"), "host_unverified"),
+            (dict(command_at=None, renewal_at=NOW, log_mtime=NOW), "no_recent_command"),
+            (dict(command_at=NOW - 1500), "no_recent_command"),
+            (dict(command_at=NOW + 1), "no_recent_command"),
+        ]:
+            with self.subTest(reason=reason):
+                result = hourly.assess(snapshot(current(**changes)))
+                self.assertEqual(result["productivity"], 0)
+                self.assertEqual(result["issues"][0]["reason"], reason)
+
+    def test_duplicate_and_unbound_activity(self):
+        result = hourly.assess(snapshot(current(), current(slot="slot-2")))
+        self.assertEqual(result["productivity"], 0)
+        self.assertEqual({row["reason"] for row in result["issues"]}, {"duplicate_claim"})
+        result = hourly.assess(snapshot(current(binding=None, host_state="unbound", ready=[])))
+        self.assertEqual(result["issues"][0]["reason"], "unbound_host_activity")
+
+    def test_queue_coverage_and_explicit_human_block(self):
+        empty = current(binding=None, host=None, host_state="idle", command_at=None)
+        self.assertEqual(hourly.assess(snapshot(empty))["state"], "idle")
+        self.assertEqual(hourly.assess(snapshot({**empty, "ready": ["next"]}))["state"], "unresolved")
+        self.assertEqual(hourly.assess(snapshot({**empty, "ready": None}))["state"], "unresolved")
+        self.assertEqual(hourly.assess(snapshot(empty, role_issues=["review_unknown"]))["state"], "unresolved")
+        held = {**empty, "human_block": True}
+        self.assertEqual(hourly.assess(snapshot(held))["state"], "human_blocked")
+        self.assertEqual(hourly.assess(snapshot({**held, "ready": ["next"]}))["state"], "unresolved")
+
+    def test_exact_process_requires_birth_lineage_receipt_and_binding(self):
+        processes = {p["pid"]: p for p in (BROKER, PARENT, HOST)}
+        receipt = dict(pid=111, supervisor_pid=110, state="running", binding=BINDING,
+                       last_renewed_at=NOW - 5)
+        run = dict(binding="/private/slot/loop/claim-one/binding.json", context=True)
+        check = lambda infos, actual=run, previous=None, evidence=receipt: native.verify_host(
+            infos, 109, evidence, BINDING, run["binding"], lambda _pid: actual,
+            "/bin/codex", 502, previous, NOW)
+        self.assertEqual(check(processes)[0], "live")
+        self.assertEqual(check(processes, previous={**HOST, "birth": NOW - 61})[0], "unknown")
+        self.assertEqual(check({**processes, 111: {**HOST, "parent": 109}})[0], "unknown")
+        self.assertEqual(check(processes, actual={**run, "binding": "/another/binding.json"})[0], "unbound")
+        self.assertEqual(check(processes, evidence={**receipt, "binding": {**BINDING, "claim": "old"}})[0], "unknown")
+        self.assertEqual(check(processes, evidence={**receipt, "written_at": HOST["birth"] - 0.1})[0], "unknown")
+        self.assertEqual(check({109: BROKER, 110: PARENT})[0], "dead")
+
+    def test_only_exact_timestamped_work_counts(self):
+        events = [
+            dict(binding=dict(project="fixture", task="build", generation=GEN, reporter=OWNER, run_id="run"),
+                 type="git_command", observed_at=NOW * 1_000_000 - 1_000_000,
+                 payload={"operation": "commit"}),
+        ]
+        self.assertEqual(native.signed_command_activity(events, BINDING, "run"), NOW - 1)
+        for change in [dict(type="run_start"), dict(type="file_batch"),
+                       dict(payload={"operation": "status"}),
+                       dict(binding={**events[0]["binding"], "generation": "old"})]:
+            self.assertIsNone(native.signed_command_activity([{**events[0], **change}], BINDING, "run"))
+        for cmd, expected in [("tix heartbeat build", False), ("sleep 30; tix status build", False),
+                              ("/bin/bash -lc 'cargo test --locked'", True), ("git status --short", False),
+                              ("python3 /tmp/build-test.py", True)]:
+            self.assertEqual(native.work_command(cmd), expected)
+
+    def test_process_list_finds_exact_child(self):
+        process = subprocess.Popen(["/bin/sleep", "60"])
+        try:
+            self.assertIn(process.pid, list(native.process_ids("sleep")))
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+    def test_exact_environment_and_transcript(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binding = str(root / "binding.json")
+            context = str(root / "context.json")
+            process = subprocess.Popen([sys.executable, "-u", "-c", "import time; print(1); time.sleep(60)"],
+                                       stdout=subprocess.PIPE, text=True, env={
+                **os.environ, "TIXOLOGY_TURN_BINDING": binding, "TIXOLOGY_CLAIM_CONTEXT": context,
+                "TIXOLOGY_LEASE_TOKEN": "private-fixture",
+            })
+            try:
+                self.assertEqual(process.stdout.readline().strip(), "1")
+                self.assertEqual(native.command_environment(process.pid)["binding"], binding)
+                self.assertTrue(native.command_environment(process.pid)["context"])
+                self.assertNotIn("private-fixture", str(native.command_environment(process.pid)))
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+                process.stdout.close()
+            trace = root / "trace.jsonl"
+            def event(command, status, seconds, exit_code=0):
+                item = dict(type="CommandExecution", command=["/bin/bash", "-lc", command],
+                            source="unified_exec_startup", status=status, exit_code=exit_code,
+                            aggregated_output="private fixture command output")
+                return dict(type="event_msg", timestamp=hourly.utc(NOW + seconds),
+                            payload=dict(type="item_completed", item=item))
+            rows = [event("cargo test", "completed", 2),
+                    event("tix heartbeat build", "completed", 3),
+                    event("cargo test", "declined", 4, None)]
+            trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            self.assertEqual(native.transcript_activity(trace), NOW + 2)
+
+    def test_match_rollout_through_exact_stdout_and_thread_birth(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            events = root / "events.jsonl"
+            thread = "019301ed-cb21-71aa-9139-ba0339e4d852"
+            rollout = root / f"sessions/2026/12/09/rollout-fixture-{thread}.jsonl"
+            rollout.parent.mkdir(parents=True)
+            events.write_text(json.dumps({"type": "thread.started", "thread_id": thread}) + "\n")
+            with events.open("a") as output:
+                process = subprocess.Popen(["/bin/sleep", "60"], stdout=output)
+            try:
+                host = native.process_info(process.pid)
+                now = host["birth"] + 10
+                def metadata(birth):
+                    record = dict(type="session_meta", payload=dict(id=thread, cwd=str(root),
+                                                                  timestamp=hourly.utc(birth)))
+                    rollout.write_text(json.dumps(record) + "\n")
+                metadata(host["birth"] + 1)
+                self.assertEqual(native.slot_transcript(host, str(root), events, root, now), rollout)
+                metadata(host["birth"] - 1)
+                self.assertIsNone(native.slot_transcript(host, str(root), events, root, now))
+                self.assertIsNone(native.slot_transcript(host, str(root), rollout, root, now))
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
+    def test_eligible_queue_is_paginated_and_scoped(self):
+        calls = []
+        def read(*args):
+            calls.append(args)
+            n = 100 if len(calls) == 1 else 1
+            return [dict(id=f"task-{len(calls)}-{i}", path=f"/task/p{len(calls)}/t{i}/", status="ready")
+                    for i in range(n)]
+        self.assertEqual(len(native.eligible_queue(read)), 101)
+        self.assertEqual(calls[-1], ("ready", "--after", "/task/p1/t99/"))
+
+
+
+class OperatorTests(unittest.TestCase):
+    def test_no_op_and_claim_renewal_persist_through_empty_queue_and_backoff(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            dead = current(host_state="dead", command_at=None, ready=["next"])
+            renewed = {**dead, "signed": {**dead["signed"], "expires_at": NOW + 850}, "ready": []}
+            calls = []
+            result = hourly.cycle(state, lambda: snapshot(renewed if calls else dead),
+                                  lambda _: calls.append("operator") or 0, lambda: NOW, wait=lambda: False)
+            self.assertEqual(result["state"], "unresolved")
+            self.assertEqual(result["operator_exit"], 0)
+            self.assertTrue((state / "observed.json").is_file())
+            self.assertTrue((state / "observed-post.json").is_file())
+            lost = current(binding=None, host_state="idle", host=None, command_at=None)
+            result = hourly.cycle(state, lambda: snapshot(lost, now=NOW + 1),
+                                  lambda _: calls.append("duplicate") or 0, lambda: NOW + 1, wait=lambda: False)
+            self.assertEqual(result["state"], "unresolved")
+            self.assertEqual(calls, ["operator"])
+
+    def test_dead_process_gets_productive_successor_after_operator(self):
+        dead = subprocess.Popen(["/bin/sleep", "60"])
+        dead.terminate()
+        dead.wait(timeout=5)
+        successor = None
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            binding_file = state / "binding.json"
+            trace = state / "rollout-fixture.jsonl"
+            task = {**BINDING, "ticket": "next", "generation": "d" * 64}
+            now = int(time.time())
+            command_at = now + 2
+            signed = dict(id="next", path="/task/fixture/next/", status="claimed", claimant=OWNER,
+                          generation=task["generation"], expires_at=now + 900)
+
+            def observe():
+                if successor is None:
+                    self.assertIsNone(native.process_info(dead.pid))
+                    return snapshot(current(now=now, host_state="dead", command_at=None, ready=["next"]), now=now)
+                proc = native.process_info(successor.pid)
+                provider = native.process_info(os.getpid())
+                # Use the real process birth and environment. The fixture test
+                # process stands in for the Tixology session broker.
+                processes = {proc["pid"]: proc, provider["pid"]: {**provider, "executable": "/fixture/tix"}}
+                receipt = dict(pid=proc["pid"], supervisor_pid=provider["pid"], state="running",
+                               binding=task, last_renewed_at=now + 1)
+                status, host, _ = native.verify_host(
+                    processes, provider["pid"], receipt, task, str(binding_file),
+                    native.command_environment, proc["executable"], os.getuid(), None, command_at)
+                self.assertEqual(status, "live")
+                read = lambda *args: signed if args == ("status", "next") else self.fail(args)
+                signed_status = native.Pool.signed_status(None, read, "next")
+                row = current(now=command_at, binding=task, signed=signed_status, host=host,
+                              command_at=native.transcript_activity(trace))
+                return {
+                    **snapshot(row, now=command_at),
+                    "settled": [{**BINDING, "kind": "completed"}],
+                }
+
+            def operator(_):
+                nonlocal successor
+                # The fixture launches a replacement only after exact terminal
+                # readback for the previous generation and a scoped ready result.
+                binding_file.write_text(json.dumps(task))
+                successor = subprocess.Popen(
+                    [sys.executable, "-u", "-c", "import time; print(6 * 7); time.sleep(60)"],
+                    stdout=subprocess.PIPE, text=True, env={
+                        **os.environ, "TIXOLOGY_TURN_BINDING": str(binding_file),
+                        "TIXOLOGY_CLAIM_CONTEXT": str(state / "context.json"),
+                    },
+                )
+                self.assertEqual(successor.stdout.readline().strip(), "42")
+                trace.write_text(json.dumps(dict(
+                    type="event_msg", timestamp=hourly.utc(command_at),
+                    payload=dict(type="item_completed", item=dict(
+                        type="CommandExecution", status="completed", exit_code=0,
+                        command=["python3", str(state / "fixture-build.py")],
+                    )),
+                )) + "\n")
+                return 0
+
+            try:
+                result = hourly.cycle(state, observe, operator, lambda: now, wait=lambda: False)
+                self.assertEqual(result["state"], "productive")
+                self.assertEqual(result["productivity"], 1)
+                before = hourly.read_json(state / "observed.json")
+                after = hourly.read_json(state / "observed-post.json")
+                self.assertEqual(before["slots"][0]["host_state"], "dead")
+                self.assertEqual(after["slots"][0]["binding"]["ticket"], "next")
+                self.assertEqual(after["slots"][0]["host"]["pid"], successor.pid)
+            finally:
+                if successor is not None:
+                    successor.terminate()
+                    successor.wait(timeout=5)
+                    successor.stdout.close()
+
+    def test_exact_receipt_settles_issue_but_other_generation_does_not(self):
+        dead = current(host_state="dead", command_at=None)
+        idle = current(binding=None, host=None, host_state="idle", command_at=None)
+        for match in (False, True):
+            with self.subTest(match=match), tempfile.TemporaryDirectory() as directory:
+                observed = iter([snapshot(dead), {
+                    **snapshot(idle, now=NOW + 2), "settled": [
+                        {**BINDING, "generation": GEN if match else "old", "kind": "completed"}],
+                }])
+                final = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0,
+                                     lambda: NOW, wait=lambda: False)
+                self.assertEqual(final["state"], "idle" if match else "unresolved")
+
+    def test_concurrent_run_holds_operator_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            idle = current(binding=None, host=None, host_state="idle", command_at=None)
+            def operator(_):
+                nested = hourly.cycle(state, lambda: self.fail("duplicate observe"),
+                                      lambda _: self.fail("duplicate launch"), lambda: NOW)
+                self.assertEqual(nested["state"], "busy")
+                return 0
+            result = hourly.cycle(state, lambda: snapshot(idle), operator, lambda: NOW)
+            self.assertEqual(result["state"], "idle")
+
+    def test_install_snapshot_rollback_in_disposable_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            (target / "check.sh").write_text("legacy-check\n")
+            (target / "instructions.txt").write_text("preserve the operator prompt\n")
+            installer = Path(native.__file__).with_name("install.py")
+            def install(*args):
+                result = subprocess.run([sys.executable, "-B", installer, target, *args],
+                                        check=True, text=True, capture_output=True)
+                return result.stdout.strip()
+            baseline = Path(install())
+            self.assertEqual((baseline / "check.sh").read_text(), "legacy-check\n")
+            self.assertTrue((target / "native_pool.py").is_file())
+            self.assertEqual((target / "instructions.txt").read_text(), "preserve the operator prompt\n")
+            install("--restore", str(baseline))
+            self.assertEqual((target / "check.sh").read_text(), "legacy-check\n")
+            self.assertFalse((target / "native_pool.py").exists())
+
+
+    def test_reclaimed_ticket_requires_new_generation_and_fresh_live_work(self):
+        dead = current(host_state="dead", command_at=None)
+        new = {**BINDING, "generation": "d" * 64, "claim": "e" * 64}
+        for ticket, expected in [("build", "productive"), ("unrelated", "unresolved")]:
+            with self.subTest(ticket=ticket), tempfile.TemporaryDirectory() as directory:
+                work = current(now=NOW + 2, binding={**new, "ticket": ticket},
+                               signed={**dead["signed"], "id": ticket, "generation": new["generation"]},
+                               command_at=NOW + 1)
+                observed = iter([snapshot(dead), snapshot(work, now=NOW + 2)])
+                result = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0, lambda: NOW)
+                self.assertEqual(result["state"], expected)
+
+    def test_cron_uses_durable_health_and_retry_deadline(self):
+        self.assertTrue(hourly.kick_due({}, NOW))
+        self.assertFalse(hourly.kick_due({"sampled_at": NOW, "state": "idle"}, NOW))
+        row = {"sampled_at": NOW, "state": "unresolved", "retry_after": NOW + 60}
+        self.assertFalse(hourly.kick_due(row, NOW + 59))
+        self.assertTrue(hourly.kick_due(row, NOW + 60))
+
+
+if __name__ == "__main__":
+    unittest.main()

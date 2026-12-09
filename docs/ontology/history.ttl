@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5509,3 +5511,25 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :hourlyBuildSupervisionChange.
+
+:hourlyBuildSupervisionChange a :Change;
+l: 'Add hourly supervision of native build work';
+f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
+on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
+n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
+n: 'This change includes both ontology updates and the GitHub merge records for PR 105 and PR 110.';
+v: 'Run python3 -B -m unittest qa.hourly_build_supervision. The test uses service response fixtures and a temporary host process. It checks for a productive successor after the first process stops. It also checks for an unresolved result after the operator exits without a repair.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <blob/main/deploy/hourly-build-check/install.py>, <blob/main/deploy/hourly-build-check/supervision.py>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_build_supervision.py, <pull/105>, <pull/110>, st:, ht:, ot:.
+
+:verifyHourlyRecoveryResult a d:;
+l: 'Read current work evidence again after hourly recovery';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :lostTixInvestigation;
+n: 'Use the existing recovery entry point to keep the signing and approval controls. Read the current work evidence again before a recovery decision.';
+ev: <blob/main/deploy/hourly-build-check/check.sh>,
+  <blob/main/deploy/hourly-build-check/supervision.py>, qa:hourly_build_supervision.py.

@@ -716,7 +716,8 @@ i: cl:dashboard.rs;
 t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification, :lostTixInvestigation.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification,
+  :lostTixInvestigation, :hourlyBuildSupervision.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -765,8 +766,20 @@ c: 'At each hourly check, compare signed receipts and observed worker activity w
 i: <AGENTS.md#recover-a-lost-tix>;
 t: q:repository_ontology.rs;
 r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange,
-  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange, :hourlyBuildSupervision,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md, doc:native-pool-supervisor-recovery.md.
+
+:hourlyBuildSupervision a k:;
+u: :agentWorkflows;
+l: 'Hourly supervision of native build work';
+c: 'The hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Work requires a command event in the last 20 minutes for the same claim generation and process.';
+c: 'The check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result.';
+c: 'The check keeps pre-recovery and post-recovery summaries. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.';
+i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
+  <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
+  <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_build_supervision.py;
+r:seeAlso :hourlyBuildSupervisionChange, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
