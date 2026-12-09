@@ -7,6 +7,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from rdf_revision_index import (
     DESTINATION, OPERATOR, PROJECT, ROUTE, authorize, build_signer, manifest, pack,
@@ -277,6 +278,44 @@ def legacy_commit_rows(previous_host, current_host, state, signer, count, quota_
             assert signed_post(origin, signer, f"{ROUTE}/read", {
                 **binding, "version": 1, "part": count - 1,
             })["turtle"].encode() == parts[-1]
+            wait_for_stage_collection(database, upload)
+            with closing(sqlite3.connect(database)) as db:
+                assert db.execute(
+                    "SELECT count(*) FROM rdf_transfer_payload_parts WHERE stage_id=?", (upload,),
+                ).fetchone() == (count,)
+
+            blocked_part = b"<urn:changed> <urn:p> <urn:o> .\n"
+            blocked = signed_post(origin, signer, ROUTE, {
+                **binding, "expected_version": 1, "manifest": manifest([blocked_part]),
+            })["id"]
+            signed_post(origin, signer, f"{ROUTE}/{blocked}/parts/0", blocked_part)
+            blocked_commit = f"{ROUTE}/{blocked}/commit"
+            validate(lambda route, payload, **kw: signed_post(origin, signer, route, payload, **kw),
+                     blocked_commit)
+            before = payloads()
+            veto = signed_post(origin, signer, blocked_commit, {}, 409)
+            assert veto["conflicts"][0]["reason"] == "importable content differs"
+            assert payloads() == before
+            assert signed_post(origin, signer, f"{ROUTE}/version", binding)["version"] == 1
+            signed_post(origin, signer, f"{ROUTE}/{blocked}/abort", {})
+            wait_for_stage_collection(database, blocked)
+            with closing(sqlite3.connect(database)) as db:
+                assert db.execute(
+                    "SELECT count(*) FROM rdf_transfer_payload_parts WHERE stage_id=?", (blocked,),
+                ).fetchone() == (0,)
+            assert signed_post(origin, signer, f"{ROUTE}/read", {
+                **binding, "version": 1, "part": count - 1,
+            })["turtle"].encode() == parts[-1]
+
+
+def wait_for_stage_collection(database, upload):
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        with closing(sqlite3.connect(database)) as db:
+            if db.execute("SELECT 1 FROM rdf_stages WHERE id=?", (upload,)).fetchone() is None:
+                return
+        sleep(0.1)
+    raise AssertionError("expired RDF stage was not collected")
 
 
 if __name__ == "__main__":

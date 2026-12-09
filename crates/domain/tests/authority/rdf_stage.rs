@@ -285,8 +285,9 @@ fn staged_rdf_equivalent_blank_components_can_span_validation_slices() {
     host.bootstrap();
     let source = "blank-multiset";
     let graph: Vec<_> = (0..130)
-        .map(|i| format!("_:b{i} <urn:p> \"{}\" .\n", i % 5))
+        .map(|i| format!("_:b{i} <urn:p> \"{}-{}\" .\n", i % 5, "x".repeat(230)))
         .collect();
+    assert!(2 * graph.iter().map(String::len).sum::<usize>() > 48 * 1024);
     let (manifest, parts) = packed(&graph.concat());
     let start =
         json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
@@ -311,6 +312,64 @@ fn staged_rdf_equivalent_blank_components_can_span_validation_slices() {
         )
         .unwrap();
     assert_eq!(publications, 1);
+}
+
+#[test]
+fn staged_rdf_blank_search_resumes_its_frontier_across_work_slices() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-cycle";
+    let graph: Vec<_> = (0..96)
+        .map(|i| format!("_:b{i} <urn:next> _:b{} .\n", (i + 1) % 96))
+        .collect();
+    let (manifest, parts) = packed(&graph.concat());
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":source,"expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&graph.into_iter().rev().collect::<String>());
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":source,"expected_version":1,"manifest":manifest,
+        }),
+        parts,
+    );
+    let mut previous_steps = 0;
+    let mut resumed = false;
+    for _ in 0..512 {
+        let response = raw(&mut host, ROOT, &format!("{route}/advance"), vec![], 200);
+        let steps: i64 = host
+            .conn
+            .query_row(
+                "SELECT coalesce(json_extract(progress,'$.blank.steps'),0)
+               FROM rdf_stage_validation WHERE stage_id=?1",
+                [route.rsplit('/').next().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if steps > previous_steps {
+            assert!(steps - previous_steps <= 1024);
+            resumed |= steps > 1024;
+        }
+        previous_steps = steps;
+        if response["validated"] == true {
+            assert!(resumed, "cycle did not cross a search-work boundary");
+            let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+            assert_eq!(receipt["version"], 1);
+            assert_eq!(receipt["result"]["skipped"], 1);
+            return;
+        }
+    }
+    panic!("blank comparison never reached ready");
 }
 
 #[test]
