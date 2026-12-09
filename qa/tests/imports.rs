@@ -1395,7 +1395,7 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
         p.check(1, "POST", STAGE, Some(body), 400);
     }
 
-    // A commit at each preflight ceiling reaches the missing-parts check.
+    // A commit at each preflight ceiling reaches the validation requirement.
     // Increasing just that dimension must return the publication limit error.
     let publication = &caps["single_request_publication"];
     let max_parts = publication["max_parts"].as_u64().unwrap() as u32;
@@ -1421,7 +1421,7 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
         let expected = if status == 413 {
             "RDF publication exceeds staged limits"
         } else {
-            "RDF publication has missing parts"
+            "RDF validation required; advance the upload with a current tix CLI"
         };
         assert!(error.to_string().contains(expected), "{error}");
         p.check(1, "POST", &format!("{path}/abort"), None, 200);
