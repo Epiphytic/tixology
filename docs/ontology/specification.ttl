@@ -480,7 +480,7 @@ c: 'The check occurs before setup starts the installation. Keep other Codex sess
 c: 'Exit the Codex session before you run setup again. Review the new hooks in a fresh Codex session when Codex requests review.';
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>;
 t: qa:installer.sh, qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades;
-r:seeAlso :codexPluginActiveSessionDeferralChange.
+r:seeAlso :codexPluginActiveSessionDeferralChange, <https://github.com/Epiphytic/tixology/pull/131/files>.
 
 :cli a k:;
 u: :release;

@@ -5540,8 +5540,9 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :codexPluginActiveSessionDeferralChange.
 
-:codexPluginActiveSessionDeferralChange a :Change;
-l: 'Stop setup if a Codex session can use the installed plugin';
+:codexPluginActiveSessionDeferralChange a pr:;
+l: 'fix(installer): defer plugin upgrades during active Codex sessions';
+no: 131; :url <pull/131>; s: 'open'; ev: <pull/131/files>, c:6804d8d11e53548f7394042ae1fdab93af8acf04;
 i: 'codex-plugin-install-active-session-continuity';
 f: :nativeCodexHookUpgradeQualification;
 on: :codexPluginActiveSessionDeferral, :codexHookUpgradeReview, :cliInstaller, rg:;
