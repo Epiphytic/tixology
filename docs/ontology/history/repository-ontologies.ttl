@@ -105,8 +105,10 @@ tx:aggregateRepositoryOntologyModulesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/169>,
         <https://github.com/Epiphytic/tixology/pull/170>,
         <https://github.com/Epiphytic/tixology/pull/171> ;
+    tx:mergeCommit commit:1196526e705e0b33478c5815a09cd543889f4c00 ;
+    tx:mergedAt "2026-12-09T23:40:58Z"^^xsd:dateTime ;
     tx:number 172 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/172> .
 
 tx:resolveLocalRepositoryOntologyModules a tx:Decision ;

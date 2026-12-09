@@ -43,12 +43,18 @@ enum Change {
     OntologyEdit {
         edits: Vec<RdfEdit>,
     },
+    StagedOntologyEdit {
+        destination: String,
+        source: String,
+        expected_version: i64,
+        after_digest: String,
+    },
 }
 
 #[derive(Default, Deserialize, Serialize)]
-struct Scopes {
-    change: BTreeSet<String>,
-    read: BTreeSet<String>,
+pub(crate) struct Scopes {
+    pub(crate) change: BTreeSet<String>,
+    pub(crate) read: BTreeSet<String>,
 }
 
 impl Scopes {
@@ -84,6 +90,7 @@ struct Proposal {
     reviewer: Option<String>,
     reviewed_at: Option<i64>,
     resulting_revisions: Option<String>,
+    expires_at: Option<i64>,
 }
 
 impl Proposal {
@@ -91,18 +98,23 @@ impl Proposal {
         decode(&self.scopes)
     }
 
-    fn response(&self) -> Result<Value, Failure> {
-        Ok(json!({
+    fn response(&self, now: i64) -> Result<Value, Failure> {
+        let expired = self.outcome == "pending" && self.expires_at.is_some_and(|at| at <= now);
+        let mut response = json!({
             "id": self.id,
             "proposer": self.proposer,
             "proposed_at": self.proposed_at,
             "change": decode::<Value>(&self.change)?,
             "before": decode::<Value>(&self.before_change)?,
-            "outcome": self.outcome,
+            "outcome": if expired { "expired" } else { &self.outcome },
             "reviewer": self.reviewer,
-            "reviewed_at": self.reviewed_at,
+            "reviewed_at": if expired { self.expires_at.map(|at| at * 1_000_000) } else { self.reviewed_at },
             "resulting_revisions": self.resulting_revisions.as_deref().map(decode::<Value>).transpose()?,
-        }))
+        });
+        if let Some(expires_at) = self.expires_at {
+            response["expires_at"] = json!(expires_at);
+        }
+        Ok(response)
     }
 }
 
@@ -136,7 +148,7 @@ fn parse_row(row: Value) -> Result<Proposal, Failure> {
     serde_json::from_value(row).map_err(|_| Failure::internal())
 }
 
-fn proposal_not_found() -> Failure {
+pub(crate) fn proposal_not_found() -> Failure {
     Failure::new(404, "proposal not found")
 }
 
@@ -186,12 +198,22 @@ impl Operation<'_> {
         ))
     }
 
+    pub(crate) fn require_staged_proposal_visibility(&self, id: &str) -> Result<(), Failure> {
+        let proposal = self.load_proposal(id)?;
+        if !self.visible_proposal(&proposal)?
+            || proposal.expires_at.is_some_and(|at| at <= self.req.now)
+        {
+            return Err(proposal_not_found());
+        }
+        Ok(())
+    }
+
     pub(super) fn inspect_proposal(&self, id: &str) -> Result<Value, Failure> {
         let proposal = self.load_proposal(id)?;
         if !self.visible_proposal(&proposal)? {
             return Err(proposal_not_found());
         }
-        proposal.response()
+        proposal.response(self.req.now)
     }
 
     pub(super) fn list_proposals(&self, history: bool) -> Result<Value, Failure> {
@@ -204,7 +226,9 @@ impl Operation<'_> {
             let scopes = proposal.scopes()?;
             let author = proposal.proposer == self.req.principal;
             let visible = if history {
-                proposal.outcome != "pending" && admissible(&scopes, &grants, author)
+                (proposal.outcome != "pending"
+                    || proposal.expires_at.is_some_and(|at| at <= self.req.now))
+                    && admissible(&scopes, &grants, author)
             } else {
                 !author && scopes.check(&grants, APPROVE | WRITE)
             };
@@ -228,9 +252,10 @@ impl Operation<'_> {
             return Ok(json!({"proposals":[],"next":null}));
         }
         let condition = if history {
-            "p.outcome != 'pending'"
+            "(p.outcome != 'pending' OR p.expires_at<=?10)"
         } else {
-            "p.outcome = 'pending' AND p.proposer != ?3"
+            "p.outcome = 'pending' AND p.proposer != ?3
+             AND coalesce(p.expires_at>?10,1)"
         };
         let rows = self.query(
             &format!(
@@ -279,6 +304,7 @@ impl Operation<'_> {
                 json!(SUGGEST),
                 json!(PAGE_SIZE + 1),
                 json!(READ),
+                json!(self.req.now),
             ],
         )?;
         let mut visible: Vec<Value> = Vec::new();
@@ -291,7 +317,7 @@ impl Operation<'_> {
                 return Ok(json!({"proposals":visible,"next":visible.last().unwrap()["id"]}));
             }
             bytes += size;
-            visible.push(proposal.response()?);
+            visible.push(proposal.response(self.req.now)?);
         }
         Ok(json!({"proposals":visible,"next":null}))
     }
@@ -299,6 +325,16 @@ impl Operation<'_> {
     pub(super) fn propose(&self) -> Result<Value, Failure> {
         let change: Change = self.parse()?;
         let (scopes, before) = self.prepare_proposal(&change)?;
+        self.insert_proposal(&json!(change), &scopes, &before, None)
+    }
+
+    pub(crate) fn insert_proposal(
+        &self,
+        change: &Value,
+        scopes: &Scopes,
+        before: &Value,
+        expires_at: Option<i64>,
+    ) -> Result<Value, Failure> {
         let before = before.to_string();
         let scopes = json!(scopes).to_string();
         if before.len() > MAX_BEFORE_BYTES || scopes.len() > MAX_SCOPE_BYTES {
@@ -306,19 +342,20 @@ impl Operation<'_> {
         }
         let id = &format!("{:x}", Sha256::digest(self.req.event_id.as_bytes()));
         self.query(
-            "INSERT INTO proposals (id, proposer, proposed_at, change, scopes, before_change)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO proposals (id, proposer, proposed_at, change, scopes, before_change, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             &[
                 json!(id),
                 json!(self.req.principal),
                 json!(self.now_micros),
-                json!(json!(change).to_string()),
+                json!(change.to_string()),
                 json!(scopes),
                 json!(before),
+                json!(expires_at),
             ],
         )?;
         self.mark_proposal_dirty(id)?;
-        self.load_proposal(id)?.response()
+        self.load_proposal(id)?.response(self.req.now)
     }
 
     fn task_for_proposal(&self, id: &str) -> Result<StoredNode, Failure> {
@@ -331,6 +368,9 @@ impl Operation<'_> {
 
     fn prepare_proposal(&self, change: &Change) -> Result<(Scopes, Value), Failure> {
         match change {
+            Change::StagedOntologyEdit { .. } => Err(Failure::bad_request(
+                "staged ontology proposals must be submitted through an RDF upload",
+            )),
             Change::TicketEdit {
                 target_id,
                 expected_version,
@@ -419,7 +459,7 @@ impl Operation<'_> {
         }
     }
 
-    fn require_suggestion(&self, scopes: &Scopes) -> Result<(), Failure> {
+    pub(crate) fn require_suggestion(&self, scopes: &Scopes) -> Result<(), Failure> {
         if !self.proposal_allowed(scopes, &self.req.principal, SUGGEST)? {
             return Err(Failure::forbidden());
         }
@@ -449,10 +489,16 @@ impl Operation<'_> {
         if proposal.proposer == self.req.principal {
             return Err(Failure::forbidden());
         }
+        if proposal.outcome == "expired"
+            || (proposal.outcome == "pending"
+                && proposal.expires_at.is_some_and(|at| at <= self.req.now))
+        {
+            return Err(Failure::new(409, "staged ontology proposal expired"));
+        }
         if proposal.outcome != "pending" {
             let same_decision = (proposal.outcome == "rejected") != approve;
             if same_decision && proposal.reviewer.as_ref() == Some(&self.req.principal) {
-                return proposal.response();
+                return proposal.response(self.req.now);
             }
             return Err(Failure::new(409, "proposal already reviewed"));
         }
@@ -462,7 +508,7 @@ impl Operation<'_> {
         } else if !self.proposal_allowed(&scopes, &proposal.proposer, SUGGEST)? {
             "ineligible"
         } else {
-            match self.plan_approval(decode(&proposal.change)?) {
+            match self.plan_approval(id, decode(&proposal.change)?) {
                 Ok(action) => {
                     revisions = Some(json!(self.apply_approval(action)?).to_string());
                     "approved"
@@ -479,7 +525,7 @@ impl Operation<'_> {
         .pop()
         .ok_or_else(|| Failure::new(409, "proposal already reviewed"))?;
         self.mark_proposal_dirty(id)?;
-        parse_row(row)?.response()
+        parse_row(row)?.response(self.req.now)
     }
 
     fn mark_proposal_dirty(&self, id: &str) -> Result<(), Failure> {
@@ -490,8 +536,12 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn plan_approval(&self, change: Change) -> Result<Approval, Failure> {
+    fn plan_approval(&self, id: &str, change: Change) -> Result<Approval, Failure> {
         match change {
+            Change::StagedOntologyEdit { .. } => {
+                self.check_staged_proposal_base(id)?;
+                Ok(Approval::StagedRdf(id.to_owned()))
+            }
             Change::TicketEdit {
                 target_id,
                 expected_version,
@@ -563,6 +613,7 @@ impl Operation<'_> {
                 let result = self.write_validated_node(&id, input, node)?;
                 Ok(vec![json!({"id":id,"version":result["version"]})])
             }
+            Approval::StagedRdf(id) => Ok(vec![self.apply_staged_proposal(&id)?]),
             Approval::Rdf(graphs) => graphs
                 .into_iter()
                 .map(|(edit, graph)| self.apply_rdf_edit(&edit, graph))
@@ -572,6 +623,7 @@ impl Operation<'_> {
 }
 
 enum Approval {
+    StagedRdf(String),
     Create(Node, Value),
     Edit(StoredNode, UpdateNode),
     Rdf(Vec<(RdfEdit, PreparedRdf)>),
@@ -585,8 +637,9 @@ pub(super) fn can_receive_proposal(
 ) -> Result<bool, Failure> {
     let Some(row) = db
         .query(
-            "SELECT proposer, scopes FROM proposals WHERE id = ?1 AND outcome = 'pending' ",
-            &[json!(id)],
+            "SELECT proposer, scopes FROM proposals WHERE id = ?1 AND outcome = 'pending'
+                AND coalesce(expires_at>?2,1)",
+            &[json!(id), json!(now)],
         )
         .map_err(|_| Failure::internal())?
         .pop()

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 use oxttl::NTriplesParser;
@@ -51,6 +51,10 @@ pub(super) struct Validation {
     pub(super) index: Option<String>,
     #[serde(default)]
     pub(super) archive: bool,
+    #[serde(default)]
+    pub(super) proposal_references: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(super) proposal_subjects: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +178,8 @@ impl Operation<'_> {
                 prepared: false,
                 index: None,
                 archive: false,
+                proposal_references: BTreeMap::new(),
+                proposal_subjects: BTreeSet::new(),
             },
         };
         if matches!(progress.phase, Phase::Ready) {
@@ -183,7 +189,7 @@ impl Operation<'_> {
             progress.deadline = progress.deadline.min(expiry);
         }
         let tree = tree(&stage.destination);
-        let action = if tree == "history" { APPEND } else { WRITE };
+        let action = stage.mutation();
         for permission in [READ, action] {
             if !self.check_rdf_validation_permission(
                 tree,
@@ -317,6 +323,9 @@ impl Operation<'_> {
                 &[json!(stage.id)],
             )?.pop().ok_or_else(Failure::internal)?;
             if work["archived"] == 1 {
+                if stage.mode == Mode::Proposal {
+                    return Err(Failure::new(429, "RDF proposal requires index capacity"));
+                }
                 progress.phase = Phase::Archive;
                 return Ok(());
             }
@@ -358,6 +367,9 @@ impl Operation<'_> {
             .statements as usize;
         let index = self.find_stage_index(&stage.id)?;
         if !self.rdf_index_has_capacity(index.is_none(), turtle.len(), statements)? {
+            if stage.mode == Mode::Proposal {
+                return Err(Failure::new(429, "RDF proposal requires index capacity"));
+            }
             progress.phase = Phase::Archive;
             return Ok(());
         }
@@ -622,6 +634,11 @@ impl Operation<'_> {
                     )? {
                         return Err(not_found());
                     }
+                    if stage.mode == Mode::Proposal {
+                        progress
+                            .proposal_references
+                            .insert(id.to_owned(), node.path.clone());
+                    }
                     paths.insert(id.to_owned(), node.path);
                 }
                 if subject {
@@ -666,9 +683,12 @@ impl Operation<'_> {
         if side == 0 && lines.next().is_some() {
             return Err(invalid_transport());
         }
+        if stage.mode == Mode::Proposal {
+            progress.proposal_subjects.extend(subjects.iter().cloned());
+        }
         for path in subjects {
             let tree = tree(&path);
-            let action = if tree == "history" { APPEND } else { WRITE };
+            let action = stage.mutation();
             if !self.check_rdf_validation_permission(
                 tree,
                 &path,

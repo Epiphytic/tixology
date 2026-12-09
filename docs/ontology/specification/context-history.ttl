@@ -231,7 +231,8 @@ tx:reviewedProposals a tx:Capability ;
     rdfs:label "Scoped suggestions, approvals and decision audit" ;
     rdfs:comment "Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. Review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.",
         "If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again." ;
-    rdfs:seeAlso tx:cliApprovalRecovery,
+    rdfs:seeAlso tx:stagedRdfProposals,
+        tx:cliApprovalRecovery,
         tx:nativePoolProposalReviewTimeout,
         tx:nativePoolTixProposalRecheck,
         tx:planAtomicRdfPublication,
