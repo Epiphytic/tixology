@@ -1,38 +1,63 @@
 # Implementation reviewer registration
 
-The scoped launcher starts the implementation reviewer in a separate signing session. The reviewer checks its signed read access to the pool. It compares the active signer with the role's identity file. After these checks, the reviewer writes the process IDs, user IDs, and start times for itself and its signing session to `review/implementation/listener.json`. Atomic replacement lets the observer read one complete registration.
+The scoped launcher starts the implementation reviewer in a separate signing session. The reviewer checks its signed read access to the pool. It compares the active signer with the role identity file. After these checks, the reviewer writes the process IDs, user IDs, and start times for itself and its signing session to `review/implementation/listener.json`. Atomic replacement lets the observer read one complete registration.
 
-The observer checks both process identities. If a process has exited or its identity differs, the observer reports an exit. An unreadable identity gives an unknown result. The restart command sends a stop signal only to a verified signing session's process group. A lock permits only one upgraded reviewer to run.
+The observer checks both process identities. If a process has exited or its identity differs, the observer reports an exit. An unreadable identity gives an unknown result.
 
-Before the first upgrade, ask the coordinator to identify the active reviewer and its signing session. Compare the actual processes with the scoped launch record. Stop the verified old session before you start the upgraded reviewer. An old registration with only a process ID cannot authorize the restart command to stop a live process.
+The launcher checks the user ID, start time, session, and process group for each live registered process. It sends a stop signal to each verified process. If the signing session has exited, the launcher can still stop its verified reviewer child. It waits for the verified processes to exit. It then waits for the replacement signing session and reviewer to appear in a new registration. An exit or timeout before registration gives a restart error. The restart lock permits one launcher at a time. The listener lock permits one upgraded reviewer at a time.
 
 ## Local review intake
 
 The reviewer reads signed task status before it reads comments. It checks the task ID, path, claim state, claimant, and generation. A retained binding outside the pool without a route or a structured review record can return `HTTP 404` with `{"error":"node not found"}`. The reviewer records `pool_task_unavailable` and continues with other candidates. Other failures remain visible. The reviewer checks status again after it finds a possible submission.
 
-If the retained work has a new signed review submission, use the existing coordinator workflow to authorize an exact task route. Use the scoped reviewer identity for that route. A local exit record does not establish review readiness.
+If the retained work has a new signed review submission, use the coordinator workflow to authorize an exact task route. Use the scoped reviewer identity for that route. A local exit record does not establish review readiness.
 
-## Test on private source copies
+## Qualify the source files
 
-Set `pool` to the absolute path of the native pool state directory. Run the commands from the repository root.
+Set `pool` to the absolute path of the native pool state directory. Run these commands from the repository root.
 
 ```sh
-repo=$(pwd)
-fixture=$(mktemp -d)
-mkdir "$fixture/review" "$fixture/monitor"
-cp "$pool"/review/{implementation,restart-role,native_claim_review,phased_evidence,project_routing,review_artifact}.py "$fixture/review/"
-cp "$pool/monitor/observe.py" "$fixture/monitor/"
-cp "$repo"/integrations/native-pool/{reviewer_registration,slot_capacity}.py "$fixture/review/"
-git -C "$fixture" apply --check "$repo/deploy/native-pool/reviewer-registration.patch"
-git -C "$fixture" apply "$repo/deploy/native-pool/reviewer-registration.patch"
-NATIVE_POOL_REGISTRATION_FIXTURE="$fixture" python3 qa/test_native_pool_reviewer_registration.py -v
-NATIVE_POOL_IMPLEMENTATION="$fixture/review/implementation.py" python3 qa/test_native_pool_review_artifact.py -v
+python3 deploy/native-pool/preflight-reviewer-registration.py "$pool"
+python3 qa/test_native_pool_reviewer_restart.py
 ```
 
-The tests use simulated process identities and signed responses. They do not start the operational services. The artifact tests create local fixture commits. If your Git configuration signs commits, set `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` for the artifact test command.
+The first command installs, restores, and reinstalls the source files on a private copy. It checks the signed intake with simulated responses. It also checks exact artifact review with local Git fixtures. If your Git configuration signs commits, set `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` for the first command.
 
-## Check the live result after rollout
+The second command starts and stops disposable process groups. If the test sandbox prohibits `ps`, set `REVIEWER_FIXTURE_NO_PS=1` for this command. This mode uses fixture user IDs and start times. Process groups, the listener lock, signals, and exit checks use the operating system.
 
-Use the existing scoped role launch command to start the implementation reviewer. Check the new registration against both process identities. Wait for a fresh observer snapshot. Check that it lists the replacement reviewer as alive and has no `role_process_exited` alert for that reviewer.
+To qualify an observer sweep patch on the same baseline, add `--observer-patch /absolute/path/to/observer-sweep.patch` to the first command. Use the reviewed patch for the observer version you plan to install.
 
-Check the reviewer metrics for the unrouted retained binding. Use an exact coordinator-authorized route and a new signed submission to check ordinary review. Record the signed submission and its matching review receipt. Check that both claims still have the expected owner and generation.
+## Install or upgrade
+
+Install the [exact artifact review upgrade](review-artifact.md) first. Keep its backup. If an observer sweep upgrade is already installed, keep its backup and qualify the registration upgrade on that baseline. If you install an observer sweep upgrade later, keep its separate backup.
+
+Use the scoped role supervisor to pause the implementation reviewer and observer before replacing their source files. For the first upgrade, ask the coordinator to identify the live reviewer and signing session. Compare the process IDs, user IDs, start times, and process group with the scoped launch record. Stop the verified processes. A legacy registration with only a process ID cannot authorize a stop signal to a live process.
+
+Select a new private backup path and set `backup` to that path. Keep the backup until rollback qualification is complete.
+
+```sh
+python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$backup"
+python3 "$pool/review/restart-role.py" implementation
+```
+
+The installer saves the prior source files before it replaces them. The restart command returns success after signed preflight and registration. Start the observer with its existing scoped signing session launcher. Use the same observer identity and state directory. Check that the observer obtains its lock. Wait for a snapshot newer than the restart. Check that it lists the replacement reviewer as alive and has no `role_process_exited` alert for that role.
+
+Check reviewer metrics for the unrouted retained binding. Use an exact coordinator-authorized route and a new signed submission to check ordinary review. Record the signed submission and its matching review receipt. Check that both claims have the expected owner and generation.
+
+## Roll back
+
+Pause the observer with its scoped role supervisor. Stop the implementation reviewer with the installed registration helper while this helper is still available. Verify that both registered processes have exited.
+
+```sh
+PYTHONPATH="$pool/review" python3 -c 'import sys; from pathlib import Path; from reviewer_registration import stop_registered; stop_registered(Path(sys.argv[1]))' "$pool/review/implementation/listener.json"
+```
+
+Save the stopped reviewer registration in the rollback evidence directory. Move it out of the listener directory before you use the old launcher. If an observer sweep upgrade followed registration, restore that observer upgrade first. Keep the observer stopped during both restores.
+
+Set `rollback_backup` to a new private backup path. Restore the saved registration baseline.
+
+```sh
+python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$rollback_backup" --restore "$backup"
+```
+
+This step restores the exact artifact listener from the registration baseline. To roll back the exact artifact upgrade too, follow its [rollback procedure](review-artifact.md) after this step. Start the restored implementation reviewer and observer with their existing scoped launchers. Check their next registration and snapshot. Check the current signed submissions and their local review receipts.

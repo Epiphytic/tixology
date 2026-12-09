@@ -149,27 +149,54 @@ index 33e4820..73e49a9 100644
 +    with (HOME/"listener.lock").open("a") as lock:
 +        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 +        main()
-diff --git a/review/restart-role.py b/review/restart-role.py
-index a1ff04d..37fb597 100644
 --- a/review/restart-role.py
 +++ b/review/restart-role.py
-@@ -4,7 +4,10 @@ root=Path(__file__).resolve().parent
+@@ -1,21 +1,34 @@
+-import json,os,signal,subprocess,sys
++import fcntl,json,os,signal,subprocess,sys
+ from pathlib import Path
+ root=Path(__file__).resolve().parent
  name=sys.argv[1]
  d=root/name
  record=d/"listener.json"
 -if record.exists():
+-    pid=json.loads(record.read_text())["pid"]
+-    try: os.killpg(pid,signal.SIGTERM)
+-    except ProcessLookupError: pass
+-if name=="ontology":
+-    python=str(Path.home()/".local/state/tixology/dispatch-pr31/reviewer/venv/bin/python")
++
++def launch():
++    if name=="ontology":
++        python=str(Path.home()/".local/state/tixology/dispatch-pr31/reviewer/venv/bin/python")
++    else:
++        python="python3"
++    entry=[str(root/"listener.py"),name] if name in {"tix","ontology"} else [str(root/(name+".py"))]
++    argv=["/Users/newuser/.local/bin/tix","session","run","--no-prompt","--origin","https://tix.dev.epiphytic.org","--project","tixology","--identity-file",str(d/"identity.json"),"--",python,*entry]
++
++    with (d/"supervisor.log").open("ab") as log:
++        proc=subprocess.Popen(argv,cwd=d,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
++    return proc
++
 +if name=="implementation":
-+    from reviewer_registration import stop_registered
-+    stop_registered(record)
-+elif record.exists():
-     pid=json.loads(record.read_text())["pid"]
-     try: os.killpg(pid,signal.SIGTERM)
-     except ProcessLookupError: pass
-@@ -17,5 +20,6 @@ argv=["/Users/newuser/.local/bin/tix","session","run","--no-prompt","--origin","
-
- with (d/"supervisor.log").open("ab") as log:
-     proc=subprocess.Popen(argv,cwd=d,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
++    import reviewer_registration
++    with (d/"restart.lock").open("a") as launcher_lock:
++        fcntl.flock(launcher_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
++        reviewer_registration.stop_registered(record)
++        proc=launch()
++        reviewer_registration.await_registration(record,proc)
+ else:
+-    python="python3"
+-entry=[str(root/"listener.py"),name] if name in {"tix","ontology"} else [str(root/(name+".py"))]
+-argv=["/Users/newuser/.local/bin/tix","session","run","--no-prompt","--origin","https://tix.dev.epiphytic.org","--project","tixology","--identity-file",str(d/"identity.json"),"--",python,*entry]
+-
+-with (d/"supervisor.log").open("ab") as log:
+-    proc=subprocess.Popen(argv,cwd=d,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
 -record.write_text(json.dumps({"pid":proc.pid,"command":"tix session run --no-prompt --identity-file [scoped role pointer] -- python3 "+name+".py"}))
-+if name!="implementation":
++    if record.exists():
++        pid=json.loads(record.read_text())["pid"]
++        try: os.killpg(pid,signal.SIGTERM)
++        except ProcessLookupError: pass
++    proc=launch()
 +    record.write_text(json.dumps({"pid":proc.pid,"command":"tix session run --no-prompt --identity-file [scoped role pointer] -- python3 "+name+".py"}))
  print(name,proc.pid)

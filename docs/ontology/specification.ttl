@@ -2349,7 +2349,10 @@ r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliRelease
 
 :taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.
 
-:observeScopedBuildActivity r:seeAlso :nativePoolImplementationReviewerRegistration.
+:observeScopedBuildActivity r:seeAlso :nativePoolImplementationReviewerRegistration;
+c: 'The native pool observer reads the current implementation reviewer registration on each sweep.';
+i: <deploy/native-pool/reviewer-registration.patch>;
+t: qa:test_native_pool_reviewer_registration.py.
 
 :nativePoolSubmittedArtifactReview r:seeAlso :nativePoolImplementationReviewerRegistration.
 
@@ -2358,8 +2361,14 @@ r:seeAlso <https://github.com/Epiphytic/tixology/pull/149/files>;
 u: :observeScopedBuildActivity;
 l: 'Observe the current native pool implementation reviewer';
 c: 'The implementation reviewer takes a local lock before its signed preflight. The preflight reads /task/native-build-pool/ and compares the session public key with the configured role public key. After these checks, the reviewer replaces listener.json in one file operation. The record gives the PID, user ID and start time of the reviewer process and its scoped signing session.';
-c: 'A new observer sweep checks both identities in the current record. It reports an exit when either process is absent or has a different identity. If a process identity is unreadable and no process has a confirmed exit, liveness is unknown. The restart command sends SIGTERM only to the recorded signing session group after it verifies the session identity, group and current user.';
+c: 'A new observer sweep checks both identities in the current record. It reports an exit when either process is absent or has a different identity. If the process identity is unreadable and no process has a confirmed exit, liveness is unknown.';
+c: 'A restart lock permits one restart at a time. The restart command checks the recorded user ID, start time, process group and session ID before it sends SIGTERM to a process. If the signing session leader has exited, the command can still stop the verified reviewer process. The command waits for the verified processes to exit before it starts a replacement.';
+c: 'The restart command reports success after the replacement passes the signed preflight and publishes its registration.';
+c: 'The installation command saves the current sources before it replaces the reviewer, restart and observer sources. It installs the reviewer registration and slot capacity helpers with the sources. The restore command uses the saved files. If the upgrade added a helper, restore removes it. Stop the affected roles before you change the sources.';
+c: 'The observer sweep and the reviewer registration have separate backups. Restore changes to their shared observer source in reverse installation order.';
 i: <deploy/native-pool/reviewer-registration.patch>, <integrations/native-pool/reviewer_registration.py>,
-  <deploy/native-pool/reviewer-registration.md>;
-r:seeAlso :nativePoolSubmittedArtifactReview, :nativePoolImplementationReviewerRegistrationChange;
-t: qa:test_native_pool_reviewer_registration.py.
+  <deploy/native-pool/reviewer-registration.md>, <deploy/native-pool/install-reviewer-registration.py>;
+r:seeAlso :nativePoolSubmittedArtifactReview, :nativePoolImplementationReviewerRegistrationChange,
+  :stopVerifiedReviewerProcesses;
+t: <deploy/native-pool/preflight-reviewer-registration.py>,
+  qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py.

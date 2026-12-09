@@ -32,30 +32,62 @@ def publish(path):
         temporary.unlink(missing_ok=True)
 
 
+def verified_member(member, group):
+    pid = member["pid"]
+    if type(pid) is not int or pid < 2:
+        raise RuntimeError("invalid reviewer process identifier")
+    actual = process_start(pid)
+    if actual == "":
+        return False
+    if (host_alive(member, lambda _: actual) is not True
+            or actual.split()[0] != str(os.getuid())):
+        raise RuntimeError("reviewer registration does not identify a current process")
+    try:
+        if os.getpgid(pid) != group or os.getsid(pid) != group:
+            raise RuntimeError("reviewer process is outside its registered session")
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def stop_registered(path):
     try:
         record = json.loads(path.read_text())
     except FileNotFoundError:
         return
     session = record.get("session", record)
-    pid = session["pid"]
-    if type(pid) is not int or pid < 2:
-        raise RuntimeError("invalid reviewer session identifier")
-    current = process_start(pid)
-    if current == "":
-        return
-    if host_alive(session, lambda _: current) is not True or current.split()[0] != str(os.getuid()):
-        raise RuntimeError("reviewer registration does not identify a current session")
-    try:
-        if os.getpgid(pid) != pid or os.getsid(pid) != pid:
-            raise RuntimeError("reviewer session is not its own process group")
-        os.killpg(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
+    group = session["pid"]
+    members = [record, session] if "session" in record else [record]
+    if len(members) == 2 and record["pid"] == group:
+        raise RuntimeError("reviewer and session must have distinct process identifiers")
+    live = [member for member in members if verified_member(member, group)]
+    for member in live:
+        if verified_member(member, group):
+            try:
+                os.kill(member["pid"], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        current = process_start(pid)
-        if current is not None and current != session["process_start"]:
+        if not any(verified_member(member, group) for member in live):
             return
         time.sleep(0.1)
-    raise RuntimeError("registered reviewer session did not exit")
+    raise RuntimeError("registered reviewer processes did not exit")
+
+
+def await_registration(path, process, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("replacement reviewer session exited before preflight")
+        try:
+            record = json.loads(path.read_text())
+        except FileNotFoundError:
+            record = {}
+        session = record.get("session", {})
+        if (session.get("pid") == process.pid
+                and verified_member(session, process.pid)
+                and verified_member(record, process.pid)):
+            return
+        time.sleep(0.1)
+    raise RuntimeError("replacement reviewer did not register after preflight")

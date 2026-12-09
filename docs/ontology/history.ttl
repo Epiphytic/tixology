@@ -5862,16 +5862,23 @@ n: 'Coordinator comment 1520 records that the coordinator checked the configured
 n: 'The observer log recorded status exited 2 at 12:15:08 UTC after the registration changed. Its snapshot at 12:14:07 UTC preceded the change. The worker sandbox denied the local process probe.';
 v: 'The next live observer snapshot at 2026-12-09T12:16:49.376572Z reported implementation-reviewer PID 89112 alive with no alert for that role. This verifies the coordinator correction to the registration. Qualification of the permanent patch on the live service remains pending.';
 v: 'Six registration tests passed on private operational source copies. They check the scoped launcher, the restart group identity, the observer result, the unavailable and routed bindings, the status recheck and transport failure. All 29 artifact tests passed, including rollback on a copy with the original implementation digest.';
-v: 'Apply the patch to private operational source copies and run the registration and artifact tests in deploy/native-pool/reviewer-registration.md. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both repository graphs.';
+n: 'Independent review of a9b8c945 found two problems. The installation and rollback procedures omitted files and restart steps. When the signing session leader exited, the reviewer could keep the listener lock. The restart command reported success before the replacement passed preflight.';
+v: 'The registration preflight passed six registration cases and 29 artifact cases with the PR 143 observer patch. Install, rollback and reinstall checks passed on private copies. Four disposable restart cases passed with REVIEWER_FIXTURE_NO_PS=1. The cases include a replacement that exits because it cannot get the listener lock. This mode uses fixture process identities and operating system process groups, signals, exits and locks.';
+v: 'Private source tests started with the PR 113 listener. The tests installed this change and the observer sweep from PR 143 at 40cb58e638ec476c8c5016932cab68962dff1742 in each order. Each sweep installation passed 15 health classifier checks. Each sweep rollback passed 13 health classifier checks. Rollback in reverse installation order returned four scripts to their initial bytes and removed three new helpers.';
+v: 'Run the source preflight and disposable restart tests in deploy/native-pool/reviewer-registration.md. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both repository graphs.';
 ev: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1519>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1530>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1484>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1513>,
   <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/deploy/native-pool/install-reviewer-registration.py>,
+  <blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
+  <pull/143/files>, c:40cb58e638ec476c8c5016932cab68962dff1742,
   <blob/main/deploy/native-pool/reviewer-registration.md>,
   <blob/main/integrations/native-pool/reviewer_registration.py>,
-  qa:test_native_pool_reviewer_registration.py, st:, ht:, ot:.
+  qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py, st:, ht:, ot:.
 
 :registerScopedReviewerAfterSignedPreflight a d:;
 l: 'Use the verified reviewer process as the observer record';
@@ -5889,3 +5896,13 @@ on: :nativePoolSubmittedArtifactReview;
 n: 'Use signed status before the comments scan. An unrouted binding without a structured claim record can be absent from the pool reviewer scope. Record this case locally when the service returns node not found. Route eligible work through the designated signer. Compare signed status again when there is a possible submission. The review still requires current claimant evidence.';
 ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
   qa:test_native_pool_reviewer_registration.py.
+
+:stopVerifiedReviewerProcesses a d:;
+l: 'Stop verified reviewer processes before restart';
+in: :nativePoolImplementationReviewerRegistrationChange;
+:supersedes :registerScopedReviewerAfterSignedPreflight;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'Keep the reviewer registration after signed preflight. Verify the reviewer process even when the signing session leader has exited. Send SIGTERM to each verified process. Wait for the verified processes to exit. Start one replacement. Use the new registration to confirm preflight before the restart command reports success.';
+ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_restart.py.

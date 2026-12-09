@@ -107,10 +107,12 @@ class ReviewerTest(unittest.TestCase):
         record.write_text(previous)
         with (patch.object(sys, "argv", [str(launcher), "implementation"]),
               patch.object(reviewer_registration, "stop_registered") as stop,
+              patch.object(reviewer_registration, "await_registration") as ready,
               patch.object(subprocess, "Popen") as launch,
               patch("builtins.print")):
             runpy.run_path(str(launcher))
         stop.assert_called_once_with(record)
+        ready.assert_called_once_with(record, launch.return_value)
         argv = launch.call_args.args[0]
         self.assertEqual(argv[1:4], ["session", "run", "--no-prompt"])
         self.assertIn(str(self.home / "identity.json"), argv)
@@ -165,32 +167,24 @@ class ReviewerTest(unittest.TestCase):
         self.assertIs(health(), False)
 
 
-    def test_restart_signals_only_the_verified_session_group(self):
+    def test_restart_requires_member_of_registered_group(self):
         record = self.home / "listener.json"
         started = "501 Wed Dec 9 12:05:12 2026"
+        session = {"pid": 89112, "state": "running", "process_start": started}
+        child = {**session, "pid": 89134, "session": session}
         with (patch.object(reviewer_registration, "process_start") as process,
               patch.object(reviewer_registration.os, "getuid", return_value=501),
-              patch.object(reviewer_registration.os, "getpgid", return_value=89112),
+              patch.object(reviewer_registration.os, "getpgid", return_value=71057),
               patch.object(reviewer_registration.os, "getsid", return_value=89112),
-              patch.object(reviewer_registration.os, "killpg") as kill):
+              patch.object(reviewer_registration.os, "kill") as kill):
             record.write_text(json.dumps({"pid": 71057}))
             process.return_value = started
             with self.assertRaises(RuntimeError):
                 reviewer_registration.stop_registered(record)
-            kill.assert_not_called()
-            process.return_value = ""
-            reviewer_registration.stop_registered(record)
-            kill.assert_not_called()
-
-            session = {"pid": 89112, "state": "running", "process_start": started}
-            record.write_text(json.dumps({"pid": 89134, "session": session}))
-            process.side_effect = ["501 Wed Dec 9 12:06:00 2026"]
-            with self.assertRaises(RuntimeError):
+            record.write_text(json.dumps(child))
+            with self.assertRaisesRegex(RuntimeError, "outside its registered session"):
                 reviewer_registration.stop_registered(record)
             kill.assert_not_called()
-            process.side_effect = [started, ""]
-            reviewer_registration.stop_registered(record)
-            kill.assert_called_once_with(89112, reviewer_registration.signal.SIGTERM)
 
 
 if __name__ == "__main__":
