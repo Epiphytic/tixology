@@ -26,8 +26,10 @@ DESTINATION = "/spec/revision-index/"
 PROJECT = "/projects/rdf-revision-index"
 
 
-def manifest(parts):
-    return (b"TIXRDF11" + struct.pack(">II", 0, len(parts)) + b"".join(
+def manifest(parts, base=""):
+    base_bytes = base.encode()
+    return (b"TIXRDF11" + struct.pack(">I", len(base_bytes)) + base_bytes
+            + struct.pack(">I", len(parts)) + b"".join(
         struct.pack(">II", len(part), part.count(b"\n")) + sha256(part).digest()
         for part in parts
     )).hex()

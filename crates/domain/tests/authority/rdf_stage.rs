@@ -643,8 +643,19 @@ fn staged_rdf_automatic_retry_reclaims_stale_partial_stage() {
         "manifest":manifest,"policy":"trust_import"})
     };
     let first = upload(&mut host, ROOT, begin(0), parts.clone());
+    let before = host.invoke(ROOT, "GET", &first, Value::Null, 200);
     replace_legacy(&mut host, "resume", "intervening");
+    host.now += 1;
+    raw(
+        &mut host,
+        ROOT,
+        &format!("{first}/parts/0"),
+        parts[0].clone(),
+        409,
+    );
+    host.invoke(ROOT, "POST", &format!("{first}/advance"), Value::Null, 409);
     host.invoke(ROOT, "POST", &format!("{first}/commit"), Value::Null, 409);
+    assert_eq!(host.invoke(ROOT, "GET", &first, Value::Null, 200), before);
     let next = upload(&mut host, ROOT, begin(1), parts);
     assert_ne!(next, first);
     assert_eq!(
@@ -652,6 +663,72 @@ fn staged_rdf_automatic_retry_reclaims_stale_partial_stage() {
         2
     );
     host.invoke(ROOT, "GET", &first, Value::Null, 404);
+}
+
+#[test]
+fn staged_rdf_reaper_bounds_obsolete_marks_and_fallback_deletes() {
+    const FALLBACK_PARTS: i64 = 81;
+    let mut host = Host::new();
+    host.bootstrap();
+    let part = "<urn:s> <urn:p> <urn:o> .\n";
+    let (manifest, _) = packed(part);
+    let manifest = format!(
+        "{}{FALLBACK_PARTS:08x}{}",
+        &manifest[..24],
+        manifest[32..].repeat(FALLBACK_PARTS as usize)
+    );
+    let stage = host.invoke(
+        ROOT,
+        "POST",
+        BASE,
+        json!({"destination":DEST,"source":"obsolete-batch","expected_version":0,
+               "manifest":manifest}),
+        200,
+    );
+    let id = stage["id"].as_str().unwrap();
+    for index in 0..FALLBACK_PARTS {
+        host.conn
+            .execute(
+                "INSERT INTO rdf_stage_parts VALUES (?1,?2,?3)",
+                rusqlite::params![id, index, part],
+            )
+            .unwrap();
+    }
+    // Simulate a backlog of open rows from the old quota rules.
+    for index in 0..16 {
+        host.conn
+            .execute(
+                "INSERT INTO rdf_stages (id,owner,intent,automatic,destination,source,
+                     expected_version,manifest,policy,bytes,expires_at)
+                 SELECT ?1,owner,?1,automatic,destination,source,expected_version,
+                        manifest,policy,bytes,expires_at+1 FROM rdf_stages WHERE id=?2",
+                rusqlite::params![format!("{index:064x}"), id],
+            )
+            .unwrap();
+    }
+    replace_legacy(&mut host, "obsolete-batch", "intervening");
+    let remaining = || {
+        host.conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM rdf_stage_parts),
+                        (SELECT count(*) FROM rdf_stages WHERE expires_at>?1),
+                        (SELECT count(*) FROM rdf_stages WHERE expires_at<=?1)",
+                [host.now],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+    };
+    assert_eq!(remaining(), (81, 17, 0));
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(remaining(), (1, 1, 1));
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(remaining(), (0, 0, 0));
 }
 
 #[test]

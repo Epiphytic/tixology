@@ -959,7 +959,7 @@ fn staged_rediscovery_binds_the_complete_transfer_identity() {
         })),
         201,
     );
-    begin(&p, 5, payload, 403);
+    begin(&p, 5, payload.clone(), 403);
     assert_ne!(begin(&p, 5, proposal, 200)["id"], proposal_stage["id"]);
     let proposal_route = format!("{STAGE}/{}/commit", proposal_stage["id"].as_str().unwrap());
     p.check(1, "POST", &proposal_route, None, 409);
@@ -969,6 +969,10 @@ fn staged_rediscovery_binds_the_complete_transfer_identity() {
         p.check(2, "GET", &route, None, 404),
         p.check(2, "GET", &missing, None, 404),
     );
+    begin(&p, 2, payload.clone(), 404);
+    grant("c1-owner-reissued", 2, "/spec/c1/");
+    // C2 owns validation-generation invalidation after a grant is reissued.
+    assert_eq!(begin(&p, 2, payload, 200)["id"], first["id"]);
 }
 
 #[test]
@@ -1017,6 +1021,63 @@ fn staged_quotas_reserve_project_and_principal_capacity() {
     let aborted = format!("{STAGE}/{}/abort", first["id"].as_str().unwrap());
     p.check(2, "POST", &aborted, None, 200);
     begin(6, 0, 200);
+}
+
+#[test]
+fn staged_obsolete_automatic_transfers_release_owner_and_project_slots() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/spec/obsolete/";
+    let begin = |actor, index, status| {
+        p.check(
+            actor,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination":destination, "source":format!("obsolete-{actor}-{index}"),
+                "expected_version":0, "manifest":"54495852444631310000000000000000",
+            })),
+            status,
+        )
+    };
+    for actor in 2..=6 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("obsolete-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":destination,
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    for actor in 2..=5 {
+        for index in 0..4 {
+            begin(actor, index, 200);
+        }
+    }
+    begin(2, 4, 429);
+    begin(6, 0, 429);
+    for source in ["obsolete-2-0", "obsolete-3-0"] {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(envelope(
+                "turtle",
+                destination,
+                source,
+                "<urn:s> <urn:p> <urn:new> .",
+            )),
+            200,
+        );
+    }
+    begin(6, 0, 200);
+    begin(2, 4, 200);
+    begin(6, 1, 429);
 }
 
 #[test]
@@ -1481,9 +1542,11 @@ fn staged_source_version_change_blocks_part_upload_and_advance() {
         digest..,
         &format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(part)),
     );
+    // Explicit transfers stay available for this check while automatic
+    // transfers can be collected by the host's timer or alarm.
     let begin = json!({
         "destination":destination, "source":source, "expected_version":0,
-        "manifest":manifest,
+        "manifest":manifest, "operation":"check-stale-fences",
     });
     let opened = p.check(1, "POST", STAGE, Some(begin), 200);
     let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());

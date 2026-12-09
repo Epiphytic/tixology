@@ -133,8 +133,9 @@ def concurrent_replacement(post, samples):
         b'<urn:subject> <urn:predicate> "left" .\n',
         b'<urn:subject> <urn:predicate> "right" .\n',
     ]
-    routes = [stage(post, source, 1, [part], policy="trust_import")
-              for part in replacements]
+    # Keep the losing upload available to check the version conflict on replay.
+    routes = [stage(post, source, 1, [part], policy="trust_import", operation=f"race-{index}")
+              for index, part in enumerate(replacements)]
     barrier = Barrier(len(routes))
 
     def commit(route):

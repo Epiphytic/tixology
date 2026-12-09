@@ -11,7 +11,7 @@ import tempfile
 from time import monotonic, sleep, time
 
 from rdf_revision_index import (
-    DESTINATION, OPERATOR, ROUTE, build_signer, manifest, project_db, signed_post,
+    DESTINATION, OPERATOR, ROUTE, build_signer, manifest, project_db, schema_version, signed_post,
 )
 from run import ROOT, native, worker
 
@@ -108,6 +108,103 @@ def collect(host, state, signer):
                       "cleanup_seconds": round(monotonic() - started, 2)}))
 
 
+def obsolete(host, state, signer):
+    # Leave more fallback parts than can be reclaimed by one maintenance batch.
+    legacy_count = 320
+    prefix, suffix = b'<urn:s> <urn:p> "', b'" .\n'
+    large = prefix + b'x' * (49152 - len(prefix) - len(suffix)) + suffix
+    full = manifest([large] * 670)
+    stale = manifest([PART] * legacy_count + [large] * (670 - legacy_count))
+    second = f"{2:064x}"
+
+    def reserve(origin, source, encoded, **options):
+        return signed_post(origin, signer, ROUTE, {
+            "destination": DESTINATION, "source": source,
+            "expected_version": 0, "manifest": encoded,
+        }, **options)
+
+    with host(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+        signed_post(origin, signer, "/grants", {
+            "id": "quota-peer", "parent_id": "root-spec", "branch": DESTINATION,
+            "recipient": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "actions": ["read", "write"],
+        }, 201)
+        upload = reserve(origin, "obsolete", stale)
+        for n in range(7):
+            options = {"secret": second} if n < 4 else {}
+            reserve(origin, f"kept-{n}", full, **options)
+    db_path = project_db(state)
+    with sqlite3.connect(db_path) as db:
+        # Equivalent to the normal fallback when the revision index is full.
+        db.executemany("INSERT INTO rdf_stage_parts VALUES (?,?,?)", [
+            (upload["id"], part, PART.decode()) for part in range(legacy_count)
+        ])
+
+    with host(state) as origin, closing(sqlite3.connect(db_path)) as db:
+        assert reserve(origin, "replacement", full, status=429)["error"] == "RDF staging quota exhausted"
+        signed_post(origin, signer, "/imports", {
+            "destination": DESTINATION, "source": "obsolete", "format": "turtle",
+            "content": "<urn:new> <urn:p> <urn:o> .",
+        })
+        started = monotonic()
+        # The replacement now has an owner slot. Its declared bytes still
+        # cannot fit until cleanup removes the obsolete transfer.
+        assert reserve(origin, "replacement", full, status=429)["error"] == "RDF staging quota exhausted"
+        decreases = []
+        last = legacy_count
+        while monotonic() < started + 12:
+            remaining, present = db.execute("""
+                SELECT (SELECT count(*) FROM rdf_stage_parts),
+                       EXISTS (SELECT 1 FROM rdf_stages WHERE id=?)
+            """, (upload["id"],)).fetchone()
+            if remaining < last:
+                decreases.append(last - remaining)
+                last = remaining
+            if not present:
+                break
+            sleep(0.05)
+        else:
+            raise AssertionError(("obsolete reservation still charged", last, decreases))
+        assert remaining == 0 and sum(decreases) == legacy_count, decreases
+        replacement = reserve(origin, "replacement", full)
+        assert replacement["id"] != upload["id"]
+    print(json.dumps({"obsolete": upload["id"], "replacement": replacement["id"],
+                      "batch_sizes": decreases, "seconds": round(monotonic() - started, 2)}))
+
+
+def upgrade(previous, current, state, signer):
+    parts = [PART, b"<urn:s> <urn:p> <urn:q> .\n"]
+    encoded = manifest(parts, "urn:" + "é" * 100)
+    binding = {"destination": DESTINATION, "expected_version": 0, "manifest": encoded}
+    legacy = {**binding, "source": "legacy"}
+    fresh = {**binding, "source": "modern"}
+    wire_bytes = sum(map(len, parts))
+
+    def snapshot():
+        with closing(sqlite3.connect(project_db(state))) as db:
+            return schema_version(db), dict(db.execute("SELECT source,bytes FROM rdf_stages"))
+
+    with previous(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+        old = signed_post(origin, signer, ROUTE, legacy)
+        signed_post(origin, signer, f'{ROUTE}/{old["id"]}/parts/0', parts[0])
+    previous_schema, before = snapshot()
+    assert before == {"legacy": wire_bytes}, before
+    with current(state) as origin:
+        resumed = signed_post(origin, signer, ROUTE, legacy)
+        assert resumed["id"] == old["id"] and resumed["missing"] == [1], resumed
+        opened = signed_post(origin, signer, ROUTE, fresh)
+        expected = (wire_bytes + 128 * len(parts) + len(encoded) + len(DESTINATION)
+                    + len(legacy["source"]) + len(OPERATOR) + 512)
+        current_schema, actual = snapshot()
+        assert current_schema > previous_schema, (previous_schema, current_schema)
+        assert actual == {"legacy": expected, "modern": expected}, (actual, expected)
+    print(json.dumps({"schema": [previous_schema, current_schema],
+                      "wire_bytes": wire_bytes, "reservations": actual,
+                      "resumed": resumed, "fresh": opened}))
+
+
 def ipc(host, state, signer):
     size = 48 * 1024
     parts = []
@@ -115,7 +212,9 @@ def ipc(host, state, signer):
         prefix = b'<urn:' + bytes([name]) + b'> <urn:p> "'
         suffix = b'" .\n'
         payload = size - len(prefix) - len(suffix)
-        parts.append(prefix + "\u0800".encode() * (payload // 3) + b"x" * (payload % 3) + suffix)
+        # Four-byte scalars use three JSON digits per byte. ASCII padding
+        # keeps that expansion for the bytes that cannot fill another scalar.
+        parts.append(prefix + "\U0001f600".encode() * (payload // 4) + b"x" * (payload % 4) + suffix)
     assert list(map(len, parts)) == [size, size]
     encoded_bytes = len(json.dumps(list(parts[0]), separators=(",", ":")).encode())
     fixture = state / "client"
@@ -157,12 +256,27 @@ def ipc(host, state, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=["native", "workerd"])
-    parser.add_argument("case", choices=["expiry", "collect", "ipc"])
+    parser.add_argument("case", choices=["expiry", "collect", "obsolete", "ipc", "upgrade"])
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--previous-native", type=Path)
+    parser.add_argument("--previous-worker-config", type=Path)
+    parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rdf-stage-lifecycle-") as temp:
-        host = {"native": native, "workerd": worker}[args.host]
-        signer = build_signer()
-        if args.case == "ipc":
-            ipc(host, Path(temp), signer)
+        def host(state):
+            return (native(state, executable=args.native) if args.host == "native"
+                    else worker(state, config=args.worker_config))
+
+        signer = args.signer or build_signer()
+        if args.case == "upgrade":
+            if args.host == "native" and args.previous_native:
+                previous = lambda state: native(state, executable=args.previous_native)
+            elif args.host == "workerd" and args.previous_worker_config:
+                previous = lambda state: worker(state, config=args.previous_worker_config)
+            else:
+                parser.error("upgrade requires the previous host binary or Worker config")
+            upgrade(previous, host, Path(temp), signer)
         else:
-            {"expiry": expiry, "collect": collect}[args.case](host, Path(temp), signer)
+            {"expiry": expiry, "collect": collect, "obsolete": obsolete,
+             "ipc": ipc}[args.case](host, Path(temp), signer)

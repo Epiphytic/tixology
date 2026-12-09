@@ -31,6 +31,12 @@ const MAX_OPEN_PER_PROJECT: i64 = 16;
 const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
 const ARCHIVE_GC_BATCH: usize = 1;
+const OBSOLETE_STAGE_BATCH: i64 = 16;
+const OBSOLETE_AUTOMATIC_STAGE: &str = "stage.automatic=1 AND stage.version IS NULL
+    AND stage.expected_version<>coalesce((
+        SELECT version FROM import_graphs
+        WHERE destination=stage.destination AND source=stage.source
+    ),0)";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,26 +140,47 @@ fn transport_bytes(manifest: &ManifestV1) -> usize {
         .sum()
 }
 
-/// Return the next idle expiry or indicate that a retired transfer still has index rows.
+/// Return the next idle expiry or indicate that obsolete or retired transfers need cleanup.
 pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
     let mut rows = db
         .query(
-            "SELECT min(deadline) AS deadline FROM (
+            &format!(
+                "SELECT min(deadline) AS deadline FROM (
             SELECT min(expires_at) AS deadline FROM rdf_stages
             UNION ALL SELECT ?1 WHERE EXISTS (
                 SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1
+            ) OR EXISTS (
+                SELECT 1 FROM rdf_stages stage
+                WHERE stage.expires_at>?1 AND {OBSOLETE_AUTOMATIC_STAGE}
             )
-        )",
+        )"
+            ),
             &[json!(now)],
         )
         .map_err(|_| Failure::internal())?;
     Ok(rows.pop().ok_or_else(Failure::internal)?["deadline"].as_i64())
 }
 
-/// Collect one batch. At most 80 legacy parts, 24 stages and 24 index
-/// revisions are touched, including trigger updates. The index sweep below
-/// deletes up to 73 additional rows from one retired revision.
+fn expire_obsolete_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    db.query(
+        &format!(
+            "UPDATE rdf_stages SET expires_at=?1 WHERE id IN (
+            SELECT stage.id FROM rdf_stages stage
+            WHERE stage.expires_at>?1 AND {OBSOLETE_AUTOMATIC_STAGE}
+            ORDER BY stage.expires_at,stage.id LIMIT ?2
+        )"
+        ),
+        &[json!(now), json!(OBSOLETE_STAGE_BATCH)],
+    )
+    .map_err(|_| Failure::internal())?;
+    Ok(())
+}
+
+/// Mark at most 16 obsolete transfers. Collect at most 80 fallback parts
+/// and 24 stages, with at most two index updates per stage including its
+/// delete trigger. Sweep at most 73 additional rows from one retired index.
 pub fn reap_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    expire_obsolete_rdf_stages(db, now)?;
     const READY: &str = "SELECT expired.id FROM rdf_stages expired
         WHERE expired.expires_at<=?1
           AND NOT EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
@@ -291,6 +318,8 @@ impl Operation<'_> {
 
     fn owned_stage(&self, id: &str, audit_mutation: bool) -> Result<Stage, Failure> {
         let stage = self.stage(id)?.ok_or_else(not_found)?;
+        // A reissued grant can restore access. C2 adds validation-generation
+        // checks for validation and publication.
         self.stage_scope(
             &stage.destination,
             &stage.source,
@@ -486,35 +515,26 @@ impl Operation<'_> {
             return Err(conflict(&input.source, "RDF source version changed"));
         }
 
-        // A new automatic transfer for this binding supersedes an open
-        // automatic transfer whose expected source version has changed.
-        if automatic {
-            self.query(
-                "UPDATE rdf_stages SET expires_at=?1 WHERE id=(
-                    SELECT id FROM rdf_stages
-                    WHERE owner=?2 AND destination=?3 AND source=?4 AND mode=?5
-                      AND automatic=1 AND version IS NULL AND expected_version<>?6 AND expires_at>?1
-                    ORDER BY expires_at,id LIMIT 1
-                )",
-                &[
-                    json!(self.req.now),
-                    json!(self.req.principal),
-                    json!(input.destination),
-                    json!(input.source),
-                    json!(input.mode),
-                    json!(active),
-                ],
-            )?;
-        }
+        expire_obsolete_rdf_stages(self.db, self.req.now)?;
         self.reap_unpinned_rdf_publications()?;
         self.sweep_rdf_index()?;
+        // Obsolete transfers release slots even when the marking batch is
+        // full. Keep their reservation until the stage and fallback parts
+        // are deleted. The index budget separately charges retired rows.
         let quotas = self
             .query(
-                "SELECT count(*) AS receipts,
-                   count(*) FILTER (WHERE version IS NULL AND expires_at>?2) AS open,
-                   count(*) FILTER (WHERE version IS NULL AND expires_at>?2 AND owner=?1) AS owned,
+                &format!(
+                    "SELECT count(*) AS receipts,
+                   count(*) FILTER (WHERE live) AS open,
+                   count(*) FILTER (WHERE live AND owner=?1) AS owned,
                    coalesce(sum(bytes) FILTER (WHERE version IS NULL),0) AS reserved
-                 FROM rdf_stages",
+                 FROM (
+                    SELECT owner,version,bytes,(
+                        version IS NULL AND expires_at>?2 AND NOT ({OBSOLETE_AUTOMATIC_STAGE})
+                    ) AS live
+                    FROM rdf_stages stage
+                 )"
+                ),
                 &[json!(self.req.principal), json!(self.req.now)],
             )?
             .pop()
