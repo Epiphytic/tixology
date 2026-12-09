@@ -1,0 +1,169 @@
+--- a/launch.py
++++ b/launch.py
+@@ -1,3 +1,4 @@
+ import json,os,sys
+ from pathlib import Path
++from plugin_cutover import hook_config, selection, verify_broker
+ from plugin_runtime import resolve, detached_archive
+@@ -23,4 +24,4 @@
+     'shell_environment_policy.inherit="all"',
+-    'shell_environment_policy.include_only=["PATH","HOME","LANG","TMPDIR","TIXOLOGY_*","XDG_STATE_HOME","XDG_CONFIG_HOME","RUSTUP_HOME","CARGO_HOME"]',
++    'shell_environment_policy.include_only=["PATH","HOME","LANG","TMPDIR","TIXOLOGY_*","XDG_STATE_HOME","XDG_CONFIG_HOME","RUSTUP_HOME","CARGO_HOME","PYTHONDONTWRITEBYTECODE"]',
+ ]
+ if structured:
+@@ -38,7 +39,15 @@
+     env['TIXOLOGY_HANDOFF_CHECKPOINT_MAX_BYTES']=str(limit)
+     env["TIXOLOGY_TURN_BINARY"]=str(root/"recovery-89/tix")
+     prompt="""Own only this signed native DEV tix. Read the signed task context and check the exact claim. Test changes, commit a clean exact candidate, and reconcile both repository ontologies. Do not push, merge or deploy. For a negotiated detached handoff call the installed hook with prepare-review-handoff FULL_SHA EVIDENCE. Include reproducible tests, ontology receipts and why the artifact meets this task. The hook checkpoints the artifact in the approved private archive. After a successful preparation end the host cleanly so the supervisor can deliver and confirm the signed handoff. For a separately authorized change hold, use prepare-hold-handoff EXACT_NEXT_OWNER REASON, and end cleanly after it succeeds. Do not prepare completion during handoff. If the claim or host does not negotiate detached support, retain the original claim and follow its existing review or evidence instructions. Keep authentication and raw session data private."""
+-command=[sys.executable,str(launcher),'--loop',str(slot/'loop'),'--',worker,'-a','never','exec','-m','gpt-6.2-sol','--json','--enable','network_proxy','--disable','apps']
++expected=verify_broker(slot,env['TIXOLOGY_TURN_BINARY']) if selection(slot) is not None else None
++command=[sys.executable,str(launcher),'--loop',str(slot/'loop')]
++if expected is not None:
++    command.extend(('--expected-signer', expected))
++    env['PYTHONDONTWRITEBYTECODE']='1'
++    sys.dont_write_bytecode=True
++    config.extend(hook_config(slot))
++host_offset=len(command)+1
++command.extend(['--',worker,'-a','never','exec','-m','gpt-6.2-sol','--json','--enable','network_proxy','--disable','apps'])
+ if archive is not None: config.append('approval_policy="never"')
+ for line in config: command.extend(('-c',line))
+ command.append(prompt)
+@@ -47,7 +56,10 @@
+     from codex_preflight import signing_preflight
+     os.environ['CODEX_HOME']=env['CODEX_HOME']
+     os.environ['TIXOLOGY_TURN_BINARY']=env['TIXOLOGY_TURN_BINARY']
+-    signing_preflight(env['TIXOLOGY_TURN_BINARY'],command[5:])
++    if expected is None:
++        signing_preflight(env['TIXOLOGY_TURN_BINARY'],command[host_offset:])
++    else:
++        signing_preflight(env['TIXOLOGY_TURN_BINARY'],command[host_offset:], worker_hooks=True, expected_signer=expected)
+     print('Scoped binary and signed readiness verified in actual Codex executor.')
+     raise SystemExit(0)
+ if number>LEGACY_COUNT:
+--- a/recover-slot.py
++++ b/recover-slot.py
+@@ -2,4 +2,5 @@
+ import importlib.util,json,os,subprocess,sys,tempfile,time
+ from pathlib import Path
+ from detached_release import armed, signed_release
++from plugin_cutover import verify_broker
+ from plugin_runtime import resolve
+@@ -43,5 +44,9 @@
+
+-assert subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()==exact['owner']
++expected=verify_broker(slot,tix)
++if expected is None:
++    expected=subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()
++if expected!=exact['owner'] or original.get('signer',expected)!=expected:
++    raise SystemExit('recovery signer differs from the retained lease')
+ initial=call('status',exact['ticket'])
+ box=common.inspect_outbox(previous)
+ if option=='detached-receipt':
+--- a/plugin_runtime.py
++++ b/plugin_runtime.py
+@@ -6,8 +6,9 @@
+ import tempfile
+ import time
+ from pathlib import Path
++from plugin_cutover import resolve_cutover, selection
+
+-def resolve(root, slot):
++def original_runtime(root, slot):
+     marker=slot/'plugin-runtime.json'
+     if not marker.exists():
+         codex=root/'codex-home'
+@@ -15,6 +16,11 @@
+
+     approved=json.loads(marker.read_text())
+     return verified(root,approved)
++
++def resolve(root, slot):
++    original=original_runtime(root,slot)
++    return resolve_cutover(slot,original[0]) or original
++
+
+ def verified(root,approved):
+     version=approved.get('version','0.8.2')
+@@ -33,6 +39,8 @@
+
+ def at_fresh_claim(root,slot,binding,status):
+     """Activate a staged plugin only after independently observing predecessor completion."""
++    if selection(slot) is not None:
++        return resolve(root,slot)
+     pending=slot/'pending-plugin-runtime.json'
+     if not pending.exists():
+         return resolve(root,slot)
+@@ -68,6 +76,8 @@
+
+ def detached_archive(root, slot, installed):
+     """Require an operator-approved, private archive for detached pool workers."""
++    if selection(slot) is not None:
++        _,installed,_=original_runtime(root,slot)
+     if installed.name != '0.12.0':
+         return None
+     selected=json.loads((slot/'plugin-runtime.json').read_text())
+--- a/guardian.py
++++ b/guardian.py
+@@ -6,4 +6,6 @@
+ import expired_reassignment as expiry
++from plugin_cutover import enrolled_key, selection
++from plugin_runtime import resolve
+ from builder_roster import LEGACY_COUNT, bootstrap, builder_numbers
+
+ root=Path(__file__).resolve().parent
+@@ -37,4 +39,4 @@
+-def selected(slot,n):
++def selected(slot,n,*,verify_plugin=True):
+     active=slot/'guardian-identity-selection.json'
+     if active.exists():
+         name=json.loads(active.read_text())['identity']
+@@ -53,6 +55,11 @@
+         if hashlib.sha256(binary.read_bytes()).hexdigest()!=approved['sha256']:
+             raise RuntimeError('upgraded CLI hash no longer matches reviewed local build')
+         identity.update(binary=str(binary),state=str(state))
++    release=selection(slot)
++    if verify_plugin and release is not None:
++        resolve(root,slot)
++        if enrolled_key(slot,release['receipt'])!=identity['public_key']:
++            raise ValueError('guardian identity differs from the original enrollment receipt')
+     return identity
+
+ def runtime(identity):
+--- a/bin/codex
++++ b/bin/codex
+@@ -12,6 +12,7 @@
+ workspace=Path.cwd()
+ slot=workspace.parent
+ sys.path.insert(0,str(pool))
++from plugin_cutover import selection
+ from builder_roster import admitted_slot
+ if workspace.name!='work':
+     raise SystemExit('current directory is not an enrolled builder worktree')
+@@ -34,7 +35,8 @@
+ if arguments[:3]==['-a','never','exec']:
+     subprocess.run([sys.executable,str(pool/'rollover.py'),str(slot)],check=True)
+     arguments[3:3]=['-c',filesystem]
+-    if (slot/'plugin-runtime.json').is_file():
++    release=selection(slot)
++    if release is not None or (slot/'plugin-runtime.json').is_file():
+         current_binding=os.environ.get('TIXOLOGY_TURN_BINDING')
+         if current_binding:
+             binding_path=Path(current_binding).resolve(strict=True)
+@@ -65,7 +67,7 @@
+                     text=True,timeout=12,stdin=subprocess.DEVNULL,
+                 ))
+             fresh_home,fresh_install,_=at_fresh_claim(pool,slot,pinned,signed_status)
+-            if json.loads((slot/'plugin-runtime.json').read_text()).get('version') in ('0.9.0','0.11.0','0.12.0'):
++            if release is not None or json.loads((slot/'plugin-runtime.json').read_text()).get('version') in ('0.9.0','0.11.0','0.12.0'):
+                 os.environ['CODEX_HOME']=str(fresh_home)
+                 os.environ['TIXOLOGY_TURN_HOOK']=str(fresh_install/'scripts/turn-update.py')
+             directive=slot/'scoped-resume-628.json'
+@@ -93,7 +95,7 @@
+             protocol=binding_path.parent/'native-review-protocol.json'
+             value={'mode':'structured','ticket':pinned['ticket'],'generation':pinned['generation'],
+                    'claim':pinned['claim'],
+-                   'source':json.loads((slot/'plugin-runtime.json').read_text())['source']}
++                   'source':release['revision'] if release is not None else json.loads((slot/'plugin-runtime.json').read_text())['source']}
+             signed_node=json.loads(subprocess.check_output(
+                 [os.environ['TIXOLOGY_TURN_BINARY'],'read',pinned['ticket']],
+                 text=True,timeout=12,stdin=subprocess.DEVNULL,
