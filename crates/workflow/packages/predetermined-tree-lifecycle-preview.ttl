@@ -1,0 +1,523 @@
+@prefix w: <https://tixology.dev/workflow/v1#> .
+@prefix build: <https://tixology.dev/workflows/reviewed-build#> .
+
+
+<https://tixology.dev/workflows/predetermined-tree-lifecycle-preview> a w:Workflow ;
+    w:version "0.3.0-preview" ;
+    w:initial build:design-scoped ;
+    w:terminal build:done .
+
+
+build:design-scoped a w:State .
+build:enrollment a w:State .
+build:ready a w:State .
+build:in-progress a w:State .
+build:hold-requested a w:State .
+build:on-hold a w:State .
+build:claimed a w:State .
+build:ontology-in-review a w:State .
+build:technical-in-review a w:State .
+build:integrating a w:State .
+build:committed a w:State .
+build:ontology-ready a w:State .
+build:technical-review-ready a w:State .
+build:rework-enrollment a w:State .
+build:ready-to-push a w:State .
+build:closeout-ready a w:State .
+build:done a w:State .
+
+build:builder a w:Role .
+build:hold-controller a w:Role .
+build:integrator a w:Role .
+build:maintainer a w:Role .
+build:ontology-reviewer a w:Role .
+build:phase-reviewer a w:Role .
+build:technical-reviewer a w:Role .
+
+build:accept-phase a w:SignedEvent .
+build:enroll a w:SignedEvent .
+build:claim-build a w:SignedEvent .
+build:claim-ontology-review a w:SignedEvent .
+build:claim-technical-review a w:SignedEvent .
+build:claim-integration a w:SignedEvent .
+build:start-build a w:SignedEvent .
+build:request-builder-hold a w:SignedEvent .
+build:acknowledge-builder-hold a w:SignedEvent .
+build:resume-builder-hold a w:SignedEvent .
+build:submit a w:SignedEvent .
+build:dispatch-artifact a w:SignedEvent .
+build:approve-ontology a w:SignedEvent .
+build:approve-technical a w:SignedEvent .
+build:request-ontology-changes a w:SignedEvent .
+build:request-technical-changes a w:SignedEvent .
+build:enroll-rework a w:SignedEvent .
+build:integrate a w:SignedEvent .
+build:integration-head-changed a w:SignedEvent .
+build:closeout a w:SignedEvent .
+
+build:accept-phase-transition a w:Transition ;
+    w:from build:design-scoped ;
+    w:role build:phase-reviewer ;
+    w:event build:accept-phase ;
+    w:to build:enrollment ;
+    w:requireEvidence w:phaseReview ;
+    w:operation w:reviewPhaseDependencies ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:enroll-transition a w:Transition ;
+    w:from build:enrollment ;
+    w:role build:builder ;
+    w:event build:enroll ;
+    w:to build:ready ;
+    w:requireEvidence w:worktreeEnrollment ;
+    w:operation w:enrollWorktree ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:start-build-transition a w:Transition ;
+    w:from build:claimed ;
+    w:role build:builder ;
+    w:event build:start-build ;
+    w:to build:in-progress ;
+    w:requireEvidence w:builderStart ;
+    w:operation w:startBuildExecution ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:expiredLease, w:duplicateDelivery ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:activeRoleLease, w:freshEvent .
+
+build:submit-transition a w:Transition ;
+    w:from build:in-progress ;
+    w:role build:builder ;
+    w:event build:submit ;
+    w:to build:committed ;
+    w:requireEvidence w:artifact, w:builderStart ;
+    w:operation w:submitArtifact ;
+    w:requireTrue w:currentRevision, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:dispatch-artifact-transition a w:Transition ;
+    w:from build:committed ;
+    w:role build:phase-reviewer ;
+    w:event build:dispatch-artifact ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:committedArtifact ;
+    w:operation w:dispatchCommittedArtifact ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentReviewer, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:approve-ontology-transition a w:Transition ;
+    w:from build:ontology-in-review ;
+    w:role build:ontology-reviewer ;
+    w:event build:approve-ontology ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:ontologyReview ;
+    w:operation w:reviewOntology ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:approve-technical-transition a w:Transition ;
+    w:from build:technical-in-review ;
+    w:role build:technical-reviewer ;
+    w:event build:approve-technical ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:technicalReview ;
+    w:operation w:reviewTechnical ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:approvalGateDisabled, w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease ;
+    w:requireFalse w:approvalGateEnabled .
+
+build:request-ontology-changes-transition a w:Transition ;
+    w:from build:ontology-in-review ;
+    w:role build:ontology-reviewer ;
+    w:event build:request-ontology-changes ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:ontologyReview ;
+    w:operation w:requestReviewChanges ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:reworkAvailable, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:request-technical-changes-transition a w:Transition ;
+    w:from build:technical-in-review ;
+    w:role build:technical-reviewer ;
+    w:event build:request-technical-changes ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:technicalReview ;
+    w:operation w:requestReviewChanges ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:reworkAvailable, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:enroll-rework-transition a w:Transition ;
+    w:from build:rework-enrollment ;
+    w:role build:builder ;
+    w:event build:enroll-rework ;
+    w:to build:ready ;
+    w:requireEvidence w:worktreeEnrollment, w:reworkBasis ;
+    w:operation w:enrollRework ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:reworkAvailable, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:integrate-transition a w:Transition ;
+    w:from build:integrating ;
+    w:role build:integrator ;
+    w:event build:integrate ;
+    w:to build:closeout-ready ;
+    w:requireEvidence w:verifiedTaskSingleParentIntegration ;
+    w:operation w:recordTaskIntegration ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:activeRoleLease,
+                  w:independentIntegrator, w:integrationAuthorized, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:invalidate-integration-head-transition a w:Transition ;
+    w:from build:integrating ;
+    w:role build:maintainer ;
+    w:event build:integration-head-changed ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:observedIntegrationHeadChange ;
+    w:operation w:invalidateIntegrationHead ;
+    w:requireTrue w:currentRevision, w:independentMaintainer, w:reworkAvailable, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:closeout-transition a w:Transition ;
+    w:from build:closeout-ready ;
+    w:role build:integrator ;
+    w:event build:closeout ;
+    w:to build:done ;
+    w:requireEvidence w:verifiedTaskCloseout ;
+    w:operation w:closeout ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentIntegrator, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+# The caller verifies the role lease for each signed claim.
+
+build:claim-build-transition a w:Transition ;
+    w:from build:ready ;
+    w:role build:builder ;
+    w:event build:claim-build ;
+    w:to build:claimed ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:claim-ontology-review-transition a w:Transition ;
+    w:from build:ontology-ready ;
+    w:role build:ontology-reviewer ;
+    w:event build:claim-ontology-review ;
+    w:to build:ontology-in-review ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:claim-technical-review-transition a w:Transition ;
+    w:from build:technical-review-ready ;
+    w:role build:technical-reviewer ;
+    w:event build:claim-technical-review ;
+    w:to build:technical-in-review ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:claim-integration-transition a w:Transition ;
+    w:from build:ready-to-push ;
+    w:role build:integrator ;
+    w:event build:claim-integration ;
+    w:to build:integrating ;
+    w:requireTrue w:currentRevision, w:independentIntegrator, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:request-builder-hold-transition a w:Transition ;
+    w:from build:in-progress ;
+    w:role build:hold-controller ;
+    w:event build:request-builder-hold ;
+    w:to build:hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:operation w:requestBuilderHold ;
+    w:requireTrue w:currentRevision, w:independentHoldController, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:acknowledge-builder-hold-transition a w:Transition ;
+    w:from build:hold-requested ;
+    w:role build:builder ;
+    w:event build:acknowledge-builder-hold ;
+    w:to build:on-hold ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:operation w:acknowledgeBuilderHold ;
+    w:requireTrue w:currentRevision, w:activeRoleLease, w:freshEvent ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:resume-builder-hold-transition a w:Transition ;
+    w:from build:on-hold ;
+    w:role build:hold-controller ;
+    w:event build:resume-builder-hold ;
+    w:to build:ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:operation w:resumeBuilderHold ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentHoldController, w:freshEvent ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+# Hold decisions use evidence and lease facts supplied by the caller.
+
+build:request-role-hold a w:SignedEvent .
+build:acknowledge-role-hold a w:SignedEvent .
+build:expire-role-hold a w:SignedEvent .
+build:force-role-hold a w:SignedEvent .
+build:resume-role-hold a w:SignedEvent .
+build:ontology-in-review-hold-requested a w:State .
+build:ontology-in-review-hold-confirmed a w:State .
+build:ontology-in-review-hold-unconfirmed a w:State .
+
+build:ontology-in-review-hold-request-transition a w:Transition ;
+    w:from build:ontology-in-review ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:ontology-in-review-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:ontology-in-review-hold-acknowledge-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:ontology-reviewer ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:ontology-in-review-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:ontology-in-review-hold-expire-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:ontology-in-review-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:ontology-in-review-hold-force-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:ontology-in-review-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:ontology-in-review-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:ontology-in-review-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:technical-in-review-hold-requested a w:State .
+build:technical-in-review-hold-confirmed a w:State .
+build:technical-in-review-hold-unconfirmed a w:State .
+
+build:technical-in-review-hold-request-transition a w:Transition ;
+    w:from build:technical-in-review ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:technical-in-review-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:technical-in-review-hold-acknowledge-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:technical-reviewer ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:technical-in-review-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:technical-in-review-hold-expire-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:technical-in-review-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:technical-in-review-hold-force-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:technical-in-review-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:technical-in-review-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:technical-in-review-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:technical-in-review-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:technical-in-review-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:integrating-hold-requested a w:State .
+build:integrating-hold-confirmed a w:State .
+build:integrating-hold-unconfirmed a w:State .
+
+build:integrating-hold-request-transition a w:Transition ;
+    w:from build:integrating ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:integrating-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:integrating-hold-acknowledge-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:integrator ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:integrating-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:integrating-hold-expire-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:integrating-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:integrating-hold-force-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:integrating-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:integrating-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:integrating-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:integrating-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:integrating-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+# The caller supplies the configured approval policy and verifies signed decisions.
+
+build:approval-request-ready a w:State .
+build:waiting-for-approval a w:State .
+build:approver a w:Role .
+build:request-approval a w:SignedEvent .
+build:approve-task a w:SignedEvent .
+build:reject-task a w:SignedEvent .
+
+build:approve-technical-with-gate-transition a w:Transition ;
+    w:from build:technical-in-review ;
+    w:role build:technical-reviewer ;
+    w:event build:approve-technical ;
+    w:to build:approval-request-ready ;
+    w:requireEvidence w:technicalReview ;
+    w:operation w:reviewTechnical ;
+    w:boundaryFixture w:approvalGateEnabled, w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:freshEvent, w:approvalGateEnabled .
+
+build:request-approval-transition a w:Transition ;
+    w:from build:approval-request-ready ;
+    w:role build:phase-reviewer ;
+    w:event build:request-approval ;
+    w:to build:waiting-for-approval ;
+    w:requireEvidence w:taskAuthorizationRequest ;
+    w:operation w:requestTaskAuthorization ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:freshEvent, w:approvalGateEnabled ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:approve-task-transition a w:Transition ;
+    w:from build:waiting-for-approval ;
+    w:role build:approver ;
+    w:event build:approve-task ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:taskAuthorizationDecision, w:approvedTaskAuthorization ;
+    w:operation w:approveTaskAuthorization ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:freshEvent, w:approvalGateEnabled ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:reject-task-transition a w:Transition ;
+    w:from build:waiting-for-approval ;
+    w:role build:approver ;
+    w:event build:reject-task ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:taskAuthorizationDecision ;
+    w:operation w:rejectTaskAuthorization ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:reworkAvailable, w:freshEvent, w:approvalGateEnabled ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:builder-hold-unconfirmed a w:State .
+
+build:builder-hold-expire-transition a w:Transition ;
+    w:from build:hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:builder-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .
+
+build:builder-hold-force-transition a w:Transition ;
+    w:from build:hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:builder-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery, w:expiredLease .
+
+build:builder-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:builder-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-builder-hold ;
+    w:to build:ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease ;
+    w:boundaryFixture w:handoffSuccess, w:staleRevision, w:duplicateDelivery .

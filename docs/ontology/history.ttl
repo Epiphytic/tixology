@@ -5562,3 +5562,24 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/
   b:crates\/workflow\/tests\/fixtures\/predetermined-tree-role-hold.ttl,
   b:crates\/workflow\/tests\/lifecycle_conformance.rs, st:, ht:, ot:;
 v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. The test uses confirmed and unconfirmed hold states. It checks denial for an incorrect role, a late acknowledgment, or a fenced lease generation. It checks that the original role can return to its prior stage with a new lease. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
+:history :includes :workflowLifecyclePreviewPackagesChange.
+
+:workflowLifecyclePreviewPackagesChange a :Change;
+l: 'Qualify two versioned workflow lifecycle packages';
+i: 'workflow-handoffs-2a';
+f: :workflowRoleHoldQualificationChange;
+on: :workflowLifecyclePreviewPackages, :workflowLifecycleQualification, :workflowPackageEvaluation, rg:;
+n: 'Use a separate version 0.3.0-preview Turtle package for each intake. Keep the existing package digests and managed admission rules. Use an explicit approval policy for the optional gate after technical review. Suggestion review remains a separate intake step.';
+n: 'Enable the shared preview parser when the CLI build enables workflow-role-preview. Keep preview guard validation disabled in the default CLI build.';
+n: 'The preview packages have no live adapter registration. On a preview host, the managed admission route rejects the version before intake. A project version still requires an approved adapter contract. Host lease disposition, checkpoint storage and notifications remain outside these tests.';
+n: 'This change records the package contract and the test evidence in both repository ontology graphs.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1396>,
+  b:crates\/workflow\/packages\/predetermined-tree-lifecycle-preview.ttl,
+  b:crates\/workflow\/packages\/suggestion-pool-lifecycle-preview.ttl,
+  b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_packages.rs,
+  b:crates\/workflow\/tests\/approval_gate_guard.rs, b:crates\/workflow\/tests\/lifecycle_conformance.rs,
+  b:crates\/cli\/Cargo.toml, b:crates\/cli\/tests\/workflow.rs, st:, ht:, ot:;
+v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview. The tests use one digest per intake. They check closeout with the approval gate disabled, closeout after approval, and rework after rejection. They also check declared boundary fixtures for stale revisions, repeated request identities, expired leases and the applicable approval policy.';
+v: 'Run cargo test --locked --offline --manifest-path crates/cli/Cargo.toml --test workflow. Repeat with --features workflow-role-preview to test CLI validation with the preview parser.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.

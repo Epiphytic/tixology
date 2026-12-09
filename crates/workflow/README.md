@@ -36,6 +36,45 @@ Validation checks each fixture IRI. The package and contract digests include
 the declarations. Use a new version when you add a declaration to a published
 package. The test suite must run each declared fixture to verify the handoff.
 
+## Lifecycle preview packages
+
+Build the CLI with `workflow-role-preview` to validate these sources.
+
+```sh
+tix workflow validate crates/workflow/packages/predetermined-tree-lifecycle-preview.ttl
+tix workflow validate crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl
+```
+
+Each version `0.3.0-preview` source contains one complete lifecycle graph.
+The predetermined tree starts with a phase review. The suggestion pool
+starts with a suggestion decision. Each graph then includes worktree
+enrollment, build, independent ontology and technical reviews, integration,
+and terminal closeout. A hold can return work to the same role through a new
+claim. A rejection routes work to rework enrollment.
+
+The caller supplies the configured value of `w:approvalGateEnabled`.
+The value is false by default. When the value is true, technical review
+leads to a separate approval request. A signed approval permits integration.
+A signed rejection leads to rework. Suggestion acceptance is a separate
+decision.
+
+Run the selector qualification with this command.
+
+```sh
+cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance
+```
+
+These tests select the declared transitions with explicit revision, time,
+lease and request inputs. They verify the full route to closeout with the
+approval gate enabled and disabled. They also verify the route from
+approval rejection through rework to closeout.
+
+Managed admission requires a reserved project version and an approved
+contract. These preview graphs have no approved contract. Live execution
+stops at admission, before phase or suggestion intake. The selector tests
+use evidence that the caller supplies. Host code must verify that evidence,
+persist receipts and lease changes, and send notifications.
+
 ## Workflow catalog
 
 Install the CLI's bundled workflow packages and inspect the installed metadata
