@@ -4982,6 +4982,32 @@ ev: <pull/90>, <pull/90/files>, c:e86c07affe085d36ed12f0a6a13e55ed4c24672d,
 v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test declared_handoff_conformance.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
 
+:history :includes :workflowLifecycleQualificationChange.
+
+:workflowLifecycleQualificationChange a pr:;
+l: 'feat(workflow): qualify typed lifecycle transition selection';
+no: 110; :url <pull/110>; s: 'open';
+ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
+v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
+f: :predeterminedTreeSubmitFixtureChange;
+i: 'workflow-handoffs-2a';
+on: :workflowLifecycleQualification, :workflowPackageEvaluation, :workflowPluginQualification, rg:;
+n: 'Use a separate Turtle fixture to qualify the reviewed workflow lifecycle. The installed package digests stay the same.';
+n: 'Use the caller-supplied clock, event sequence, lease window and request identities in the transition selection test. The evaluator selects a transition without a write. The service hosts retain their current workflow paths.';
+n: 'The ordered test includes hold acknowledgement, resume, a new builder claim, a change to the integration head and closeout. It supplies the state and evidence for each event. The test does not apply lease or slot changes.';
+n: 'This record includes the two ontology updates. It also includes the merge data for PRs 91 and 102.';
+ev: c:9f6d591ddacf146575cec80525a6c6fccb9f4076, <pull/91>, <pull/102>,
+  <blob/main/crates/workflow/src/lib.rs>,
+  <blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl>,
+  <blob/main/crates/workflow/tests/lifecycle_conformance.rs>, st:, ht:, ot:;
+v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance.';
+v: 'The tests select 29 ordered transitions and reject a stale revision at each step. The start transition test also checks clock, sequence, lease generation, lease time, request identity, evidence, role and event kind. It checks denial in the evaluator that accepts only Boolean facts.';
+v: 'Run the same test without workflow-role-preview to check rejection of the fixture by the default validator. The preview hold test denies builder start, submit and claim during hold-requested. It denies checkpoint acknowledgement at lease expiration and denies resume while the lease is active.';
+n: 'Limit the check for false freshEvent requirements to builds with workflow-role-preview. The default validator does not register that guard. The LeaseWindow documentation identifies the lease on the affected work and the separate check of the actor role.';
+v: 'The review test selects the requestReviewChanges operation for both review roles. It checks denial for evidence from the other review, a nonindependent reviewer, unavailable rework, a superseded lease, a stale revision or a duplicate request. It checks denial for a builder role or an automatic event. It selects ready after the builder supplies worktree enrollment and rework basis evidence.';
+v: 'The freshEvent test moves the guard from requireTrue to requireFalse on the resume transition. It checks that the edited fixture fails validation. The review test denies both requests for changes when there is no lease or when the lease has expired. These cases supply no lease generation so they test the activeRoleLease requirement.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
 :history :includes :phasedProjectWorkerDefaultChange.
 
 :phasedProjectWorkerDefaultChange a pr:;

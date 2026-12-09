@@ -844,6 +844,22 @@ t: <crates/workflow/tests/integration_conformance.rs>;
 r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview;
 r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
+:workflowPackageEvaluation r:seeAlso :workflowLifecycleQualification, :workflowLifecycleQualificationChange.
+
+:workflowLifecycleQualification a k:;
+u: :workflowPackageEvaluation;
+l: 'Workflow lifecycle transition qualification';
+c: 'The versioned Turtle qualification fixture starts at design-scoped and ends at done. It has separate states for builder claim, start, and commit. It keeps ontology review and technical review as separate signed steps. The integration path uses ready-to-push, integrating and closeout-ready. The fixture has zero tix approval gates.';
+c: 'An independent hold controller can request a builder hold while the builder lease is active. The builder can supply checkpoint evidence with that lease to enter on-hold. Resume requires resolved hold evidence and an inactive lease. Resume selects ready for a new builder claim.';
+c: 'The workflow-role-preview feature adds the freshEvent guard. A transition can require this guard to be true. The validator rejects a requirement for this guard to be false even if no requirement for it to be true is present. The evaluator that accepts only Boolean facts cannot set this guard.';
+c: 'The freshEvent guard requires a clock value at or after the last event time. It requires a sequence number one more than the last sequence number. It requires a nonempty request identity that the caller did not include in the accepted request identities.';
+c: 'The caller verifies the event and evidence before selection. The caller verifies the role of the actor separately from the lease on the affected work. A hold controller or maintainer can act on work with a lease for a different role.';
+c: 'The typed evaluator compares the event revision with the current revision. A lease becomes active at its issue time and becomes inactive at its expiration time. For an active lease, the event must supply the same nonempty lease generation. An event must omit the lease generation when there is no active lease. A generation mismatch prevents transition selection.';
+c: 'An independent ontology reviewer or technical reviewer can request changes during the applicable review. The transition requires the evidence for that review, an active lease, and available rework. It selects rework-enrollment. The selector denies the request when the lease is absent or has expired. The builder can return the work to ready with worktree enrollment and rework basis evidence.';
+i: <crates/workflow/src/lib.rs>, <crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl>;
+t: <crates/workflow/tests/lifecycle_conformance.rs>;
+r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, :workflowLifecycleQualificationChange.
+
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';
@@ -2066,7 +2082,7 @@ t: qa:workflow_task_authorization_preview.py;
 c: 'The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.';
 t: qa:workflow_build_dispatch_preview.py, dt:workflow_build_dispatch_storage.rs;
 r:seeAlso :workflowBuildDispatchPreview;
-r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :workflowBoundaryFixtureDeclarations, :hostTurnHooks, :supervisedWorkerLoop, :verification,
+r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :workflowBoundaryFixtureDeclarations, :workflowLifecycleQualification, :hostTurnHooks, :supervisedWorkerLoop, :verification,
   :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :cliWorkflowReview,
   :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
   w2Plan:\#2c-persist-role-handoffs-and-evidence.
