@@ -744,6 +744,18 @@ i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
 t: cl:rdf_preflight.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs, rc:;
 r:seeAlso :orderedRdfPackingV1, :rdfImports.
 
+:repositoryOntologies r:seeAlso :repositoryHistorySnapshots.
+:resumableRdfPublication r:seeAlso :repositoryHistorySnapshots.
+
+:repositoryHistorySnapshots a k:;
+u: :repositoryOntologies;
+l: 'Publish and reconstruct immutable repository history snapshots';
+c: 'For a direct source, the signed reader returns the service export. The service silently filters assertions the signing identity cannot read. A successful direct read alone does not establish that the identity saw the complete source. Larger histories use digest-addressed immutable shards and a revision-specific manifest at /history/repository/. The publisher preflights each transfer against the pinned CLI limits and verifies each shard before publishing the manifest. Repeating a publication checks existing contents before reuse.';
+c: 'The snapshot limit is 64 MiB of raw input and 64 shards. Connected blank-node components stay together. An oversized component or statement fails planning before upload. For a manifest-backed source the reader verifies membership, digests and the reconstructed graph before writing Turtle. Missing or unreadable required manifest or shard data causes failure without partial output.';
+i: <deploy/cloudflare/publish_ontology.py>, <docs/ontology/README.md>;
+t: <deploy/cloudflare/tests/test_publish_ontology.py>, qa:repository_history_publication.py, qa:rdf_stage.py;
+r:seeAlso :rdfPublicationPreflightV1, :repositoryHistoryPublicationCapacityChange.
+
 :repositoryOntologies a k:;
 u: :specification;
 l: 'Repository specification and history ontologies';
@@ -2465,38 +2477,6 @@ r:seeAlso :authorizeReviewedPullRequestMerge, :applyCurrentRepositoryReviewerPol
 :workflowPinMigration r:seeAlso :workflowReworkRoleLeasePreview.
 
 :workflowCredentialEnrollment r:seeAlso :workflowReworkRoleLeasePreview.
-
-<urn:tixology:repo:workflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowBuildStartSequence> .
-
-:workflowBuildDispatchPreview i: m:0051_workflow_build_start_transition.sql;
-  r:seeAlso :workflowBuildStartTransitionIdentity.
-
-:workflowBuildStartTransitionIdentity a k:;
-u: :workflowBuildDispatchPreview;
-l: 'Record the transition in a build start receipt';
-c: 'The transition field of a new build start receipt contains the transition identifier. The identifier for the active preview.7 package is https://tixology.dev/workflows/reviewed-build#start-build-transition. The origin and destination of this transition are artifact-ready.';
-c: 'A new build start record contains the transition identifier, package digest, work revision, enrollment event and lease event. The database rejects an insert if the transition identifier is absent or incorrect. Migration 51 leaves the transition column NULL in earlier build start records.';
-c: 'Exact replay returns the original receipt bytes. Each build start entry in the scoped workflow status shows the fields of its own receipt.';
-i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>,
-  <crates/domain/fixtures/role-lease-build-dispatch-predetermined-tree.ttl>,
-  m:0051_workflow_build_start_transition.sql;
-t: <crates/workflow/tests/build_dispatch_conformance.rs>, dt:workflow_build_dispatch_storage.rs,
-  qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowBuildStartSequence, :workflowBuildStartTransitionIdentityChange.
-
-:workflowBuildStartSequence a k:;
-u: :workflowBuildDispatchPreview;
-l: 'Check the build start sequence for a workflow attempt';
-c: 'A signed build start request can include expected_sequence. If the field is present, its value must be a positive integer. Null and nonpositive values get HTTP 400.';
-c: 'For a new start, the sequence is one plus the number of build start receipts for earlier lease generations of the same tix and attempt. A generation without a start receipt does not increase the sequence. A new attempt starts at one.';
-c: 'The server checks the current pin, work revision, builder authority, phase gates and lease before it records a new start. A stale build start sequence gets HTTP 409.';
-c: 'After the server checks current read scope and builder authority, an exact replay returns the saved start receipt before it checks the sequence, hold or lease time. A different input with the same operation key gets HTTP 409. If expected_sequence is absent, the server uses the original request fingerprint.';
-i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, m:0032_workflow_build_dispatch.sql;
-t: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowLifecycleQualification, :workflowBuildStartSequenceChange, <https://github.com/Epiphytic/tixology/pull/117/files>.
-
-<urn:tixology:repo:cliWorkflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#comment> "The start command accepts --expected-sequence with a positive integer. The CLI adds expected_sequence to the signed request when the option is present." .
-<urn:tixology:repo:cliWorkflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowBuildStartSequence> .
 
 :workflowArtifactSubmission r:seeAlso :workflowReworkRoleLeasePreview.
 
