@@ -393,7 +393,11 @@ fn staged_rdf_large_list_matches_after_reordering() {
 
 #[test]
 fn staged_rdf_reordered_list_matches_at_the_blank_node_limit() {
-    let graph = rdf_list(256, "same");
+    let mut graph = rdf_list(256, "same");
+    // Give every item a unique literal so this fixture checks the node limit.
+    for item in 0..255 {
+        graph[2 * item + 1] = graph[2 * item + 1].replace("\"item\"", &format!("\"item-{item}\""));
+    }
     let receipt = publish_revisions(
         graph.concat(),
         graph.into_iter().rev().collect(),
@@ -462,9 +466,57 @@ fn replace_legacy_long_statement(subject: &str) {
         }),
         parts,
     );
-    validate(&mut host, ROOT, &route);
+    validate_with_control_limit(&mut host, &route);
     let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
     assert_eq!(receipt["version"], 2);
+}
+
+#[test]
+fn staged_rdf_large_component_keeps_assertions_out_of_the_control_row() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-control-volume";
+    let mut graph = vec!["_:first <urn:p> _:second .\n".to_owned()];
+    graph.extend((0..2048).map(|i| format!("_:second <urn:q> \"value-{i}\" .\n")));
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,"manifest":manifest,
+            }),
+            parts,
+        )
+    };
+    let first = upload_graph(&mut host, graph.concat(), 0);
+    validate(&mut host, ROOT, &first);
+    raw(&mut host, ROOT, &format!("{first}/commit"), vec![], 200);
+
+    let route = upload_graph(&mut host, graph.into_iter().rev().collect(), 1);
+    validate_with_control_limit(&mut host, &route);
+    let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+}
+
+fn validate_with_control_limit(host: &mut Host, route: &str) {
+    for _ in 0..512 {
+        let reply = raw(host, ROOT, &format!("{route}/advance"), vec![], 200);
+        let bytes: i64 = host
+            .conn
+            .query_row(
+                "SELECT length(CAST(progress AS BLOB)) FROM rdf_stage_validation WHERE stage_id=?1",
+                [route.rsplit('/').next().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(bytes <= 48 * 1024, "control row grew to {bytes} bytes");
+        if reply["validated"] == true {
+            return;
+        }
+    }
+    panic!("validation did not finish for {route}");
 }
 
 #[test]
@@ -588,8 +640,7 @@ fn staged_rdf_blank_search_exhausts_the_graph_budget_without_changing_the_head()
         assert!(steps - previous_steps <= 1024);
         previous_steps = steps;
         if reply.status == 413 {
-            // The next single check costs at most 74 steps.
-            assert!(steps > 65_536 - 74, "search rejected after {steps} steps");
+            assert_eq!(steps, 65_536, "search rejected after {steps} steps");
             assert_eq!(reply.body["error"], "RDF graph exceeds processing limits");
             raw(&mut host, ROOT, &advance, vec![], 413);
             raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 409);

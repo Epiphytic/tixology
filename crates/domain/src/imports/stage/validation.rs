@@ -34,6 +34,8 @@ pub(super) struct Validation {
     cursor: usize,
     offset: usize,
     #[serde(default)]
+    legacy_scan: Option<usize>,
+    #[serde(default, skip_serializing)]
     legacy_statement: String,
     compared_key: i64,
     next_blank: usize,
@@ -69,16 +71,6 @@ fn decode_rdf_window(row: &Value) -> Result<Vec<u8>, Failure> {
                 .ok_or_else(Failure::internal)
         })
         .collect()
-}
-
-fn rdf_window_prefix(raw: &[u8]) -> Result<&str, Failure> {
-    match std::str::from_utf8(raw) {
-        Ok(text) => Ok(text),
-        Err(error) if error.error_len().is_none() => {
-            std::str::from_utf8(&raw[..error.valid_up_to()]).map_err(|_| Failure::internal())
-        }
-        Err(_) => Err(Failure::internal()),
-    }
 }
 
 impl Operation<'_> {
@@ -122,7 +114,7 @@ impl Operation<'_> {
         else {
             return Ok(None);
         };
-        let progress: Validation =
+        let mut progress: Validation =
             serde_json::from_str(row["progress"].as_str().ok_or_else(Failure::internal)?)
                 .map_err(|_| Failure::internal())?;
         if progress.generation != self.validation_generation()?
@@ -131,6 +123,15 @@ impl Operation<'_> {
             || (matches!(progress.phase, Phase::Ready) && !progress.prepared)
         {
             return Ok(None);
+        }
+        // Earlier schema 55 code stored the consumed prefix in progress.
+        if !progress.legacy_statement.is_empty() {
+            progress.legacy_scan = Some(progress.offset);
+            progress.offset = progress
+                .offset
+                .checked_sub(progress.legacy_statement.len())
+                .ok_or_else(Failure::internal)?;
+            progress.legacy_statement.clear();
         }
         Ok(Some(progress))
     }
@@ -161,6 +162,7 @@ impl Operation<'_> {
                 phase: Phase::Reset,
                 cursor: 0,
                 offset: 0,
+                legacy_scan: None,
                 legacy_statement: String::new(),
                 compared_key: 0,
                 next_blank: 0,
@@ -226,7 +228,7 @@ impl Operation<'_> {
                 if let Some(content) = self.validation_current_slice(stage, head, &mut progress)? {
                     self.validate_rdf_slice(stage, &mut progress, 1, &content, true)?;
                     progress.cursor += 1;
-                } else if progress.legacy_statement.is_empty() {
+                } else if progress.legacy_scan.is_none() {
                     progress.phase = Phase::Compare;
                 }
             }
@@ -271,7 +273,7 @@ impl Operation<'_> {
                 };
             }
             Phase::CompareBlank => {
-                if let Some(same) = self.compare_blank_components(&mut progress.blank)? {
+                if let Some(same) = self.compare_blank_components(stage, &mut progress.blank)? {
                     progress.same = same;
                     progress.blank = BlankProgress::default();
                     progress.phase = Phase::Clean;
@@ -467,33 +469,17 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal);
         }
 
-        let [destination, source, version] = binding;
-        // The byte slice can end inside a character. The next slice starts
-        // after the last complete statement and its newline.
-        let row = self
-            .query(
-                "SELECT lower(hex(substr(CAST(document AS BLOB),?4,?5))) AS raw
-             FROM import_graphs WHERE destination=?1 AND source=?2 AND version=?3",
-                &[
-                    destination,
-                    source,
-                    version,
-                    json!(progress.offset + 1),
-                    json!(MAX_PART_BYTES),
-                ],
-            )?
-            .pop()
-            .ok_or_else(Failure::internal)?;
-        let raw = decode_rdf_window(&row)?;
+        let start = progress.legacy_scan.unwrap_or(progress.offset);
+        let raw = self.legacy_document_window(&binding, start, MAX_PART_BYTES)?;
         if raw.is_empty() {
-            return if progress.legacy_statement.is_empty() {
+            return if progress.legacy_scan.is_none() {
                 Ok(None)
             } else {
                 Err(Failure::internal())
             };
         }
 
-        if progress.legacy_statement.is_empty() {
+        if progress.legacy_scan.is_none() {
             let end = raw
                 .iter()
                 .enumerate()
@@ -508,22 +494,54 @@ impl Operation<'_> {
                     .map_err(|_| Failure::internal());
             }
         } else if let Some(end) = raw.iter().position(|byte| *byte == b'\n') {
-            progress
-                .legacy_statement
-                .push_str(std::str::from_utf8(&raw[..=end]).map_err(|_| Failure::internal())?);
-            progress.offset += end + 1;
-            return Ok(Some(std::mem::take(&mut progress.legacy_statement)));
+            // The legacy route admits individual statements larger than a
+            // staged part. Read only this line, in windows, to validate it.
+            let mut offset = progress.offset;
+            let mut statement = Vec::with_capacity(start - offset + end + 1);
+            while offset < start {
+                let size = (start - offset).min(MAX_PART_BYTES);
+                let chunk = self.legacy_document_window(&binding, offset, size)?;
+                if chunk.len() != size {
+                    return Err(Failure::internal());
+                }
+                statement.extend(chunk);
+                offset += size;
+            }
+            statement.extend(&raw[..=end]);
+            progress.offset = start + end + 1;
+            progress.legacy_scan = None;
+            return String::from_utf8(statement)
+                .map(Some)
+                .map_err(|_| Failure::internal());
         }
 
-        // A legacy statement can exceed the staged part size. Consume only a
-        // complete UTF-8 prefix, then resume from that position on the next call.
-        let prefix = rdf_window_prefix(&raw)?;
-        if prefix.is_empty() {
-            return Err(Failure::internal());
-        }
-        progress.legacy_statement.push_str(prefix);
-        progress.offset += prefix.len();
+        // Only the position is durable. UTF-8 is decoded once the line ends.
+        progress.legacy_scan = Some(start + raw.len());
         Ok(None)
+    }
+
+    fn legacy_document_window(
+        &self,
+        binding: &[Value; 3],
+        start: usize,
+        size: usize,
+    ) -> Result<Vec<u8>, Failure> {
+        let [destination, source, version] = binding;
+        let row = self
+            .query(
+                "SELECT lower(hex(substr(CAST(document AS BLOB),?4,?5))) AS raw
+               FROM import_graphs WHERE destination=?1 AND source=?2 AND version=?3",
+                &[
+                    destination.clone(),
+                    source.clone(),
+                    version.clone(),
+                    json!(start + 1),
+                    json!(size),
+                ],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        decode_rdf_window(&row)
     }
 
     fn validate_rdf_slice(
