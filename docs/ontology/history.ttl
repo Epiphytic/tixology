@@ -6897,13 +6897,18 @@ ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e
 
 :history :includes :stagedRdfValidationChange.
 
-:stagedRdfValidationChange a :Change;
-l: 'Validate staged RDF publications against the project validation generation';
+:stagedRdfValidationChange a pr:;
+no: 167; :url <pull/167>; s: 'open';
+l: 'feat(api): validate RDF publication in bounded durable slices';
+n: 'PR 167 targets the qualified schema 54 projection. The change adds schema 55 for direct staged publications. Submission of a staged proposal remains a separate phase.';
+v: 'Signed 1932 records fresh native SQLite and workerd qualification at d3ba7e2a. On 44→55 upgrades the one- and four-part cases wrote zero final payload rows both with and without 128 MiB reservation saturation. Both hosts also passed 50 and 54 upgrade and publisher migration and rollback checks. The original pinned client required replacement for staged writes on schema 55.';
+n: 'The test-only successor a793bccc adds 130 reordered blank components spanning more than 48 KiB, a 96-node cycle spanning a persisted 1,024-step search frontier, and a saturated schema 54 upgrade.';
+ev: c:e3829f428734bad717296598d96eac6ed787c893, c:d3ba7e2abaa6cdf97ed944f82d93795270a11047, c:a793bccc4916ae683213bb33362762ac06b17d01, <pull/167/files>, qa:rdf_publisher_upgrade.py, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1931>;
 i: 'rdf-publication-c2';
 f: :boundedRdfStagingChange, :planAtomicRdfPublication;
 on: :stagedRdfValidation, :resumableRdfPublication, :immutableRdfRevisionIndex, rf:, rg:, :migrations;
 n: 'Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.';
-n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison has a fixed work limit. The response is HTTP 413 if the comparison exceeds the limit.';
+n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison persists its matching frontier between bounded advances. A component or complete search exceeding its applicable limit returns HTTP 413.';
 n: 'Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.';
 v: 'On the schema 50 base, the signed native fixture published a staged source without an advance request. The fixture requires HTTP 409 for that request.';
 v: 'Run qa/rdf_validation_fence.py on disposable native SQLite and local workerd. The fixture checks a restart during validation and a repeated commit of the same event.';
