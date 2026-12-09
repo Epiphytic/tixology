@@ -1,12 +1,14 @@
+import json
 from pathlib import Path
 import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
-from codex_hook_upgrade import next_message, require_turn, review_selection, span_result, stop_process
+from codex_hook_upgrade import completed_lookup, next_message, require_turn, review_selection, span_result, stop_process
 
 
 class ReviewSelection(unittest.TestCase):
@@ -42,6 +44,23 @@ Hooks can run outside the sandbox after you trust them.
         for unexpected in ([post], [post, failed, failed], [post, {**failed, "entries": []}]):
             with self.subTest(unexpected=unexpected), self.assertRaises(AssertionError):
                 span_result(unexpected, source)
+
+    def test_marketplace_lookup_requires_matching_successful_git_exit(self):
+        url = "https://fixture.invalid/market.git"
+        start = {"event": "start", "sid": "expected", "argv": ["git", "ls-remote", url, "session-pin"]}
+        success = {"event": "exit", "sid": "expected", "code": 0}
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "git.jsonl"
+            self.assertFalse(completed_lookup(trace, url, "session-pin"))
+            for records, expected in (
+                ([start], False),
+                ([start, {**success, "sid": "unrelated"}], False),
+                ([start, {**success, "code": 1}], False),
+                ([start, success], True),
+            ):
+                trace.write_text("".join(json.dumps(record) + "\n" for record in records) + "{")
+                self.assertEqual(completed_lookup(trace, url, "session-pin"), expected)
+                self.assertFalse(completed_lookup(trace, url, "HEAD"))
 
     def test_notification_backlog_cannot_extend_the_deadline(self):
         notifications = queue.Queue()

@@ -354,6 +354,12 @@ The Codex installer removes the old plugin directory. The active session still u
 
 In a control test, the active session used a separate Codex home. Both original hooks completed while the other home received the update. The continuity check requires an update to the active session's cache.
 
+Run `python3 qa/codex_hook_upgrade.py --marketplace-pin` to test a temporary Git marketplace ref. The test registers a disposable Git repository and uses only the loopback model. It verifies two controls on Codex CLI 0.174.0. An unpinned startup removes the old cache. An explicit marketplace upgrade also removes the old cache. Both controls check the resulting failure of the original Stop and PostToolUse hooks.
+
+With a matching ref, the test checks the Git lookup during each additional startup. It checks that the original cache stays present. It then adds a verified copy of the new release to the test cache and checks that startup keeps both copies. The original turn must complete both hooks. After the original host exits, the test removes the test copy and releases the ref. Startup must then install the new release. A fresh session must complete both hooks after native review.
+
+Use a stable ref that matches the installed marketplace revision to delay automatic replacement during active sessions. Finish those sessions before you release the ref. Review the changed hooks in a fresh session after the upgrade. The pin test verifies this delay. Use `--require-continuity` to test hook execution during replacement itself.
+
 ## Bel handoff retry
 
 Get the two job records for run `48305185804`. Run the check from the repository root.
