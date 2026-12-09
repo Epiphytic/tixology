@@ -24,12 +24,27 @@ tx:detachedReviewFeedbackIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
+tx:nativePoolPhasedPluginCutover a tx:Capability ;
+    rdfs:label "Activate or restore a reviewed worker plugin at a clean handoff" ;
+    rdfs:comment "On registered three- or five-builder rosters the operator installs a reviewed package and its hook adapter, then activates one slot using its original provisioning receipt. Activation verifies the selected signer through its broker, the signed handoff, the package revision and six hook trust hashes. A live lease or unsettled binding prevents activation or restoration.",
+        "A per-slot release selection gives each process a code-only alias in its original Codex home. Other workers sharing the home can continue on the previous package. Authentication, configuration, profiles and the existing identity and runtime selectors remain in their original locations. Fresh launches and same-generation recovery verify the enrolled signer before entering the worker loop.",
+        "With the guardian stopped, the operator journals the installed sources and their modes before replacement. Repeating or restoring the same installation checks for intervening source changes. A claimed generation with an outstanding provider launch or denial retains its original launcher until its signed handoff. Changing from one selected release to another requires restoring the slot at a clean handoff first. Restoration removes its release selection and leaves the package available for retry." ;
+    rdfs:seeAlso tx:enrolledWorkerSignerCheck,
+        tx:nativePoolBuilderRoster ;
+    tx:partOf tx:supervisedWorkerLoop ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-plugin-cutover.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-hook-alias.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/plugin_cutover.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py> .
+
 tx:enrolledWorkerSignerCheck a tx:Capability ;
     rdfs:label "Check the signing session against the worker enrollment receipt" ;
     rdfs:comment "Every pointer-based worker loop requires --expected-signer on startup and restart. The coordinator obtains its value independently from the target worker’s provisioning receipt. An omitted key prevents the loop from starting. One-shot invocations can omit the option. A template supplies reviewed plugin code. Each target retains its own pointer, signing broker, credential state, optional runtime selector and private archive across installation or upgrade. An absent selector retains its meaning.",
         "The live Codex installer and hook-probe QA fixtures create private homes. They leave the caller’s authentication and configuration in its original home. Codex QA installation removes OPENAI_API_KEY, CODEX_API_KEY and TIXOLOGY_QA_CODEX_API_KEY from its environment. The Codex model-turn, trace, hook probe and workflow proposer executions require a dedicated TIXOLOGY_QA_CODEX_API_KEY and map it to CODEX_API_KEY. An absent dedicated key stops execution. The workflow proposer excludes the key from its tool-shell environment allowlist. The reviewer runs Claude.",
         "With the option supplied, the launcher requires a live signing session, compares its public key to the expected lowercase 64-character key, and makes a signed ready read or reads the already-bound ticket before continuing. A mismatched or unavailable signing session stops launch. Managed Codex preflight also compares the signer in the executor context." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/165/files>,
+        tx:nativePoolPhasedPluginCutover,
         tx:phasedWorkerSignerIsolationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
@@ -833,6 +848,7 @@ tx:supervisedWorkerLoop a tx:Capability ;
         tx:managedCodexHookPreflight,
         tx:managedCodexSignerPreflight,
         tx:nativePoolBuilderRoster,
+        tx:nativePoolPhasedPluginCutover,
         tx:nativePoolRolloverReleaseReceipt,
         tx:nativePoolSupervisorTimeoutIncidentChange,
         tx:observeRetainedNativeCheckoutHost,
