@@ -1,0 +1,261 @@
+{
+  "pulls": {
+    "78": {
+      "head": "55250356f4f985ee0691bf415141ce4b20729080",
+      "base": "main",
+      "merge": "ce2494b297ddcee161e6a2169875200a7e8a8e6b",
+      "merged_at": "2026-12-07T17:27:20Z",
+      "paths": [
+        "crates/domain/src/lib.rs",
+        "crates/domain/src/workflow_role_preview.rs",
+        "crates/domain/src/workflow_role_preview/builder_ready.rs",
+        "crates/domain/src/workflow_role_preview/builder_wake.rs",
+        "crates/domain/tests/workflow_builder_direct_wake_storage.rs",
+        "crates/native/src/store.rs",
+        "crates/worker/src/lib.rs",
+        "crates/worker/tests/local.py",
+        "docs/ontology/history.ttl",
+        "docs/ontology/specification.ttl",
+        "migrations/0039_workflow_builder_direct_wake.sql",
+        "qa/fixtures/restore_workflow_schema_25.sql",
+        "qa/run.py",
+        "qa/workflow_builder_direct_wake_preview.py",
+        "qa/workflow_role_preview.py"
+      ],
+      "check_count": 0,
+      "status_count": 0
+    },
+    "79": {
+      "head": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+      "base": "main",
+      "merge": "0612e111264573b3685f9e1bf30ae5643314b329",
+      "merged_at": "2026-12-07T17:44:26Z",
+      "paths": [
+        "crates/domain/src/workflow_role_preview/builder_ready.rs",
+        "crates/domain/src/workflow_role_preview/builder_wake.rs",
+        "docs/ontology/history.ttl",
+        "docs/ontology/specification.ttl",
+        "qa/workflow_builder_direct_wake_preview.py",
+        "qa/workflow_phase_child_preview.py"
+      ],
+      "check_count": 0,
+      "status_count": 0
+    }
+  },
+  "runs": {
+    "47878968636/1": {
+      "head_sha": "ce2494b297ddcee161e6a2169875200a7e8a8e6b",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47882382349/1": {
+      "head_sha": "0612e111264573b3685f9e1bf30ae5643314b329",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47867404617/1": {
+      "head_sha": "ed1c54d3f2419ab15cf9292f25e204cdefd8f574",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, X64, bel-ci)",
+          "conclusion": "success"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47867404617/2": {
+      "head_sha": "ed1c54d3f2419ab15cf9292f25e204cdefd8f574",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "failure",
+      "run_attempt": 2,
+      "jobs": [
+        {
+          "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, X64, bel-ci)",
+          "conclusion": "success"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47871283000/1": {
+      "head_sha": "3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, X64, bel-ci)",
+          "conclusion": "success"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47873668930/1": {
+      "head_sha": "e7ec4b3b88c64b3e15b034d2d27422dfa786fa33",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, X64, bel-ci)",
+          "conclusion": "success"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "47875666696/1": {
+      "head_sha": "eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e",
+      "head_branch": "main",
+      "event": "push",
+      "path": ".github/workflows/release.yml",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+          "conclusion": "failure"
+        },
+        {
+          "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04, self-hosted, Linux, X64, bel-ci)",
+          "conclusion": "success"
+        },
+        {
+          "name": "publish",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        }
+      ]
+    }
+  }
+}

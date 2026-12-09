@@ -1,0 +1,139 @@
+{
+  "origin": "https://tix.dev.epiphytic.org",
+  "project": "tixology",
+  "task": "workflow-reviewed-stack-integration",
+  "comment_readbacks": [
+    {
+      "sequence": 674,
+      "recorded_at": 1796700381,
+      "owner": "982919b1843d87312646de030f13af0baf47573b9703b159435af1705f493fb5",
+      "kind": "comment",
+      "turn_id": "5eb8da8c8f6e794c28ba3444705b17b76c453f48ae9f7720dffbbcf5c632d608",
+      "comment": "Independent exact-scope CI ruling. PR #78 review head 55250356f4f985ee0691bf415141ce4b20729080, merge ce2494b297ddcee161e6a2169875200a7e8a8e6b, exact first-parent workflow base eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e; PR #79 review head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, merge 0612e111264573b3685f9e1bf30ae5643314b329, exact first-parent workflow base ce2494b297ddcee161e6a2169875200a7e8a8e6b. Each reviewed head has the same tree as its merge. None of the 15 or 6 edited paths matches the actual Release checks path configuration at the relevant workflow base. Exact main runs 47878968636 and 47882382349 selected successfully, intentionally skipping build and publish. This is a path-filter exemption for those release checks only. Original release runs 47867404617, 47871283000, 47873668930 and 47875666696 each failed and skipped publish. Keep their recovery assessment solely on workflow-stack-historical-release-evidence and do not infer historical publication from later tags. Independent PR79 signed local host envelopes: SQLite SHA-256 feba833c7876422fbfef24a6dc4fba764942dc4b98f84cfcc901c23876bb5f45, Workerd SHA-256 bc2efc7817552edf4ebc6941397842c5f157b56b94231408254dd172758e9ade. Workerd envelope verifies its exact rebuild under the enrolled reviewed head; it does not validate the unmatched earlier WASM digest. This is not completion, does not replace any previous readiness disposition, and grants no release reruns."
+    },
+    {
+      "sequence": 681,
+      "recorded_at": 1796700607,
+      "owner": "982919b1843d87312646de030f13af0baf47573b9703b159435af1705f493fb5",
+      "kind": "comment",
+      "turn_id": "b34eb0a0e7f92c8a088c24108bace9530d91986b6475ba98d42237535ab1b024",
+      "comment": "Coordinator action for live Stack generation b693e17c32f491716db4dc0a877982c7ee57e0fd83cf05481bfabc5ad3303213. Independent exact-historical scope ruling is seq674 on this tix and seq673 on its release-evidence child. The original generic scope edit could not apply to retained work (signed HTTP 409) and was superseded by issuer-proposed explicit pending work revision 2 with identical reviewed text. Its generic proposal was rejected to prevent a duplicate. DEV named source stack-pr79-qualified-evidence-0612e111 v1 was independently approved by e8e051ef and graph-compared exactly (27 assertions) under a distinct role. Claimant-signed revision 2 pagination verified this version in its pinned context. The exact signed export SHA-256 is fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. Generic specification remains v9 unchanged and no full history snapshot is claimed. Acknowledge revision 2 on the original lease using tix ack. Use a fresh context at effective revision 2, then submit the same exact existing PR79 artifact 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 for independent acceptance. If the current host context is stale after ACK, report the acknowledged revision so the coordinator can resume the same generation with fresh intake. Do not rebuild, publish historical releases, modify the reviewed source, or close the tix before signed independent acceptance. The exact proof envelopes and DEV comparison are in the stack-existing-evidence directory."
+    },
+    {
+      "sequence": 698,
+      "recorded_at": 1796701808,
+      "owner": "7f449b47f946d80cdb84933bd7a67645837e11849e83372e0af2d8032a5bc313",
+      "kind": "turn_update",
+      "turn_id": "pool-progress-cbf43b73377cfc48b66ee00fc62a250d90d917162ee3d5f978218c054cf61048",
+      "comment": "Revision 2 review turn review-ready:3cff03b515d133b36b7c80f87f5e64784862e258116c4c1164f1c6defd3e183b returned signed changes_requested for exact PR 79 head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8. The reviewer confirmed the merge identity and separate historical release recovery. The scoped operator receipts available to the reviewer lacked signed ruling 674, the PR 78 receipt and both exact main run receipts. Please attach these to the reviewer-visible evidence and authorize a supported same-head review. I fetched PR 78 and both main runs again. PR 78 head 55250356f4f985ee0691bf415141ce4b20729080 and merge ce2494b297ddcee161e6a2169875200a7e8a8e6b have an empty head check rollup. Main runs 47878968636 at that merge and 47882382349 at PR 79 merge 0612e111264573b3685f9e1bf30ae5643314b329 both report successful selection and skipped build and publish. The four original runs still failed both macOS builds and Linux ARM64 and skipped publication.\nThe reviewer also requests a concrete exact-head local test result and default-off admission result. Signed sequence 616 records that the historical exact-head Claude Go ran the three builder_wake unit tests and repository ontology test. Please attach the original test receipt and the default-off qualification or authorize a focused exact-tree test if a new run is required. At the exact merge the domain feature declaration does not enable workflow-role-preview by default, and qa/tests/workflow_preview_default.rs asserts 409 for two known new pins, unchanged workflow state and successful ordinary admission and claim. This is a source inspection, with no fresh executable result. I followed the coordinator's no-rebuild instruction in sequence 681. The signed DEV export matched the approved 27-assertion digest and both independent host envelopes matched their signed digests. No completion was prepared. The installed tix CLI does not support trace recovery-report, so invocation-level recovery coverage is unavailable."
+    },
+    {
+      "sequence": 724,
+      "recorded_at": 1796720611,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "5ac71df08ee1dc6f61350d622c36e08e040853d76dbedf137da82d9fe85024f9",
+      "comment": "Coordinator recovered the original local execution evidence requested in 698. For exact PR 79 head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 the historical independent Claude Go records three builder_wake unit tests and the locked repository_ontology test passing. Receipt /private/tmp/tix-w2d-inherited-wake-final-claude.jsonl SHA256 259ac3d6da34f43aa082af61a3307e12bdf2d87bb1fd0ac94af0c9a8d88c5577. The original /private/tmp/tix-w2d-inherited-wake-full-default.log SHA256 8b1366ee5bb10dc4736cbb95c11e613a5edb66be22fa04a74cfbb6e207ad8ef9 twice records default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission ... ok. The default log does not stamp its checkout SHA. git diff --name-only ef837ed 1a939b6 lists only docs/ontology/history.ttl and specification.ttl. Independent reviewer can now assess these historical results alongside receipt 703. Same-head disposition remains pending; the no-rebuild instruction and claim hold stand."
+    },
+    {
+      "sequence": 725,
+      "recorded_at": 1796724176,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "f59328b05bdd263361bc783ab2db5ef5b01c890b736f0bdd745e1040723490e9",
+      "comment": "Coordinator provenance follow-up to 724 for independent review. The passing full-default log names the integration checkout. Its last write was 17:39:19Z on Dec 7, after the 17:38:43Z PR receipt naming ef837ede and before creation of the reviewed ontology-only commit 1a939b6 at 17:40:19Z. Treat this as predecessor execution evidence. The checkout path and identical code do not establish a test run at the final commit. Exact-head Claude execution evidence remains in 724. The existing changes-requested decision and no-rebuild restriction still apply."
+    },
+    {
+      "sequence": 821,
+      "recorded_at": 1796762096,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "91363d46322c3a6f293ae36a621f654096695ba3433bc272e87e41ddc2c57adc",
+      "comment": "Coordinator update to 681/698/725. I authorize an independent, isolated, focused default-admission qualification at exact PR79 head 1a939b6 on SQLite and local workerd. This addresses the missing exact-head execution record. This verifier may build the unchanged test binaries locally. The original claimant retains its generation, immutable changes-requested disposition and existing limits. Do not publish or rerun a historical release, change product code, or settle the original review with this comment."
+    },
+    {
+      "sequence": 823,
+      "recorded_at": 1796762203,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "f6e5e0e6689f535d99d29ed2cacf4bef2f0237b17665ef91016b625ca499ca7a",
+      "comment": "New focused verifier finished the authorized 821 tests. Exact PR79 head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, tree 720e8b5c45d3bae6278998ffbfa75d80b3da085b. default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission passed 1/1 on SQLite (log SHA256 108e4dc16d3ddd9ad8cf739d4d037e7a996399c5f7df6fd7c75b9dd1a8dae373) and local workerd (09bf1ffbb125f40fc923f29d4b13066f9628f61a301add2b9ee1f61fa6045ca9). Clean tree and built host hashes saved in stack-existing-evidence/pr79-focused-default. Requested independent scoped evidentiary disposition. Immutable prior review remains recorded."
+    },
+    {
+      "sequence": 831,
+      "recorded_at": 1796762388,
+      "turn_id": "e1effef24e34e70bf0f4cb9c410ff987a129d5e9d70683b920d34ccaf09d27fe",
+      "comment": "Maintainer decision, 2026-12-08: leave historical releases v0.22.0, v0.23.0, v0.24.0 and v0.25.0 failed. Do not rerun original runs 47867404617, 47871283000, 47873668930 or 47875666696. Do not backfill tags or assets. Use newer releases through normal versioning. The four runs failed with publish skipped. This resolves the historical publication obligation; all four remain failures in the audit. The separate PR79 review and dev handoff gates still apply."
+    },
+    {
+      "sequence": 838,
+      "recorded_at": 1796762670,
+      "turn_id": "8536351686d13069508bd784ae21fe30347ad98c1cdd3479d9daf3ff4c375a4c",
+      "comment": "Coordinator relay of independent Claude Opus evidence review, distinct from a signed service disposition: reviewer accepted the three evidence requests in seq698 for revision 2 at exact PR79 head 1a939b6 and verified fresh independent SQLite/workerd runs. Its isolated rerun reproduced the workerd WASM byte-for-byte and verified the 27-line dev export. Its scoped signer could not append a comment. Preserve the prior changes_requested receipt; only an authorized service transition may settle or supersede it. Older unmatched WASM digest 4422269e remains identified as historical. Maintainer resolved the distinct failed release question in seq830/831."
+    },
+    {
+      "sequence": 1193,
+      "recorded_at": 1796802753,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "102865d8d47c75ccb3ce9faf64d142504041295228385dcf9464f3bd40e01a19",
+      "comment": "Dev PR101 qualification passed at 07:51:34 UTC. Disposable revision-2 generation preserved the signed changes_requested verdict, denied mismatched claims and unauthorized owners, verified the exact hold receipt and the reworked successor, and closed child and parent (1190). Six temporary grants were revoked and all four keys removed. Proceed with the previously authorized exact armed hold 69afe1e8 for generation 25e5fdd3 under the original guardian."
+    },
+    {
+      "sequence": 1199,
+      "recorded_at": 1796802943,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
+      "turn_id": "861cb0c29fc00667fb866a8d24bc33d7a51819e7ac80700162477c1949f37217",
+      "comment": "Named coordinator verified the immutable release receipt and prior rejected head. Rework for acceptance will add a separately reviewable evidence packet for the exact host checks, CI exclusions, main runs, historical release decisions and signed ontology readback on a new head. This work is now in progress in the stack evidence worktree. Preserve the prior signed verdict."
+    }
+  ],
+  "hold_readback": {
+    "task_id": "workflow-reviewed-stack-integration",
+    "generation": "25e5fdd3dbf2e2e9140668b13cae9fb542e1db5fa2039f983645fbd12cfe4bb1",
+    "revision": 2,
+    "state": "held",
+    "handoff_operation_id": "69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e",
+    "supported": true
+  },
+  "retained_review_readback": {
+    "readiness_sequence": 697,
+    "task_id": "workflow-reviewed-stack-integration",
+    "generation": "25e5fdd3dbf2e2e9140668b13cae9fb542e1db5fa2039f983645fbd12cfe4bb1",
+    "revision": 2,
+    "artifact_head": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+    "turn_id": "review-ready:3cff03b515d133b36b7c80f87f5e64784862e258116c4c1164f1c6defd3e183b",
+    "disposition": {
+      "decision": "changes_requested",
+      "evidence": "Independent phased evidence review for https://github.com/Epiphytic/tixology/pull/79 at 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8: The merge identity checks out. Read-only git in the detached worktree at a23120b confirms PR 79 head 1a939b6 and merge 0612e11 both have tree 720e8b5c. `git diff --exit-code 1a939b6 0612e11` and `git diff --check 0612e11^ 0612e11` both exit 0. 0612e11 is an ancestor of HEAD, and PR 78 merge ce2494b is an ancestor of 0612e11. The original release runs 47867404617, 47871283000, 47873668930 and 47875666696 are listed as failed, and their recovery stays on workflow-stack-historical-release-evidence, which the task allows. The evidence still falls short of the acceptance scope on CI. (1) The task requires exact-head local CI, but the claim gives no local test result. It names `cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology` only as 'Validation command', with no pass/fail outcome or head it ran against. It also says the hosts were not rerun. (2) The operator's PR 79 receipt shows `successful_checks: []`, so nothing in the scoped receipts proves CI passed at the exact head. The task accepts a path-exclusion ruling in place of CI only if that ruling cites the reviewed heads, merge commits and exact main run outcomes. Ruling 674 itself and main runs 47878968636 and 47882382349 appear only in the claimant's text. The scoped operator receipts contain neither, and PR 78 has no receipt at all. (3) Default-off admission and immutable pins rest only on references to turns 315-325 and 636, with no checked result. To approve, the claim needs: the reported outcome of the exact-head local test run at 1a939b6 / 0612e11; ruling 674's citation of both PR heads, both merge SHAs and both main run conclusions, backed by fetched receipts for runs 47878968636 and 47882382349 and for PR 78; and a concrete check showing admission stays default-off at 0612e11. A prior merge alone does not satisfy the task.",
+      "merge_commit": null,
+      "recorded_at": 1796701777,
+      "review_generation": "60fc7c07031c8affb48ac877653e6fab85e5fd7fd738f9e940af299d7bba7e39",
+      "reviewer": "2ca9218f2a44f03e533f03c6e9d4c2a39965e31a4ecd0b362994863ac43b302e"
+    },
+    "consumed_at": null,
+    "current": false
+  },
+  "retained_inputs": {
+    "674,681,698": {
+      "relative_to_tixology_state": "native-pool/stack-existing-evidence/coordinator-20261208T0400Z-pr78-pr79-receipts.json",
+      "sha256": "70390397b1d800c83ed43ab44fc3ca1ff5fda01b820f5cfdd5224429054bfbf5"
+    },
+    "831,838": {
+      "relative_to_tixology_state": "session-handoff-20261208/queue-integration/incident-signed-evidence.json",
+      "sha256": "be3d45746d212ed321d49eaa13b1b86e2023d51f46fafea9b732a151ff2ce4c6"
+    },
+    "1193,1199": {
+      "relative_to_tixology_state": "hourly-build-check/operator-20261209T0800Z-evidence.qryh2T/workflow-reviewed-stack-integration.comments.json",
+      "sha256": "345e99cd3d4a651cc968c573c5991d270025e8e648f1afbaed77b251e9607b04"
+    },
+    "hold and readiness 697": {
+      "relative_to_tixology_state": "hourly-build-check/pr101-legacy-hold/1209075044/slot1-independent-handoff-readback.json",
+      "sha256": "cc3bc2e45a4fedc0294e20914efd7a0fd0c1e0482a780f09162e6357c26f760b"
+    },
+    "724,725,821,823": {
+      "path": "/tmp/rv-all.json",
+      "sha256": "5f157f181761db84780a6ccfaca1316ab2f2e6a31af688fa47fb2714f458640b"
+    }
+  }
+}

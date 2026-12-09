@@ -1,0 +1,30 @@
+{
+  "78": {
+    "source": "tix-w2d-direct-wake-main-final-claude.jsonl",
+    "sha256": "998872969427dc7087cfafc5d8458e3937ac171d724847fefd4a41b0d6fb34a5",
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "verdict_excerpt": "**Go for 55250356f4f985ee0691bf415141ce4b20729080. I found no blockers.**",
+    "test_output_lines": [
+      "test repository_graphs_resolve_vocabulary_capabilities_and_evidence ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s"
+    ]
+  },
+  "79": {
+    "source": "tix-w2d-inherited-wake-final-claude.jsonl",
+    "sha256": "259ac3d6da34f43aa082af61a3307e12bdf2d87bb1fd0ac94af0c9a8d88c5577",
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "verdict_excerpt": "**Go.** I found no blockers on PR #79 head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 against ce2494b. I changed no files and made no remote or tix mutations. I did not run the QA phase-wake fixture myself. I relied on the supplied logs for that.",
+    "test_output_lines": [
+      "test repository_graphs_resolve_vocabulary_capabilities_and_evidence ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+      "test workflow_role_preview::builder_wake::tests::immutable_lease_bit_tracks_both_passes_through_expiry ... ok",
+      "test workflow_role_preview::builder_wake::tests::managed_wake_query_requires_one_canonical_scope ... ok",
+      "test workflow_role_preview::builder_wake::tests::expiry_consumes_equal_deadlines_once_and_only_bumps_current_identity ... ok",
+      "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s"
+    ]
+  }
+}

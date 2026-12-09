@@ -1,0 +1,28 @@
+{
+  "artifact_base": "dd364f68b651d88397f98970a25145b39d4de4d2",
+  "pulls": {
+    "78": {
+      "head": "55250356f4f985ee0691bf415141ce4b20729080",
+      "merge": "ce2494b297ddcee161e6a2169875200a7e8a8e6b",
+      "first_parent": "eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e",
+      "merged_at": "2026-12-07T17:27:20Z",
+      "path_count": 15
+    },
+    "79": {
+      "head": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+      "merge": "0612e111264573b3685f9e1bf30ae5643314b329",
+      "first_parent": "ce2494b297ddcee161e6a2169875200a7e8a8e6b",
+      "merged_at": "2026-12-07T17:44:26Z",
+      "path_count": 6
+    }
+  },
+  "runs": {
+    "47878968636/1": {"pr": 78, "sha": "ce2494b297ddcee161e6a2169875200a7e8a8e6b"},
+    "47882382349/1": {"pr": 79, "sha": "0612e111264573b3685f9e1bf30ae5643314b329"},
+    "47867404617/1": {"pr": 50, "sha": "ed1c54d3f2419ab15cf9292f25e204cdefd8f574"},
+    "47867404617/2": {"pr": 50, "sha": "ed1c54d3f2419ab15cf9292f25e204cdefd8f574"},
+    "47871283000/1": {"pr": 63, "sha": "3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c"},
+    "47873668930/1": {"pr": 65, "sha": "e7ec4b3b88c64b3e15b034d2d27422dfa786fa33"},
+    "47875666696/1": {"pr": 77, "sha": "eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e"}
+  }
+}
