@@ -636,6 +636,128 @@ const SUGGESTION_INTAKE: &str =
 const SUGGESTION_INITIAL: &str = "https://tixology.dev/workflows/reviewed-build#suggestion-review";
 
 #[test]
+#[ignore = "requires two disposable hosts"]
+fn suggestion_pool_signed_replay_matches_both_hosts() {
+    let id = format!("suggestion-parity-{}", common::nonce());
+    let replay = |variable| {
+        let origin = std::env::var(variable).expect("set both disposable host origins");
+        suggestion_pool_log(&Project(format!("{origin}/projects/{id}")))
+    };
+    assert_eq!(
+        replay("TIXOLOGY_TEST_URL"),
+        replay("TIXOLOGY_TEST_WORKER_URL")
+    );
+}
+
+fn suggestion_pool_log(p: &Project) -> Vec<Value> {
+    setup_project(p);
+    post(
+        p,
+        1,
+        "/grants",
+        json!({
+            "id":"pool-proposer","parent_id":"root-task","recipient":pubkey(4),
+            "branch":"/task/release/","actions":["read","suggest","approve"]
+        }),
+        201,
+    );
+    install_phase_reviewer(p, 2, "pool-reviewer");
+    post(p, 1, "/tasks/legacy/accept", json!({}), 200);
+    let route = "/tasks/followup/workflow";
+    let proposal = post(
+        p,
+        4,
+        "/proposals",
+        json!({
+            "kind":"follow_up","parent_id":"managed","expected_version":1,
+            "id":"followup","title":"Pool follow-up"
+        }),
+        201,
+    );
+    let id = proposal["id"].as_str().unwrap();
+    let proposal_route = format!("/proposals/{id}");
+    let approve = format!("{proposal_route}/approve");
+    let snapshot = |status| {
+        let decision = p.check(2, "GET", &proposal_route, None, 200);
+        assert_eq!(decision["id"], id);
+        let queue = p.check(2, "GET", "/proposals", None, 200);
+        let proposals = queue["proposals"].as_array().unwrap();
+        let pending = decision["outcome"] == "pending";
+        assert_eq!(proposals.len(), usize::from(pending));
+        if pending {
+            assert_eq!(proposals[0]["id"], id);
+        }
+        let workflow = p.check(2, "GET", route, None, status);
+        let ready = p.check(1, "GET", "/tasks/ready", None, 200);
+        let ids: Vec<_> = ready
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["id"])
+            .collect();
+        assert_eq!(ids, [&json!("legacy")]);
+        let receipts: Vec<_> = workflow["receipts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|receipt| {
+                json!({
+                    "transition":receipt["transition"], "digest":receipt["workflow_digest"],
+                    "from":receipt["from_state"], "to":receipt["to_state"],
+                    "actor":receipt["actor"], "revision":receipt["work_revision"]
+                })
+            })
+            .collect();
+        json!({
+            "state":workflow["workflow"]["state"], "digest":workflow["workflow"]["digest"],
+            "steps":workflow["steps"], "receipts":receipts, "ready":ids,
+            "pending_proposal":pending,
+            "decision":{"change":decision["change"],"outcome":decision["outcome"],
+                        "reviewer":decision["reviewer"],
+                        "revisions":decision["resulting_revisions"]}
+        })
+    };
+    let mut log = vec![snapshot(404)];
+    post(p, 4, &approve, json!({}), 403);
+    let pending = p.check(2, "GET", &proposal_route, None, 200);
+    assert_eq!(pending["outcome"], "pending");
+    log.push(snapshot(404));
+    let approved = post(p, 2, &approve, json!({}), 200);
+    assert_eq!(approved["outcome"], "approved");
+    assert_eq!(approved["reviewer"], pubkey(2));
+    log.push(snapshot(200));
+
+    post(
+        p,
+        1,
+        "/tasks/followup/accept",
+        json!({"workflow_digest":POOL}),
+        200,
+    );
+    log.push(snapshot(200));
+    let intake = json!({
+        "idempotency_key":"pool-parity-intake", "workflow_digest":POOL,
+        "transition":SUGGESTION_INTAKE, "expected_state":SUGGESTION_INITIAL,
+        "expected_revision":1, "proposal_id":id
+    });
+    let events = format!("{route}/events");
+    let receipt = post(p, 2, &events, intake.clone(), 200);
+    assert_eq!(receipt["transition"], SUGGESTION_INTAKE);
+    assert_eq!(receipt["actor"], pubkey(2));
+    assert_eq!(receipt["workflow_digest"], POOL);
+    assert_eq!(receipt["to_state"], PHASE_ENROLLMENT);
+    log.push(snapshot(200));
+    assert_eq!(post(p, 2, &events, intake.clone(), 200), receipt);
+    let mut changed_evidence = intake;
+    changed_evidence["proposal_id"] = json!("different-proposal");
+    post(p, 2, &events, changed_evidence, 409);
+    let replay = snapshot(200);
+    assert_eq!(&replay, log.last().unwrap());
+    log.push(replay);
+    log
+}
+
+#[test]
 fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
     let p = setup();
     install_enrollment_issuer(&p);

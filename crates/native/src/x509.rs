@@ -320,3 +320,6 @@ mod tests {
         assert_eq!(leaf_identity(explicit.der()).map(|(id, _)| id), Some(id));
     }
 }
+
+#[cfg(test)]
+mod loopback;
