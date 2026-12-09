@@ -5604,6 +5604,8 @@ in: :hourlyEnrolledBuildActivityChange;
 on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
 :supersedes :checkEnrollmentForHourlyCommandEvidence;
 n: 'Use a system file that only the operator can change with root access. Check the file and its parent directories before using the registration. Ignore registration in the hourly state directory.';
+n: 'Independent review of 78873de requested explicit operator trust limits. Separate-checkout qualification requires a root administrator to provision the registration and service, worker and recovery identities without administrator or sudo authority, including inherited group authority. The observer, supervisor and launch configuration require separate trust. A same-user replacement of their code falls outside the registration check. The development host with an administrator-group account remains unenrolled for separate checkouts. Primary slot worktree evidence remains available there.';
+ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e, c:4d1e6277de3cdce65ba97c403cfafc325ce7f476, <pull/128/files>;
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1310>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>,
   <blob/main/deploy/hourly-build-check/README.md>,

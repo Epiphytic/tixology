@@ -149,6 +149,22 @@ remove extended access control lists from the registration file and its
 dedicated directory. The observer rejects symbolic links and macOS extended
 access control lists in the full path.
 
+Only the root administrator can approve a checkout registration. Keep
+registration disabled on hosts where the hourly job, recovery coordinator
+or workers have root or sudo access, including the current shared macOS
+development account. With registration disabled, use the slot's primary
+checkout for work that the verifier must count.
+
+The file checks assume that the installed observer, guardian and launch
+configuration are trusted. An account that can replace those programs can
+also change the evidence the observer reports. The registration file
+checks cover only how the observer reads approved checkout records.
+
+If a worker owns an approved repository under a different account, configure
+that exact path as a Git `safe.directory` for the job account. Verify the
+job account can run `git -C <checkout> rev-parse --absolute-git-dir` there.
+Enroll each new claim generation separately.
+
 Prepare a JSON array with one entry for each approved checkout. Use these
 fields in each entry.
 
