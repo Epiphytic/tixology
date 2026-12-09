@@ -165,7 +165,9 @@ def observe_slots(pool, guardian, candidates, clock=time.time):
 
         return observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
 
-    return {f"slot-{number}": sample(number) for number in (1, 2, 3)}
+    roster = getattr(guardian, "builder_numbers", None)
+    numbers = roster(pool) if roster is not None else (1, 2, 3)
+    return {f"slot-{number}": sample(number) for number in numbers}
 
 
 def queue_candidates(states):

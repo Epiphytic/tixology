@@ -42,3 +42,85 @@ NATIVE_POOL_LISTENER="$CHECK_DIR/listener.py" python3 qa/test_native_pool_listen
 ```
 
 After the coordinator approves the rollout, run the dev canary with the designated independent tix reviewer. Use a coordinator-approved pending pool proposal for the canary. Record the exact proposal ID, target version, initial deferral and new assessment on the tix. Use a signed proposal read to verify any settled outcome.
+
+## Install the five-slot builder roster
+
+Run these steps as the native pool coordinator after independent review.
+Keep the current phase configuration and task grants.
+Wait for the coordinator's signed activation record for the guardian
+reservation change before the live upgrade.
+
+1. Verify the provisioning receipts for slots 4 and 5. Each slot needs its own
+   linked Git worktree, signer pointer, credential keeper, and five
+   non-delegable worker grants. Keep the original provisioning operation and
+   signer when you retry a provisioning request. Reconcile an uncertain write
+   with a signed receipt before you retry it.
+2. Stage the approved `plugin-runtime.json` and
+   `detached-review-runtime.json` in each new slot. Use a different private
+   checkpoint archive for each slot. Keep each slot's own credential runtime.
+   The installer uses the staged `identity-five.json` and
+   `provision-five.json` in each new slot.
+3. Record the current supervisor PIDs and signed claim generations for
+   slots 1 through 3. Stop the guardian, monitor, sentry, implementation
+   reviewer, and project routing listener. Keep the worker supervisors and
+   credential keepers running.
+4. Set `POOL_ROOT` to the absolute path of the native pool. Run the installer
+   from the reviewed checkout.
+
+   ```sh
+   python3 deploy/native-pool/install-builder-roster.py "$POOL_ROOT"
+   ```
+
+5. If the installation stops before completion, run the same command again.
+   Keep `.builder-roster-transaction`. It contains the original and prepared
+   sources. The installer rejects changes that differ from both saved copies.
+6. Before you restart the guardian, run the supported signing preflight for
+   each new slot. Use the stock broker command below for the staged dev
+   identities. If a slot has an approved `guardian-runtime.json`, use its
+   binary and credential state for the preflight.
+
+   ```sh
+   TIX_BIN="$(command -v tix)"
+   for number in 4 5; do
+     slot="$POOL_ROOT/slot-$number"
+     (
+       cd "$slot/work" &&
+       "$TIX_BIN" --origin https://tix.dev.epiphytic.org --project tixology \
+         --identity-file "$slot/identity-five.json" session run --no-prompt -- \
+         python3 "$POOL_ROOT/launch.py" "$number" --preflight-only
+     ) || exit
+   done
+   ```
+
+7. Check that `builder_capacity` in the hourly verifier configuration is 5.
+   Use the hourly verifier's configuration lock for a change to that field.
+   Restart the stopped processes. Verify that slots 1 through 3 retained their
+   supervisor PIDs and active claim generations. Verify that slots 4 and 5
+   each have one supervisor and a supported signed claim wait. For each
+   admitted claim, match the local binding to the signed claimant, path and
+   generation. Record the signed results on the tix.
+
+To restore the three-slot roster, stop the guardian. Let slots 4 and 5 finish
+their current work. Verify signed settlement and stop their supervisors.
+Stop the monitor, sentry, implementation reviewer, and routing listener.
+Run the restore command.
+
+```sh
+python3 deploy/native-pool/install-builder-roster.py "$POOL_ROOT" --restore
+```
+
+Set the hourly verifier's `builder_capacity` to 3 with its configuration lock.
+Restart the stopped processes for the three-slot roster. The restore keeps
+the worktrees, signer pointers, binding records, and checkpoint archives.
+Run the install command again to restore the five-slot roster.
+
+To test the installer, extract the approved source-only pool archive to a
+temporary directory. Set `NATIVE_POOL_ROSTER_SOURCE` to that directory.
+
+```sh
+python3 qa/test_native_pool_builder_roster.py
+python3 qa/test_native_pool_routing.py
+python3 qa/test_native_pool_slot_capacity.py
+```
+
+Roster upgrades and rollback publish only the declared operator files. A backup left by a prior patch tool (for example, `guardian.py.orig`) is preserved. Inspect its provenance before removing it separately.
