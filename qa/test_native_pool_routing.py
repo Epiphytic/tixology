@@ -200,6 +200,50 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(self.readbacks, ["reviewer", "operations"])
         self.assertEqual(self.detached_readbacks, [])
 
+    def test_retained_grant_replay_and_conflicting_request(self):
+        admission = {"approval_sha256": "a" * 64}
+        scope = dict(ticket=self.ticket, path=self.path, claim=self.claim, generation=self.generation)
+
+        def provision(record):
+            self.router.provision(scope, scope, self.owner, self.issuer, "existing-parent",
+                                  authorized=lambda: True, admission=record)
+
+        with patch.object(self.router.retained_admission, "verify_signed") as readback:
+            self.lose_response = True
+            with self.assertRaisesRegex(RuntimeError, "response lost"):
+                provision(admission)
+            self.assertFalse(self.route.exists())
+            self.assertEqual(len(self.grants), 1)
+            provision(admission)
+            provision(admission)
+            self.assertEqual(len(self.grants), 2)
+            self.assertEqual(self.calls[0], self.calls[1])
+            self.assertEqual(readback.call_count, 4)
+            self.assertEqual(self.router.read(self.route)["admission"], admission["approval_sha256"])
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                provision({"approval_sha256": "b" * 64})
+            self.assertEqual(len(self.calls), 3)
+
+    def test_retained_withdrawal_retires_both_leaf_grants(self):
+        scope = dict(ticket=self.ticket, path=self.path, claim=self.claim, generation=self.generation)
+        admission = dict(approval_sha256="a" * 64, source="source")
+        self.router.provision(scope, scope, self.owner, self.issuer, "existing-parent",
+                              authorized=lambda: True)
+        directory = self.router.DATA / "generations" / self.generation
+        route = self.router.read(self.route)
+        route["admission"] = admission["approval_sha256"]
+        self.router.write(self.route, route)
+        self.router.write(directory / "route.json", route)
+        with (patch.object(self.router.retained_admission, "active_record", return_value=admission),
+              patch.object(self.router.retained_admission, "verify_signed",
+                           side_effect=self.router.retained_admission.AdmissionError("withdrawn"))):
+            self.router.retire(directory)
+            self.router.retire(directory)
+
+        self.assertTrue((directory / "retired").exists())
+        self.assertFalse(self.route.exists())
+        self.assertEqual(sorted(self.revoked), sorted(self.grants))
+
     def test_retry_after_disconnect_before_grant_commit(self):
         self.release()
         self.fail_before_grant = True

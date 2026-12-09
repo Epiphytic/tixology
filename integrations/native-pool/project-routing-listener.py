@@ -12,6 +12,9 @@ import time
 
 import project_routing as project
 
+import retained_admission
+import review_artifact
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -282,7 +285,7 @@ def ensure_keeper(directory,identity):
     file.write_text(str(keeper.pid))
     command([*TARGET,"--identity-file",str(identity),"credentials","attach","--pid",str(keeper.pid)],cwd=directory)
 
-def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=None):
+def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=None,admission=None):
     if authorized is None:
         def authorized():
             return active_claim(binding,scope,owner)
@@ -295,7 +298,20 @@ def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=Non
         return
     route={"ticket":ticket,"path":path,"generation":generation,"claim":binding["claim"],
            "owner":owner,"dynamic":True}
-    write(directory/"route.json",route)
+    route_file=directory/"route.json"
+    active_file=DATA/"active"/(ticket+".json")
+    if admission is not None:
+        route["admission"]=admission["approval_sha256"]
+    # Keep the exact request across retries, including loss of a grant response.
+    if route_file.exists():
+        existing=read(route_file)
+        if (admission is not None or "admission" in existing) and existing!=route:
+            raise RuntimeError("route request differs from existing generation")
+    if active_file.exists():
+        existing=read(active_file)
+        if (admission is not None or "admission" in existing) and existing!=route:
+            raise RuntimeError("active route belongs to a different request")
+    write(route_file,route)
     principals=[]
     for role,action in (("reviewer","approve"),("operations","write")):
         if not authorized():
@@ -327,6 +343,11 @@ def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=Non
         checked=json.loads(command([*role_command,"read",ticket],cwd=role_dir))
         if checked.get("path")!=path or checked.get("id")!=ticket:
             raise RuntimeError("scoped grant readback differs from expected")
+        if admission is not None:
+            def role_signed(*args):
+                return json.loads(command([*role_command,*args],cwd=role_dir))
+
+            retained_admission.verify_signed(admission,role_signed,resolve_pr)
         if release is not None:
             checked=json.loads(command([*role_command,"request","GET",f"/tasks/{ticket}/detached-review"],
                                        cwd=role_dir))
@@ -336,6 +357,40 @@ def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=Non
     if authorized():
         write(DATA/"active"/(ticket+".json"),route)
         event("native_route_enrolled",ticket=ticket,path=path,generation=generation)
+
+def resolve_pr(head, branches):
+    return review_artifact.same_repository_pr(
+        head, branches, lambda args: subprocess.check_output(
+            args, cwd=REPO, env=ENV, text=True, timeout=30))
+
+
+def enroll_retained(file, issuer, parent_id):
+    ticket=file.stem
+    record=retained_admission.load(file.parent,ticket,repository=REPO,pool=ROOT.parent)
+    ready=record["ready"]
+    if record["coordinator"]!=issuer or ready["owner"]==issuer:
+        raise retained_admission.AdmissionError("the routing issuer must be the independent coordinator")
+    if ticket in PROTECTED or record["source"] not in project.plugin_sources():
+        return
+    existing=project.task(ticket)
+    if existing is not None:
+        if existing.get("admission")!=record["approval_sha256"]:
+            raise RuntimeError("retained admission cannot replace an existing route")
+        return
+
+    def authorized():
+        latest=retained_admission.load(file.parent,ticket,repository=REPO,pool=ROOT.parent)
+        if latest!=record:
+            return False
+        retained_admission.verify_signed(record,signed,resolve_pr)
+        retained_admission.verify_source_grant(record,signed)
+        graph=signed("export","jsonld","-",payload={"mode":"subtree","id":ticket})
+        return scope_allowed(ticket,record["path"],graph,exact_leaf=True)
+
+    scope={"ticket":ticket,"claim":ready["claim_id"],"generation":ready["generation"],
+           "path":record["path"]}
+    provision(scope,scope,ready["owner"],issuer,parent_id,authorized=authorized,admission=record)
+
 
 def retire(directory):
     route=read(directory/"route.json")
@@ -359,8 +414,19 @@ def retire(directory):
                 return False
         else:
             return False
+        if "admission" in route:
+            try:
+                record=retained_admission.active_record(ROOT,route,repository=REPO)
+            except (FileNotFoundError,KeyError,ValueError,retained_admission.AdmissionError):
+                return False
+            if record["source"] not in project.plugin_sources():
+                return False
+            try:
+                retained_admission.verify_signed(record,signed,resolve_pr,settled=True,require_open=False)
+            except retained_admission.AdmissionError:
+                return False
         graph=signed("export","jsonld","-",payload={"mode":"subtree","id":ticket})
-        return scope_allowed(ticket,route["path"],graph)
+        return scope_allowed(ticket,route["path"],graph,exact_leaf="admission" in route)
     if still_active() or still_active():
         return
     active=DATA/"active"/(ticket+".json")
@@ -397,11 +463,19 @@ def scan(issuer,parent_id):
         try:
             if (directory/"route.json").exists():
                 retire(directory)
-        except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
+        except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError,TypeError,AttributeError) as error:
             event("native_route_error",stage="retire",error=type(error).__name__)
-    from builder_roster import builder_numbers
+    for file in sorted((DATA/"retained-admissions").glob("*.json")):
+        try:
+            enroll_retained(file,issuer,parent_id)
+        except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError,TypeError,AttributeError) as error:
+            event("native_route_error",stage="retained-admission",error=type(error).__name__)
+    if (ROOT.parent / "builder-roster.json").exists():
+        from builder_roster import builder_numbers
 
-    slots = [ROOT.parent / f"slot-{number}" for number in builder_numbers(ROOT.parent)]
+        slots = [ROOT.parent / f"slot-{number}" for number in builder_numbers(ROOT.parent)]
+    else:
+        slots = sorted(ROOT.parent.glob("slot-[123]"))
     for slot in slots:
         try:
             context=current(slot)

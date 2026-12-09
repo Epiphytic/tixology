@@ -6,7 +6,7 @@ use crate::{
     authority::{CLAIM, READ, has_review_overlap, permitted_for},
     forest::{not_found, tree},
     phase_acceptance::accepted_phase_gate,
-    tasks::accessible_queue_branches,
+    tasks::{accessible_queue_branches, claim_id},
     validate_id,
     workflow_packages::legacy_workflow_gate,
 };
@@ -374,6 +374,65 @@ pub fn authorize_approval_event(
 }
 
 impl Operation<'_> {
+    pub(super) fn get_claim_enrollment(&self, id: &str) -> Result<Value, Failure> {
+        // Nostr signatures bind the query. DPoP proofs omit it.
+        if self.mechanism != Some("nostr") {
+            return Err(not_found());
+        }
+        validate_id(id).map_err(|_| not_found())?;
+        let (_, query) = self.req.route.split_once('?').ok_or_else(not_found)?;
+        let (mut grant_id, mut generation, mut expected_claim_id) = (None, None, None);
+        for field in query.split('&') {
+            let (name, value) = field.split_once('=').ok_or_else(not_found)?;
+            validate_id(value).map_err(|_| not_found())?;
+            match name {
+                "grant" if grant_id.is_none() => grant_id = Some(value),
+                "generation" if generation.is_none() => generation = Some(value),
+                "claim_id" if expected_claim_id.is_none() => expected_claim_id = Some(value),
+                _ => return Err(not_found()),
+            }
+        }
+        let (Some(grant_id), Some(generation), Some(expected_claim_id)) =
+            (grant_id, generation, expected_claim_id)
+        else {
+            return Err(not_found());
+        };
+
+        let lease = self
+            .query(
+                "SELECT task.path, lease.owner, lease.token
+                 FROM task_watch_state task JOIN task_leases lease ON lease.task_id = task.id
+                 WHERE task.id = ?1 AND task.status = 'claimed' AND lease.expires_at > ?2
+                   AND lease.generation = ?3 AND lease.claim_grant_id = ?4",
+                &[
+                    json!(id),
+                    json!(self.req.now),
+                    json!(generation),
+                    json!(grant_id),
+                ],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
+        let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
+        if claim_id(token) != expected_claim_id || !self.permitted("task", path, READ)? {
+            return Err(not_found());
+        }
+        let grant = self.live_grant(grant_id)?.ok_or_else(not_found)?;
+        if lease["owner"] != grant.recipient
+            || (grant.recipient != self.req.principal && grant.issuer != self.req.principal)
+            || grant.tree != "task"
+            || grant.actions & (CLAIM | READ) != (CLAIM | READ)
+            || !path.starts_with(&grant.branch)
+        {
+            return Err(not_found());
+        }
+        Ok(json!({
+            "task_id": id, "generation": generation, "claim_id": expected_claim_id,
+            "grant": grant.public()
+        }))
+    }
+
     pub(super) fn get_task_status(&self, id: &str) -> Result<Value, Failure> {
         validate_id(id)?;
         let mut row = self

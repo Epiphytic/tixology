@@ -669,6 +669,11 @@ fn dispatch_with_context(
                 .get_task_status(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "claim-enrollment"]) => {
+            return operation
+                .get_claim_enrollment(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "review-readiness", turn_id]) if req.route == path => {
             return operation
                 .read_claim_review(id, turn_id)
