@@ -5634,11 +5634,100 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
 
+:history :includes :stackIntegrationEvidenceChange.
+
+:stackIntegrationEvidenceChange a pr:;
+no: 119; :url <pull/119>; s: 'open'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+l: 'test(workflow): verify reviewed stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+f: :w2dBuilderScopeWakePreviewChange, :slot3RetainedHostExitQualification, :workflowLifecycleQualificationChange;
+on: :stackIntegrationEvidenceVerification, :workflowBuilderScopeWakePreview, :workflowRuntimePinning,
+  :cliReleasePublication, :verification, rg:;
+n: 'The change starts from main at dd364f68b651d88397f98970a25145b39d4de4d2 on branch docs/stack-integration-evidence-dec09. The signed evidence packet is in PR 119 at commit f7973c2.';
+n: 'At the reviewed head 4524c23, the packet had 15 new files. The SHA-256 of the sorted sha256 manifest of these files was 7ca61144d64afc8394e651dfbcca65526d4814a56dbf365e5acfab49346d452c. The verifier qa/stack_integration_evidence.py had SHA-256 1eade4cefa4798209a691a1236814574a87d433b49edabc2cdf4643bbc5a5b63. Its tests qa/test_stack_integration_evidence.py had SHA-256 c681b5a9558d7d935b913882d59615f0e0f0c5af6d2ffa665477dcc1466432cb. The pins had SHA-256 59130a16bcff6fc59342be87b5b2f404f4255c9088e692d489009a5232e6322d. The GitHub receipts had SHA-256 45036b2494fa67d644d1cd04df2817a21db74a835370e9c24c82828741c6fda3.';
+n: 'The packet supports the rework of workflow-reviewed-stack-integration in comment 1199. It adds the verifier, its tests and retained receipts under qa/fixtures/stack-integration-evidence. The fixture README describes each record and the reproduction commands. The retained service readback records the unconsumed changes_requested review at readiness 697 for revision 2 at the PR 79 head. It also records the supported hold 69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e for the same generation and revision. The prior verdict stays in effect. Only an authorized service transition can settle it.';
+n: 'PR 78 merged reviewed head 55250356f4f985ee0691bf415141ce4b20729080 as ce2494b297ddcee161e6a2169875200a7e8a8e6b at 2026-12-07T17:27:20Z, with first parent eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e. PR 79 merged reviewed head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 as 0612e111264573b3685f9e1bf30ae5643314b329 at 2026-12-07T17:44:26Z, with first parent ce2494b297ddcee161e6a2169875200a7e8a8e6b. Each reviewed head has the same tree as its merge. Both merges are ancestors of dd364f68b651d88397f98970a25145b39d4de4d2. The merges changed 15 and 6 paths. None of these paths matches the 20 Release checks pull request path rules. GitHub reports zero check runs and zero commit statuses on each reviewed head.';
+n: 'The packet pins seven main release run attempts. Runs 47878968636 for PR 78 and 47882382349 for PR 79 succeeded. In each, select succeeded and build and publish were skipped. Run 47867404617 attempts 1 and 2 for PR 50, and runs 47871283000, 47873668930 and 47875666696 for PRs 63, 65 and 77, failed. In each of these five attempts, select and the x86_64 Linux build succeeded, the other three builds failed and publish was skipped.';
+n: 'The retained receipts record one passing default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission test on Native SQLite and on local Workerd. Both runs used a clean checkout of the exact PR 79 head and tree 720e8b5c45d3bae6278998ffbfa75d80b3da085b on 2026-12-08 between 20:35:13Z and 20:36:18Z. The retained signed phase-wake receipts record exit 0 on Native SQLite at 2026-12-07T23:28:07Z and on local Workerd at 2026-12-07T23:30:25Z. Both receipts identify the PR 79 phase fixture by SHA-256 01e6781e4eea5b87d2eb772187662a1424893c3c1e6b909b8f3e018c4013df7e. The local code review extracts record a Go result from claude-sonnet-5-5 for each exact head.';
+n: 'The retained DEV approval e8e051efdc89b3d28b8ba46f4a7e0546ccbcce4cea0db2587e62cc7614a49274 created /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Its signed readback has 27 triples and SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The readback cites the history graph at af74e5799b4116fbcca81cef4baf78f5a58f98a1.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py. All 10 tests passed on the reviewed source. They check the local environment, the Worker build command, the Release checks path filter, the release job sets, the retained review, the readback bytes, the approved graph, both log digests, the exact checkout and the single passing test.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py. On the reviewed source it exited 0. It reported 2 PRs with 0 Release checks matches and 0 check runs or statuses, 7 release attempts with the expected jobs, 27 approved DEV triples, and 1 passing default admission test with a verified phase-wake receipt on each of 2 hosts.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py --github. On 2026-12-09 the read-only GitHub responses were equal to the retained receipts and the command exited 0. The first attempt failed with a network timeout and exit 1. The repeated attempt passed.';
+v: 'The ontology review separately confirmed the PR 79 identity, the head check and status counts, and the jobs of the release runs with the GitHub API. It confirmed the merge parents, tree identity, path counts and phase fixture digest with Git, and the cited comments with signed dev readback.';
+v: 'Limitation: this review did not run --default-hosts or --dev-readback. The host results and the DEV export come from the retained receipts and bytes. Local build digests can change with compiler versions and paths.';
+ev: <blob/main/qa/stack_integration_evidence.py>, <blob/main/qa/test_stack_integration_evidence.py>,
+  <blob/main/qa/fixtures/stack-integration-evidence/README.md>,
+  <blob/main/qa/fixtures/stack-integration-evidence/pins.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/github.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/tix-provenance.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/local-code-reviews.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-approval.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-readback.ttl>,
+  <pull/78>, <pull/79>, c:55250356f4f985ee0691bf415141ce4b20729080, c:ce2494b297ddcee161e6a2169875200a7e8a8e6b,
+  c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, c:0612e111264573b3685f9e1bf30ae5643314b329,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  <actions/runs/47878968636>, <actions/runs/47882382349>, <actions/runs/47867404617/attempts/1>,
+  <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>, <actions/runs/47873668930>,
+  <actions/runs/47875666696>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=620>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=672>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=673>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=697>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=822>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1198>,
+  st:, ht:, ot:.
+
+:retainHistoricalReleaseFailures a d:;
+l: 'Keep the four historical release failures and do not backfill them';
+in: :stackIntegrationEvidenceChange;
+on: :cliReleasePublication, :stackIntegrationEvidenceVerification;
+n: 'Coordinator-signed comment 831 records the 2026-12-08 maintainer decision to retain the failures for releases v0.22.0, v0.23.0, v0.24.0 and v0.25.0. Do not rerun runs 47867404617, 47871283000, 47873668930 or 47875666696. Do not backfill their tags or assets. Use newer releases through normal versioning. The audit keeps all four runs as failures. The PR 79 review and DEV handoff gates still apply.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=830>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=815>,
+  <actions/runs/47867404617/attempts/1>, <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>,
+  <actions/runs/47873668930>, <actions/runs/47875666696>.
+
+:history :includes :stackIntegrationEvidenceReviewCorrection.
+
+:stackIntegrationEvidenceReviewCorrection a :Change;
+l: 'Correct provenance and reproduce the checks for the PR 79 stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+in: :stackIntegrationEvidenceChange;
+f: :stackIntegrationEvidenceChange;
+on: :stackIntegrationEvidenceVerification, :verification, rg:;
+n: 'The independent Opus review stack-evidence-opus-dec09.txt examined PR 119 at head 4524c231b81d8d834ad8b77fd0732cc52924f903. The review has SHA-256 f851491fb6efebf09a289e252f3ced0ebde1f96ad451d63ddcc0b5e5ea1c5f88. It confirms the evidence for the three requests in review 697 and identifies four corrections for the packet. The service verdict for review 697 is changes_requested.';
+n: 'The signed readback stack-831-838-readback.json has SHA-256 ce6911b1b431f7922e26d40fb3507efb83e746521d21f673e33e2402d2eb8b5c. The coordinator key f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91 signed comments 831 and 838. Comment 831 records the maintainer decision. Comment 838 relays the independent Opus assessment. Comment 1193 gives the instruction to proceed with the previously authorized hold. Sequence 1195 belongs to pool-capacity-retained-review-claims.';
+n: 'Preserve the canonical host fixture log bytes and digests. Check new host receipts against their own logs. Verify the historical release versions and tag absence with read-only GitHub evidence. Use SHA-256 to check each private archived review transcript. The packet contains the transcript digests and provenance.';
+v: 'The first correction passed 15 unit checks and the offline packet verifier. Three additional tests reject an omitted release run, a changed retained generation or revision, and an export approved by its proposer. All 18 passed after the verifier correction. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py to check the coordinator signer fields, the historical version checks, the archive digest checks and the new host receipt format. Run python3 qa/stack_integration_evidence.py --github --transcripts DIR to compare the packet with the GitHub responses and private archive digests.';
+v: 'Run cargo test --offline --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
+ev: c:4524c231b81d8d834ad8b77fd0732cc52924f903, <pull/119/files>,
+  qa:stack_integration_evidence.py, qa:test_stack_integration_evidence.py,
+  qa:fixtures\/stack-integration-evidence\/README.md, qa:fixtures\/stack-integration-evidence\/tix-provenance.json,
+  qa:fixtures\/stack-integration-evidence\/local-code-reviews.json, qa:fixtures\/stack-integration-evidence\/github.json,
+  qa:fixtures\/stack-integration-evidence\/pins.json,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1192>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=1194>,
+  st:, ht:, ot:.
+
 :history :includes :taskQueueCompletionSummaryChange.
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'open'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+n: 'PR 120 merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
