@@ -525,3 +525,241 @@ fn independent_roles_enroll_and_read_back_after_detached_release() {
     );
     assert_eq!(p.check(7, "GET", REVIEW, None, 200)["state"], "accepted");
 }
+
+#[test]
+fn successor_intake_projects_only_current_requested_changes() {
+    let p = setup();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"feedback-successor","recipient":pubkey(6),"parent_id":"root-task",
+            "branch":"/task/reviewed/","actions":["read","claim"],"delegable":false,
+        })),
+        201,
+    );
+    let first = claim(&p);
+    request(&p, 2, "submit", submit(&first, "feedback-submission"), 200);
+    let acquire = |handoff, operation| {
+        request(
+            &p,
+            3,
+            "acquire",
+            json!({
+                "handoff_operation_id":handoff,"operation_id":operation,"lease_seconds":900
+            }),
+            200,
+        )
+    };
+    let reviewed = acquire("feedback-submission", "feedback-acquire");
+    let decision = json!({
+        "handoff_operation_id":"feedback-submission","operation_id":"feedback-decision",
+        "review_generation":reviewed["review_generation"],"decision":"changes_requested",
+        "evidence":"Reviewer private notes",
+        "builder_feedback":"Fix the signed QA regression"
+    });
+    let mut invalid = decision.clone();
+    invalid["decision"] = json!("accepted");
+    request(&p, 3, "decision", invalid, 400);
+    let receipt = request(&p, 3, "decision", decision.clone(), 200);
+    assert_eq!(receipt["decision_evidence"], "Reviewer private notes");
+    assert_eq!(request(&p, 3, "decision", decision.clone(), 200), receipt);
+    let mut different = decision.clone();
+    different["builder_feedback"] = json!("Other feedback");
+    request(&p, 3, "decision", different, 409);
+
+    let intake_route = format!("{TASK}/intake");
+    p.check(6, "GET", &intake_route, None, 404);
+    let next = p.check(
+        6,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":900})),
+        200,
+    );
+    assert_ne!(next["generation"], first["generation"]);
+    let expected = json!({
+        "handoff_operation_id":"feedback-submission",
+        "decision_operation_id":"feedback-decision",
+        "review_generation":reviewed["review_generation"],
+        "artifact_head":HEAD,
+        "revision":first["revision"],
+        "submission_evidence":"Verified local QA",
+        "status":"recorded",
+        "builder_feedback":"Fix the signed QA regression"
+    });
+    assert_eq!(next["intake"]["detached_review_feedback"], expected);
+    assert_eq!(
+        p.check(6, "GET", &intake_route, None, 200)["detached_review_feedback"],
+        expected
+    );
+    p.check(2, "GET", &intake_route, None, 404);
+    p.check(3, "GET", &intake_route, None, 404);
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"feedback-read-only","recipient":pubkey(7),"parent_id":"root-task",
+            "branch":"/task/reviewed/","actions":["read"],"delegable":false,
+        })),
+        201,
+    );
+    p.check(7, "GET", &intake_route, None, 404);
+    p.check(6, "GET", "/tasks/successor/intake", None, 404);
+    p.check(
+        6,
+        "GET",
+        &format!("{REVIEW}/receipts/feedback-decision"),
+        None,
+        404,
+    );
+    let public = p.check(6, "GET", REVIEW, None, 200);
+    assert!(public.get("decision_evidence").is_none());
+    assert!(public.get("builder_feedback").is_none());
+    assert_eq!(public["evidence"], "Verified local QA");
+
+    let mut revised = submit(&next, "feedback-resubmission");
+    revised["artifact_head"] = json!(MERGE);
+    request(&p, 6, "submit", revised, 200);
+    p.check(6, "GET", &intake_route, None, 404);
+    let reviewed = acquire("feedback-resubmission", "feedback-acquire-2");
+    request(
+        &p,
+        3,
+        "decision",
+        json!({
+            "handoff_operation_id":"feedback-resubmission","operation_id":"feedback-decision-2",
+            "review_generation":reviewed["review_generation"],"decision":"changes_requested",
+            "evidence":"Second reviewer private notes","builder_feedback":"Fix the new finding"
+        }),
+        200,
+    );
+    assert_eq!(request(&p, 3, "decision", decision, 200), receipt);
+    let fresh = claim(&p);
+    let feedback = &fresh["intake"]["detached_review_feedback"];
+    assert_eq!(feedback["artifact_head"], MERGE);
+    assert_eq!(feedback["decision_operation_id"], "feedback-decision-2");
+    assert_eq!(feedback["builder_feedback"], "Fix the new finding");
+    assert!(
+        p.check(2, "GET", &format!("{TASK}/context"), None, 200)
+            .get("detached_review_feedback")
+            .is_none()
+    );
+    let proposed = p.check(
+        1,
+        "PATCH",
+        "/nodes/reviewed",
+        Some(json!({"revision":fresh["revision"],"title":"Changed build assignment"})),
+        200,
+    );
+    assert!(
+        p.check(2, "GET", &intake_route, None, 200)
+            .get("detached_review_feedback")
+            .is_none()
+    );
+    let revision = &proposed["pending_revision"]["revision"];
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/ack"),
+        Some(json!({"revision":revision,"token":fresh["token"]})),
+        200,
+    );
+    assert!(
+        p.check(2, "GET", &intake_route, None, 200)
+            .get("detached_review_feedback")
+            .is_none()
+    );
+
+    let mut renewed = submit(&fresh, "feedback-same-builder");
+    renewed["revision"] = revision.clone();
+    request(&p, 2, "submit", renewed, 200);
+    let reviewed = acquire("feedback-same-builder", "feedback-acquire-3");
+    request(
+        &p,
+        3,
+        "decision",
+        json!({
+            "handoff_operation_id":"feedback-same-builder","operation_id":"feedback-decision-3",
+            "review_generation":reviewed["review_generation"],"decision":"changes_requested",
+            "evidence":"Private","builder_feedback":"Fix the current finding"
+        }),
+        200,
+    );
+    p.check(2, "GET", &intake_route, None, 404);
+    let same_builder = claim(&p);
+    assert_ne!(same_builder["generation"], fresh["generation"]);
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/heartbeat"),
+        Some(json!({"token":fresh["token"],"lease_seconds":900})),
+        409,
+    );
+    let feedback = &same_builder["intake"]["detached_review_feedback"];
+    assert_eq!(feedback["status"], "recorded");
+    assert_eq!(feedback["builder_feedback"], "Fix the current finding");
+    assert_eq!(feedback["decision_operation_id"], "feedback-decision-3");
+    assert_eq!(
+        p.check(2, "GET", &intake_route, None, 200)["detached_review_feedback"],
+        *feedback
+    );
+    request(&p, 2, "submit", submit(&fresh, "stale-submission"), 409);
+}
+
+#[test]
+fn evidence_only_decision_exposes_artifact_identity_without_private_review_evidence() {
+    let p = setup();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"legacy-feedback-successor","recipient":pubkey(6),"parent_id":"root-task",
+            "branch":"/task/reviewed/","actions":["read","claim"],"delegable":false,
+        })),
+        201,
+    );
+    let first = claim(&p);
+    request(&p, 2, "submit", submit(&first, "legacy-submission"), 200);
+    let review = request(
+        &p,
+        3,
+        "acquire",
+        json!({
+            "handoff_operation_id":"legacy-submission","operation_id":"legacy-acquire",
+            "lease_seconds":900,
+        }),
+        200,
+    );
+    let decision = json!({
+        "handoff_operation_id":"legacy-submission","operation_id":"legacy-decision",
+        "review_generation":review["review_generation"],"decision":"changes_requested",
+        "evidence":"Private review notes from a legacy client",
+    });
+    let receipt = request(&p, 3, "decision", decision.clone(), 200);
+    let next = p.check(
+        6,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":900})),
+        200,
+    );
+    let expected = json!({
+        "handoff_operation_id":"legacy-submission",
+        "decision_operation_id":"legacy-decision",
+        "review_generation":review["review_generation"],
+        "artifact_head":HEAD,
+        "revision":first["revision"],
+        "submission_evidence":"Verified local QA",
+        "status":"not_recorded",
+    });
+    assert_eq!(next["intake"]["detached_review_feedback"], expected);
+    assert_eq!(
+        p.check(6, "GET", &format!("{TASK}/intake"), None, 200)["detached_review_feedback"],
+        expected
+    );
+    assert_eq!(request(&p, 3, "decision", decision, 200), receipt);
+}

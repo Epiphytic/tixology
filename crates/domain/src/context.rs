@@ -111,7 +111,7 @@ impl Operation<'_> {
         token: &str,
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
-        let mut context = self.claim_context_page(id, token, cursor, None)?;
+        let mut context = self.claim_context_page(id, token, cursor, None, true)?;
         context["ticket"] = json!(id);
         context["claim_id"] = json!(crate::tasks::claim_id(token));
         Ok(context)
@@ -124,7 +124,7 @@ impl Operation<'_> {
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
         let revision = self.effective_work_revision(id)?;
-        let mut context = self.claim_context_page(id, token, cursor, revision)?;
+        let mut context = self.claim_context_page(id, token, cursor, revision, false)?;
         let task = self.load_node(id)?;
         context["secrets"] = self.context_secret_catalog(&task.path)?;
         Ok(context)
@@ -158,6 +158,7 @@ impl Operation<'_> {
         token: &str,
         cursor: Option<&str>,
         pinned_revision: Option<i64>,
+        intake: bool,
     ) -> Result<Value, Failure> {
         let task = self.load_node(id)?;
         let grants = self.effective_grants()?;
@@ -213,6 +214,11 @@ impl Operation<'_> {
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
         };
         let offset = context_offset(cursor, &cursor_for)?;
+        let feedback = if intake && cursor.is_none() {
+            self.detached_review_feedback(&task, token)?
+        } else {
+            None
+        };
 
         let delegable = |branch: &str, action| {
             grants.iter().any(|grant| {
@@ -318,6 +324,11 @@ impl Operation<'_> {
                 .collect()
         };
         let mut bytes = 0;
+        if let Some(feedback) = feedback {
+            bytes = feedback.to_string().len();
+            response["detached_review_feedback"] = feedback;
+        }
+        let has_feedback = bytes != 0;
         for (index, row) in rows.into_iter().enumerate() {
             let item_id = row["id"].as_str().ok_or_else(Failure::internal)?;
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
@@ -342,7 +353,7 @@ impl Operation<'_> {
             }
             };
             bytes += item.to_string().len();
-            if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
+            if index == PAGE_SIZE || ((index != 0 || has_feedback) && bytes > PAGE_BYTES) {
                 response["next_cursor"] = json!(cursor_for(offset + index));
                 break;
             }

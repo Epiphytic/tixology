@@ -46,6 +46,7 @@ struct Decision {
     review_generation: String,
     decision: String,
     evidence: String,
+    builder_feedback: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,7 +138,70 @@ impl Operation<'_> {
             .unwrap_or_else(|| json!({"task_id":id,"state":null}));
         row["protocol"] = json!("detached-review-v1");
         row["supported"] = json!(self.workflow_pin(id)?.is_none());
+        row["builder_feedback_supported"] = json!(true);
         Ok(row)
+    }
+
+    pub(super) fn detached_review_feedback(
+        &self,
+        task: &StoredNode,
+        token: &str,
+    ) -> Result<Option<Value>, Failure> {
+        if !self.permitted("task", &task.path, READ)?
+            || !self.permitted("task", &task.path, CLAIM)?
+        {
+            return Ok(None);
+        }
+        // The current row retains the submission evidence. Match the decision
+        // receipt to that submission and the review acquisition that decided it.
+        let mut rows = self.query(
+            "SELECT r.operation_id AS handoff_operation_id, r.review_generation,
+                    r.artifact_head, r.revision, d.operation_id AS decision_operation_id,
+                    r.evidence AS submission_evidence,
+                    json_extract(d.response, '$.builder_feedback') AS builder_feedback
+             FROM task_detached_review r
+             JOIN task_leases l ON l.task_id = r.task_id
+             JOIN task_detached_review_receipts d ON d.task_id = r.task_id
+             WHERE r.task_id = ?1 AND r.state = 'requeued'
+               AND l.owner = ?2 AND l.token = ?3 AND l.expires_at > ?4
+               AND l.generation <> r.generation
+               AND d.action = 'decision' AND d.actor = r.reviewer
+               AND json_extract(d.response, '$.task_id') = r.task_id
+               AND json_extract(d.response, '$.handoff_operation_id') = r.operation_id
+               AND json_extract(d.response, '$.owner') = r.owner
+               AND json_extract(d.response, '$.claim_id') = r.claim_id
+               AND json_extract(d.response, '$.generation') = r.generation
+               AND json_extract(d.response, '$.review_generation') = r.review_generation
+               AND json_extract(d.response, '$.reviewer') = r.reviewer
+               AND json_extract(d.response, '$.artifact_head') = r.artifact_head
+               AND json_extract(d.response, '$.revision') = r.revision
+               AND json_extract(d.response, '$.state') = 'requeued'
+               AND json_extract(d.response, '$.decision') = 'changes_requested'
+             LIMIT 2",
+            &[
+                json!(task.id),
+                json!(self.req.principal),
+                json!(token),
+                json!(self.req.now),
+            ],
+        )?;
+        if rows.len() != 1 {
+            return Ok(None);
+        }
+        let mut feedback = rows.pop().ok_or_else(Failure::internal)?;
+        if feedback["builder_feedback"].is_string() {
+            feedback["status"] = json!("recorded");
+        } else {
+            let fields = feedback.as_object_mut().ok_or_else(Failure::internal)?;
+            fields.remove("builder_feedback");
+            fields.insert("status".to_owned(), json!("not_recorded"));
+        }
+        Ok(self
+            .work_state(&task.id)?
+            .filter(|state| {
+                state.pending_revision.is_none() && feedback["revision"] == state.effective_revision
+            })
+            .map(|_| feedback))
     }
 
     pub(super) fn detached_review_queue(&self) -> Result<Value, Failure> {
@@ -523,12 +587,23 @@ impl Operation<'_> {
             "changes_requested" => "requeued",
             _ => return Err(Failure::bad_request("invalid detached review decision")),
         };
-        let exact = json!([
-            input.handoff_operation_id,
-            input.review_generation,
-            input.decision,
-            input.evidence
-        ]);
+        let mut exact = vec![
+            json!(input.handoff_operation_id),
+            json!(input.review_generation),
+            json!(input.decision),
+            json!(input.evidence),
+        ];
+        if let Some(feedback) = &input.builder_feedback {
+            if state != "requeued" {
+                return Err(Failure::bad_request(
+                    "builder feedback requires a changes_requested decision",
+                ));
+            }
+            evidence(feedback)?;
+            exact.push(json!(feedback));
+        }
+        // Keep the digest input for decisions without feedback unchanged.
+        let exact = Value::Array(exact);
         if let Some(reply) = self.detached_replay(id, &input.operation_id, "decision", &exact)? {
             return Ok(reply);
         }
@@ -552,6 +627,9 @@ impl Operation<'_> {
         let mut reply = self.detached_current(id)?;
         reply["decision"] = json!(input.decision);
         reply["decision_evidence"] = json!(input.evidence);
+        if let Some(feedback) = input.builder_feedback {
+            reply["builder_feedback"] = json!(feedback);
+        }
         self.save_detached_receipt(id, &input.operation_id, "decision", &exact, reply)
     }
 

@@ -124,7 +124,6 @@ def upgrade_launches(root, prior, current, env, task, *, check=None):
     checkout, host = prepare_host(root, env)
     market = root / "marketplace"
     before, after = upgrade_versions(prior, current)
-    assert (before, after) == ("0.13.4", "0.13.5")
     old = install_version(prior, market, env, before)
     binding = Path(env["TIXOLOGY_TURN_BINDING"])
     original = binding.read_bytes()
@@ -278,14 +277,15 @@ def main():
         prior, current = root / "prior", root / "current"
         extract_snapshot(prior, revision=PREDECESSOR)
         extract_snapshot(current, revision=args.current, snapshot=args.current_snapshot, digest=args.current_sha256)
+        before, after = upgrade_versions(prior, current)
+        assert before == "0.13.4", "expected the pinned predecessor without command capture"
         env = private_environment(root)
         # Run Codex's marketplace commands outside any enrolled project checkout.
         with chdir(root):
             if args.mode == "install":
                 market = root / "marketplace"
-                install_version(prior, market, env, "0.13.4")
-                assert upgrade_versions(prior, current) == ("0.13.4", "0.13.5")
-                install_version(current, market, env, "0.13.5")
+                install_version(prior, market, env, before)
+                install_version(current, market, env, after)
                 detail = "distinct cache paths match both snapshots"
             elif args.mode == "fixture":
                 size, rows = exercise_fixture(root, prior, current, env)
@@ -299,7 +299,7 @@ def main():
                 with patch.dict(os.environ, env, clear=True), backend as origin:
                     size, rows = exercise_signed(root, cli, env, origin, prior, current)
                 detail = f"4 fixture launches, {size} stdout bytes each, {rows} accepted outbox rows"
-    print(f"{args.mode}: agent-turn 0.13.4 to 0.13.5, {detail}, {time.monotonic() - started:.2f}s")
+    print(f"{args.mode}: agent-turn {before} to {after}, {detail}, {time.monotonic() - started:.2f}s")
 
 
 if __name__ == "__main__":
