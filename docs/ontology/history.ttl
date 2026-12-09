@@ -1817,6 +1817,30 @@ on: cx:,cc:,:currentOntologyIntake,rf:;
 n: 'Treat a project root as an entry point into linked entities. Filter traversal by relation and current read authority, bound depth and pagination, and preserve the graph revision across pages. Keep external targets as references. Bound adjacency and qualify equivalent public page boundaries in graphs differing only in hidden edges, cycles and concurrent publication on SQLite and local workerd.';
 ev: linkedRdfPlan:.
 
+:history :includes :pullRequestReleaseCheckConcurrencyChange.
+
+:pullRequestReleaseCheckConcurrencyChange a :Change;
+l: 'Cancel superseded first attempts for pull request release checks';
+i: 'ci-superseded-pr-release-checks';
+v: 'Signed 1706 and 1707 distinguish the two waiting macOS successors from the overlapping Linux ARM64 jobs. Both obsolete Linux x64 jobs were queued when the coordinator cancelled the earlier attempt. The incident records precede the policy change.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1705>;
+on: rl:, :pullRequestReleaseCheckConcurrency, rg:;
+n: 'GitHub created the first attempt of run 48336743273 for PR 157 on December 9, 2026 at 15:28:29 UTC. Three jobs from the first attempt of run 48335852331 continued until 15:32:57, 15:33:27 and 15:34:01 UTC. GitHub recorded the cancellation of two Linux x64 jobs at 15:39:00 UTC.';
+n: 'Add workflow concurrency to Release checks. The workflow uses one group per pull request for first attempts. Each rerun has a separate group.';
+v: 'The new workflow test fails on the base revision because the concurrency configuration is missing. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts. The tests check the concurrency expressions for Release checks and the per-SHA concurrency configuration for the CLI release workflow.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
+n: 'The cited GitHub runs show the original incident. Live checks of the new policy are pending. Check two first attempts for one pull request and a rerun of the earlier revision after integration publishes the candidate.';
+ev: <pull/157>, <actions/runs/48335852331/attempts/1>, <actions/runs/48336743273/attempts/1>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks>,
+  rc:, rel:, ci:test_workflows.py, st:, ht:, ot:.
+
+:groupFirstReleaseChecksByPullRequest a d:;
+l: 'Use a separate concurrency group for each release check rerun';
+in: :pullRequestReleaseCheckConcurrencyChange;
+on: :pullRequestReleaseCheckConcurrency;
+n: 'Use the pull request number for first attempts. Use the run ID and attempt number for reruns. This lets an operator rerun checks for an earlier revision while first attempts use the pull request group.';
+ev: rc:, ci:test_workflows.py.
+
 :history :includes :cliBuildInputReleaseGate.
 
 :cliBuildInputReleaseGate a pr:;
@@ -4502,6 +4526,21 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 
 :history :includes :w2cTaskAuthorizationPreviewChange.
 
+:history :includes :workflowPreviewHostFeatureDiagnosticChange.
+
+:workflowPreviewHostFeatureDiagnosticChange a pr:;
+no: 134; :url <pull/134>; s: 'merged';
+m: c:66c6ccb96703dfc40e361204cdbe0d220d5b5f56; at: '2026-12-09T15:43:58Z'^^dt:;
+ev: <pull/134/files>, c:63b9551961481ae2d5800d7d20f75c8feaed2205;
+l: 'Give the required host feature for stored workflow preview steps';
+i: 'workflow-handoffs-2a';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowRuntimePinning, :workflowTaskAuthorizationPreview, :workflowPluginQualification, rg:;
+n: 'The signed status response for a stored preview pin on a default host gives required_host_feature with value workflow-role-preview on each current step. The response also gives the preview_host_required reason and the declared operation. Both repository ontology graphs describe this change.';
+ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
+v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
+
 :w2cTaskAuthorizationPreviewChange a pr:;
 l: 'feat(workflow): authorize optional tasks before independent phase intake';
 no: 70; :url <pull/70>; s: 'closed';
@@ -6246,25 +6285,3 @@ n: 'Use a separate child process for the active and post-job phases. The worker 
 ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
   <https://github.com/Epiphytic/.github/commit/2aeaf930657e515769c5c6742a39d38488e1c528>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>.
-
-:history :includes :pullRequestReleaseCheckConcurrencyChange.
-
-:pullRequestReleaseCheckConcurrencyChange a :Change;
-l: 'Cancel superseded first attempts for pull request release checks';
-i: 'ci-superseded-pr-release-checks';
-on: rl:, :pullRequestReleaseCheckConcurrency, rg:;
-n: 'GitHub created the first attempt of run 48336743273 for PR 157 on December 9, 2026 at 15:28:29 UTC. Three jobs from the first attempt of run 48335852331 continued until 15:32:57, 15:33:27 and 15:34:01 UTC. GitHub recorded the cancellation of two Linux x64 jobs at 15:39:00 UTC.';
-n: 'Add workflow concurrency to Release checks. The workflow uses one group per pull request for first attempts. Each rerun has a separate group.';
-v: 'The new workflow test fails on the base revision because the concurrency configuration is missing. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts. The tests check the concurrency expressions for Release checks and the per-SHA concurrency configuration for the CLI release workflow.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
-n: 'The cited GitHub runs show the original incident. Live checks of the new policy are pending. Check two first attempts for one pull request and a rerun of the earlier revision after integration publishes the candidate.';
-ev: <pull/157>, <actions/runs/48335852331/attempts/1>, <actions/runs/48336743273/attempts/1>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks>,
-  rc:, rel:, ci:test_workflows.py, st:, ht:, ot:.
-
-:groupFirstReleaseChecksByPullRequest a d:;
-l: 'Use a separate concurrency group for each release check rerun';
-in: :pullRequestReleaseCheckConcurrencyChange;
-on: :pullRequestReleaseCheckConcurrency;
-n: 'Use the pull request number for first attempts. Use the run ID and attempt number for reruns. This lets an operator rerun checks for an earlier revision while first attempts use the pull request group.';
-ev: rc:, ci:test_workflows.py.
