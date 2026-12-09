@@ -2,9 +2,21 @@
 
 The listener uses the current signed readiness record to select a commit for a structured submission. It checks the task, claimant, claim ID, generation, revision, and turn ID. The signed comment feed and the readiness record must show the same artifact. A replacement or a disposition stops review of the earlier submission. The listener checks readiness again before it records the result.
 
-The listener can review the exact commit when the default slot checkout contains a different commit. The commit must be the head of one same-repository pull request to `main` in `Epiphytic/tixology`. For an open pull request, the pull request ref and source branch ref must identify the submitted commit. For a merged pull request, the pull request ref must identify that commit. The listener uses a temporary detached checkout and records the pull request number in the review receipt.
+The listener can review the exact commit when the default slot checkout contains a different commit. The commit must be the head of one same-repository pull request to `main` in `Epiphytic/tixology`. The source branch must be permitted for the tix. For an open pull request, the pull request ref and source branch ref must identify the submitted commit. For a merged pull request, the pull request ref must identify that commit. The listener uses a temporary detached checkout and records the pull request number in the review receipt. A receipt for a merged pull request has no release title and cannot start standard publication.
 
 Legacy submissions use the default slot checkout. The operations service still controls publication and disposition.
+
+## Permit source branches
+
+The listener permits the default `fix/native-build-pool/<ticket>` branch for each tix. To permit other branches, write the exact names to `implementation-branches.json` in the reviewer directory. The reviewer must own this file. Give write permission to the owner only. Use the tix ID as the object key.
+
+```json
+{
+  "workflow-handoffs-2a": ["feat/w2a-lifecycle-selection"]
+}
+```
+
+Use the approved current branch for the tix. The example shows the branch for incident readiness 1080.
 
 ## Verify the listener upgrade
 

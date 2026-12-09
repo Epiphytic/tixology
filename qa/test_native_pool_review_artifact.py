@@ -84,6 +84,8 @@ class ListenerTest(unittest.TestCase):
         self.after_review = lambda: None
         self.receipt_home = root / "implementation"
         self.receipt_home.mkdir()
+        self.branch_policy = root / "implementation-branches.json"
+        self.branch_policy.write_text(json.dumps({TICKET: [BRANCH]}))
 
         path = Path(LISTENER).resolve()
         sys.path.insert(0, str(path.parent))
@@ -230,6 +232,45 @@ class ListenerTest(unittest.TestCase):
         self.scan()
         self.assertEqual(self.tests, [self.head])
         self.assertEqual(self.receipts()[0]["hosted_pr"], 110)
+        self.assertNotIn("release_title", self.receipts()[0])
+
+    def test_off_slot_branch_requires_explicit_scope(self):
+        self.branch_policy.write_text(json.dumps({"other-task": [BRANCH]}))
+        self.scan()
+        self.no_review()
+
+    def test_receipt_skips_repeat_lookup_after_disposition(self):
+        self.scan()
+        reads = len(self.probes)
+        self.readiness["disposition"] = {"decision": "accepted"}
+        self.scan()
+        self.assertEqual(len(self.probes), reads)
+        self.assertEqual(self.tests, [self.head])
+        self.assertEqual(len(self.receipts()), 1)
+
+    def test_bad_signed_artifact_fields_fail_as_review_unavailable(self):
+        for malformed in ([], {"artifact_head": 123, "generation": GENERATION}):
+            with self.subTest(malformed=malformed):
+                with patch.dict(self.marker, {"review_ready": malformed}):
+                    with self.assertRaises(self.operator.native.ReviewUnavailable):
+                        self.scan()
+                self.no_review()
+
+    def test_native_turn_without_sidecar_preserves_same_head_review(self):
+        self.route = None
+        self.protocol.unlink()
+        self.status["path"] = f"/task/native-build-pool/{TICKET}/"
+        self.git(self.work, "switch", "-q", BRANCH)
+        self.scan()
+        self.assertEqual(self.tests, [self.head])
+        self.assertEqual(self.receipts()[0]["native_review"]["turn_id"], TURN)
+
+    def test_native_turn_without_sidecar_cannot_select_another_checkout(self):
+        self.route = None
+        self.protocol.unlink()
+        self.status["path"] = f"/task/native-build-pool/{TICKET}/"
+        self.scan()
+        self.no_review()
 
     def test_prose_cannot_supply_structured_artifact_or_provenance(self):
         del self.marker["review_ready"]

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 
 SLUG = "Epiphytic/tixology"
@@ -12,7 +13,25 @@ ORIGIN = f"https://github.com/{SLUG}.git"
 FEATURE_BRANCH = re.compile(r"(feat|fix|docs|test|refactor|chore|repair|recover)/[a-zA-Z0-9._/+-]+")
 
 
-def same_repository_pr(head, run):
+def permitted_branches(ticket, reviewer_dir):
+    branches = {f"fix/native-build-pool/{ticket}"}
+    policy = reviewer_dir / "implementation-branches.json"
+    try:
+        info = policy.lstat()
+    except FileNotFoundError:
+        return branches
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError("implementation branch policy must be a reviewer-owned file")
+    rows = json.loads(policy.read_text())
+    selected = rows.get(ticket, []) if isinstance(rows, dict) else None
+    if not isinstance(selected, list) or any(
+        not isinstance(branch, str) or not FEATURE_BRANCH.fullmatch(branch) for branch in selected
+    ):
+        raise ValueError("invalid implementation branch policy")
+    return branches.union(selected)
+
+
+def same_repository_pr(head, branches, run):
     rows = json.loads(run(["gh", "api", "--hostname", "github.com", f"repos/{SLUG}/commits/{head}/pulls"]))
     matches = []
     for row in rows:
@@ -23,15 +42,15 @@ def same_repository_pr(head, run):
                 and target["ref"] == "main"
                 and (row["state"] == "open" or row.get("merged_at"))
                 and type(row["number"]) is int and row["number"] > 0
-                and FEATURE_BRANCH.fullmatch(source["ref"])):
+                and isinstance(source.get("ref"), str) and source["ref"] in branches):
             matches.append((row["number"], source["ref"], row["state"] == "open"))
     return matches[0] if len(matches) == 1 else None
 
 
 @contextmanager
-def hosted_checkout(head, run):
+def hosted_checkout(head, ticket, reviewer_dir, run):
     """Yield a fresh repo with the verified branch and PR for this exact head."""
-    pr = same_repository_pr(head, run)
+    pr = same_repository_pr(head, permitted_branches(ticket, reviewer_dir), run)
     if pr is None:
         yield None
         return
@@ -59,4 +78,4 @@ def hosted_checkout(head, run):
             yield None
             return
         git(["git", "checkout", "--quiet", "--detach", head])
-        yield git, tree, branch, number
+        yield git, tree, branch, number, is_open
