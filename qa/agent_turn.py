@@ -2,17 +2,21 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import hashlib
 import fcntl
 import importlib
+import importlib.util
 import json
 import os
 import runpy
 import signal
 import sqlite3
+import stat
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -95,6 +99,362 @@ class HostReceiptIdentity(unittest.TestCase):
                     probe.assert_called_once_with(142)
 
 
+class StatusReconciliationBudget(unittest.TestCase):
+    """Replay a long signed history through a fake transport on a fake clock."""
+
+    SIGNER = "a" * 64
+    RETAINED = ("codex:first", "codex:second")
+
+    def setUp(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            spec = importlib.util.spec_from_file_location("turn_update_budget", HOOK)
+            self.hook = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.hook)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name).resolve()
+        directory.chmod(0o700)
+        self.path = directory / "binding.json"
+        self.path.write_text(json.dumps(dict(project="p", ticket="t", claim="c", origin="https://example.invalid",
+                                             signer=self.SIGNER, generation="b" * 64)))
+        self.path.chmod(0o600)
+        self.binding = dict(project="p", ticket="t", claim="c")
+        self.journal = self.path.with_suffix(".json.sqlite3")
+        with closing(sqlite3.connect(self.journal)) as database:
+            self.hook.bind_outbox(database, self.binding, ["profile", "fixture"])
+            with database:
+                for turn_id in self.RETAINED:
+                    payload = {**self.binding, "turn_id": turn_id, "comment": f"{turn_id} finished."}
+                    database.execute("INSERT INTO updates (turn_id, payload, state, delivery) "
+                                     "VALUES (?, ?, NULL, 'accepted')", (turn_id, json.dumps(payload)))
+        self.selection = ["pointer", str(directory / "identity.json"), "broker", self.SIGNER]
+        environment = mock.patch.dict(os.environ, {"TIXOLOGY_TURN_BINARY": "/fixture/tix"}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.now = 1000.0
+        clock = mock.patch("time.monotonic", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def history(self, pages, at=None):
+        """Return 20 rows per page with retained receipts at the given sequences."""
+        rows = [dict(sequence=seq, kind="comment", comment="filler") for seq in range(1, pages * 20 + 1)]
+        for seq, turn_id in zip(at or (pages * 20 - 1, pages * 20), self.RETAINED):
+            rows[seq - 1].update(kind="turn_update", task_id="t", claim_id="c", owner=self.SIGNER, state=None,
+                                 turn_id=turn_id, comment=f"{turn_id} finished.")
+        return rows
+
+    def transport(self, rows, latency=1.0, stall=None, generation="b" * 64):
+        calls = []
+
+        def run(command, *, timeout, **_):
+            self.assertEqual(command[:5], ["/fixture/tix", "--origin", "https://example.invalid", "--project", "p"])
+            args = command[5:]
+            calls.append((args, timeout))
+            delay = stall if stall is not None and len(calls) == 7 else latency
+            if delay >= timeout:
+                self.now += timeout
+                raise subprocess.TimeoutExpired(command, timeout)
+            self.now += delay
+            if args == ["session", "check"]:
+                output = ""
+            elif args == ["pubkey"]:
+                output = self.SIGNER
+            elif args == ["status", "t"]:
+                output = json.dumps(dict(id="t", status="claimed", claimant=self.SIGNER, generation=generation))
+            elif args == ["request", "GET", "/tasks/t/intake"]:
+                output = json.dumps(dict(project="p", ticket="t", claim_id="c"))
+            else:
+                self.assertEqual(args[:3], ["comments", "t", "--after"])
+                after = int(args[3])
+                page = [row for row in rows if row["sequence"] > after][:20]
+                cursor = page[-1]["sequence"] if page else after
+                more = cursor < rows[-1]["sequence"]
+                output = json.dumps(dict(updates=page, cursor=cursor, next_cursor=cursor if more else None))
+            return subprocess.CompletedProcess(command, 0, output, "")
+        return calls, mock.patch.object(self.hook.subprocess, "run", side_effect=run)
+
+    def reconcile(self):
+        with closing(sqlite3.connect(self.journal)) as database:
+            with self.assertRaises(self.hook.OutboxBindingMismatch) as mismatch:
+                self.hook.bind_outbox(database, self.binding, self.selection)
+            return self.hook.reconcile_status(database, self.path, self.binding, self.selection,
+                                              mismatch.exception)
+
+    @staticmethod
+    def pages_read(calls):
+        return [int(args[3]) for args, _ in calls if args[0] == "comments"]
+
+    @property
+    def hint(self):
+        return self.path.with_suffix(".json.status-hint")
+
+    def attempts(self, rows, limit, **options):
+        """Repeat timed-out reconciliations until one succeeds and return each attempt's pages."""
+        before, history = self.journal.read_bytes(), []
+        for _ in range(limit):
+            start = self.now
+            calls, transport = self.transport(rows, **options)
+            with transport:
+                try:
+                    result = self.reconcile()
+                except (subprocess.TimeoutExpired, ValueError):
+                    result = None
+            history.append(self.pages_read(calls))
+            self.assertLessEqual(self.now - start, self.hook.STATUS_TOTAL_SECONDS)
+            self.assertEqual(self.journal.read_bytes(), before)
+            if result is not None:
+                return result, history
+        self.fail(f"no reconciliation after {limit} attempts: {history}")
+
+    def partial_hint(self, rows):
+        """Leave the hint of one real attempt that times out before the final receipt."""
+        _, transport = self.transport(rows)
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertTrue(self.hint.is_file(), "a timed-out attempt must leave a resumable hint")
+        self.assertEqual(self.hint.stat().st_mode & 0o777, 0o600)
+        return json.loads(self.hint.read_text())
+
+    def test_long_signed_history_reconciles_within_independent_call_limits(self):
+        before = self.journal.read_bytes()
+        calls, transport = self.transport(self.history(pages=15))
+        with transport:
+            rows = self.reconcile()
+        self.assertEqual(rows, [dict(turn_id=turn_id, state=None, delivery="accepted") for turn_id in self.RETAINED])
+        self.assertEqual(sum(args[0] == "comments" for args, _ in calls), 15)
+        self.assertGreater(self.now - 1000.0, 15)
+        self.assertTrue(all(timeout <= 15 for _, timeout in calls))
+        self.assertEqual(calls[-1][0], ["status", "t"])
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertFalse(self.hint.exists())
+
+    def test_worker_cleanup_removes_only_the_private_cursor(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            from worker_loop import clean
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for is_link in (False, True):
+                folder = root / str(is_link)
+                folder.mkdir(mode=0o700)
+                binding = folder / "binding.json"
+                binding.touch(mode=0o600)
+                hint = folder / "binding.json.status-hint"
+                if is_link:
+                    hint.symlink_to(root / "foreign")
+                else:
+                    hint.write_text("{}")
+                    hint.chmod(0o600)
+                clean(binding)
+                self.assertEqual(folder.exists(), is_link)
+                self.assertEqual(hint.is_symlink(), is_link)
+
+    def test_short_history_succeeds_without_a_hint(self):
+        calls, transport = self.transport(self.history(pages=1))
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls), [0])
+        self.assertFalse(self.hint.exists())
+
+    def test_stalled_signed_call_fails_closed_and_a_retry_resumes(self):
+        before = self.journal.read_bytes()
+        rows = self.history(pages=3)
+        calls, transport = self.transport(rows, stall=60)
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertEqual(calls[6][1], 15)
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(self.journal.read_bytes(), before)
+        calls, transport = self.transport(rows)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls), [40], "the retry resumes at the stalled page")
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_total_reconciliation_limit_holds_for_an_unbounded_history(self):
+        before = self.journal.read_bytes()
+        start = self.now
+        calls, transport = self.transport(self.history(pages=200))
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertLessEqual(self.now - start, self.hook.STATUS_TOTAL_SECONDS)
+        self.assertLess(len(calls), 200)
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_fast_history_beyond_one_hundred_pages_reconciles_in_one_attempt(self):
+        calls, transport = self.transport(self.history(pages=150), latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(len(self.pages_read(calls)), 150)
+
+    def test_per_attempt_page_limit_resumes_on_the_next_attempt(self):
+        with mock.patch.object(self.hook, "STATUS_MAX_PAGES", 10):
+            result, history = self.attempts(self.history(pages=25), limit=3, latency=0)
+        self.assertEqual(len(result), 2)
+        self.assertEqual([len(pages) for pages in history], [10, 10, 5])
+        self.assertEqual([pages[0] for pages in history], [0, 200, 400])
+
+    def test_slow_history_resumes_across_bounded_attempts(self):
+        # The first receipt is early, so later attempts must refetch its signed page.
+        rows = self.history(pages=60, at=(45, 1200))
+        result, history = self.attempts(rows, limit=5)
+        self.assertEqual(result, [dict(turn_id=turn_id, state=None, delivery="accepted") for turn_id in self.RETAINED])
+        self.assertEqual(len(history), 4)
+        self.assertEqual(history[0][0], 0)
+        for previous, pages in zip(history, history[1:]):
+            self.assertEqual(pages[0], 40, "each attempt refetches the candidate page of the first receipt")
+            self.assertEqual(pages[1], previous[-1], "each attempt resumes at the page that timed out")
+        self.assertFalse(self.hint.exists())
+
+    def test_tampered_hints_cannot_establish_a_reconciliation(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        self.assertEqual(hint["candidates"], {"codex:first": 40})
+        before = self.journal.read_bytes()
+        missing = [dict(row, comment="different") if row.get("turn_id") else row for row in rows]
+        forged = (
+            hint,
+            {**hint, "scanned": 800, "candidates": {"codex:first": 40, "codex:second": 780}},
+            {**hint, "candidates": {"codex:first": 40, "codex:second": 780}, "matched": ["codex:second"]},
+        )
+        for value in forged:
+            with self.subTest(hint=value):
+                self.hint.write_text(json.dumps(value))
+                self.hint.chmod(0o600)
+                calls, transport = self.transport(missing, latency=0)
+                with transport, self.assertRaisesRegex(ValueError, "signed receipts"):
+                    self.reconcile()
+                self.assertEqual(self.journal.read_bytes(), before)
+                self.assertIn(0, self.pages_read(calls), "a hint that fails must fall back to a fresh scan")
+        corrupt = (
+            "not json", "[]", json.dumps({**hint, "pin": "0" * 64}), json.dumps({**hint, "scanned": -1}),
+            json.dumps({**hint, "scanned": 10_000}), json.dumps({**hint, "candidates": {"codex:first": 0}}),
+            json.dumps({**hint, "candidates": {"codex:first": "40"}}),
+        )
+        for value in corrupt:
+            with self.subTest(hint=value):
+                self.hint.write_text(value)
+                self.hint.chmod(0o600)
+                calls, transport = self.transport(rows, latency=0)
+                with transport:
+                    self.assertEqual(len(self.reconcile()), 2)
+                self.assertEqual(self.journal.read_bytes(), before)
+        self.hint.write_text(json.dumps(hint))
+        self.hint.chmod(0o644)
+        calls, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[0], 0, "a shared-readable hint is ignored")
+
+    def test_hint_from_a_stale_generation_is_not_used(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        before = self.journal.read_bytes()
+        calls, transport = self.transport(rows, latency=0, generation="f" * 64)
+        with transport, self.assertRaises(self.hook.OutboxBindingMismatch):
+            self.reconcile()
+        self.assertEqual(self.pages_read(calls), [])
+        self.assertEqual(json.loads(self.hint.read_text()), hint)
+        self.path.write_text(json.dumps({**json.loads(self.path.read_text()), "generation": "f" * 64}))
+        calls, transport = self.transport(rows, latency=0, generation="f" * 64)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[:3], [0, 20, 40])
+        self.assertEqual(self.journal.read_bytes(), before)
+
+
+    def reconcile_within(self, seconds, rows):
+        """Run one reconciliation in a thread so a blocking hint read cannot hang the suite."""
+        outcome = {}
+
+        def target():
+            try:
+                outcome["rows"] = self.reconcile()
+            except BaseException as error:
+                outcome["error"] = error
+
+        _, transport = self.transport(rows, latency=0)
+        with transport:
+            worker = threading.Thread(target=target, daemon=True)
+            worker.start()
+            worker.join(seconds)
+            blocked = worker.is_alive()
+            if blocked and stat.S_ISFIFO(os.lstat(self.hint).st_mode):
+                # Release a reader that is blocked in open() so the thread ends.
+                os.close(os.open(self.hint, os.O_WRONLY | os.O_NONBLOCK))
+                worker.join(5)
+        self.assertFalse(blocked, "opening the hint blocked the reconciliation")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["rows"]
+
+    def test_fifo_hint_does_not_block_and_is_not_replaced(self):
+        os.mkfifo(self.hint, 0o600)
+        self.assertEqual(len(self.reconcile_within(2, self.history(pages=3))), 2)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.hint).st_mode), "a foreign FIFO is left in place")
+
+    def test_oversized_hint_is_ignored_before_parsing(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        self.hint.write_text(json.dumps(hint) + " " * (2 * self.hook.STATUS_HINT_MAX_BYTES))
+        calls, transport = self.transport(rows, latency=0)
+        with transport, mock.patch.object(self.hook.json, "loads", wraps=json.loads) as parse:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[0], 0, "an oversized hint selects a fresh scan")
+        self.assertFalse(any(len(call.args[0]) > self.hook.STATUS_HINT_MAX_BYTES for call in parse.call_args_list))
+
+    def test_unusable_hint_locations_do_not_fail_a_valid_reconciliation(self):
+        rows = self.history(pages=5)
+        before = self.journal.read_bytes()
+        self.hint.mkdir(mode=0o700)
+        (self.hint / "foreign").write_text("keep")
+        calls, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual((self.hint / "foreign").read_text(), "keep")
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()),
+                         sorted(["binding.json", "binding.json.sqlite3", "binding.json.status-hint"]))
+
+    def test_foreign_objects_beside_the_hint_are_never_unlinked(self):
+        rows = self.history(pages=5)
+        target = self.path.parent / "foreign-target"
+        target.write_text("keep")
+        predictable = self.path.parent / f"{self.hint.name}.{os.getpid()}.tmp"
+        predictable.write_text("keep")
+        self.hint.symlink_to(target)
+        _, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertTrue(self.hint.is_symlink(), "a symlinked hint is neither followed nor removed")
+        self.assertEqual(target.read_text(), "keep")
+        self.assertEqual(predictable.read_text(), "keep")
+        self.assertFalse([p for p in self.path.parent.iterdir() if p.name.endswith(".tmp") and p != predictable])
+
+    def test_read_only_file_system_does_not_fail_a_valid_reconciliation(self):
+        rows = self.history(pages=40, at=(45, 790))
+        self.partial_hint(rows)
+        read_only = OSError(30, "Read-only file system")
+        _, transport = self.transport(rows, latency=0)
+        with transport, mock.patch.object(self.hook.tempfile, "mkstemp", side_effect=read_only), \
+                mock.patch.object(Path, "unlink", side_effect=read_only):
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertTrue(self.hint.is_file())
+
+    def test_reconciliation_resumes_when_hint_removal_is_denied(self):
+        rows = self.history(pages=40, at=(45, 790))
+        self.partial_hint(rows)
+        before = self.journal.read_bytes()
+        calls, transport = self.transport(rows, latency=0)
+        with transport, mock.patch.object(Path, "unlink", autospec=True,
+                                          side_effect=PermissionError("hint removal denied")) as unlink:
+            self.assertEqual(len(self.reconcile()), 2)
+        unlink.assert_called_once_with(self.hint, missing_ok=True)
+        self.assertEqual(self.pages_read(calls)[:2], [40, 400], "the hint still resumes the scan")
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertTrue(self.hint.is_file(), "the hint stays when it cannot be removed")
+
+
 class AgentTurn(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -110,6 +470,10 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, signal, sys, time\n"
+            "archive_binding = json.loads(os.environ.get('TEST_ARCHIVE_BINDING', '{}'))\n"
+            "if sys.argv[1:2] == ['--origin']:\n"
+            "    assert sys.argv[2:5] == [archive_binding.get('origin', 'https://example.invalid'), '--project', archive_binding.get('project', 'p')]\n"
+            "    del sys.argv[1:5]\n"
             "if sys.argv[1:2] == ['activity-watch-files']:\n"
             "    print(json.dumps({'ready': True}), flush=True)\n"
             "    emitted = False\n"
@@ -134,7 +498,7 @@ class AgentTurn(unittest.TestCase):
             "    if os.environ.get('TEST_STOCK_HANDOFF_CLI'): sys.exit(2)\n"
             "    print(json.dumps({'protocols': ['detached-review-v1']})); sys.exit(0)\n"
             "if sys.argv[1:] == ['pubkey']:\n"
-            "    print('a' * 64)\n"
+            "    print(os.environ.get('TEST_BROKER_KEY', 'a' * 64))\n"
             "    sys.exit(0)\n"
             "if '/actions' in ' '.join(sys.argv) and 'POST' in sys.argv:\n"
             "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
@@ -169,7 +533,9 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(workspace))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'credentials':\n"
-            "    if sys.argv[2] == 'gc': time.sleep(float(os.environ.get('TEST_GC_DELAY', '0')))\n"
+            "    if sys.argv[2] == 'gc' and os.environ.get('TEST_BLOCK_GC'):\n"
+            "        print('started', flush=True)\n"
+            "        sys.stdin.read()\n"
             "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
             "    sys.exit(0)\n"
@@ -187,21 +553,36 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps({'recorded': True}))\n"
             "    sys.exit(int(os.environ.get('TEST_TRACE_EXIT', '0')))\n"
             "calls = Path(os.environ['TEST_BINARY_LOG']).with_suffix('.claims')\n"
+            "cli_name = os.environ.get('TEST_CLI_NAME', 'tix')\n"
             "if sys.argv[1:] == ['claim-next', '--capabilities']:\n"
             "    if not os.environ.get('TEST_BOUND_CLAIM_READ'): sys.exit(2)\n"
             "    print(json.dumps({'protocols': ['bound-claim-next-v1']})); sys.exit(0)\n"
+            "if sys.argv[1:] == ['claim-next'] and os.environ.get('TEST_RECOVERY_REVISION'):\n"
+            "    bound = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())\n"
+            "    revision = int(os.environ['TEST_RECOVERY_REVISION'])\n"
+            "    generation = 'f' * 64 if os.environ.get('TEST_HANDOFF_STALE_GENERATION') else bound['generation']\n"
+            "    pending = {'revision':revision} if os.environ.get('TEST_RECOVERY_PENDING') else None\n"
+            "    print(json.dumps(dict(task=dict(id=bound['ticket']), claim_id=bound['claim'],\n"
+            "                          generation=generation, revision=revision, pending_revision=pending)))\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'claim-next':\n"
             "    assert '--wait' in sys.argv\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
-            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST'))\n"
-            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(len(calls.read_text().splitlines()))\n"
+            "    count = len(calls.read_text().splitlines())\n"
+            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST')) and count == 2\n"
+            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(count)\n"
+            "    if os.environ.get('TEST_RESUME_FIRST') and count > 2:\n"
+            "        assert json.loads(calls.with_suffix('.release').read_text())['state'] == 'held'\n"
             "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
-            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
+            "        generation = 'd' if os.environ.get('TEST_RESUME_FIRST') and count > 2 else 'b'\n"
+            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation=generation * 64)\n"
+            "    binding.update(archive_binding)\n"
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
-            "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, resumed=resumed, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
+            "    revision = int(os.environ.get('TEST_CLAIM_REVISION', 1))\n"
+            "    print(json.dumps(dict(task=dict(id=binding['ticket']), claim_id=binding['claim'], revision=revision, resumed=resumed, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and sys.argv[3].endswith('/detached-review'):\n"
             "    if not os.environ.get('TEST_DETACHED_HANDOFF'):\n"
@@ -211,32 +592,44 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(status)); sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/detached-review/receipts/' in sys.argv[3]:\n"
             "    receipt = calls.with_suffix('.release')\n"
+            "    if os.environ.get('TEST_RECOVERY_READBACK_FAILED'): sys.exit(3)\n"
             "    if not receipt.exists():\n"
-            "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
+            "        print(cli_name + ': HTTP 404 Not Found\\n{\"error\":\"node not found\"}', file=sys.stderr); sys.exit(1)\n"
             "    value = json.loads(receipt.read_text())\n"
             "    assert value['operation_id'] == sys.argv[3].split('/')[-1]\n"
             "    print(json.dumps(value)); sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
             "    ticket = sys.argv[3].split('/')[2]\n"
+            "    if os.environ.get('TEST_RECOVERY_REVISION'):\n"
+            "        generation = None if os.environ.get('TEST_RECOVERY_NO_ACK') else 'b' * 64\n"
+            "        print(json.dumps(dict(revision=int(os.environ['TEST_RECOVERY_REVISION']), proposal_generation=generation,\n"
+            "                              author='c' * 64, task=dict(id=ticket, document={\n"
+            "                                  'artifact_head':os.environ.get('TEST_AUTHORIZED_HEAD', os.environ['TEST_RECOVERY_HEAD'])}))))\n"
+            "        sys.exit(0)\n"
             "    print(json.dumps(dict(revision=1, task=dict(id=ticket, title='Effective assignment'))))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/context' in sys.argv[3]:\n"
-            "    print(json.dumps(dict(project='p', revision=1, scope_digest='0' * 64, rules=['PINNED'], project_ontologies=['STALE_GRAPH_ONLY'], secrets=['PRIVATE_CATALOG'], next_cursor=None)))\n"
+            "    revision = int(os.environ.get('TEST_RECOVERY_REVISION', os.environ.get('TEST_CLAIM_REVISION', 1)))\n"
+            "    project = archive_binding.get('project', 'p')\n"
+            "    print(json.dumps(dict(project=project, revision=revision, scope_digest='0' * 64, rules=['PINNED'], project_ontologies=['STALE_GRAPH_ONLY'], secrets=['PRIVATE_CATALOG'], next_cursor=None)))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/intake' in sys.argv[3]:\n"
             "    _, _, ticket, route = sys.argv[3].split('/')\n"
             "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
             "    if os.environ.get('TEST_INTAKE_FAILED'): sys.exit(3)\n"
-            "    if route.endswith('1.' + '0' * 64) and os.environ.get('TEST_INTAKE_REPEAT'):\n"
+            "    revision = int(os.environ.get('TEST_RECOVERY_REVISION', os.environ.get('TEST_CLAIM_REVISION', 1)))\n"
+            "    page_cursor = str(revision) + '.' + '0' * 64\n"
+            "    if route.endswith(page_cursor) and os.environ.get('TEST_INTAKE_REPEAT'):\n"
             "        page, cursor = 2, '1.' + '0' * 64\n"
             "    else:\n"
-            "        page, cursor = (2, None) if route.endswith('1.' + '0' * 64) else (1, '1.' + '0' * 64)\n"
+            "        page, cursor = (2, None) if route.endswith(page_cursor) else (1, page_cursor)\n"
             "    reference = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())['claim']\n"
             "    claim = 'other' if os.environ.get('TEST_INTAKE_WRONG_CLAIM') else reference\n"
             "    graph = 'v' * (200 * 1024) if os.environ.get('TEST_INTAKE_OVERSIZED') else f'{ticket} graph page {page}'\n"
             "    if route.endswith('0' * 64) and os.environ.get('TEST_INTAKE_CHANGED'): graph = 'replaced'\n"
             "    scope = ('1' if os.environ.get('TEST_INTAKE_SCOPE_CHANGED') else '0') * 64\n"
-            "    print(json.dumps(dict(project='p', ticket=ticket, claim_id=claim, revision=1, scope_digest=scope,\n"
+            "    project = archive_binding.get('project', 'p')\n"
+            "    print(json.dumps(dict(project=project, ticket=ticket, claim_id=claim, revision=revision, scope_digest=scope,\n"
             "        project_ontologies=[{'turtle': graph}],\n"
             "        specifications=[], rules=['LIVE'], decisions=[], next_cursor=cursor)))\n"
             "    sys.exit(0)\n"
@@ -245,6 +638,20 @@ class AgentTurn(unittest.TestCase):
             "        print('fixture sensitive provider error', file=sys.stderr)\n"
             "        sys.exit(int(os.environ['TEST_COMMENTS_FAILURE']))\n"
             "    after = int(sys.argv[sys.argv.index('--after') + 1])\n"
+            "    if os.environ.get('TEST_SIGNED_STOP_RECEIPTS'):\n"
+            "        rows = []\n"
+            "        for seq, line in enumerate(Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines(), 1):\n"
+            "            _, row = json.loads(line)\n"
+            "            if row['ticket'] == sys.argv[2] and seq > after:\n"
+            "                rows.append(dict(sequence=seq, kind='turn_update', task_id=row['ticket'],\n"
+            "                    claim_id=row['claim'], owner=os.environ.get('TEST_BROKER_KEY', 'a' * 64), turn_id=row['turn_id'],\n"
+            "                    comment=os.environ.get('TEST_RECEIPT_COMMENT', row['comment']), state=row.get('state')))\n"
+            "                if os.environ.get('TEST_RECEIPT_FIELD') and seq == 2:\n"
+            "                    rows[-1][os.environ['TEST_RECEIPT_FIELD']] = 'different'\n"
+            "        page = rows[:1]\n"
+            "        cursor = page[-1]['sequence'] if page else after\n"
+            "        print(json.dumps(dict(updates=page, cursor=cursor, next_cursor=cursor if len(rows) > 1 else None)))\n"
+            "        sys.exit(0)\n"
             "    rows = [] if after >= 5 else [dict(sequence=5,kind='comment',comment='UNTRUSTED')]\n"
             "    print(json.dumps(dict(updates=rows,cursor=5,next_cursor=None)))\n"
             "    sys.exit(0)\n"
@@ -267,8 +674,8 @@ class AgentTurn(unittest.TestCase):
             "if sys.argv[1] == 'status':\n"
             "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
             "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
-            "    print(json.dumps(dict(id=sys.argv[2], status='completed' if done else 'claimed', claimant='a' * 64,\n"
-            "        generation=('f' if os.environ.get('TEST_HANDOFF_STALE_GENERATION') else 'b') * 64)))\n"
+            "    print(json.dumps(dict(id=sys.argv[2], status='completed' if done else 'claimed', claimant=archive_binding.get('signer', 'a' * 64),\n"
+            "        generation='f' * 64 if os.environ.get('TEST_HANDOFF_STALE_GENERATION') else archive_binding.get('generation', 'b' * 64))))\n"
             "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
             "if os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
@@ -288,10 +695,18 @@ class AgentTurn(unittest.TestCase):
             "    value = dict(released=True, task_id=update['ticket'], claim_id=update['claim'],\n"
             "        generation=update['generation'], revision=update['revision'], operation_id=update['operation_id'],\n"
             "        state='awaiting_review' if update['action']=='submit' else 'held')\n"
-            "    value.update(owner='a' * 64, artifact_head=update.get('artifact_head'), next_owner=update.get('next_owner'))\n"
+            "    value.update(owner=os.environ.get('TEST_BROKER_KEY', 'a' * 64), artifact_head=update.get('artifact_head'), next_owner=update.get('next_owner'))\n"
             "    if os.environ.get('TEST_HANDOFF_FALSE_RECEIPT'): value['generation']='f'*64\n"
+            "    if os.environ.get('TEST_RECOVERY_REJECTED') and os.environ['TEST_RECOVERY_REJECTED'] == update.get('artifact_head'):\n"
+            "        if os.environ.get('TEST_RECOVERY_UNKNOWN'):\n"
+            "            print('tix: request outcome unknown: HTTP 409 Conflict', file=sys.stderr); sys.exit(3)\n"
+            "        print('fixture diagnostic before the terminal error', file=sys.stderr)\n"
+            "        print(cli_name + ': HTTP 409 Conflict', file=sys.stderr)\n"
+            "        print(json.dumps({'error':'legacy review requires a new artifact head'}), file=sys.stderr)\n"
+            "        sys.exit(1)\n"
             "    if os.environ.get('TEST_HANDOFF_CONFLICT'):\n"
-            "        print('tix: HTTP 409 Conflict', file=sys.stderr); sys.exit(1)\n"
+            "        print('fixture diagnostic before the terminal error', file=sys.stderr)\n"
+            "        print(cli_name + ': HTTP 409 Conflict', file=sys.stderr); sys.exit(1)\n"
             "    receipt = calls.with_suffix('.release')\n"
             "    first = not receipt.exists()\n"
             "    if not first: assert json.loads(receipt.read_text()) == value\n"
@@ -321,7 +736,9 @@ class AgentTurn(unittest.TestCase):
             if option.startswith("TIXOLOGY_TRACE_"):
                 self.env.pop(option)
         for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
-                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS"):
+                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS",
+                       "TIXOLOGY_IDENTITY_FILE", "TIXOLOGY_ORIGIN", "TIXOLOGY_PROJECT",
+                       "TIXOLOGY_HANDOFF_CHECKPOINTS"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",
@@ -578,14 +995,16 @@ class AgentTurn(unittest.TestCase):
         rows = [json.loads(line) for line in path.read_text().splitlines()]
         return [budget for args, budget in rows if args[0] == command]
 
-    def test_short_delivery_lock_contention_recovers_with_private_counts(self):
+    def assert_short_delivery_contention_recovers(self, invoke):
         lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
         outbox = self.binding.with_suffix(self.binding.suffix + ".sqlite3")
         with ThreadPoolExecutor(max_workers=1) as pool:
             with lock_path.open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                delivery = pool.submit(self.invoke, TIXOLOGY_RECOVERY_BUDGET_MS="3000")
-                deadline = time.monotonic() + 2.5
+                delivery = pool.submit(invoke, TIXOLOGY_RECOVERY_BUDGET_MS="3000")
+                # Allow time for a delayed launch. The hook starts its own
+                # 3000 ms budget at entry, before it attempts to acquire the lock.
+                deadline = time.monotonic() + 30
                 while time.monotonic() < deadline and not delivery.done():
                     if outbox.exists():
                         with closing(sqlite3.connect(outbox)) as db:
@@ -610,6 +1029,16 @@ class AgentTurn(unittest.TestCase):
         self.assertEqual(json.loads(self.invoke(mode="status").stdout), [
             {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "accepted"}
         ])
+
+    def test_short_delivery_lock_contention_recovers_with_private_counts(self):
+        self.assert_short_delivery_contention_recovers(self.invoke)
+
+    def test_short_delivery_contention_after_delayed_hook_start(self):
+        def delayed_invoke(**overrides):
+            time.sleep(3.2)
+            return self.invoke(**overrides)
+
+        self.assert_short_delivery_contention_recovers(delayed_invoke)
 
     def test_zero_budget_delivery_lock_contention_keeps_payload_pending(self):
         lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
@@ -705,14 +1134,81 @@ class AgentTurn(unittest.TestCase):
         next_check = self.invoke(mode="comments")
         self.assertIn("1 new informational comment", next_check.stdout)
 
-    def test_timed_out_cleanup_keeps_confirmed_completion_accepted(self):
-        result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="500", TEST_GC_DELAY="1",
-                             TIXOLOGY_TURN_STATE="completed")
+    def invoke_with_cleanup_clock(self, after_delivery):
+        # Advance the hook clock after the real fixture CLI confirms the turn.
+        # Give the fixture process its own watchdog, independent of that clock.
+        command = """
+import runpy, select, subprocess, sys, time
+from pathlib import Path
+hook, after_delivery = sys.argv[1:]
+sys.path.insert(0, str(Path(hook).parent))
+now = 10.0
+time.monotonic = lambda: now
+run = subprocess.run
+
+def run_child(args, **options):
+    global now
+    if args[1:2] == ["turn-update"]:
+        result = run(args, **{**options, "timeout": 5})
+        now += float(after_delivery)
+        return result
+    if args[1:] == ["credentials", "gc"]:
+        # Keep the child blocked on stdin after it logs its budget and signals
+        # startup. Trigger the timeout at that point without a scheduler race.
+        assert options.pop("timeout") == 0.25
+        assert options.pop("check") is False
+        options.update(stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        with subprocess.Popen(args, **options) as child:
+            try:
+                assert select.select([child.stdout], [], [], 5)[0], "GC did not start"
+                assert child.stdout.readline() == b"started\\n"
+                now += 0.25
+                child.wait(timeout=0)
+            finally:
+                child.kill()
+        raise AssertionError("GC exited before the deadline")
+    return run(args, **options)
+
+subprocess.run = run_child
+sys.argv = [hook, "stop"]
+runpy.run_path(hook, run_name="__main__")
+"""
+        return subprocess.run(
+            [sys.executable, "-c", command, str(HOOK), str(after_delivery)],
+            input=json.dumps(self.codex), cwd=self.directory,
+            env={**self.env, "TIXOLOGY_RECOVERY_BUDGET_MS": "500",
+                 "TIXOLOGY_TURN_STATE": "completed", "TEST_BLOCK_GC": "1"},
+            capture_output=True, text=True, timeout=15,
+        )
+
+    def assert_cleanup_pending_after_accepted_completion(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Credential cleanup is pending.", result.stderr)
-        self.assertLess(int(self.child_budgets("credentials")[0]),
-                        int(self.child_budgets("turn-update")[0]))
-        self.assertEqual(json.loads(self.invoke(mode="status").stdout)[0]["delivery"], "accepted")
+        self.assertEqual(result.stderr.count("Credential cleanup is pending."), 1)
+        self.assertFalse(self.lifecycle_log.exists())
+        accepted = [{"turn_id": "codex:codex-turn-1", "state": "completed", "delivery": "accepted"}]
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), accepted)
+        deliveries = self.deliveries()
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(deliveries[0][1]["state"], "completed")
+        budgets = self.child_budgets("credentials")
+        retry = self.invoke(mode="retry", TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(retry.stderr, "")
+        self.assertEqual(self.deliveries(), deliveries)
+        self.assertEqual(self.child_budgets("credentials"), budgets)
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), accepted)
+
+    def test_expired_cleanup_does_not_spawn_gc(self):
+        result = self.invoke_with_cleanup_clock(after_delivery=0.5)
+        self.assert_cleanup_pending_after_accepted_completion(result)
+        self.assertEqual(self.child_budgets("turn-update"), ["450"])
+        self.assertEqual(self.child_budgets("credentials"), [])
+
+    def test_timed_out_cleanup_keeps_confirmed_completion_accepted(self):
+        result = self.invoke_with_cleanup_clock(after_delivery=0.25)
+        self.assert_cleanup_pending_after_accepted_completion(result)
+        self.assertEqual(self.child_budgets("turn-update"), ["450"])
+        self.assertEqual(self.child_budgets("credentials"), ["225"])
 
     def test_action_required_comments_error_is_immediate_and_sanitized(self):
         result = self.invoke(mode="comments", TEST_COMMENTS_FAILURE="2")
@@ -780,8 +1276,10 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
-    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None, state_dir=None, max_tickets=2):
-        launcher = HOOK.with_name("agent-launch.py")
+    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None, state_dir=None,
+                    max_tickets=2, recovery=(), plugin=None):
+        hook_path = plugin / "scripts/turn-update.py" if plugin else HOOK
+        launcher = hook_path.with_name("agent-launch.py")
         state_dir = state_dir or Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
         fake_host = self.directory / ("claude" if activity else "fake-host.py")
         fake_host.write_text(f"#!{sys.executable}\n" + """
@@ -800,6 +1298,10 @@ if os.environ.get("TEST_ACTIONS_COMPLETE"):
     subprocess.run(["git", "status", "--porcelain"], capture_output=True, check=True)
 context = json.loads(raw)
 ticket = context["task"]["id"]
+if os.environ.get("TEST_RESUME_FIRST") and ticket == "ticket-3":
+    binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
+    assert binding["ticket"] == ticket and binding["generation"] == "d" * 64
+    assert context["resumed"] is False
 assert context["context"]["rules"] == ["PINNED"]
 assert "rules" not in context["intake"]
 assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
@@ -824,20 +1326,43 @@ if os.environ.get("TEST_HEARTBEATS"):
     os.kill(os.getpid(), signal.SIGKILL)
 if death == "before-stop":
     os.kill(os.getpid(), signal.SIGKILL)
+if os.environ.get("TEST_RECOVERY_STOP_BEFORE_PREPARE"):
+    subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
+                   input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
 if os.environ.get("TEST_DETACHED_HANDOFF") and ticket == "ticket-1":
     mode = os.environ["TEST_DETACHED_HANDOFF"]
     operation = "review-ready" if mode == "alias" else f"prepare-{mode}-handoff"
     assert context["handoff_protocol"] == "detached-review-v1"
+    if os.environ.get("TEST_EXTERNAL_GATE_EVIDENCE"):
+        binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
+        evidence = dict(binding, turn_id="external-gate-evidence", revision=context["revision"],
+                        state="in_progress", comment="External CI check is pending.")
+        subprocess.run([os.environ["TIXOLOGY_TURN_BINARY"], "turn-update", "--stdin"],
+                       input=json.dumps(evidence), text=True, check=True, capture_output=True)
     if not os.environ.get("TEST_HOLD_WITHOUT_SUCCESSOR"):
         owner = os.environ.get("TEST_HOLD_NEXT_OWNER", "a" * 64)
-        argument = owner if mode == "hold" else subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True).strip()
+        argument = owner if mode == "hold" else os.environ.get("TEST_RECOVERY_HEAD")
+        if argument is None:
+            argument = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         subprocess.run([sys.executable, hook, operation, argument,
                         "Verified fixture evidence."], check=True)
 elif action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
+if os.environ.get("TEST_RECOVERY_NO_STOP") or os.environ.get("TEST_RECOVERY_STOP_BEFORE_PREPARE"):
+    sys.exit(0)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
+if death == "host-and-supervisor":
+    marker = Path(os.environ["TIXOLOGY_TURN_BINDING"]).with_suffix(".json.exit.json")
+    receipt = json.loads(marker.read_text())
+    assert receipt["state"] == "running"
+    assert receipt["pid"] == os.getpid()
+    assert receipt["supervisor_pid"] == os.getppid()
+    os.kill(receipt["supervisor_pid"], signal.SIGKILL)
+    import time
+    while os.getppid() == receipt["supervisor_pid"]:
+        time.sleep(0.01)
+    os.kill(os.getpid(), signal.SIGKILL)
 if death == "after-stop":
     os.kill(os.getpid(), signal.SIGKILL)
 """)
@@ -855,8 +1380,9 @@ if death == "after-stop":
                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Fixture base"],
                     cwd=cwd, check=True,
                 )
-        args = ["--loop", state_dir, "--max-tickets", str(max_tickets), "--",
-                *command, HOOK, "complete" if complete else "comment"]
+        limit = [] if recovery else ["--max-tickets", str(max_tickets)]
+        args = ["--loop", state_dir, *limit, *recovery, "--",
+                *command, hook_path, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]
         if fast_heartbeats:
             # Run the ordinary worker entry path with a controlled cadence so
@@ -1037,31 +1563,72 @@ if death == "after-stop":
         from detached_handoff import checkpoint
 
         work = self.directory / "artifact"
+        shared = self.directory / "shared:objects"
         archive = self.directory / "archive"
         target = self.directory / "reviewer"
-        for directory in (work, target):
+        for directory in (shared, target):
             directory.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
         archive.mkdir(mode=0o700)
-        (work / "tracked").write_text("exact reviewed change")
+        identity = ["git", "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+                    "-c", "user.email=fixture@example.invalid"]
+        subprocess.run([*identity, "commit", "--allow-empty", "-qm", "base"], cwd=shared, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=shared, text=True).strip()
+        subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(work)],
+                       cwd=shared, check=True)
+        contents = hashlib.shake_256(b"exact reviewed change").digest(4096)
+        (work / "tracked").write_bytes(contents)
         subprocess.run(["git", "add", "tracked"], cwd=work, check=True)
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                        "commit", "-qm", "checkpoint"], cwd=work, check=True)
+        subprocess.run([*identity, "commit", "-qm", "checkpoint"], cwd=work, check=True)
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
-        locator = checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
-        bundle = archive / "t" / ("a" * 64) / f"{head}.bundle"
+        binding = {"ticket": "t", "generation": "a" * 64}
+        generation = archive / "t" / binding["generation"]
+        shared_refs = shared / ".git/refs"
+        original_mode = shared_refs.stat().st_mode & 0o777
+        shared_refs.chmod(0o555)
+        try:
+            if os.geteuid() != 0:
+                denied = subprocess.run(["git", "update-ref", "refs/tixology/fixture", head],
+                                        cwd=work, capture_output=True)
+                self.assertNotEqual(denied.returncode, 0)
+            with self.assertRaisesRegex(ValueError, "within its limit"):
+                checkpoint(archive, work, binding, head, limit=1024)
+            self.assertEqual(list(generation.iterdir()), [])
+            locator = checkpoint(archive, work, binding, head)
+        finally:
+            shared_refs.chmod(original_mode)
+        bundle = generation / f"{head}.bundle"
+        self.assertEqual(list(generation.iterdir()), [bundle])
+        self.assertFalse((shared_refs / "tixology").exists())
+        self.assertEqual(bundle.stat().st_mode & 0o777, 0o600)
         self.assertIn(str(bundle), locator)
+        self.assertIn(hashlib.sha256(bundle.read_bytes()).hexdigest(), locator)
+        refs = subprocess.check_output(["git", "bundle", "list-heads", str(bundle)], text=True)
+        self.assertEqual([line.split()[0] for line in refs.splitlines()], [head])
         subprocess.run(["git", "bundle", "unbundle", str(bundle)], cwd=target, check=True, capture_output=True)
-        self.assertEqual(subprocess.check_output(["git", "cat-file", "-t", head], cwd=target, text=True).strip(), "commit")
-        self.assertEqual(checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head), locator)
+        self.assertEqual(subprocess.check_output(["git", "show", f"{head}:tracked"], cwd=target), contents)
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=target,
+                                                 text=True).strip(), base)
+        self.assertEqual(checkpoint(archive, work, binding, head), locator)
         content = bundle.read_bytes()
         bundle.write_bytes(content[:-12])
         with self.assertRaisesRegex(ValueError, "could not create or verify"):
-            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+            checkpoint(archive, work, binding, head)
         bundle.write_bytes(content)
+        unsafe = generation / "unsafe"
+        bundle.rename(unsafe)
+        bundle.symlink_to(unsafe)
+        with self.assertRaisesRegex(ValueError, "bundle is unsafe"):
+            checkpoint(archive, work, binding, head)
+        bundle.unlink()
+        unsafe.rename(bundle)
+        bundle.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "bundle is unsafe"):
+            checkpoint(archive, work, binding, head)
+        bundle.chmod(0o600)
         (work / "uncommitted").write_text("excluded private work")
         with self.assertRaisesRegex(ValueError, "clean"):
-            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+            checkpoint(archive, work, binding, head)
 
     def detached_handoff(self, mode="review"):
         self.env.update(TEST_DETACHED_HANDOFF=mode, TEST_ACTIONS_LOG=str(self.directory / "actions.jsonl"),
@@ -1127,7 +1694,49 @@ if death == "after-stop":
         receipt = json.loads(receipt_path.read_text())
         self.assertEqual((receipt["state"], receipt["operation_id"], receipt["next_owner"]),
                          ("held", hold["operation_id"], hold["next_owner"]))
-        self.assertFalse(list(directory.iterdir()))
+        archived = exit_path.parent.with_name(exit_path.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual(list(directory.iterdir()), [archived])
+        self.assertEqual(json.loads((archived / exit_path.name).read_text()), exit_record)
+
+    def test_evidence_only_exit_retains_claim_until_coordinator_hold(self):
+        self.detached_handoff("hold")
+        self.env.update(TEST_HOLD_WITHOUT_SUCCESSOR="1", TEST_EXTERNAL_GATE_EVIDENCE="1")
+        first, directory = self.worker_loop(complete=False, activity=True)
+        self.assertNotEqual(first.returncode, 0, first.stderr)
+        [exit_path] = directory.glob("claim-*/binding.json.exit.json")
+        exit_record = json.loads(exit_path.read_text())
+        self.assertEqual((exit_record["state"], exit_record["exit_status"]),
+                         ("review_required", 0))
+        evidence, stop = [turn for _, turn in self.deliveries()]
+        self.assertEqual((evidence["ticket"], evidence["state"], evidence["comment"]),
+                         ("ticket-1", "in_progress", "External CI check is pending."))
+        self.assertIsNone(stop.get("state"))
+        receipt_path = self.binary_log.with_suffix(".release")
+        self.assertFalse(receipt_path.exists())
+
+        self.env.pop("TEST_HOLD_WITHOUT_SUCCESSOR")
+        self.env.pop("TEST_EXTERNAL_GATE_EVIDENCE")
+        self.env.update(TEST_RESUME_FIRST="1", TEST_HOLD_NEXT_OWNER="c" * 64)
+        recovered, _ = self.worker_loop(complete=True, activity=True, state_dir=directory,
+                                        max_tickets=2)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        turns = [turn for _, turn in self.deliveries()]
+        self.assertEqual(turns[:2], [evidence, stop])
+        resumed_stop, hold, successor = turns[2:]
+        self.assertEqual(resumed_stop["ticket"], "ticket-1")
+        self.assertIsNone(resumed_stop.get("state"))
+        self.assertEqual((hold["ticket"], hold["claim"], hold["generation"]),
+                         tuple(exit_record["binding"][key] for key in ("ticket", "claim", "generation")))
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(
+            (receipt["state"], receipt["task_id"], receipt["claim_id"], receipt["generation"],
+             receipt["revision"], receipt["operation_id"], receipt["next_owner"]),
+            ("held", hold["ticket"], hold["claim"], hold["generation"], 1, hold["operation_id"], "c" * 64),
+        )
+        self.assertEqual((successor["ticket"], successor["state"]), ("ticket-3", "completed"))
+        archived = exit_path.parent.with_name(exit_path.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual(list(directory.iterdir()), [archived])
+        self.assertEqual(json.loads((archived / exit_path.name).read_text()), exit_record)
 
     def test_worker_loop_recovers_accepted_release_after_supervisor_death(self):
         self.detached_handoff()
@@ -1202,6 +1811,107 @@ if death == "after-stop":
         self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
         self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
 
+    def rejected_review_recovery(self, plugin=None):
+        self.detached_handoff()
+        old_head = "d" * 40
+        self.env.update(TEST_CLAIM_REVISION="2", TEST_RECOVERY_HEAD=old_head, TEST_RECOVERY_REJECTED=old_head)
+        failed, pool = self.worker_loop(complete=False, activity=True, plugin=plugin)
+        self.assertNotEqual(failed.returncode, 0)
+        [binding] = pool.glob("claim-*/binding.json")
+        with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+            original, armed = db.execute("SELECT payload, armed FROM handoff").fetchone()
+        self.assertEqual(armed, 1)
+        old = json.loads(original)
+        new_head = "e" * 40
+        self.env.update(TEST_RECOVERY_REVISION="3", TEST_RECOVERY_HEAD=new_head, TEST_BOUND_CLAIM_READ="1")
+        return pool, binding, original, ("--recover-review-handoff", old["operation_id"], "3", new_head)
+
+    def test_worker_recovers_rejected_armed_review_after_upgrade_and_host_crash(self):
+        previous = os.environ.get("TIX_QA_PREVIOUS_AGENT_TURN")
+        previous = Path(previous) if previous else None
+        pool, binding, original, recovery = self.rejected_review_recovery(previous)
+        replay, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, plugin=previous)
+        self.assertIn("the service did not acknowledge detached handoff", replay.stderr)
+        self.assertEqual(self.deliveries()[-1][1], json.loads(original))
+        self.env["TEST_CLI_NAME"] = "tixology"
+        failed, _ = self.worker_loop(complete=False, activity=True, state_dir=pool,
+                                     recovery=recovery, death="after-stop")
+        self.assertIn("agent host failed", failed.stderr)
+        with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+            self.assertEqual(db.execute("SELECT payload, armed FROM handoff").fetchone(), (original, 1))
+        self.env["TEST_HANDOFF_KILL_PARENT"] = "1"
+        interrupted, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=recovery)
+        self.assertNotEqual(interrupted.returncode, 0)
+        self.env.pop("TEST_HANDOFF_KILL_PARENT")
+        self.env.pop("TEST_RECOVERY_REVISION")
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=pool, max_tickets=1)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        old = json.loads(original)
+        released = [row for _, row in self.deliveries() if row.get("artifact_head") == recovery[-1]]
+        self.assertEqual(len(released), 2)
+        self.assertEqual(released[0], released[1])
+        self.assertEqual((released[0]["claim"], released[0]["generation"]), (old["claim"], old["generation"]))
+        self.assertEqual(released[0]["revision"], 3)
+        [audit] = pool.glob("*/recovery-*.json")
+        record = json.loads(audit.read_text())
+        self.assertEqual(record["original"], old)
+        self.assertEqual(record["replacement"], released[0])
+        self.assertEqual(record["proof"]["proposal_generation"], old["generation"])
+        self.assertEqual((record["proof"]["rejection_status"], record["proof"]["receipt_status"]), (409, 404))
+
+    def test_worker_recovery_refuses_ambiguous_results_or_wrong_acknowledgment(self):
+        pool, binding, original, recovery = self.rejected_review_recovery()
+        for flag in ("TEST_RECOVERY_UNKNOWN", "TEST_RECOVERY_READBACK_FAILED", "TEST_RECOVERY_NO_ACK",
+                     "TEST_RECOVERY_PENDING", "TEST_HANDOFF_STALE_GENERATION", "TEST_AUTHORIZED_HEAD"):
+            with self.subTest(flag=flag):
+                self.env[flag] = "1"
+                stopped, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=recovery)
+                self.env.pop(flag)
+                self.assertNotEqual(stopped.returncode, 0)
+                self.assertNotIn("unrecognized arguments", stopped.stderr)
+                with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+                    self.assertEqual(db.execute("SELECT payload, armed FROM handoff").fetchone(), (original, 1))
+                self.assertFalse(list(pool.glob("*/recovery-*.json")))
+        self.assertFalse(any(row.get("artifact_head") == recovery[-1] for _, row in self.deliveries()))
+
+    def test_worker_recovery_requires_different_selected_head_and_matching_preparation(self):
+        pool, binding, original, recovery = self.rejected_review_recovery()
+        same_head = (*recovery[:-1], json.loads(original)["artifact_head"])
+        stopped, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=same_head)
+        self.assertIn("newer revision and a different review head", stopped.stderr)
+        self.env.update(TEST_AUTHORIZED_HEAD=recovery[-1], TEST_RECOVERY_HEAD="f" * 40)
+        stopped, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=recovery)
+        self.assertIn("prepare the exact authorized replacement review head", stopped.stderr)
+        with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+            self.assertEqual(db.execute("SELECT payload, armed FROM handoff").fetchone(), (original, 1))
+
+    def test_worker_recovery_requires_a_stop_from_its_fresh_host(self):
+        pool, binding, original, recovery = self.rejected_review_recovery()
+        for flag in ("TEST_RECOVERY_NO_STOP", "TEST_RECOVERY_STOP_BEFORE_PREPARE"):
+            with self.subTest(flag=flag):
+                self.env[flag] = "1"
+                stopped, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=recovery)
+                self.env.pop(flag)
+                self.assertIn("review recovery requires a new acknowledged informational Stop", stopped.stderr)
+                with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+                    self.assertEqual(db.execute("SELECT payload, armed FROM handoff").fetchone(), (original, 1))
+
+    def test_worker_recovery_leaves_accepted_original_receipt_for_normal_replay(self):
+        pool, binding, original, recovery = self.rejected_review_recovery()
+        old = json.loads(original)
+        receipt = dict(released=True, task_id=old["ticket"], claim_id=old["claim"],
+                       generation=old["generation"], revision=old["revision"],
+                       operation_id=old["operation_id"], owner="a" * 64,
+                       artifact_head=old["artifact_head"], next_owner=None, state="awaiting_review")
+        self.binary_log.with_suffix(".release").write_text(json.dumps(receipt))
+        previous = self.deliveries()
+        blocked, _ = self.worker_loop(complete=False, activity=True, state_dir=pool, recovery=recovery)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("receipt must be definitively absent", blocked.stderr)
+        self.assertEqual(self.deliveries(), previous)
+        with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+            self.assertEqual(db.execute("SELECT payload, armed FROM handoff").fetchone(), (original, 1))
+
     def test_worker_loop_never_releases_after_prepared_host_crash(self):
         self.detached_handoff()
         result, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
@@ -1223,6 +1933,128 @@ if death == "after-stop":
         self.assertEqual(first_stop["claim"], release["claim"])
         self.assertNotEqual(first_stop["turn_id"], second_stop["turn_id"])
         self.assertEqual(release["generation"], "b" * 64)
+
+    def test_worker_loop_recovers_stale_running_marker_after_supervisor_and_host_death(self):
+        self.detached_handoff()
+        first, directory = self.worker_loop(complete=True, activity=True, death="host-and-supervisor")
+        self.assertNotEqual(first.returncode, 0)
+        [binding] = directory.glob("claim-*/binding.json")
+        marker = json.loads(binding.with_suffix(".json.exit.json").read_text())
+        self.assertEqual(marker["state"], "running", first.stderr)
+        self.assertNotIn("exit_status", marker)
+        [(_, original_stop)] = self.deliveries()
+
+        self.env["TEST_RESUME_FIRST"] = "1"
+        resumed, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertFalse(list(directory.glob("claim-*/binding.json")))
+
+        del self.env["TEST_RESUME_FIRST"]
+        successor, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(successor.returncode, 0, successor.stderr)
+        _, recovered_stop, release, successor_stop = [p for _, p in self.deliveries()]
+        self.assertEqual(release["action"], "submit")
+        self.assertEqual(release["generation"], marker["binding"]["generation"])
+        self.assertEqual(release["claim"], original_stop["claim"])
+        self.assertEqual(release["claim"], recovered_stop["claim"])
+        self.assertNotEqual(original_stop["turn_id"], recovered_stop["turn_id"])
+        self.assertNotEqual(successor_stop["ticket"], release["ticket"])
+        self.assertEqual(successor_stop["state"], "completed")
+
+    def select_identity_pointer(self):
+        pointer = self.directory / "approved-identity.json"
+        pointer.write_text(json.dumps({
+            "profile": "broker", "public_key": self.env.get("TEST_BROKER_KEY", "a" * 64),
+        }))
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env.update(TIXOLOGY_IDENTITY_FILE=str(pointer), TEST_SIGNED_STOP_RECEIPTS="1")
+        return pointer
+
+    def archived_pointer_transition(self):
+        self.detached_handoff("hold")
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        original = next(directory.glob("claim-*/binding.json.sqlite3"))
+        before = original.read_bytes()
+        self.select_identity_pointer()
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        archive = original.parent.with_name(original.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual((archive / original.name).read_bytes(), before)
+        first_stop, second_stop, release = self.deliveries()
+        self.assertEqual([first_stop[0], second_stop[0], release[0]], ["fixture", "broker", "broker"])
+        self.assertEqual(release[1]["action"], "hold")
+        return archive, release[1]
+
+    def test_worker_loop_reconciles_retained_profile_outbox_after_pointer_restart(self):
+        self.archived_pointer_transition()
+
+    def test_worker_loop_refuses_changed_retained_binding_after_pointer_restart(self):
+        self.detached_handoff("hold")
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        previous = next(directory.glob("claim-*/binding.json"))
+        previous.write_text(json.dumps({**json.loads(previous.read_text()), "generation": "f" * 64}))
+        self.select_identity_pointer()
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("retained binding changed for the current claim", second.stderr)
+        self.assertTrue(previous.is_file())
+        self.assertFalse(any(message.get("protocol") for _, message in self.deliveries()))
+
+    def test_supervisor_status_reconciles_only_exact_accepted_profile_rows(self):
+        binding = dict(project="p", ticket="t", claim="c", origin="https://example.invalid",
+                       signer="a" * 64, generation="b" * 64)
+        self.binding.write_text(json.dumps(binding))
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.invoke(dict(self.codex, turn_id="second")).returncode, 0)
+        self.env.update(TEST_SESSION_ACTIVE="1", TIXOLOGY_SESSION_CAPABILITY="fake")
+        pointer = self.select_identity_pointer()
+        journal = self.binding.with_suffix(".json.sqlite3")
+        before = journal.read_bytes()
+        status = self.invoke(mode="status")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout), [
+            dict(turn_id="codex:codex-turn-1", state=None, delivery="accepted"),
+            dict(turn_id="codex:second", state=None, delivery="accepted"),
+        ])
+        for overrides in (
+            {"TEST_SESSION_ACTIVE": "0"},
+            {"TEST_BROKER_KEY": "f" * 64},
+            {"TEST_HANDOFF_STALE_GENERATION": "1"},
+            {"TEST_INTAKE_WRONG_CLAIM": "1"},
+            {"TEST_RECEIPT_COMMENT": "changed content"},
+            {"TIXOLOGY_ORIGIN": "https://other.invalid"},
+            {"TIXOLOGY_PROJECT": "other"},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertNotEqual(self.invoke(mode="status", **overrides).returncode, 0)
+        for field in ("kind", "task_id", "claim_id", "owner", "turn_id", "state"):
+            with self.subTest(receipt_field=field):
+                self.assertNotEqual(self.invoke(mode="status", TEST_RECEIPT_FIELD=field).returncode, 0)
+        for field, value in (("claim", "other"), ("ticket", "other"), ("project", "other"),
+                             ("generation", "f" * 64), ("signer", "f" * 64)):
+            with self.subTest(field=field):
+                self.binding.write_text(json.dumps({**binding, field: value}))
+                self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+        self.binding.write_text(json.dumps(binding))
+        pointer.write_text(json.dumps({"profile": "broker", "public_key": "f" * 64}))
+        self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+        pointer.write_text(json.dumps({"profile": "broker", "public_key": "a" * 64}))
+        self.assertNotEqual(self.invoke(mode="retry").returncode, 0)
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertEqual(len(self.deliveries()), 2)
+        for sql in ("UPDATE updates SET delivery='pending'", "UPDATE updates SET delivery='rejected'",
+                    "UPDATE updates SET state='completed'", "INSERT INTO completion_request VALUES ('pending')"):
+            with self.subTest(sql=sql):
+                journal.write_bytes(before)
+                with closing(sqlite3.connect(journal)) as database, database:
+                    database.execute(sql)
+                mutated = journal.read_bytes()
+                self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+                self.assertEqual(journal.read_bytes(), mutated)
 
     def test_worker_loop_never_releases_after_action_flush_rejection(self):
         self.detached_handoff()
@@ -1415,10 +2247,17 @@ print("host started")
 
     def codex_worker_fixture(
         self, options, probe_exit=None, bound_probe_exit=None, malformed=False,
-        collide=False, hang=False, prompt="Fixture prompt",
+        collide=False, hang=False, prompt="Fixture prompt", hook_failure=None,
     ):
         codex = self.directory / "codex"
         log = self.directory / "codex-probe.json"
+        manifest = PLUGIN / "hooks/hooks.json"
+        if hook_failure == "stale-plugin":
+            stale = self.directory / "agent-turn-stale"
+            (stale / "hooks").mkdir(parents=True)
+            (stale / "plugin.json").write_text(json.dumps({"name": "agent-turn", "version": "0.12.0"}))
+            (stale / "hooks/hooks.json").write_bytes(manifest.read_bytes())
+            manifest = stale / "hooks/hooks.json"
         codex.write_text(
             f"#!{sys.executable}\n"
             "import json, os, pathlib, subprocess, sys, time\n"
@@ -1438,6 +2277,18 @@ print("host started")
             "            if exit_code is None:\n"
             "                exit_code = subprocess.run(request['params']['command']).returncode\n"
             "            result = {'exitCode': exit_code}\n"
+            "        elif request['method'] == 'hooks/list':\n"
+            f"            manifest = pathlib.Path({str(manifest)!r})\n"
+            "            events = json.loads(manifest.read_text())['hooks']\n"
+            f"            failure = {hook_failure!r}\n"
+            "            if failure == 'bound-missing' and not os.environ.get('TIXOLOGY_TURN_BINDING'):\n"
+            "                failure = None\n"
+            "            hooks = [dict(source='plugin', pluginId='agent-turn@tixology', enabled=True,\n"
+            "                          eventName=event, sourcePath=str(manifest),\n"
+            "                          trustStatus='modified' if failure == 'modified' else 'trusted')\n"
+            "                     for event, groups in events.items() for group in groups for _ in group['hooks']]\n"
+            "            if failure in ('missing', 'bound-missing'): hooks = []\n"
+            "            result = {'data': [dict(cwd=os.getcwd(), errors=[], hooks=hooks)]}\n"
             "        else: result = {}\n"
             "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
             "    sys.exit(0)\n"
@@ -1463,6 +2314,31 @@ print("host started")
         self.assertEqual(list(state.iterdir()), [])
         [(_, command)] = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(command, [str(self.directory / "tix"), "session", "check"])
+
+    def test_codex_hook_preflight_blocks_missing_or_modified_hooks_before_claim(self):
+        for failure in ("missing", "modified"):
+            with self.subTest(failure=failure):
+                result, state, _ = self.codex_worker_fixture(
+                    ["--ephemeral"], hook_failure=failure,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("Codex worker hooks are unavailable", result.stderr)
+                self.assertEqual(list(state.iterdir()), [])
+
+    def test_codex_hook_preflight_retains_binding_if_hooks_disappear(self):
+        result, state, _ = self.codex_worker_fixture(
+            ["--ephemeral"], hook_failure="bound-missing",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Codex worker hooks are unavailable", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertEqual(len(list(state.glob("claim-*/binding.json"))), 1)
+
+    def test_codex_hook_preflight_blocks_trusted_stale_plugin_with_same_manifest(self):
+        result, state, _ = self.codex_worker_fixture(["--ephemeral"], hook_failure="stale-plugin")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Codex worker hooks are unavailable", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
 
     def test_codex_signing_probe_propagates_explicit_host_profile_and_config(self):
         result, state, log = self.codex_worker_fixture(

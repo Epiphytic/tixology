@@ -47,6 +47,7 @@ def next_information(role, *, task=None, proposal=None, ontology=None, review_tu
         target = argument(task)
         commands.extend((f"tix status {target}", f"tix read {target}"))
         if role in ("reviewer", "coordinator", "integrator"):
+            commands.append(f"tix request GET /tasks/{task}/workflow")
             commands.append(f"tix comments {target}")
             commands.append(f"tix comments --after CURSOR {target}" if target != task
                             else f"tix comments {target} --after CURSOR")

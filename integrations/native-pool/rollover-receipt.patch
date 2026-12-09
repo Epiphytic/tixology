@@ -81,15 +81,10 @@
 +    return True
 --- a/guardian.py
 +++ b/guardian.py
-@@ -2,7 +2,7 @@
- import fcntl,hashlib,importlib,importlib.util,json,os,shlex,signal,sqlite3,subprocess,sys,time
- from datetime import datetime,timezone
- from pathlib import Path
--from detached_release import armed, signed_release
-+from detached_release import armed, signed_checkout_release, signed_release
+@@ -5,2 +5,3 @@
+ from detached_release import armed, signed_release
++from detached_release import signed_checkout_release
  import expired_reassignment as expiry
-
- root=Path(__file__).resolve().parent
 @@ -87,11 +87,17 @@
              json.loads(authorization.read_text()).get('reviewed_deployed_source'))
 
@@ -121,15 +116,13 @@
 
 --- a/rollover.py
 +++ b/rollover.py
-@@ -10,7 +10,7 @@
+@@ -10,5 +10,5 @@
  import sys
  import importlib.util
  import time
 -from detached_release import signed_release
 +from detached_release import receipt_matches_checkout, signed_release
  import expired_reassignment as expiry
-
- root = Path(__file__).resolve().parent
 @@ -24,7 +24,7 @@
  binding_file = Path(os.environ['TIXOLOGY_TURN_BINDING']).resolve()
  if binding_file.parent.parent != slot / 'loop':

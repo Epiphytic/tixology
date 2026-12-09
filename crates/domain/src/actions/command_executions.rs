@@ -32,25 +32,10 @@ impl Operation<'_> {
             Value::Null
         };
         let graph_id = format!("urn:tixology:command-executions:{}:{id}", self.project);
-        let mut records = Vec::with_capacity(rows.len());
-        for row in rows {
-            let run_id = row["run_id"].as_str().ok_or_else(Failure::internal)?;
-            let event_id = row["event_id"].as_str().ok_or_else(Failure::internal)?;
-            let generation = row["generation"].as_str().ok_or_else(Failure::internal)?;
-            let mut record = serde_json::from_str::<serde_json::Map<String, Value>>(
-                row["payload"].as_str().ok_or_else(Failure::internal)?,
-            )
-            .map_err(|_| Failure::internal())?;
-            record.insert(
-                "@id".into(),
-                json!(format!("{graph_id}:{run_id}:{event_id}")),
-            );
-            record.insert("@type".into(), json!("CommandExecution"));
-            record.insert("run_id".into(), json!(run_id));
-            record.insert("event_id".into(), json!(event_id));
-            record.insert("generation".into(), json!(generation));
-            records.push(record);
-        }
+        let records = rows
+            .iter()
+            .map(|row| command_record(row, &graph_id))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(json!({
             "graph": {
                 "@context": {
@@ -69,6 +54,17 @@ impl Operation<'_> {
             },
             "next_cursor": next_cursor
         }))
+    }
+
+    // The status handler has already checked read access to this task.
+    pub(crate) fn latest_command_execution(&self, id: &str) -> Result<Option<Value>, Failure> {
+        self.command_execution_rows(id, None, 1, true)?
+            .first()
+            .map(|row| {
+                let graph_id = format!("urn:tixology:command-executions:{}:{id}", self.project);
+                command_record(row, &graph_id)
+            })
+            .transpose()
     }
 
     fn command_execution_rows(
@@ -143,4 +139,23 @@ impl Operation<'_> {
         }
         Ok(rows)
     }
+}
+
+fn command_record(row: &Value, graph_id: &str) -> Result<Value, Failure> {
+    let run_id = row["run_id"].as_str().ok_or_else(Failure::internal)?;
+    let event_id = row["event_id"].as_str().ok_or_else(Failure::internal)?;
+    let generation = row["generation"].as_str().ok_or_else(Failure::internal)?;
+    let mut record = serde_json::from_str::<serde_json::Map<String, Value>>(
+        row["payload"].as_str().ok_or_else(Failure::internal)?,
+    )
+    .map_err(|_| Failure::internal())?;
+    record.insert(
+        "@id".into(),
+        json!(format!("{graph_id}:{run_id}:{event_id}")),
+    );
+    record.insert("@type".into(), json!("CommandExecution"));
+    record.insert("run_id".into(), json!(run_id));
+    record.insert("event_id".into(), json!(event_id));
+    record.insert("generation".into(), json!(generation));
+    Ok(Value::Object(record))
 }

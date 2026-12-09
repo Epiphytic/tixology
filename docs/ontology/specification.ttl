@@ -665,7 +665,7 @@ t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/b
 t: qa:rdf_semantic_revisions.py, qa:run.py;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
   :geasProjectionQualification, :immutableRdfRevisionIndex, <docs/ontology/README.md>,
-  :semanticRdfRevisionComparisonChange, :stagedRdfValidation.
+  :semanticRdfRevisionComparisonChange.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -685,9 +685,9 @@ l: 'Publish large Turtle sources in resumable signed parts';
 c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
 c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, mode, destination, source, policy, update time, expected source version and exact publication input. An explicit operation also binds its operation name. A retry of the same operation with a different expected source version returns HTTP 409. Each new upload gets a random ID. An upload that is revoked, unreadable or outside the caller scope returns the same HTTP 404 response as a missing upload. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
 c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. An exact replay of a signed part returns the current status and does not write the part again. The replay returns HTTP 409 if that part is still missing. A signed part request has a route-specific ingress limit of 49,152 bytes. Both hosts return HTTP 413 for a larger part request before dispatch. Other project requests keep the limit of 65,536 bytes.';
-c: 'Each principal can have four open uploads. Each project can have sixteen open uploads and at most 1,024 stage records, including receipts. Begin reserves the declared part bytes, 128 bytes for each part, the stored metadata and 512 bytes. A reservation above 64 MiB returns HTTP 413. Begin returns HTTP 429 when a count limit is full or the project reservation would exceed 256 MiB. An automatic open upload is obsolete when its expected source version differs from the current source version. Obsolete uploads do not use an open-upload slot for any principal. Aborted, expired and obsolete uploads keep their reservation until collection deletes them. A retry of the same transfer can resume at quota. The publication limits include 2,048 local specification links.';
-c: 'GET imports/rdf-stage returns the protocol rdf-stage-v1 and the publication limits of 64 parts, 2 MiB, 8,192 statements and 2,048 local specification links. It also returns the transfer reservation limits and the wire limits of the lowercase hexadecimal manifest. The begin body limit of 65,536 bytes gives an upper bound of 817 parts and 40,157,184 data bytes for one transfer.';
-c: 'An open upload has an idle deadline of 24 hours. A successful begin retry, a new authorized part or POST imports/rdf-stage/{id}/advance renews the deadline. A status read and an exact part replay do not renew it. A part, advance or commit request for an open upload returns HTTP 409 when the source version changed, and the deadline does not change. A committed receipt has a separate deadline of seven days. The advance route requires the same scope as other stage mutations. It returns transfer progress and can continue validation. Stage progress keeps the current source version. Callers outside the scope receive HTTP 404. Abort expires the upload and retires its index revision. A reissued grant can restore access to an upload that was hidden after revocation.';
+c: 'Each principal can have four open uploads. Each project can have sixteen open uploads and at most 1,024 stage records, including receipts. Begin reserves the declared part bytes, 128 bytes for each part, the stored metadata and 512 bytes. A reservation above 64 MiB returns HTTP 413. Begin returns HTTP 429 when a count limit is full or the project reservation would exceed 256 MiB. An automatic open upload is obsolete when its expected source version differs from the current source version. Obsolete uploads do not use an open-upload slot for any principal. Aborted, expired and obsolete uploads keep their reservation until collection deletes them. A retry of the same transfer can resume at quota. At commit, the existing synchronous publication limits apply, including 2,048 local specification links.';
+c: 'GET imports/rdf-stage returns the protocol rdf-stage-v1 and the synchronous publication limits of 64 parts, 2 MiB, 8,192 statements and 2,048 local specification links. It also returns the transfer reservation limits and the wire limits of the lowercase hexadecimal manifest. The begin body limit of 65,536 bytes gives an upper bound of 817 parts and 40,157,184 data bytes for one transfer.';
+c: 'An open upload has an idle deadline of 24 hours. A successful begin retry, a new authorized part or POST imports/rdf-stage/{id}/advance renews the deadline. A status read and an exact part replay do not renew it. A part, advance or commit request for an open upload returns HTTP 409 when the source version changed, and the deadline does not change. A committed receipt has a separate deadline of seven days. The advance route requires the same scope as other stage mutations. It returns transfer progress and does not change the source version. Callers outside the scope receive HTTP 404. Abort expires the upload and retires its index revision. A reissued grant can restore access to an upload that was hidden after revocation. Validation-generation checks are not part of this capability.';
 c: 'Begin accepts mode publish or proposal. The default is publish. A proposal stage for a specification requires suggest authority instead of write authority. Commit of a proposal stage returns HTTP 409, because staged proposal submission is not available.';
 c: 'From schema 50, native host maintenance and the workerd Durable Object alarm schedule the next stage deadline. Begin and each collection batch mark at most 16 obsolete uploads as expired. Each collection batch deletes at most 80 legacy part rows and 24 stage records. It marks the index revisions of those stages for collection and sweeps retired index rows in bounded batches. Part content that a live upload shares stays available. Uploads created before schema 48 can be rediscovered and committed after the upgrade.';
 c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
@@ -701,25 +701,9 @@ t: qa:rdf_semantic_revisions.py, ct:rdf_multipart.rs, <crates/domain/tests/autho
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
 t: qa:rdf_stage_lifecycle.py, qa:run.py, qa:rdf_revision_index.py, <crates/cli/src/session/tests.rs>;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex,
-  :boundedRdfStagingChange, :stagedRdfValidation.
+  :boundedRdfStagingChange.
 
-:stagedRdfValidation a k:;
-u: :resumableRdfPublication;
-l: 'Validate a staged RDF source before publication';
-c: 'The capability response has publication.validation set to generation-v1. After all parts arrive, send POST imports/rdf-stage/{id}/advance until the response has validated=true. The project database stores validation progress. If the CLI finds the same upload again, it continues validation.';
-c: 'Validation checks incoming assertions and current assertions that the publication can remove. A local subject must be in the destination. The signer must have write authority for a specification subject or append authority for a history subject. The signer must have read authority for each local IRI in a subject, predicate, object or literal datatype.';
-c: 'The normal validation slice uses at most 256 assertions and 48 KiB of assertion input. A previously stored legacy statement can exceed that byte threshold. The validator reads the statement across bounded advances and parses the complete statement once assembled. Equal named assertions get the same integer key. One comparison slice reads at most 128 sorted keys from each source. It compares the blank-node components as multisets. Validation indexes blank-node incidence in durable scratch rows. A bounded cursor walks those rows across advances, including when one connected component exceeds a slice. A call can consume at most 1,024 matching steps. It persists the search frontier when another call is needed. The total matching budget and import limits still apply before publication.';
-c: 'The project validation generation increases when grants, revoked keys or pool bindings change. It also increases when the deployment projection, local node identities, local node paths or active sources change. Each change and its generation increase are in the same transaction. Stage progress keeps the same generation. Validation expires at the earliest applicable grant or credential deadline.';
-c: 'Commit requires completed validation for the current generation. It checks current authorization, the source version, the upload parts and the conflict policy. If the generation changes or the validation expires, validate the upload again. On a source revision change, one transaction makes the new revision, audit record and receipt available. The archive record stores the actor, event ID and project publication sequence. A no-op commit or exact replay does not create another publication record. Staged proposal submission remains unavailable. Repeating the same commit event gives the same receipt while the source version stays current. Readers see the current source until commit.';
-c: 'Readers use the current deployment projection to check read authority. A deployment revocation applies to reads of previously published assertions.';
-i: d:imports\/stage.rs, d:imports\/stage\/validation.rs, d:imports\/rdf.rs, d:authority.rs, cl:rdf_import.rs,
-  m:0055_rdf_validation_generation.sql;
-i: <crates/domain/src/imports/stage/validation/blank.rs>, <crates/domain/src/imports/stage/validation/blank/search.rs>;
-t: qa:rdf_validation_fence.py, qa:rdf_publisher_upgrade.py, qa:rdf_semantic_revisions.py, <crates/domain/tests/authority/rdf_stage.rs>, ct:rdf_multipart.rs,
-  <crates/domain/tests/rdf_validation_generation.rs>, <crates/domain/src/authority/rdf_validation_tests.rs>;
-r:seeAlso :rdfImports, :immutableRdfRevisionIndex, :deploymentAuthority, :stagedRdfValidationChange.
-
-:migrations r:seeAlso :immutableRdfRevisionIndex, :stagedRdfValidation.
+:migrations r:seeAlso :immutableRdfRevisionIndex.
 
 :immutableRdfRevisionIndex a k:;
 u: :rdfImports;
@@ -728,7 +712,7 @@ c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares ident
 c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
 c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
 c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
-c: 'Staged validation compares the two revisions before commit. It reads the current source from its index, retained parts or legacy source document. If a duplicate assertion occurs in more than one part, the assertion index records the lowest part number for any part arrival order.';
+c: 'A staged commit can compare indexes when every part has an index row and the active source version has a ready index revision. It then compares the named assertions of the two revisions in key order, in pages of 256 rows. Blank-node components are compared from the parsed graphs. If either index is unavailable, the service compares the parsed graphs, with the same result and budget. If a duplicate assertion occurs in more than one part, the index records the lowest part number for any part arrival order.';
 i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
   d:imports\/rdf.rs, d:imports\/stage.rs;
 t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
@@ -759,6 +743,18 @@ c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit 
 i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
 t: cl:rdf_preflight.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs, rc:;
 r:seeAlso :orderedRdfPackingV1, :rdfImports.
+
+:repositoryOntologies r:seeAlso :repositoryHistorySnapshots.
+:resumableRdfPublication r:seeAlso :repositoryHistorySnapshots.
+
+:repositoryHistorySnapshots a k:;
+u: :repositoryOntologies;
+l: 'Publish and reconstruct immutable repository history snapshots';
+c: 'For a direct source, the signed reader returns the service export. The service silently filters assertions the signing identity cannot read. A successful direct read alone does not establish that the identity saw the complete source. Larger histories use digest-addressed immutable shards and a revision-specific manifest at /history/repository/. The publisher preflights each transfer against the pinned CLI limits and verifies each shard before publishing the manifest. Repeating a publication checks existing contents before reuse.';
+c: 'The snapshot limit is 64 MiB of raw input and 64 shards. Connected blank-node components stay together. An oversized component or statement fails planning before upload. For a manifest-backed source the reader verifies membership, digests and the reconstructed graph before writing Turtle. Missing or unreadable required manifest or shard data causes failure without partial output.';
+i: <deploy/cloudflare/publish_ontology.py>, <docs/ontology/README.md>;
+t: <deploy/cloudflare/tests/test_publish_ontology.py>, qa:repository_history_publication.py, qa:rdf_stage.py;
+r:seeAlso :rdfPublicationPreflightV1, :repositoryHistoryPublicationCapacityChange.
 
 :repositoryOntologies a k:;
 u: :specification;
@@ -1387,32 +1383,6 @@ t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:crat
   w2ChangedHead:qa\/workflow_changed_head_preview.py;
 r:seeAlso :workflowChangedHeadPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cChangedHeadPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/74/files>.
-
-:workflowHandoffNotifications a k:;
-u: :workflowRuntimePinning;
-l: 'Store workflow handoff notifications with their receipts';
-c: 'The database stores one notification for each supported handoff on a predetermined-tree pin for preview.7 through preview.11. The receipt, the notification, any state change and the applicable lease disposition commit in the same transaction. A notification write failure causes the transaction to roll back.';
-c: 'The journal covers initial enrollment, artifact commit, dispatch, review decisions and re-enrollment after review or changed-head invalidation. It also covers integration authorization, single-parent integration results, changed-head invalidation and terminal closeout. Integration authorization records a notification with the same previous and new state.';
-c: 'Each notification records the tix, package digest, attempt, work revision, operation and previous and new states. It also records the actor, event ID, request ID and server UTC time from the receipt. The request ID is the receipt idempotency key. The time is in microseconds since the Unix epoch.';
-c: 'A notification for artifact commit, review or integration result records the lease role and generation from the receipt. A changed-head notification records the latest integrator generation for that authorization if its recorded lease interval contains the receipt time.';
-c: 'An exact retry returns the saved receipt under the applicable authority checks. It adds no second notification. The journal is internal to the database.';
-i: m:0053_workflow_handoff_notifications.sql, d:lib.rs;
-t: qa:workflow_handoff_notification.py;
-r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview,
-  :workflowTerminalCloseoutPreview, :workflowChangedHeadPreview, :workflowPhaseChildPreview,
-  :workflowPluginQualification, :migrations, :w2cAtomicHandoffNotificationChange, <https://github.com/Epiphytic/tixology/pull/142/files>.
-
-:workflowRuntimePinning r:seeAlso :workflowHandoffNotifications.
-:workflowBuildDispatchPreview r:seeAlso :workflowHandoffNotifications.
-:workflowSingleParentIntegrationPreview r:seeAlso :workflowHandoffNotifications.
-:workflowTerminalCloseoutPreview r:seeAlso :workflowHandoffNotifications.
-:workflowChangedHeadPreview r:seeAlso :workflowHandoffNotifications.
-:workflowPhaseChildPreview r:seeAlso :workflowHandoffNotifications.
-:workflowPluginQualification r:seeAlso :workflowHandoffNotifications.
-:migrations c: 'Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.';
-  i: m:0053_workflow_handoff_notifications.sql;
-  t: qa:workflow_handoff_notification.py;
-  r:seeAlso :workflowHandoffNotifications.
 
 :workflowPhaseChildPreview a k:;
 u: :workflowRuntimePinning;
@@ -2062,66 +2032,6 @@ r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupInt
 
 <urn:tixology:repo:workflowLifecycleQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowRoleHoldQualification> .
 
-:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleDefaultAdmission.
-:workflowProjectPackageAdmission r:seeAlso :workflowLifecycleDefaultAdmission.
-:workflowProjectActivation r:seeAlso :workflowLifecycleDefaultAdmission.
-
-:workflowLifecycleDefaultAdmission a k:;
-u: :workflowRuntimePinning;
-l: 'Refusal of lifecycle workflow packages on default hosts';
-c: 'With the default build, the server returns HTTP 400 for admission, activation and explicit tix acceptance for each version 0.3.0-preview lifecycle package.';
-c: 'After each refusal, signed reads give the same tix status, workflow status, ready queue and project activation list. The project tables are the same except for signed-event consumption records.';
-c: 'After the refusals, an ordinary signed claim succeeds and removes the ordinary tix from the ready queue.';
-i: d:workflow_packages.rs, d:workflow_activations.rs, d:tasks.rs;
-t: qa:test_lifecycle_default_admission.py;
-r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollback,
-  :workflowProjectPackageAdmission, :workflowProjectActivation, :workflowLifecycleDefaultAdmissionChange.
-
-:workflowProjectPackageAdmission r:seeAlso :workflowLifecycleStagedAdmission.
-
-:workflowProjectActivation r:seeAlso :workflowLifecycleStagedAdmission.
-
-:workflowLifecycleQualification r:seeAlso :workflowLifecyclePreviewPackages.
-
-:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleAdmissionRollback.
-:workflowRuntimePinning r:seeAlso :workflowLifecycleAdmissionRollback.
-
-:workflowLifecycleAdmissionRollback a k:;
-u: :workflowRuntimePinning;
-l: 'Keep the active workflow pin after package admission refusal';
-c: 'A preview host returns HTTP 400 when the project administrator tries to admit either version 0.3.0-preview lifecycle package. The response gives the reserved +project. version error.';
-c: 'After each refusal, the signed status gives the same workflow pin, work revision, tix status and phase receipt. The ready queue contains the same tix IDs.';
-c: 'The test compares project tables before and after each refusal. It excludes signed-event consumption records. The task watch gives no notification during the observation interval after each refusal. A subsequent signed claim sends a task watch notification.';
-i: d:workflow_packages.rs;
-t: qa:test_lifecycle_admission_rollback.py;
-r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollbackChange, <https://github.com/Epiphytic/tixology/pull/141/files>.
-
-:workflowLifecyclePreviewPackages a k:;
-u: :workflowLifecycleQualification;
-l: 'Versioned Turtle packages for lifecycle selection';
-c: 'The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.';
-c: 'The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.';
-c: 'The Turtle files declare boundary fixtures on their transitions. The tests use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.';
-c: 'Build the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.';
-c: 'The selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.';
-c: 'A preview host can store a staged admission receipt for each package. Managed activation requires separate qualification. See the staged lifecycle admission capability for the host checks.';
-i: <crates/workflow/src/lib.rs>, <crates/workflow/packages/predetermined-tree-lifecycle-preview.ttl>, <crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl>, <crates/cli/Cargo.toml>;
-t: <crates/workflow/tests/lifecycle_conformance.rs>, <crates/workflow/tests/approval_gate_guard.rs>, <crates/cli/tests/workflow.rs>;
-r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowRuntimePinning, :workflowLifecycleStagedAdmission, :workflowLifecyclePreviewPackagesChange.
-
-:workflowLifecycleStagedAdmission a k:;
-u: :workflowProjectPackageAdmission;
-l: 'Staged admission for the two lifecycle preview packages';
-c: 'With workflow-role-preview, a project administrator can send a signed POST to /projects/{project}/workflow/packages with digest, turtle and staged_qualification. The request signature must identify the exact request bytes. The server checks the package digest and the exact reviewed Turtle bytes for version 0.3.0-preview.';
-c: 'The staged_qualification object gives harness_revision, harness_sha256, engine_revision and engine_version. The QA driver hashes a versioned, sorted manifest of harness source inputs at the tested revision and verifies the checked-out files. The server compares the supplied identities with its configured build values and crate version. These checks establish equality to that configuration. Independent build provenance requires separate evidence. A missing build binding prevents staged admission.';
-c: 'Migration 0054 adds an append-only receipt table. The server stores the package and the staged admission receipt in one transaction. The receipt gives status staged, the workflow IRI, version, digest, actor, event_id, recorded_at and staged_qualification. A repeat with the same binding returns the first receipt.';
-c: 'A project administrator can read the receipt with a signed GET to /projects/{project}/workflow/packages/{digest}/staged-admission. A missing receipt returns HTTP 404. A default build refuses the staged admission request and does not have the receipt route.';
-c: 'The staged admission table gives no authority to activate a workflow digest or pin a tix. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.';
-i: d:lib.rs, d:workflow_packages.rs, d:workflow_lifecycle_admission.rs, m:0054_workflow_lifecycle_staged_admissions.sql;
-t: qa:test_lifecycle_staged_admission.py, qa:test_lifecycle_worker_build.py;
-r:seeAlso :workflowLifecyclePreviewPackages, :workflowProjectActivation, :workflowPluginQualification,
-  :workflowLifecycleStagedAdmissionChange, <https://github.com/Epiphytic/tixology/pull/144/files>.
-
 :workflowRoleHoldQualification a k:;
 u: :workflowLifecycleQualification;
 l: 'Hold qualification for review and integration roles';
@@ -2203,58 +2113,6 @@ i: <integrations/native-pool/expired_reassignment.py>, <integrations/native-pool
 t: qa:test_native_pool_expired_reassignment.py;
 r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
   :observeNativeBoundHostLiveness, :claimResume.
-
-:nativePoolRolloverReleaseReceipt c: "A change of claim requires a clean checkout with no active Git operation. Before rollover to a different task, the launcher saves the operation ID, revision and checkout commit. A Git ref for the previous generation keeps the checkout commit.";
-  c: "A new claim of the same task can keep the checkout commit. Signed status must show the new generation and the same signer. If there is a verified release receipt, the launcher saves the previous release in the new active record. If there is no release receipt, the launcher checks one retained binding, the saved checkout commit and the settled task journals. An incorrect release receipt stops the launcher.";
-  c: "A saved expiry and reassignment checkpoint requires the signed reassignment checks. A detached release receipt cannot satisfy these checks. The launcher stops a new claim of the same task if this checkpoint applies.";
-  c: "For a fresh installation on the earlier runtime, apply the expiry and reassignment patch first. Then apply the release receipt patch. An installation with the expiry and reassignment patch can apply the release receipt patch directly.";
-  c: "If the claim lookup returns HTTP 404, the launcher can find the operation ID in a current record for the same signer, claim and generation. The launcher still needs the signed receipt for that operation ID.";
-  c: "The generic guardian checks the signed receipt against the approved checkout commit. It stops if a saved release field differs from the approved predecessor.";
-  c: "The launcher reads the signed release receipt for the saved operation ID. If there is no saved operation ID, it can read the receipt for the previous claim and generation. It then reads the receipt for that operation ID. The two receipt reads must give the same values.";
-  c: "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.";
-  r:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>;
-  r:seeAlso :observeRetainedNativeCheckoutHost;
-  r:seeAlso :recoverExpiredReassignedNativeCheckout.
-
-:recoverExpiredReassignedNativeCheckout r:seeAlso :nativePoolRolloverReleaseReceipt.
-
-:nativePoolRolloverReleaseReceipt c: "If only the generic receipt patch is installed, the generic guardian can still start and use the existing signed completion checks. It refuses a detached restart before the receipt read if the regulated receipt module is missing.";
-  c: "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle.".
-
-:nativePoolRolloverReleaseReceipt a k:;
-u: :supervisedWorkerLoop;
-l: 'Verify the previous release before native pool checkout rollover';
-c: 'On the lease-expiry and reassignment runtime, the receipt upgrade preserves the guardian checkpoint and rollover recovery. A legacy operator first installs reassignment recovery and its expired_reassignment.py module. The generic operator also requires the generic receipt patch and the shared patched receipt reader. Operator rollback restores the preceding source with its reassignment support and retains slot state and Git refs.';
-t: qa:detached_release_upgrade.py, qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py;
-c: 'The native pool rollover patch reads a saved operation ID to get the exact release receipt. If there is no saved operation ID, it can find the release for the previous claim and generation. It then reads the receipt by operation ID and compares the two responses.';
-c: 'The receipt must match the previous task, signer, claim and generation. It must show a release at the recorded revision, if there is one. The review artifact or the checkpoint in the signed hold evidence must match the worktree head.';
-c: 'A change of claim requires a clean worktree with no active Git operation. The launcher stops if the required evidence does not identify the worktree head.';
-c: 'For a different task, the launcher saves the verified operation ID, revision and worktree head before it fetches reviewed main. The rollover log records these values. A Git ref in refs/native-pool-releases for the previous generation keeps the checkout commit.';
-c: 'For a new claim of the same task, the launcher keeps the checkout at its current commit. The signed task status must match the new claim generation and the previous signer. If the release receipt matches the checkout commit, the launcher saves its operation ID, revision, commit and generation under prior_release in active.json. A Git ref for the previous generation keeps the commit.';
-c: 'If there is no release receipt, the launcher requires one retained binding for the previous claim and settled task journals. The checkout commit must match the initial_head in the active record or the head in a stale restart record that matches the binding and worktree. If a release receipt is incorrect, the launcher stops.';
-c: 'The generic runtime verifies the same receipt and checkout head before it restarts an approved slot. It stops if a saved release field differs from the approved predecessor.';
-i: <integrations/native-pool/rollover-receipt.patch>, <integrations/native-pool/rollover-receipt-generic.patch>,
-  <integrations/native-pool/README.md>;
-t: qa:test_native_pool_rollover.py;
-r:seeAlso :ordinaryDetachedWorkerHandoff, :detachedReleaseReceiptByClaim, :poolRolloverReplacedReviewReceiptChange.
-
-:detachedReleaseReceiptByClaim a k:;
-u: :ordinaryDetachedWorkerHandoff;
-l: 'Read the detached release receipt for an exact claim';
-c: 'A signed GET to /tasks/TASK_ID/detached-review/receipts/by-claim?claim=CLAIM_ID&generation=GENERATION reads the original release receipt for that claim and generation. The signer must be the receipt actor and have current task READ and CLAIM authority. A later handoff for the same task does not change the receipt.';
-c: 'The request returns HTTP 404 if no receipt is visible for that claim and generation. An incorrect query returns HTTP 400 for an authorized signer. More than one matching release receipt returns HTTP 409.';
-i: d:lib.rs, d:task_detached_review.rs, m:0052_detached_review_claim_receipts.sql;
-t: qa:detached_release_upgrade.py;
-c: 'Schema 52 adds the lookup index over the existing immutable submit and hold receipts. Native SQLite and local workerd retain their signed receipt bytes across upgrade and reopening.';
-t: q:detached_claim_review.rs;
-r:seeAlso :nativePoolRolloverReleaseReceipt, :poolRolloverReplacedReviewReceiptChange.
-
-<urn:tixology:repo:migrations> <http://www.w3.org/2000/01/rdf-schema#comment> "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database." .
-<urn:tixology:repo:migrations> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:detachedReleaseReceiptByClaim> .
-<urn:tixology:repo:migrations> <urn:tixology:repo:implementedBy> <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql> .
-<urn:tixology:repo:ordinaryDetachedWorkerHandoff> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:detachedReleaseReceiptByClaim> .
-<urn:tixology:repo:ordinaryDetachedWorkerHandoff> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:nativePoolRolloverReleaseReceipt> .
-<urn:tixology:repo:supervisedWorkerLoop> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:nativePoolRolloverReleaseReceipt> .
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -2619,38 +2477,6 @@ r:seeAlso :authorizeReviewedPullRequestMerge, :applyCurrentRepositoryReviewerPol
 :workflowPinMigration r:seeAlso :workflowReworkRoleLeasePreview.
 
 :workflowCredentialEnrollment r:seeAlso :workflowReworkRoleLeasePreview.
-
-<urn:tixology:repo:workflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowBuildStartSequence> .
-
-:workflowBuildDispatchPreview i: m:0051_workflow_build_start_transition.sql;
-  r:seeAlso :workflowBuildStartTransitionIdentity.
-
-:workflowBuildStartTransitionIdentity a k:;
-u: :workflowBuildDispatchPreview;
-l: 'Record the transition in a build start receipt';
-c: 'The transition field of a new build start receipt contains the transition identifier. The identifier for the active preview.7 package is https://tixology.dev/workflows/reviewed-build#start-build-transition. The origin and destination of this transition are artifact-ready.';
-c: 'A new build start record contains the transition identifier, package digest, work revision, enrollment event and lease event. The database rejects an insert if the transition identifier is absent or incorrect. Migration 51 leaves the transition column NULL in earlier build start records.';
-c: 'Exact replay returns the original receipt bytes. Each build start entry in the scoped workflow status shows the fields of its own receipt.';
-i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>,
-  <crates/domain/fixtures/role-lease-build-dispatch-predetermined-tree.ttl>,
-  m:0051_workflow_build_start_transition.sql;
-t: <crates/workflow/tests/build_dispatch_conformance.rs>, dt:workflow_build_dispatch_storage.rs,
-  qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowBuildStartSequence, :workflowBuildStartTransitionIdentityChange.
-
-:workflowBuildStartSequence a k:;
-u: :workflowBuildDispatchPreview;
-l: 'Check the build start sequence for a workflow attempt';
-c: 'A signed build start request can include expected_sequence. If the field is present, its value must be a positive integer. Null and nonpositive values get HTTP 400.';
-c: 'For a new start, the sequence is one plus the number of build start receipts for earlier lease generations of the same tix and attempt. A generation without a start receipt does not increase the sequence. A new attempt starts at one.';
-c: 'The server checks the current pin, work revision, builder authority, phase gates and lease before it records a new start. A stale build start sequence gets HTTP 409.';
-c: 'After the server checks current read scope and builder authority, an exact replay returns the saved start receipt before it checks the sequence, hold or lease time. A different input with the same operation key gets HTTP 409. If expected_sequence is absent, the server uses the original request fingerprint.';
-i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, m:0032_workflow_build_dispatch.sql;
-t: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowLifecycleQualification, :workflowBuildStartSequenceChange, <https://github.com/Epiphytic/tixology/pull/117/files>.
-
-<urn:tixology:repo:cliWorkflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#comment> "The start command accepts --expected-sequence with a positive integer. The CLI adds expected_sequence to the signed request when the option is present." .
-<urn:tixology:repo:cliWorkflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowBuildStartSequence> .
 
 :workflowArtifactSubmission r:seeAlso :workflowReworkRoleLeasePreview.
 

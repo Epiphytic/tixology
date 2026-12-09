@@ -30,6 +30,10 @@ class Rollover(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         for name in ("rollover.py", "detached_release.py", "recovery-common.py", "guardian.py"):
             shutil.copyfile(RUNTIME / name, self.root / name)
+        for module in ("builder_roster.py", "provider_capacity.py", "detached_reassignment.py"):
+            source = RUNTIME / module
+            if source.is_file():
+                shutil.copyfile(source, self.root / module)
         expiry = self.root / "expired_reassignment.py"
         if (RUNTIME / expiry.name).is_file():
             shutil.copyfile(RUNTIME / expiry.name, expiry)

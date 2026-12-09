@@ -693,8 +693,15 @@ fn dispatch_with_context(
             ],
         ) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
+            let include_latest =
+                req.route.strip_prefix(path) == Some(tixology::TASK_STATUS_LATEST_COMMAND_QUERY);
             return operation
-                .get_task_status(id)
+                .get_task_status(id, include_latest)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "claim-enrollment"]) => {
+            return operation
+                .get_claim_enrollment(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", id, "review-readiness", turn_id]) if req.route == path => {

@@ -34,6 +34,11 @@ impl Reply {
         Self::new(status, "text/plain", Vec::new())
     }
 
+    #[cfg(test)]
+    pub(super) fn status(&self) -> &'static str {
+        self.status
+    }
+
     fn write(self, mut stream: impl Write) -> io::Result<()> {
         write!(
             stream,

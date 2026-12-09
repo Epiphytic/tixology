@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# Keep retries of historical heads in a separate concurrency group.
+concurrency:
+  group: ${{ github.run_attempt == '1' && format('workflow-handoffs-pr-{0}', github.event.pull_request.number) || format('workflow-handoffs-rerun-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.run_attempt == '1' }}
+
 jobs:
   handoffs:
     if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
@@ -33,7 +38,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github Makefile Cargo.toml Cargo.lock build.rs \
-              .cargo 'rust-toolchain*' src crates migrations integrations/agent-turn qa; then
+              .cargo 'rust-toolchain*' src crates migrations integrations/agent-turn \
+              deploy/native-pool integrations/native-pool qa; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
           else
             rc=$?
@@ -42,8 +48,7 @@ jobs:
           fi
       - if: steps.changes.outputs.run == 'true'
         run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          bash .github/scripts/install-ci-deps.sh \
             build-essential ca-certificates curl dbus-daemon git gnome-keyring \
             libsecret-tools libssl-dev pkg-config python3
 
@@ -54,7 +59,7 @@ jobs:
           TAR_OPTIONS: --no-same-owner
         with:
           node-version: '22'
-      - name: Exercise worker handoffs on SQLite and local workerd
+      - name: Verify worker handoffs and observer restartability on SQLite and local workerd
         if: steps.changes.outputs.run == 'true'
         run: |
           source .github/scripts/runner-rust.sh
@@ -67,3 +72,8 @@ jobs:
           python3 qa/test_codex_hook_upgrade.py
           python3 qa/agent_turn.py
           bash qa/ordinary-handoff.sh "$CARGO_TARGET_DIR/debug/tix" "$CARGO_TARGET_DIR/debug/tixology-native"
+          python3 -B qa/test_native_pool_observer_stop_gate.py
+          python3 -B qa/test_native_pool_observer_restartability.py native \
+            --cli "$CARGO_TARGET_DIR/debug/tix" --native-executable "$CARGO_TARGET_DIR/debug/tixology-native"
+          python3 -B qa/test_native_pool_observer_restartability.py workerd \
+            --cli "$CARGO_TARGET_DIR/debug/tix"

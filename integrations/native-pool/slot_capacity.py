@@ -10,18 +10,24 @@ import time
 
 QUEUE_ALERT = "open_for_3min_check_eligibility"
 SAMPLE_MAX_AGE = 60
+RESERVATION = "coordinator-reservation.json"
+OBSERVATION_ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError,
+                      AssertionError, ImportError, subprocess.SubprocessError)
 RELEASED_STATES = {"open", "completed", "awaiting_review", "reviewing", "held", "accepted"}
 
 
-def process_start(pid):
+def process_start(pid, *, inventory_stamp=False):
     """Return the process UID and start time, empty if missing, or None if unknown."""
     if type(pid) is not int or pid <= 0:
         return None
     ps = "/bin/ps" if Path("/bin/ps").exists() else "/usr/bin/ps"
     env = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
+    arguments = ["-p", str(pid), "-o", "stat=,uid=,lstart="] if inventory_stamp else [
+        "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid),
+    ]
     try:
         result = subprocess.run(
-            [ps, "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid)],
+            [ps, *arguments],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, env=env,
         )
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
@@ -35,6 +41,9 @@ def process_start(pid):
         return ""
     if len(fields) != 7 or not fields[1].isascii() or not fields[1].isdigit():
         return None
+    if inventory_stamp:
+        # Match the credential collector's stamp, including internal spacing.
+        return result.stdout.strip().split(maxsplit=1)[1]
     return " ".join(fields[1:])
 
 
@@ -93,15 +102,40 @@ def observe_slot(local, read_status, settled, clock=time.time, *, read_ready=Non
                 return {"state": "occupied", "expires_at": expiry}
             if idle:
                 return {"state": "idle", "sampled_at": started, "ready": ready}
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AssertionError,
-            subprocess.SubprocessError):
+    except OBSERVATION_ERRORS:
         pass
     return {"state": "unknown"}
 
 
 def latest_binding(slot):
-    return max(slot.glob("loop/claim-*/binding.json"),
+    return latest_loop_binding(slot / "loop")
+
+
+def latest_loop_binding(loop):
+    return max(loop.glob("claim-*/binding.json"),
                key=lambda path: (path.stat().st_mtime_ns, path), default=None)
+
+
+def observe_reserved_slot(slot, guardian, number, clock):
+    from native_pool import observe_coordinator_reservation
+
+    evidence = observe_coordinator_reservation(
+        slot, lambda: guardian.selected(slot, number), guardian, guardian.signed_status, clock,
+    )
+    if not evidence:
+        return {"state": "unknown"}
+    row = {"state": "occupied", "expires_at": evidence["signed"]["expires_at"],
+           "reserved_supervisor_pid": evidence["launcher"]["pid"]}
+    output = evidence["checkout"].parent
+    stamps = []
+    for name in ("actual-host.log", "actual-host.err"):
+        try:
+            stamps.append((output / name).lstat().st_mtime)
+        except OSError:
+            pass
+    if stamps:
+        row["reserved_output_age"] = max(0, int(clock() - max(stamps)))
+    return row
 
 
 def read_eligible(command, candidates, deadline, clock):
@@ -129,11 +163,46 @@ def read_eligible(command, candidates, deadline, clock):
     return matching
 
 
-def observe_slots(pool, guardian, candidates, clock=time.time):
+def reservation_present(slot):
+    """Treat unreadable reservation evidence as a fence."""
+    try:
+        (slot / RESERVATION).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def observe_slots(pool, guardian, candidates, clock=time.time, *, reservations_only=False, numbers=None):
+    reserved_unknown = {"state": "unknown", "coordinator_reserved": True}
+
     def sample(number):
         slot = pool / f"slot-{number}"
+        marker = slot / RESERVATION
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return reserved_unknown
+        else:
+            try:
+                row = observe_reserved_slot(slot, guardian, number, clock)
+                return {**row, "coordinator_reserved": True}
+            except OBSERVATION_ERRORS:
+                return reserved_unknown
+        if reservations_only:
+            return None
 
         def local():
+            # A coordinator can reserve the slot during the signed read.
+            try:
+                marker.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError("slot is reserved")
             identity = guardian.selected(slot, number)
             path = latest_binding(slot)
             binding = None
@@ -157,9 +226,18 @@ def observe_slots(pool, guardian, candidates, clock=time.time):
                 candidates, deadline, clock,
             )
 
-        return observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
+        row = observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
+        return reserved_unknown if reservation_present(slot) else row
 
-    return {f"slot-{number}": sample(number) for number in (1, 2, 3)}
+    rows = {}
+    if numbers is None:
+        roster = getattr(guardian, "builder_numbers", None)
+        numbers = roster(pool) if roster is not None else (1, 2, 3)
+    for number in numbers:
+        row = sample(number)
+        if row is not None:
+            rows[f"slot-{number}"] = row
+    return rows
 
 
 def queue_candidates(states):

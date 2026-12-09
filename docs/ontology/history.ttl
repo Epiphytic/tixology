@@ -4498,110 +4498,6 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :history :includes :workflowRoleHoldQualificationChange.
 
-:history :includes :workflowLifecycleAdmissionRollbackChange.
-
-:workflowLifecycleAdmissionRollbackChange a pr:;
-no: 141; :url <pull/141>; s: 'merged';
-m: c:780026ce792982b9db3c4d69e728e8a542a39616; at: '2026-12-09T11:10:26Z'^^dt:;
-l: 'test(workflow): verify rollback when lifecycle admission is refused';
-ev: <pull/141/files>, c:eaeeca4b9eb73855422b28f994572dd9ee154c02,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1435>;
-v: 'PR 141 targets PR 138. Native W2a records 1434 and 1436 document the assignment and submitted QA. A fresh coordinator replay on SQLite and local workerd took 70.410 seconds including initial builds.';
-i: 'workflow-handoffs-2a';
-f: :workflowLifecyclePreviewPackagesChange;
-on: :workflowLifecycleAdmissionRollback, :workflowLifecyclePreviewPackages, :workflowRuntimePinning, rg:;
-n: 'Use the exact two version 0.3.0-preview package files from the PR 138 revision. Pin the built-in workflow to a tix before the refusal test. Record a signed phase receipt for that tix.';
-n: 'Use disposable Native SQLite and local Workerd. Compare the signed workflow status, work revision and ready queue on the two hosts.';
-n: 'The two repository ontology graphs record the scope and evidence for this admission test.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1433>,
-  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_admission_rollback.py, st:, ht:, ot:;
-v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_admission_rollback.py -v. The test examines the signed status, project tables and task watch after each refusal. A subsequent signed claim makes sure that the task watch sends notifications.'.
-
-:history :includes :workflowLifecycleDefaultAdmissionChange.
-
-:workflowLifecycleDefaultAdmissionChange a :Change;
-l: 'Test lifecycle workflow package refusal on default hosts';
-i: 'workflow-handoffs-2a';
-in: :workflowLifecycleAdmissionRollbackChange;
-f: :workflowLifecycleAdmissionRollbackChange;
-on: :workflowLifecycleDefaultAdmission, :workflowLifecyclePreviewPackages, :workflowProjectPackageAdmission,
-  :workflowProjectActivation, :workflowRuntimePinning, rg:;
-n: 'Use the exact predetermined-tree and suggestion-pool version 0.3.0-preview package files from PR 138. Start native SQLite and local workerd with their default builds.';
-v: 'Native W2a turns 1449 and 1463 identify the default-build milestone and its submitted test. The live hourly sample at 11:04:48 UTC observed slot 2 pass that assigned test.';
-ev: <pull/141/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1462>;
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1448>,
-  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_default_admission.py, st:, ht:, ot:;
-v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_default_admission.py -v. The test compares signed tix, queue and activation reads and project tables before and after package admission, activation and explicit acceptance attempts. A subsequent ordinary claim checks that the tix is still eligible.'.
-:history :includes :workflowLifecycleStagedAdmissionChange.
-
-:workflowLifecycleStagedAdmissionChange a pr:;
-v: 'Signed native 1527 and 1532 identify original submission 35b8d760d4928acf4404c53197ebe0c6f2d77fda. The five staged-admission and worker-build cases passed there. The older rollback fixture on local workerd exceeded its cold-start deadline once, then passed in 12.003 seconds.';
-v: 'The cumulative five-case suite on public a53e78d8 passed in 581.439 seconds. A separate replay on that revision used corrected immutable schema 52 source 8ef267c4 and schema 53 source c24d28da before schema 54. The ordinary unittest case passed on native SQLite and local workerd in 100.878 seconds with manifest SHA-256 fc587f44bc14d8143bac4addd781f91f9b7995bbba9889351340e2635c7a1fc5. These checks exercised staged receipts only.';
-ev: c:a53e78d83eb0aebbaea6944786751def0bf29996, c:c24d28da45bc45b7be000fb707f6ba384f10a8b7, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1526>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1531>;
-n: 'The initial fixture reported the PR 138 package revision as the harness revision and hashed one test file. The corrected fixture verifies the checked-out inputs against the tested revision and hashes a versioned source manifest. Build-time identity comparisons remain distinct from independent build provenance. The receipt schema remains 54.';
-v: 'Five cold cases passed in 529.214 seconds on ea57b14b7cd58f9abc53a4d941864ac04b5a540a. Native SQLite and local workerd checks cover pinned schema 52 and 53 upgrades, concurrent admission and receipt replay, default refusal and unconfigured preview refusal. The versioned harness manifest SHA-256 was fc587f44bc14d8143bac4addd781f91f9b7995bbba9889351340e2635c7a1fc5.';
-ev: <pull/144/files>, qa:test_lifecycle_staged_admission.py, qa:test_lifecycle_worker_build.py, qa:workflow_preview_gate.py;
-no: 144; :url <pull/144>; s: 'open';
-v: 'All three qualification cases passed against frozen revision fddcf359 on native SQLite and local workerd in 191.598 seconds, covering default, preview and upgrade behavior across schema versions 52, 53 and 54. An earlier run mixed QA and cached worker revisions and was excluded.';
-ev: c:fddcf35906db67679523b8d18f7596608aec2efd, <pull/144/files>;
-v: 'The corrected coordinator fixture ran the default, preview and upgrade cases on native SQLite and local workerd in 541.080 seconds. It used engine e6b05520a75541f9fe1aaeb798d6465d71b5fba8, PR 138 harness ebc8ad90fcb919beff059f0f6328d82d4349c585 and harness SHA-256 5be7d41c57937466cbe5c50aafa2c32f767532f489714d39389e5d26ef586af5.';
-ev: <pull/142>, c:f07b6663fa7b15b8f38cf0324b4cc6e37e818a2f;
-v: 'Signed turn 1481 records three cold local workerd startup failures from the qualification harness. A deterministic fixture failed first and then passed after the harness built each source and feature variant into a private directory before starting Wrangler. The QA correction keeps the default and preview outputs separate.';
-ev: qa:test_lifecycle_worker_build.py, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1480>;
-l: 'feat(workflow): stage single-digest lifecycle preview admission';
-i: 'w2b-single-digest-lifecycle-admission';
-f: :workflowLifecyclePreviewPackagesChange, :w2cAtomicHandoffNotificationChange, :workflowRoleHoldQualificationChange;
-on: :workflowLifecycleStagedAdmission, :workflowProjectPackageAdmission, :workflowLifecyclePreviewPackages, mg:, rg:;
-n: 'Use the exact PR 138 package sources at ebc8ad90fcb919beff059f0f6328d82d4349c585. Store the package, fixture and engine identities in the staged admission receipt. Migration 0054 comes after the PR 133 migration 0052 and T4 migration 0053. Both repository graphs describe this change.';
-n: 'The predetermined-tree package digest is cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13. The suggestion-pool package digest is 7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4.';
-v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_staged_admission.py. The fixture uses signed requests on disposable native SQLite and local Workerd hosts. It checks the receipt read, the package and qualification binding checks, default refusal and preservation of the current activation.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
-ev: c:ebc8ad90fcb919beff059f0f6328d82d4349c585, c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62,
-  c:ff17b3debc22cea8683b93eaab01ba05b5e0eb8e,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1451>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1457>,
-  b:crates\/domain\/src\/workflow_lifecycle_admission.rs,
-  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/lib.rs,
-  ms:0054_workflow_lifecycle_staged_admissions.sql, qa:test_lifecycle_staged_admission.py, st:, ht:, ot:.
-
-:keepStagedAdmissionOutsideActivationAuthority a d:;
-l: 'Use a separate receipt table for staged admission';
-in: :workflowLifecycleStagedAdmissionChange;
-on: :workflowLifecycleStagedAdmission, :workflowProjectPackageAdmission, :workflowProjectActivation;
-n: 'Use a staged admission receipt as evidence of signed host intake only. The staged receipt cannot authorize managed activation. Keep the full qualification requirements for task handoffs and both approval gate modes.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1451>,
-  ms:0054_workflow_lifecycle_staged_admissions.sql, qa:test_lifecycle_staged_admission.py.
-
-:history :includes :workflowLifecyclePreviewPackagesChange.
-
-:workflowLifecyclePreviewPackagesChange a pr:;
-no: 138; :url <pull/138>; s: 'open';
-v: 'Signed W2a turn 1428 records the selector guard correction. The fixtures detected all 26 specified guard mutations across the two preview packages.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1427>;
-ev: <pull/138/files>, c:ddae5ac4961f3f5ea5187163e5090c520e9b059b,
-  <pull/138#pullrequestreview-6258463882>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1419>;
-v: 'Native W2a turn 1416 reports 45 transitions per pin in the two preview packages. On native SQLite and local workerd both package versions were rejected at admission before intake. The accepted test evidence qualifies package selection and pre-intake rejection.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1415>;
-l: 'Qualify two versioned workflow lifecycle packages';
-i: 'workflow-handoffs-2a';
-f: :workflowRoleHoldQualificationChange;
-on: :workflowLifecyclePreviewPackages, :workflowLifecycleQualification, :workflowPackageEvaluation, rg:;
-n: 'Use a separate version 0.3.0-preview Turtle package for each intake. Keep the existing package digests and managed admission rules. Use an explicit approval policy for the optional gate after technical review. Suggestion review remains a separate intake step.';
-n: 'Enable the shared preview parser when the CLI build enables workflow-role-preview. Keep preview guard validation disabled in the default CLI build.';
-n: 'The preview packages have no live adapter registration. On a preview host, the managed admission route rejects the version before intake. A project version still requires an approved adapter contract. Host lease disposition, checkpoint storage and notifications remain outside these tests.';
-n: 'This change records the package contract and the test evidence in both repository ontology graphs.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1396>,
-  b:crates\/workflow\/packages\/predetermined-tree-lifecycle-preview.ttl,
-  b:crates\/workflow\/packages\/suggestion-pool-lifecycle-preview.ttl,
-  b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_packages.rs,
-  b:crates\/workflow\/tests\/approval_gate_guard.rs, b:crates\/workflow\/tests\/lifecycle_conformance.rs,
-  b:crates\/cli\/Cargo.toml, b:crates\/cli\/tests\/workflow.rs, st:, ht:, ot:;
-v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview. The tests use one digest per intake. They check closeout with the approval gate disabled, closeout after approval, and rework after rejection. They also check declared boundary fixtures for stale revisions, repeated request identities, expired leases and the applicable approval policy.';
-v: 'The review correction adds selector tests for both packages. Each test changes one approval input with the other inputs valid. The tests check the independent reviewer and approval gate guards. They check each required evidence item for these transitions and rejection with no available rework.';
-v: 'Run cargo test --locked --offline --manifest-path crates/cli/Cargo.toml --test workflow. Repeat with --features workflow-role-preview to test CLI validation with the preview parser.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
-
 :workflowRoleHoldQualificationChange a pr:;
 no: 135; :url <pull/135>; s: 'merged'; m: c:ae4ab473adbd8253bc2f2ebbd316b9a7c8c77f65; at: '2026-12-09T19:50:53Z'^^dt:;
 ev: <pull/135/files>, c:5df9f6c6cdc89a628f1bdfa7635e99ea553d3c6e, c:7147292af61a4017d96875486fc2b3f9f4e887e3;
@@ -4716,66 +4612,6 @@ ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/dom
   cs:workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py.
 
 :history :includes :w2cBuildDispatchPreviewChange.
-
-:history :includes :workflowBuildStartTransitionIdentityChange.
-
-:workflowBuildStartTransitionIdentityChange a :Change;
-in: :workflowBuildStartSequenceChange;
-ev: <pull/117/files>;
-l: 'Record the selected transition in signed build start receipts';
-f: :workflowBuildStartSequenceChange, :boundedRdfStagingChange;
-i: 'workflow-handoffs-2a';
-on: :workflowBuildStartTransitionIdentity, :workflowBuildDispatchPreview, :migrations, rg:;
-n: 'New build start receipts contain the transition identifier. Exact replay returns the original receipt bytes. Migration 51 follows the command history and RDF staging migrations. Both repository ontology graphs record this change.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1271>,
-  c:6021e84e95c7959a1b27cbb38a2653c50f915e45, c:d58bc12162eb6bba9b8b2f92717b28d82d118099,
-  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  b:crates\/domain\/fixtures\/role-lease-build-dispatch-predetermined-tree.ttl,
-  b:crates\/workflow\/tests\/build_dispatch_conformance.rs, ms:0051_workflow_build_start_transition.sql,
-  b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
-v: 'Run build_dispatch_conformance to check the package digest and transition rules. Run workflow_build_dispatch_storage to check direct inserts and the existing update guard.';
-v: 'Run qa/workflow_build_dispatch_preview.py on native SQLite and local workerd. Compare the signed start and submit receipts with the declared transition rules. The fixture checks the workflow state and confirms that the phase-child builder-ready queue is empty. Compare the response bytes for each original receipt and its exact replay. Check new receipts on a clean install. Check earlier receipts after upgrades from schemas 46 and 50.'.
-
-:storeBuildStartTransitionFromPackage a d:;
-l: 'Record the transition identifier for a new build start';
-in: :workflowBuildStartTransitionIdentityChange;
-on: :workflowBuildStartTransitionIdentity;
-n: 'Record the transition identifier from package evaluation. Use an insert trigger to reject an absent or incorrect transition identifier. Keep the transition column NULL in earlier records. The existing update guard keeps those records unchanged.';
-ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  ms:0032_workflow_build_dispatch.sql, ms:0051_workflow_build_start_transition.sql,
-  b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py.
-
-:history :includes :workflowBuildStartSequenceChange.
-
-:workflowBuildStartSequenceChange a pr:;
-v: 'On native SQLite and local workerd the preview CLI signed start and dispatch across four host deaths, replayed the exact schema 50 start receipt after upgrade to 51, and verified expiry and builder replacement. Default hosts preserved 300 assertions after 44 to 51 upgrade and restart, and retained the command-history clock and receipt behavior. Twelve domain storage tests, two preview CLI tests and one default CLI test passed.';
-l: 'feat(workflow): check the signed build start sequence';
-no: 117; :url <pull/117>; s: 'open';
-v: 'Signed 1826 records all six hosted checks passing on 446d99ff: install, handoffs and four architecture preflights. The schema 50 to 51 qualification on SQLite and local workerd also rejected a fresh successor key with stale ordinal 1, accepted ordinal 2 and preserved both original replay receipts across restart.';
-ev: c:446d99ff8e8d02dd871933ecf9523233dd586506, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1825>;
-n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
-ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
-ev: <pull/117/files>, c:688caed76e895c967db8655bae3bb2f1d3c5c521;
-f: :workflowLifecycleQualificationChange, :w2cBuildDispatchPreviewChange;
-i: 'workflow-handoffs-2a';
-on: :workflowBuildStartSequence, :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, rg:;
-n: 'Use earlier build start receipts to calculate the sequence for the current workflow attempt. The server uses the existing start records and operation keys. Both repository ontology graphs record this change.';
-ev: c:dd364f68b651d88397f98970a25145b39d4de4d2,
-  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs,
-  <blob/main/crates/cli/tests/workflow_build.rs>, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
-v: 'Run qa/workflow_build_dispatch_preview.py for native SQLite and local workerd. The signed fixture checks stale sequences, stale revisions, conflicting operation keys and a concurrent start. It checks that a lease without a start does not increase the sequence. It closes the connection before it reads the start response. It then restarts the host and compares the replay receipt with the saved receipt. The migration test compares the pin, start receipts and migration receipts before and after the rejected request.';
-v: 'Run the signed fixture with --legacy-start-host-config. The previous host records a build start receipt from a request without expected_sequence. The new host returns the same receipt for the same request. If the request adds expected_sequence with the same operation key, the new host returns HTTP 409. The test compares the pin digest, migration generation, build start rows and migration rows before and after the two requests.';
-v: 'The domain test checks the original request fingerprint. The CLI test checks the signed body with and without the option. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
-
-:checkStartSequenceFromAttemptReceipts a d:;
-l: 'Use prior start receipts to calculate the build start sequence';
-in: :workflowBuildStartSequenceChange;
-on: :workflowBuildStartSequence;
-n: 'Calculate the sequence from earlier receipts for the same task and attempt. Check the sequence only for a new effect. Keep the original request fingerprint when expected_sequence is absent.';
-ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
-  ms:0032_workflow_build_dispatch.sql, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :fenceBuildStartByExactLeaseGeneration.
 
 :w2cBuildDispatchPreviewChange a pr:;
 l: 'feat(workflow): record builder start and explicit artifact dispatch';
@@ -4999,37 +4835,6 @@ ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
   w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py.
-
-:history :includes :w2cAtomicHandoffNotificationChange.
-
-:w2cAtomicHandoffNotificationChange a pr:;
-no: 142; :url <pull/142>; s: 'open';
-l: 'feat(workflow): commit handoff notifications with transition receipts';
-ev: <pull/142/files>, c:ff17b3debc22cea8683b93eaab01ba05b5e0eb8e,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1461>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1467>;
-n: 'PR 142 targets the schema 52 branch from PR 133. Native turn 1462 records the implementation qualification and signed turn 1468 identifies the immutable submitted source.';
-i: 'w2c-atomic-handoff-notification';
-f: :w2cBuildDispatchPreviewChange, :w2cSingleParentIntegrationPreviewChange,
-  :w2cTerminalCloseoutPreviewChange, :w2cChangedHeadPreviewChange, :w2cPhaseChildPreviewChange;
-on: :workflowHandoffNotifications, :workflowRuntimePinning, :workflowBuildDispatchPreview,
-  :workflowSingleParentIntegrationPreview, :workflowTerminalCloseoutPreview,
-  :workflowChangedHeadPreview, :workflowPhaseChildPreview, :workflowPluginQualification, mg:, rg:;
-n: 'The coordinator selected base 177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62 and reserved migration 0053 after version 52. Both repository graphs describe the same change.';
-n: 'Version 53 adds an internal journal for the supported handoffs on preview.7 through preview.11. The journal stores the request ID and server UTC time from each new receipt. The existing storage rules apply the workflow state and lease disposition in the same transaction.';
-v: 'Run qa/workflow_handoff_notification.py separately for native SQLite and local Workerd with signed requests. The fixture fails the transaction after the journal insert. It also closes the connection before reading a successful receipt and restarts the host before retry. It checks receipt identity, journal counts, state and lease generations. The closeout fixture also checks dependent readiness.';
-v: 'Use --previous-binary for the native schema 52 host. Use --previous-config for the local Workerd schema 52 host. Add --upgrade-only to run only the upgrade check. After upgrade to schema 53, replay returns the saved artifact receipt and leaves the journal empty. Dispatch of that artifact adds the first journal row with the new dispatch receipt.';
-ev: c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62, ms:0053_workflow_handoff_notifications.sql,
-  b:crates\/domain\/src\/lib.rs, qa:workflow_handoff_notification.py,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1444>,
-  st:, ht:, ot:.
-
-:recordWorkflowNotificationsWithReceipts a d:;
-l: 'Use the existing receipt transaction for each journal insert';
-in: :w2cAtomicHandoffNotificationChange;
-on: :workflowHandoffNotifications;
-n: 'Database triggers add the journal row during the receipt insert. The journal uses the existing receipt identity and time. The migration creates no journal rows for existing receipts.';
-ev: ms:0053_workflow_handoff_notifications.sql, qa:workflow_handoff_notification.py.
 
 :history :includes :w2cPhaseChildPreviewChange.
 
@@ -5787,14 +5592,28 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
 
 :history :includes :boundedRdfStagingChange.
 
+:history :includes :repositoryHistoryPublicationCapacityChange.
+
+:repositoryHistoryPublicationCapacityChange a pr:;
+no: 166; :url <pull/166>; s: 'open';
+v: 'Released v0.28.0 passed signed 8,191, 8,192, 8,193 and 8,219 statement cases on both hosts. A restricted direct read returned 8,191 of 8,192 statements successfully. A restricted manifest read failed. Released v0.27.0 rejected the required --operation option before publication on both hosts.';
+ev: <releases/tag/v0.28.0>, <releases/tag/v0.27.0>, <pull/92/files>;
+v: 'At 3e6d1194 the pinned CLI counted 8,219 wire statements in that exact history graph. The first sharded main publication requires the signed reader to be operational in each consumer context. Later revisions require their own preflight.';
+l: 'fix(deploy): publish and verify repository histories beyond one source';
+i: 'repository-history-publication-capacity';
+f: :boundedRdfStagingChange;
+on: :repositoryHistorySnapshots, :repositoryOntologies, :resumableRdfPublication, :rdfPublicationPreflightV1, rg:;
+n: 'The pinned CLI packed the merged PR 114 history into 8,191 statements and the PR 117 history into 8,277. One transfer accepts at most 8,192. The new repository publisher preserves the historical direct source format where it fits. Larger snapshots publish verified immutable shards before exposing the manifest. Operators distribute and qualify the signed reader with each consumer before switching the writer.';
+v: 'Disposable SQLite and local workerd qualified the pinned CLI with the direct PR 114 graph and the reconstructed PR 117 graph, repeat reads, boundary rejection and interrupted writes. Signed 1934 records a separate 2,657,194-byte graph containing 4,096 statements. Interrupted publication, restart, replay and reconstruction passed on both hosts in 8.70 and 8.19 seconds respectively. These are local service qualification results.';
+ev: <pull/166/files>, c:dcdffcf369b89aeac9813c1c99d894485bba9c13, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1885>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1933>, qa:repository_history_publication.py;
+:verifiedBy qa:repository_history_publication.py, test:repository_ontology.rs.
+
 :boundedRdfStagingChange a pr:;
 v: 'The complete claim-review and detached-claim-review suites on the corrected integration passed 13 tests on SQLite and 13 on workerd.';
 v: 'The hosted handoffs fixture expired its two-second predecessor before signed review acquisition. A controlled three-second delay reproduced HTTP 409 on SQLite and workerd. With a 15-second lease the fixture polls signed readiness until expiry and verifies that the same signer acquires a different generation and cannot replay the stale review. The delayed case passed in 15.85 seconds on SQLite and 15.60 seconds on workerd.';
 ev: <https://github.com/Epiphytic/tixology/actions/jobs/148380441257>, test:claim_review.rs;
 l: 'feat(api): stage RDF transfers under bounded project quotas';
 no: 114; :url <pull/114>; s: 'merged'; m: c:de2a037ad20932e39d43482d401ec027ca1e552c; at: '2026-12-09T19:58:28Z'^^dt:;
-v: 'The coordinator confirmed publication on dev at merge de2a037ad20932e39d43482d401ec027ca1e552c with schema 50.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840>;
 v: 'On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.';
 ev: c:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3, <actions/runs/48290064761/job/148254875526>;
 i: 'rdf-publication-c1';
@@ -6268,115 +6087,6 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 
 :history :includes :detachedReviewRoleEnrollmentChange.
-
-:history :includes :poolRolloverReplacedReviewReceiptChange.
-
-:keepNativePoolReassignmentCheck a d:;
-  n: "Apply the release receipt patch to a runtime with the expiry and reassignment patch. When a reassignment record exists, require the signed reassignment check for the recorded successor. Keep the checkout and stop if this check fails.";
-  l: "Keep the signed reassignment check after the release receipt upgrade";
-  on: :nativePoolRolloverReleaseReceipt;
-  on: :recoverExpiredReassignedNativeCheckout;
-  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>;
-  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-receipt.patch>;
-  ev: qa:test_native_pool_expired_reassignment.py;
-  ev: qa:test_native_pool_rollover.py;
-  in: :poolRolloverReplacedReviewReceiptChange.
-
-:pinNativePoolPredecessorRelease n: "Use the previous claim and generation to find the original release receipt if the slot has no saved operation ID. Require the signed receipt and a matching checkout commit before the slot saves the operation ID. Use the saved operation ID on retry.".
-
-:poolRolloverReplacedReviewReceiptChange n: "The independent review requested changes to the same-task reclaim. The first candidate could switch the checkout to reviewed main when the slot received a new claim for the same task. The corrected candidate kept the verified checkout for the new claim.";
-  n: "The original isolated candidate used migration 47. The separate service candidate adds the receipt index at schema 52. The index uses the existing receipts.";
-  n: "The original release receipt patch did not apply to the installed PR 145 guardian and rollover at main revision 8d00cebd. The rework makes the release receipt patch apply after the expiry and reassignment patch. It keeps the signed reassignment check for a checkout with a saved reassignment record.";
-  on: :observeRetainedNativeCheckoutHost;
-  on: :recoverExpiredReassignedNativeCheckout;
-  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/history.ttl>;
-  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/qa/detached_release_upgrade.py>;
-  ev: <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/qa/tests/detached_claim_review.rs>;
-  ev: c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62;
-  ev: c:8d00cebd166d0fb64e54602340a9c713ae9f7ec6;
-  ev: c:8ef267c4d522a74f69635261522e70595103127e;
-  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1367>;
-  f: :nativePoolExpiredReassignedCheckoutChange;
-  v: "Fourteen isolated operator tests passed on the earlier candidate. The tests checked changes-requested reclaim, lease expiry with and without a stale restart record, and reuse of an older active record.";
-  v: "Run python3 -B qa/test_native_pool_rollover.py with TIXOLOGY_POOL_TEST_RUNTIME set to the earlier source fixture. Run the same command with the installed PR 145 source fixture. All 16 tests passed for each fixture. These tests check first installation, reapplication, rollback, and retention of the verified candidate checkout.";
-  v: "Run qa/test_native_pool_expired_reassignment.py with the patched runtime directory. All eight local operator cases passed. The two signed host cases require --host.";
-  v: "Run qa/test_native_pool_retained_checkout.py with --runtime set to the patched runtime and --observer set to deploy/hourly-build-check. All three cases passed. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs.";
-  v: "The earlier signed upgrade fixture checked schema 50 to 52 and 51 to 52 on native SQLite and local Workerd. The original release receipt bytes did not change. The fixture also checked fresh and reopened stores, a missing index and an incompatible index.";
-  v: "The signed tests on the earlier service candidate read the original receipt after a later claim submits its release. They check denial for a different signer, an incorrect task or generation, and a signer that lost CLAIM authority.";
-  v: "The source fixture digests matched SHA256SUMS. In a fresh extraction of the installed PR 145 runtime, git apply --check rejected the original PR 133 patch at guardian.py:2 and rollover.py:9.".
-
-:keepNativePoolReassignmentCheck n: "Check for signed completion of the previous task before the guardian checks for a reassignment checkpoint. The checkpoint still prevents use of a detached release receipt to treat an active previous task as settled.";
-  n: "If signed status shows a claim for the previous generation, the guardian does not use the detached release path. This check also applies when there is no checkpoint.".
-
-:limitNativePoolPartialReceiptInstall a d:;
-  n: "Load the regulated receipt check only for a detached restart. If the module is missing, stop the detached restart before the receipt read. The generic guardian can still start and check signed completion.";
-  l: "Keep signed completion available during a partial receipt installation";
-  on: :nativePoolRolloverReleaseReceipt;
-  on: :supervisedWorkerLoop;
-  ev: <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-receipt-generic.patch>;
-  ev: qa:test_native_pool_rollover.py;
-  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1734>;
-  in: :poolRolloverReplacedReviewReceiptChange.
-
-:poolRolloverReplacedReviewReceiptChange n: "Independent review of fcc2ed49 found two problems on the installed PR 145 runtime. The generic patch could install without the shared receipt module. The generic guardian then failed to start. An existing reassignment checkpoint also prevented recovery after signed status confirmed completion of the previous task.";
-  ev: c:fcc2ed49ee345eb050cae3d612e151ef2345542c;
-  ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1734>;
-  v: "The regression test applies only the generic patch and checks the completed and detached restart paths. The regulated guardian test checks signed completion with a checkpoint and a claim for the previous generation with and without a checkpoint.".
-
-:poolRolloverReplacedReviewReceiptChange a pr:;
-v: 'On the cumulative schema 51 parent d58bc121, signed HTTP upgrade fixtures passed on native SQLite and local workerd from both schema 50 and 51 to 52. The fresh combined suite passed 16 cases on each host.';
-ev: <pull/117>, qa:detached_release_upgrade.py;
-l: 'fix(pool): recover the original release when a later handoff replaces it';
-no: 133; :url <pull/133>; s: 'open';
-v: 'Run qa/detached_release_upgrade.py with native SQLite and local workerd. Signed HTTP fixtures on both hosts upgraded 50 to 52 and 51 to 52, checked fresh and reopened stores, added a missing index, rejected an incompatible index and preserved original release receipt bytes. At 100,000 receipts the index reduced median hit time from 39.79 ms to 5.4 microseconds and miss time from 41.21 ms to 5.0 microseconds. The index used 17,072,128 bytes in the measured fixture.';
-ev: qa:detached_release_upgrade.py; ev: <pull/133/files>, c:8a6f0de36ea6a5b4e5b2ab43ed9c7c14c03e1f18;
-n: 'The original isolated candidate used migration 47. In the cumulative branch the index-only migration follows workflow transition migration 51 at version 52. Both versions use existing immutable detached release receipts.';
-v: 'The corrected native pool templates passed 14 operator tests. Independent Claude Opus approved the corrected source. The loopback fixture selects its temporary dev origin while preserving the release validation checks.';
-ev: c:d643f356698c43cfe8601f1be2cfa84c79aa67fd;
-i: 'pool-rollover-replaced-review-receipt';
-v: 'After native successor b18f7029, twelve signed upgrades to schema 52 passed on SQLite and workerd, with both prior and installed operator templates starting from schemas 47, 50 and 51. The schema 47 Worker matched the serving PR 134 and PR 145 artifact. Both templates passed 17 operator cases, actual expiry and reassignment passed ten cases on each host, and all three installed retained-checkout checks passed. The staged loopback runtime retained its operator module when the endpoint was rebound.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1735>, qa:detached_release_upgrade.py, qa:test_native_pool_rollover.py;
-n: 'Signed 1721 and 1727 record the original receipt patch failing to apply after PR 145 and the native correction fcc2ed49 preserving both checkpoint recovery and the generic receipt path. The signed upgrade fixture now stages expired_reassignment.py when the installed guardian imports it.';
-v: 'On both the legacy and installed PR 145 templates, the corrected operator passed 16 regressions. All eight signed service upgrades passed across those two templates, schema 50 or 51 to 52, and SQLite or workerd. Actual expiry and reassignment passed ten cases per host, and fresh-install retained checkout observation passed three.';
-ev: <pull/145/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1720>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1726>, qa:detached_release_upgrade.py, qa:test_native_pool_rollover.py, qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py;
-f: :ordinaryWorkerHandoffReleaseChange;
-on: :nativePoolRolloverReleaseReceipt, :detachedReleaseReceiptByClaim, :ordinaryDetachedWorkerHandoff,
-  :supervisedWorkerLoop, rg:;
-n: 'The slot kept the checkout from an earlier claim. The latest handoff read returned the receipt for a different claim generation. The slot stopped three times.';
-n: 'The slot used its original signer to read the release receipt by operation ID. The receipt matched the owner, claim, generation, artifact and revision. The saved operation ID let the slot start the successor.';
-n: 'The candidate adds a signed read for the original release receipt for an exact claim and generation. The index uses existing receipt data.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review. The signed tests read the original receipt after a later claim submits its release. They check denial for a different signer, an incorrect task or generation, and a signer that lost CLAIM authority.';
-v: 'The signed detached_claim_review suite passed all six tests on native SQLite and all six on local Workerd.';
-v: 'An isolated native SQLite test recorded two releases for the same task on schema version 46. After upgrade to provisional schema version 47, the signed claim lookup returned the original receipt. A fixture inserted a second match for the same claim and generation. The signed read then returned HTTP 409.';
-n: 'The coordinator reserved migration 0052 for integration after schema version 51. The separate integration check covers the cumulative SQLite and local Workerd schemas.';
-n: 'The independent review requested changes to the same-task reclaim. The previous candidate could switch the checkout to reviewed main when the slot received a new claim for the same task.';
-v: 'Run python3 -B -m unittest qa.test_native_pool_rollover with TIXOLOGY_POOL_TEST_RUNTIME set to the staged runtime source. The fixture uses a temporary Git checkout and a controlled CLI. It checks a later release on the same task, incorrect receipt fields, an incorrect hold checkpoint, worktree changes, and install, upgrade and rollback.';
-v: 'All ten runtime fixture tests passed on the first candidate. The guardian fixture checks recovery of an idle slot with the exact release receipt.';
-v: 'The reclaim tests compare the checkout commit before and after changes-requested review, lease expiry with and without a stale restart record, and reuse of an older active record. The tests check that the launcher stops for a dirty worktree, a different signer, and ambiguous previous bindings.';
-ev: <pull/133/files>, c:8a6f0de36ea6a5b4e5b2ab43ed9c7c14c03e1f18,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1341>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1351>,
-  b:integrations\/native-pool\/rollover-receipt.patch, b:integrations\/native-pool\/rollover-receipt-generic.patch,
-  b:integrations\/native-pool\/README.md,
-  b:crates\/domain\/src\/task_detached_review.rs, b:migrations\/0052_detached_review_claim_receipts.sql,
-  test:detached_claim_review.rs, qa:test_native_pool_rollover.py, st:, ht:, ot:.
-
-:pinNativePoolPredecessorRelease a d:;
-l: 'Save the exact release before worktree rollover';
-in: :poolRolloverReplacedReviewReceiptChange;
-on: :nativePoolRolloverReleaseReceipt, :detachedReleaseReceiptByClaim;
-n: 'Use the previous claim and generation to find the original release receipt if the slot has no saved operation ID. Require the exact receipt and a matching worktree head before the slot saves the operation ID. Use the saved operation ID on retry.';
-ev: b:integrations\/native-pool\/rollover-receipt.patch, test:detached_claim_review.rs, qa:test_native_pool_rollover.py.
-
-:keepNativePoolSameTaskCheckout a d:;
-l: 'Keep the verified checkout for a new claim of the same task';
-in: :poolRolloverReplacedReviewReceiptChange;
-on: :nativePoolRolloverReleaseReceipt, :supervisedWorkerLoop;
-n: 'Compare the new claim generation and signer with the current signed task status. Compare the release receipt with the checkout commit after a review submission. Keep the checkout at that commit when the slot starts the new claim.';
-n: 'When there is no release receipt, use the recorded checkout commit and the retained binding for the previous claim. Require settled task journals. The launcher stops when these checks fail.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1351>,
-  b:integrations\/native-pool\/rollover-receipt.patch, b:integrations\/native-pool\/README.md, qa:test_native_pool_rollover.py.
 
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
@@ -6893,38 +6603,3 @@ ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
   <blob/main/docs/spiffe-loopback-qualification.md>, st:, ht:, ot:.
-
-
-:history :includes :stagedRdfValidationChange.
-
-:stagedRdfValidationChange a pr:;
-no: 167; :url <pull/167>; s: 'open';
-n: 'The final correction bounds scratch-row cleanup by row count. Two distinct publications of 8,192 statements in 64 parts required 66 advances to create. At d113939b late changes to the 1,606,388-byte and 1,869,558-byte shapes required 429 and 518 advances, respectively. At 3854c22d the same changes required 334 and 393 on both SQLite and workerd, within the 512-advance limit of the validation-capable CLI for these workloads.';
-v: 'On the final 3854c22d source, the independent 8,192-statement equivalent relabelling profile took 424 advances on both hosts. Maximum persisted control state was 1,089 bytes and cumulative control writes were 239,958 bytes. The largest observed advance in concurrent local runs was 193.11 ms on SQLite and 114.12 ms on workerd. The earlier 232-advance measurement below belongs only to 63b4fa32.';
-v: 'Both hosts passed the restored 128-cycle comparison, the edited 301-statement list, the 60,000-byte legacy literal replacement and the 44, 50 and 54 upgrade and pinned-client rollback cases. Signed 2019 records the separate PR 166 publisher transition: v0.28 could read on schema 55 but a new staged write required a validation-capable CLI; the successor resumed and verified the repository publication. The 8,192-statement operator profiles are recorded in the signed turn evidence.';
-ev: c:f525a05dc2338ae0363a4bd74f09c232055cba0f, c:63b4fa32b1a21f2e637919ce69f486a24187c7e7, c:d113939b195ee998d0322dfaf6db6a37629f7091, c:3854c22d744f2ac7749079b489cc4e46f7c97164, <blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/src/imports/stage/validation/blank.rs>, <blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/src/imports/stage/validation/blank/search.rs>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2016>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2027>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=2035>, <blob/3854c22d744f2ac7749079b489cc4e46f7c97164/crates/domain/tests/authority/rdf_stage.rs>, qa:rdf_semantic_revisions.py;
-v: 'Signed 1999 records independent SQLite and workerd qualification of normalized 63b4fa32. The reordered 8,192-assertion, two-blank-node input required 232 advances. The maximum persisted progress was 1,089 bytes and the cumulative 157,014 bytes, compared with 277,304 and 13,815,940 at f525a05d. Maximum advance time was 96.32 ms on SQLite and 32.62 ms on workerd. A 60 KB legacy literal replacement took ten advances with at most 494 persisted progress bytes. Both hosts committed version two of the edited 301-statement list and passed the 44, 50 and 54 upgrade and CLI rollback cases.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1998>;
-n: 'Independent comparison of schema 54 and the first schema 55 candidate reproduced rejection of a 301-statement list that previously published. The correction covers that list, long literals and the 129-statement relabelled component. Signed 1980 records the intermediate 8,192-statement regression. Signed 1991 records the subsequent normalized SQLite validation and benchmark.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1955>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1979>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1990>;
-l: 'feat(api): validate RDF publication in bounded durable slices';
-n: 'PR 167 targets the qualified schema 54 projection. The change adds schema 55 for direct staged publications. Submission of a staged proposal remains a separate phase.';
-v: 'Signed 1932 records fresh native SQLite and workerd qualification at d3ba7e2a. On 44→55 upgrades the one- and four-part cases wrote zero final payload rows both with and without 128 MiB reservation saturation. Both hosts also passed 50 and 54 upgrade and publisher migration and rollback checks. The original pinned client required replacement for staged writes on schema 55.';
-n: 'The test-only successor a793bccc adds 130 reordered blank components spanning more than 48 KiB, a 96-node cycle spanning a persisted 1,024-step search frontier, and a saturated schema 54 upgrade.';
-ev: c:e3829f428734bad717296598d96eac6ed787c893, c:d3ba7e2abaa6cdf97ed944f82d93795270a11047, c:a793bccc4916ae683213bb33362762ac06b17d01, <pull/167/files>, qa:rdf_publisher_upgrade.py, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1931>;
-i: 'rdf-publication-c2';
-f: :boundedRdfStagingChange, :planAtomicRdfPublication;
-on: :stagedRdfValidation, :resumableRdfPublication, :immutableRdfRevisionIndex, rf:, rg:, :migrations;
-n: 'Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.';
-n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison persists its matching frontier between bounded advances. The initial implementation returned HTTP 413 for a component larger than one slice. The normalized successor walks indexed incidence across slices, preserving the total matching-work ceiling.';
-n: 'Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.';
-v: 'On the schema 50 base, the signed native fixture published a staged source without an advance request. The fixture requires HTTP 409 for that request.';
-v: 'Run qa/rdf_validation_fence.py on disposable native SQLite and local workerd. The fixture checks a restart during validation and a repeated commit of the same event.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
-ev: linkedRdfPlan:, <pull/44/files>, c:de2a037ad20932e39d43482d401ec027ca1e552c,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=910>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1847>,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1848>,
-  b:crates\/domain\/src\/imports\/stage\/validation.rs, ms:0055_rdf_validation_generation.sql,
-  qa:rdf_validation_fence.py, st:, ht:, ot:.

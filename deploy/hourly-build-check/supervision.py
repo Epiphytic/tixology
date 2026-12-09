@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -23,6 +24,8 @@ QUEUE_WINDOW = 8
 VERIFICATION_VERSION = 3
 WORK_OPERATIONS = {"build", "edit", "test", "diagnostic"}
 BINDING_FIELDS = ("origin", "project", "ticket", "signer", "generation", "claim")
+OBSERVATION_ERRORS = (OSError, KeyError, TypeError, ValueError, RuntimeError, AssertionError,
+                      subprocess.SubprocessError, sqlite3.Error)
 CLAIM_ISSUES = {"claim_unverified", "claim_mismatch", "lease_not_fresh", "claimed_without_host"}
 
 
@@ -322,15 +325,21 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
             result["operator_error"] = type(error).__name__
         pending = initial["issues"]
         while True:
-            after = observe()
-            write_json(state / "observed-post.json", after)
-            final = reconcile(pending, after, assess(after, clock()))
-            pending = final["issues"]
-            if final["state"] == "unresolved":
-                retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
-            result.update(final, sampled_at=after["sampled_at"], operation="observed", retry_after=retry)
+            try:
+                after = observe()
+                final = reconcile(pending, after, assess(after, clock()))
+            except OBSERVATION_ERRORS as error:
+                result.update(state="unresolved", observation_error=type(error).__name__)
+            else:
+                write_json(state / "observed-post.json", after)
+                pending = final["issues"]
+                result.pop("observation_error", None)
+                result.update(final, sampled_at=after["sampled_at"])
+            if result["state"] == "unresolved":
+                retry = max(retry, result["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
+            result.update(operation="observed", retry_after=retry)
             write_json(durable, result)
-            if final["state"] in HEALTHY or not wait():
+            if result["state"] in HEALTHY or not wait():
                 break
         if finish:
             finish(result)

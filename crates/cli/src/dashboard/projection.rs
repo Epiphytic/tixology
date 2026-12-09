@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::{
     Method, Request, action_commands::ActionCommand, claim_commands::TicketCommand, validate_id,
-    validate_path,
+    validate_path, workflow_review::lower_hex,
 };
 
 type ReadResult = Result<Value, u16>;
@@ -14,6 +14,21 @@ const PHASE_LIMIT: usize = 128;
 const RETAINED_ACTIONS: usize = 128;
 const RETAINED_COMMENTS: usize = 64;
 const RUN_PATH_LIMIT: usize = 24;
+const COMMAND_PAGE_LIMIT: usize = 20;
+
+pub(super) fn task_target(target: &str) -> Option<(&str, Option<&str>)> {
+    let tail = target.strip_prefix("task/")?;
+    let (id, after) = tail
+        .split_once('/')
+        .map_or((tail, None), |(id, after)| (id, Some(after)));
+    (validate_id(id).is_ok() && after.is_none_or(|after| lower_hex(after, 32)))
+        .then_some((id, after))
+}
+
+pub(super) fn agents_target(target: &str) -> Option<&str> {
+    let id = target.strip_prefix("agents/")?;
+    validate_id(id).is_ok().then_some(id)
+}
 
 pub(super) struct Projection {
     project: String,
@@ -68,6 +83,7 @@ struct Timeline {
     action_cursor: Option<String>,
     comments: VecDeque<Value>,
     actions: VecDeque<Value>,
+    command_actions: VecDeque<Value>,
 }
 
 impl Projection {
@@ -104,13 +120,13 @@ impl Projection {
         mut pending: impl FnMut(&Run<'_>) -> Option<Pending>,
     ) -> ReadResult {
         let active = self.active.take();
-        let task = match target {
-            "phase" => None,
-            path => Some(
-                path.strip_prefix("task/")
-                    .filter(|id| validate_id(id).is_ok())
-                    .ok_or(404u16)?,
-            ),
+        let task = if target == "phase" {
+            None
+        } else if let Some(id) = agents_target(target) {
+            Some((id, None, false))
+        } else {
+            let (id, after) = task_target(target).ok_or(404u16)?;
+            Some((id, after, true))
         };
         let raw_root = read_node(&mut read, &self.root)?;
         let root = Node::read(&raw_root)
@@ -122,8 +138,8 @@ impl Projection {
                         .is_none_or(|path| path == node.path)
             })
             .ok_or(404u16)?;
-        let Some(task) = task else {
-            return phase(&mut read, root);
+        let Some((task, after, include_commands)) = task else {
+            return phase(&mut read, &self.project, root);
         };
         let raw_node = read_node(&mut read, task)?;
         let node = Node::read(&raw_node)
@@ -136,10 +152,12 @@ impl Projection {
                 ..Timeline::default()
             });
 
-        status(&mut read, &node)?;
+        status(&mut read, &node, "")?;
         let more_comments = timeline.comments(&mut read)?;
         let more_actions = timeline.actions(&self.project, &mut read)?;
-        let mut current = status(&mut read, &node)?;
+        let command_history =
+            include_commands.then(|| command_history(&mut read, &self.project, task, after));
+        let mut current = status(&mut read, &node, "")?;
         let mut claimant = verified_claim(&current);
         let mut runs = timeline.runs(&claimant);
         let mut queried_local = false;
@@ -149,7 +167,7 @@ impl Projection {
                 pending(run).map(|value| json!({"reports":value.reports,"delivery":"pending"}));
         }
         if queried_local {
-            current = status(&mut read, &node)?;
+            current = status(&mut read, &node, "")?;
             let now_claim = verified_claim(&current);
             if now_claim != claimant {
                 claimant = now_claim;
@@ -163,25 +181,38 @@ impl Projection {
             return Err(404);
         }
         let has_more = more_actions || more_comments;
+        let last_activity = [
+            timeline.comments.back(),
+            timeline.actions.back(),
+            timeline.command_actions.back(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["received_at"].as_i64())
+        .max();
         let result = json!({
             "task": { "id": node.id, "path": node.path, "title": node.title, "status": current["status"] },
             "claim": claimant,
             "latest_comment": if more_comments { None } else { timeline.comments.back() },
-            "last_activity": timeline.comments.back().into_iter().chain(timeline.actions.back())
-                .filter_map(|row| row["received_at"].as_i64()).max(),
+            "command_history": command_history,
+            "last_activity": last_activity,
             "comments": timeline.comments,
             "actions": timeline.actions.iter().map(|action| &action["event"]).collect::<Vec<_>>(),
             "runs": runs,
             "catching_up": has_more,
             "recent_only": timeline.actions.len() == RETAINED_ACTIONS || timeline.comments.len() == RETAINED_COMMENTS,
-            "instrumentation": if timeline.actions.is_empty() { "unavailable" } else { "reported" },
+            "instrumentation": if timeline.actions.is_empty() && timeline.command_actions.is_empty() { "unavailable" } else { "reported" },
         });
         self.active = Some(timeline);
         Ok(result)
     }
 }
 
-fn phase(read: &mut impl FnMut(Request) -> ReadResult, root: Node<'_>) -> ReadResult {
+fn phase(
+    read: &mut impl FnMut(Request) -> ReadResult,
+    project: &str,
+    root: Node<'_>,
+) -> ReadResult {
     let graph = read(Request::post(
         "/exports/jsonld",
         json!({"mode":"subtree","id":root.id}),
@@ -205,7 +236,7 @@ fn phase(read: &mut impl FnMut(Request) -> ReadResult, root: Node<'_>) -> ReadRe
         ("completed", 0),
     ]);
     for (node, row) in nodes.iter().take(PHASE_LIMIT) {
-        let raw = match status(read, node) {
+        let (raw, command) = match phase_status(read, project, node) {
             Ok(value) => value,
             Err(404) if node.id != root.id => continue,
             Err(error) => return Err(error),
@@ -217,7 +248,11 @@ fn phase(read: &mut impl FnMut(Request) -> ReadResult, root: Node<'_>) -> ReadRe
         if let Some(count) = counts.get_mut(state).filter(|_| state != "total") {
             *count += 1;
         }
-        entries.push(json!({"id":node.id,"title":node.title,"path":node.path,"status":state}));
+        entries.push(json!({
+            "id":node.id,"title":node.title,"path":node.path,"status":state,
+            "latest_command_unavailable":command.is_err(),
+            "latest_command":command.ok().flatten(),
+        }));
     }
     if !visible.values().any(|(id, _)| *id == root.id) {
         return Err(404);
@@ -251,14 +286,134 @@ fn phase(read: &mut impl FnMut(Request) -> ReadResult, root: Node<'_>) -> ReadRe
     )
 }
 
+fn phase_status(
+    read: &mut impl FnMut(Request) -> ReadResult,
+    project: &str,
+    node: &Node<'_>,
+) -> Result<(Value, Result<Option<Value>, u16>), u16> {
+    let raw = status(read, node, tixology::TASK_STATUS_LATEST_COMMAND_QUERY)?;
+    let Some(enrichment) = raw.get("latest_command_execution") else {
+        let command = read_commands(read, project, node.id, "/latest", 1)
+            .map(|(mut entries, _)| entries.pop());
+        return match command {
+            // A 404 can mean the route is absent or this tix is no longer readable.
+            Err(404) => Ok((status(read, node, "")?, command)),
+            Err(401) => Err(401),
+            Err(403) => Err(404),
+            _ => Ok((raw, command)),
+        };
+    };
+    let command = match enrichment.get("entry") {
+        Some(Value::Null) => Ok(None),
+        Some(entry) => {
+            let record_prefix = format!("urn:tixology:command-executions:{project}:{}:", node.id);
+            command_entry(entry, &record_prefix).map(Some)
+        }
+        None => Err(503),
+    };
+    Ok((raw, command))
+}
+
+fn command_history(
+    read: &mut impl FnMut(Request) -> ReadResult,
+    project: &str,
+    task: &str,
+    after: Option<&str>,
+) -> Value {
+    let query = match after {
+        Some(cursor) => format!("?after={cursor}&limit={COMMAND_PAGE_LIMIT}"),
+        None => format!("?limit={COMMAND_PAGE_LIMIT}"),
+    };
+    match read_commands(read, project, task, &query, COMMAND_PAGE_LIMIT) {
+        Ok((entries, next_cursor)) => {
+            json!({"state":"ready","entries":entries,"next_cursor":next_cursor})
+        }
+        Err(410) if after.is_some() => json!({"state":"expired"}),
+        Err(_) => json!({"state":"unavailable"}),
+    }
+}
+
+fn read_commands(
+    read: &mut impl FnMut(Request) -> ReadResult,
+    project: &str,
+    task: &str,
+    suffix: &str,
+    limit: usize,
+) -> Result<(Vec<Value>, Option<String>), u16> {
+    let page = read(Request::new(
+        Method::GET,
+        format!("/tasks/{task}/command-executions{suffix}"),
+        None,
+    ))?;
+    let graph = &page["graph"];
+    let graph_id = format!("urn:tixology:command-executions:{project}:{task}");
+    let records = rows(graph, "@graph")?;
+    if graph["@id"] != graph_id || records.len() > limit {
+        return Err(503);
+    }
+    let cursor = match page.get("next_cursor") {
+        Some(Value::Null) => None,
+        Some(Value::String(cursor))
+            if limit > 1
+                && !records.is_empty()
+                && lower_hex(cursor, 32)
+                && !suffix
+                    .strip_prefix("?after=")
+                    .is_some_and(|query| query.starts_with(cursor)) =>
+        {
+            Some(cursor.clone())
+        }
+        _ => return Err(503),
+    };
+    let record_prefix = format!("{graph_id}:");
+    let entries = records
+        .iter()
+        .map(|record| command_entry(record, &record_prefix))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((entries, cursor))
+}
+
+fn command_entry(record: &Value, record_prefix: &str) -> ReadResult {
+    if record["@type"] != "CommandExecution"
+        || record["@id"]
+            .as_str()
+            .is_none_or(|id| !id.starts_with(record_prefix))
+        || record["command"].as_str().is_none()
+        || record["completed_at_ms"].as_u64().is_none()
+        || record
+            .get("duration_ms")
+            .is_some_and(|value| value.as_u64().is_none())
+        || !matches!(
+            (record["exit_code"].as_u64(), record["signal"].as_u64()),
+            (Some(_), None) | (None, Some(1..))
+        )
+    {
+        return Err(503);
+    }
+    Ok(fields(
+        record,
+        &[
+            "command",
+            "completed_at_ms",
+            "duration_ms",
+            "exit_code",
+            "signal",
+        ],
+    ))
+}
+
 fn read_node(read: &mut impl FnMut(Request) -> ReadResult, id: &str) -> ReadResult {
     read(Request::new(Method::GET, format!("/nodes/{id}"), None))
 }
 
-fn status(read: &mut impl FnMut(Request) -> ReadResult, node: &Node<'_>) -> ReadResult {
+fn status(
+    read: &mut impl FnMut(Request) -> ReadResult,
+    node: &Node<'_>,
+    query: &str,
+) -> ReadResult {
     let status = read(Request::new(
         Method::GET,
-        format!("/tasks/{}/status", node.id),
+        format!("/tasks/{}/status{query}", node.id),
         None,
     ))?;
     if status["id"] != node.id || status["path"] != node.path {
@@ -355,11 +510,16 @@ impl Timeline {
         };
 
         // A retained row must still have a server-recognized cursor.
-        if let Some(first) = self.actions.front().and_then(|row| row["cursor"].as_str()) {
+        let oldest = [self.actions.front(), self.command_actions.front()]
+            .into_iter()
+            .flatten()
+            .min_by_key(|row| row["received_at"].as_i64());
+        if let Some(first) = oldest.and_then(|row| row["cursor"].as_str()) {
             match read(request(Some(first.to_owned()), 1)?) {
                 Ok(_) => {}
                 Err(410) => {
                     self.actions.clear();
+                    self.command_actions.clear();
                     self.action_cursor = None;
                 }
                 Err(error) => return Err(error),
@@ -370,6 +530,7 @@ impl Timeline {
                 Ok(page) => page,
                 Err(410) if self.action_cursor.is_some() => {
                     self.actions.clear();
+                    self.command_actions.clear();
                     self.action_cursor = None;
                     continue;
                 }
@@ -377,7 +538,13 @@ impl Timeline {
             };
             for row in rows(&page, "actions")? {
                 if let Some(action) = action(row, project, &self.task) {
-                    append(&mut self.actions, action, RETAINED_ACTIONS);
+                    // Keep run attribution without using a slot in the timeline.
+                    let retained = if action["event"]["type"] == "command_execution" {
+                        &mut self.command_actions
+                    } else {
+                        &mut self.actions
+                    };
+                    append(retained, action, RETAINED_ACTIONS);
                 }
             }
             let has_more = page["has_more"].as_bool().ok_or(503u16)?;
@@ -395,7 +562,7 @@ impl Timeline {
 
     fn runs(&self, claim: &Value) -> Vec<Run<'_>> {
         let mut runs = BTreeMap::new();
-        for action in &self.actions {
+        for action in self.actions.iter().chain(&self.command_actions) {
             let binding = &action["binding"];
             let run_id = binding["run_id"].as_str().unwrap();
             let run = runs.entry(run_id).or_insert_with(|| Run {
@@ -418,7 +585,9 @@ impl Timeline {
             });
             let event = &action["event"];
             let payload = &event["payload"];
-            run.last_received = event["received_at"].as_i64().unwrap_or(run.last_received);
+            if let Some(received_at) = event["received_at"].as_i64() {
+                run.last_received = run.last_received.max(received_at);
+            }
             match event["type"].as_str() {
                 Some("git_command") => {
                     if let Some(head) = payload["head"].as_str() {
@@ -493,6 +662,7 @@ impl<'a> Run<'a> {
 }
 
 fn action(row: &Value, project: &str, task: &str) -> Option<Value> {
+    let kind = row["type"].as_str()?;
     let b = &row["binding"];
     if b["project"] != project || b["task"] != task {
         return None;
@@ -504,10 +674,9 @@ fn action(row: &Value, project: &str, task: &str) -> Option<Value> {
         "host": b["host"].as_str()?,
         "worktree_id": b["worktree_id"].as_str()?
     });
-    let kind = row["type"].as_str()?;
     let raw = &row["payload"];
     let (kind, payload) = match (kind, row["version"].as_u64(), row["unknown"].as_bool()) {
-        ("run_start", Some(1), None | Some(false)) => (kind, json!({})),
+        ("run_start" | "command_execution", Some(1), None | Some(false)) => (kind, json!({})),
         ("run_end", Some(1), None | Some(false)) => (kind, fields(raw, &["outcome"])),
         ("coverage_gap", Some(1), None | Some(false)) => {
             (kind, fields(raw, &["reason", "count", "from", "to"]))

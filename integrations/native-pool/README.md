@@ -24,24 +24,86 @@ A terminal receipt or a missing process reports an exit. An old receipt
 for a live PID gives an unknown result when it has no process identity.
 The same result applies when the process check cannot read the identity.
 
-Run these commands from the repository root. Set `monitor_dir` to the
-absolute path of the private monitor directory.
+The reservation check can accept an earlier receipt without a process start
+time. The protected enrollment and the current process chain must identify
+the host. The signed lease must match the binding.
+
+A coordinator reservation identifies a separate checkout and loop for a
+slot. The observer reads the protected reservation, binding and running
+receipt. The enrollment registry must identify the exact binding and the
+Git directory by device and inode. The observer checks the broker,
+launcher, host, checkout and host binding. It also checks the process
+chain from the launcher to the broker. It reads the claim with the
+selected slot signer. The claim must match the
+signer and generation in the binding and have an active lease. The observer
+reads the local evidence again before it reports the slot as occupied.
+The sentry checks the reservation on each cycle with a current observer
+snapshot. It uses the reserved worker's output files for its silence check.
+For an unverified reservation, it reports `coordinator_reservation_unverified`.
+It suppresses exit and missing supervisor alerts from canonical slot
+records for that reservation.
+
+The hourly observer uses the same reservation check. It also reads the
+records for earlier claims. A second host in the reserved loop or broker
+process group makes the host state unknown. An unverified reservation gives
+unknown capacity. This includes hosts with checkout registration disabled.
+The coordinator keeps custody of the slot.
+
+## Install and restore monitor files
+
+Use `monitor.patch` for the original three-slot monitor. Use
+`monitor-roster.patch` for the monitor that reads `builder-roster.json`.
+The roster monitor uses the installed `builder_roster.py` in the pool
+directory. It checks all configured slots.
+
+The coordinator installs the monitor and hourly observer from the same
+reviewed revision. Install the hourly observer with
+`deploy/hourly-build-check/install.py`. Record the backup directory.
+Stop the monitor and sentry before a monitor install or restore.
+Keep the hourly schedule.
+
+Set `monitor_dir` to the private monitor directory. Set `monitor_patch`
+to the absolute path of the patch for that layout. Run these commands
+from the reviewed repository.
+The Git ceiling stops Git from using a repository above the monitor directory.
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
-fixture=$(mktemp -d)
-cp "$monitor_dir"/{observe,sentry,health_signals,test_health_signals}.py "$fixture/"
-cp "$repo/integrations/native-pool/slot_capacity.py" "$fixture/"
-git -C "$fixture" apply --check "$repo/integrations/native-pool/monitor.patch"
-git -C "$fixture" apply "$repo/integrations/native-pool/monitor.patch"
-(cd "$fixture" && python3 -m unittest test_health_signals)
-python3 "$fixture/sentry.py" --test
-python3 -m py_compile "$fixture/observe.py"
-python3 qa/test_native_pool_slot_capacity.py
+monitor_dir=$(cd -P "$monitor_dir" && pwd) || exit 1
+backup=$(mktemp -d)
+for name in observe.py sentry.py health_signals.py test_health_signals.py slot_capacity.py native_pool.py supervision.py; do
+    if test -f "$monitor_dir/$name"; then
+        cp -p "$monitor_dir/$name" "$backup/$name" || exit 1
+    fi
+done
+(
+    export GIT_CEILING_DIRECTORIES="${monitor_dir%/*}"
+    git -C "$monitor_dir" apply --check "$monitor_patch" &&
+        git -C "$monitor_dir" apply "$monitor_patch"
+) &&
+    cp "$repo/integrations/native-pool/slot_capacity.py" "$monitor_dir/" &&
+    cp "$repo/deploy/hourly-build-check/"{native_pool,supervision}.py "$monitor_dir/" &&
+    python3 -B "$monitor_dir/sentry.py" --test
 ```
 
-The tests use a fixed clock and simulated signed responses. The sentry
-classifier test exits before it starts the supervision loop.
+Record the value of `backup`. Start the monitor and sentry after the checks
+pass. For restore, copy the saved monitor files from `backup`. Remove each
+of the three added modules that has no copy in the backup. Use
+`install.py DIRECTORY --restore BACKUP` to restore the hourly observer.
+Start the restored monitor and sentry.
+
+Use source-only copies for the installation test. Set `legacy_source`
+to the original monitor directory. Set `roster_source` to the parent
+directory of the roster monitor copy. Include `builder_roster.py` at
+the root of that copy.
+
+```sh
+python3 -B qa/test_native_pool_monitor_install.py "$legacy_source" "$roster_source"
+python3 -B -m unittest qa.test_native_pool_slot_capacity
+```
+
+The claim tests use a fixed clock and simulated signed responses. The
+sentry classifier test exits before it starts the supervision loop.
 
 ## Qualify recovery after lease expiry and reassignment
 
@@ -94,6 +156,293 @@ and enrollment observations and runs a test in the retained checkout.
 A start attempt without a launch record requires operator reconciliation.
 Keep the checkpoint while you verify the broker process and the signed claim.
 An uncertain retained-host read stops guardian dispatch for that enrollment.
+
+## Test the observer sweep
+
+Set `monitor_dir` to the private monitor directory with `monitor.patch`
+applied. Run these commands from the repository root.
+
+```sh
+python3 -B qa/test_native_pool_observer_sweep.py --monitor-dir "$monitor_dir"
+python3 -B qa/test_native_pool_observer_install.py --monitor-dir "$monitor_dir"
+python3 -B qa/test_native_pool_slot_capacity.py
+```
+
+The tests copy only the monitor source files. The tests use simulated
+signed reads and a test session wrapper. The install test starts detached
+processes with private logs. It tests the sentry stop file, observer
+`SIGTERM` during a read, restart, and rollback.
+
+The observer limits each signed status or comment read to five seconds.
+It limits all status and comment reads in one sweep to 90 seconds.
+The next sweep starts at the first tix that the limit deferred. If that
+tix leaves the subtree, the next sweep starts at its sorted successor.
+
+A failed status read gives an unknown status. A failed comment read
+keeps the last valid cursor. An incomplete comment read prevents a
+review wait alert for that tix. Look for `status_error`, `comments_error`,
+and `comments_complete` in the health snapshot. The observer reports
+`signed_ticket_reads_degraded` when a read is incomplete. The sentry can
+start an investigation for `signed_status_read_outage` or
+`signed_comments_read_outage`. The observer records failures separately
+for each tix and each read operation. It confirms an outage when two
+failed attempts for that operation occur at least 180 seconds apart
+in the same degradation period. Two successive successful attempts
+end the period and clear the outage. A failed attempt resets the
+count of successful attempts. A skipped read leaves the count
+unchanged. Removal of the tix from the sweep clears the outage.
+A valid comment page counts as a successful read even when more pages
+are available. The sentry starts
+one investigation per outage while it runs. The general
+`signed_ticket_reads_degraded` alert stays in the health snapshot for
+diagnosis.
+
+The sentry uses snapshots that are at most 180 seconds old. This limit
+also applies to tix lease and review alerts. For a queue alert, the
+sentry needs two distinct open status samples. The sentry checks these
+samples at least 60 seconds apart. Each check needs a current signed
+ready result and verified idle capacity. Missing eligibility or capacity
+clears the pending alert. A tix that the sweep limit deferred can keep
+its pending alert while the signed checks pass. It cannot cause an
+incident until another open status sample is available. If a new
+snapshot arrives during the check,
+the sentry checks the replacement once before its next wait. When
+slot capacity is unknown, the sentry can use a claimed status in a
+current snapshot for the bound tix. The signed lease must still be
+current at the time of the sentry check.
+
+## Install or restore the observer sweep
+
+Use Bash on the monitor host. Run the commands from the repository root
+as the account that operates the native build pool. The observer and
+sentry are detached processes. The observer runs in a signed Tixology
+session. The sentry uses a stop file.
+
+### Identify the processes
+
+Read the PID files. Check the user, start time, command, and parent PID
+for each process. Make sure the session is the parent of the observer.
+Make sure the observer is the parent of the watch process. Make sure
+there is one sentry and one observer. Stop the procedure if the process
+list does not agree with the PID files.
+
+```sh
+monitor_dir="$HOME/.local/state/tixology/native-pool/monitor"
+tix_bin="$HOME/.local/bin/tix"
+umask 077
+session_pid=$(cat "$monitor_dir/session.pid")
+observer_pid=$(cat "$monitor_dir/observer.pid")
+watch_pid=$(cat "$monitor_dir/watch.pid")
+sentry_pid=$(cat "$monitor_dir/sentry.pid")
+/bin/ps -p "$session_pid,$observer_pid,$watch_pid,$sentry_pid" \
+  -o user,pid,ppid,lstart,command
+/bin/ps -axo user,pid,ppid,command |
+  awk -v dir="$monitor_dir" 'index($0, dir "/observe.py") || index($0, dir "/sentry.py")'
+```
+
+Use the absolute Python interpreter, origin, and project from the process
+listing. Read the two log paths from the live file descriptors before
+stopping either process. The commands below assume each process appends
+stdout and stderr to the same regular file. Check those descriptors and
+keep their existing destinations.
+
+```sh
+/usr/sbin/lsof -a -p "$session_pid,$sentry_pid" -d 1,2
+session_log=$(/usr/sbin/lsof -a -p "$session_pid" -d 1 -Fn | sed -n 's/^n//p')
+sentry_log=$(/usr/sbin/lsof -a -p "$sentry_pid" -d 1 -Fn | sed -n 's/^n//p')
+[[ -f "$session_log" && -f "$sentry_log" ]] || exit 1
+```
+
+Set `python_bin`, `origin`, and `project` to the verified values before
+continuing. Define these bounded checks in the same shell.
+
+```sh
+wait_until() (
+  limit=$1
+  shift
+  SECONDS=0
+  until "$@"; do
+    if (( SECONDS >= limit )); then
+      return 1
+    fi
+    sleep 1
+  done
+)
+
+gone() {
+  local pid
+  for pid in "$@"; do
+    if kill -0 "$pid" 2>/dev/null; then return 1; fi
+  done
+  return 0
+}
+```
+
+### Stop and install
+
+Create the stop file. Wait for the sentry to exit before you stop the
+observer. If an investigation is active, let it finish before you start
+a new sentry. Check `investigations.ndjson` and the recorded process PID.
+
+```sh
+touch "$monitor_dir/stop"
+wait_until 180 gone "$sentry_pid"
+```
+
+Check the observer and watch process identities again before you send
+the signal. The observer can finish its current sweep before it exits.
+Wait for the observer, its session wrapper, and its watch child to exit.
+
+```sh
+kill -TERM "$observer_pid"
+wait_until 240 gone "$session_pid" "$observer_pid" "$watch_pid"
+```
+
+Stop at any failed check or timeout. Inspect the same PIDs and the logs
+before you continue. Keep `monitor.lock` and `sentry.lock` in place.
+
+For a monitor with `monitor.patch` applied, run the install command below.
+For an upgrade, add `--previous-patch "$previous_patch"` before
+`"$monitor_dir"`. Set `previous_patch` to the exact sweep patch used in
+the previous install. Save the backup path that the installer prints.
+
+```sh
+integrations/native-pool/install_observer_sweep.py install "$monitor_dir"
+```
+
+### Start the observer and sentry
+
+Record the current snapshot file identity. Start one observer in the
+signed session. Append to the existing session log.
+
+```sh
+prior_snapshot=$(stat -f '%i:%m' "$monitor_dir/latest.json")
+(
+  cd "$monitor_dir" || exit 1
+  nohup "$tix_bin" --origin "$origin" --project "$project" --identity-file "$monitor_dir/identity.json" \
+    session run --no-prompt -- "$python_bin" -B "$monitor_dir/observe.py" \
+    </dev/null >>"$session_log" 2>&1 &
+  echo "$!" >session.pid
+)
+new_health() {
+  local snapshot
+  snapshot=$(stat -f '%i:%m' "$monitor_dir/latest.json") || return 1
+  [[ "$snapshot" != "$prior_snapshot" ]] &&
+    jq -e 'any(.tix[]; .status != null and .status != "unknown")' \
+    "$monitor_dir/latest.json" >/dev/null
+}
+wait_until 240 new_health
+```
+
+Check the new `session.pid`, `observer.pid`, and `watch.pid` with
+`/bin/ps`. Check the commands and the parent PIDs. A new observer starts
+its comment cursors at zero and reads the signed pages again.
+
+Remove the stop file before you start the sentry. Record the log line
+count before the start. Start one sentry. Wait for a new supervision
+record without a read error.
+
+```sh
+prior_lines=$(wc -l <"$monitor_dir/supervision.ndjson")
+(
+  cd "$monitor_dir" || exit 1
+  rm -- stop || exit 1
+  nohup "$python_bin" -B "$monitor_dir/sentry.py" \
+    </dev/null >>"$sentry_log" 2>&1 &
+)
+new_supervision() {
+  [[ $(wc -l <"$monitor_dir/supervision.ndjson") -gt $prior_lines ]] &&
+    tail -n 1 "$monitor_dir/supervision.ndjson" |
+    jq -e 'has("alerts") and (has("error") | not)' >/dev/null
+}
+wait_until 180 new_supervision
+/bin/ps -p "$(cat "$monitor_dir/sentry.pid")" -o user,pid,ppid,lstart,command
+```
+
+### Roll back
+
+If startup or verification fails, identify the replacement processes
+that are still active. Stop those processes with the same stop file and
+signal procedure. Confirm that no sentry, session, observer, or watch
+process is active. Leave the lock files in place. Set `backup` to the
+path saved during the install. Restore the source files.
+
+```sh
+integrations/native-pool/install_observer_sweep.py rollback --backup "$backup" "$monitor_dir"
+```
+
+The installer compares the current source files with the source receipt
+in the backup. If the installer reports a difference, leave the source
+files in place. Identify the later change with operations. Use the later
+change's verified rollback procedure first, or ask operations for a
+compatible restore. This applies to a later observer role update from
+PR 149. Run the rollback command again only after the current sources
+match the receipt. If the backup has no receipt, ask operations to verify
+a restore. Keep the source receipt and the backup together.
+
+Repeat the start and verification procedure with the restored files.
+
+The installer matches the observer and sentry source together against the legacy
+three-slot layout and the registered roster layout. A registered pool must
+have its original regular `builder_roster.py` in the monitor's parent directory.
+For an upgrade, pass the exact previously installed patch to `--previous-patch`.
+Verify both installations on disposable copies of their source directories.
+
+```sh
+python3 qa/test_native_pool_observer_layout.py "$legacy_monitor" "$registered_monitor"
+python3 qa/test_native_pool_observer_sweep.py --monitor-dir "$legacy_monitor" --registered-monitor-dir "$registered_monitor"
+```
+
+## Start a claim wait after a detached successor
+
+Use this recovery when the original lease has expired and the successor has
+submitted the same tix for detached review. Keep the original slot and its
+activity state. The immutable receipt must be readable with the successor
+signer. The current signed status must show the same task path and
+`awaiting_review`.
+
+Prepare a separate numbered slot outside the guardian's current builder roster.
+For a three-builder roster, use slot 4 or higher.
+For a five-builder roster, use slot 6 or higher.
+Use a clean checkout of the same Git repository. Use the original slot signer. Give the slot its own
+credential keeper and a private `activity-state` directory. Do not copy an
+activity outbox into this directory. The normal launcher starts the claim wait
+with this state directory.
+
+Stop the guardian before you install or run the recovery command. Use an
+approved runtime directory. Install the recovery command from this checkout.
+
+```sh
+python3 -B deploy/native-pool/install-detached-reassignment.py "$pool_dir"
+python3 -B "$pool_dir/detached_reassignment.py" --help
+```
+
+Use full values from the signed status, immutable receipt, and retained
+records. Supply the activity tix that owns the stale record. This can differ
+from the expired tix. Use the SHA-256 of the UTF-8 representation of the
+one-row SQLite result list, including its sequence, run, kind, body, time,
+delivery state, and reason. Keep the row body private. Run the command with
+`--check` to verify the evidence. Run the same command without `--check` to
+start the claim wait.
+
+Restart the guardian after the command exits. The reservation prevents the
+guardian from starting the original slot. If launch fails after reservation,
+check the new process and signed claim before any further attempt. Keep both
+reservations and the original evidence during that check.
+
+Run the installer with `--rollback` to remove the recovery code before
+activation. Rollback requires a stopped guardian and no launch reservations.
+
+Run the fixture below with a disposable server and CLI. Repeat it with
+`DETACHED_RECOVERY_TEST_HOST=workerd` for the local Worker. Set
+`DETACHED_RECOVERY_TEST_WORKER_CONFIG` if you use a prebuilt Worker bundle.
+
+```sh
+DETACHED_RECOVERY_TEST_HOST=native \
+DETACHED_RECOVERY_TEST_CLI="$test_cli" \
+DETACHED_RECOVERY_TEST_NATIVE="$test_native" \
+python3 -B -m unittest qa.test_native_pool_detached_reassignment
+```
 
 ## Native pool rollover receipts
 

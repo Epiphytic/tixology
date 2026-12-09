@@ -10,6 +10,7 @@ unit:
 	python3 qa/test_keychain_fixture.py
 	python3 qa/test_review_apply.py
 	python3 qa/test_role_guidance.py
+	python3 qa/test_native_pool_observer_stop_gate.py
 	@set -e; for crate in . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli; do \
 		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \

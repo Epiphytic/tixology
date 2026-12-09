@@ -139,6 +139,8 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--loop", type=Path, metavar="PRIVATE_STATE_DIRECTORY")
     parser.add_argument("--max-tickets", type=int)
+    parser.add_argument("--recover-review-handoff", nargs=3, metavar=("OPERATION", "REVISION", "HEAD"),
+                        help="recover one rejected review on its original lease")
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     options = parser.parse_args(arguments[:separator])
     host = arguments[separator + 1:]
@@ -146,6 +148,8 @@ def main(arguments):
         parser.error("provide a host command after --")
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
+    if options.recover_review_handoff and (not options.loop or options.max_tickets is not None):
+        parser.error("--recover-review-handoff requires --loop and runs for one retained review")
     if not supervised and not in_session:
         if options.loop:
             os.environ.pop("TIXOLOGY_TURN_BINDING", None)
@@ -170,13 +174,14 @@ def main(arguments):
                 require_bound_claim_read(binary)
 
         def launch_ticket(env, binding):
-            signing_preflight(binary, host, env)
+            signing_preflight(binary, host, env, worker_hooks=True)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
-                     lambda: signing_preflight(binary, host), launch_ticket)
+                     lambda: signing_preflight(binary, host, worker_hooks=True), launch_ticket,
+                     options.recover_review_handoff)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")

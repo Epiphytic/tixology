@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -39,21 +40,26 @@ def main():
                        cwd=original, check=True)
         baseline = {path.relative_to(stage): path.read_bytes()
                     for path in stage.rglob("*.py")}
-        install = [sys.executable, str(DEPLOY / "install-reviewer-registration.py"), str(stage)]
+        update = runpy.run_path(str(DEPLOY / "install-reviewer-registration.py"))["update"]
+
+        def install(backup, restore=None):
+            # This private source copy has no observer or supervisor.
+            update(stage, backup, restore, lambda: None, lambda: None)
+
         previous = root / "before-registration"
-        subprocess.run([*install, str(previous)], check=True)
+        install(previous)
         env = dict(os.environ, NATIVE_POOL_REGISTRATION_FIXTURE=str(stage),
                    NATIVE_POOL_IMPLEMENTATION=str(stage / "review/implementation.py"),
                    NATIVE_POOL_ORIGINAL_IMPLEMENTATION=str(original / "implementation.py"))
         for test in ("test_native_pool_reviewer_registration.py", "test_native_pool_review_artifact.py",
                      "test_native_pool_reviewer_restart.py"):
             subprocess.run([sys.executable, "-B", str(QA / test)], env=env, check=True)
-        subprocess.run([*install, str(root / "installed"), "--restore", str(previous)], check=True)
+        install(root / "installed", previous)
         restored = {path.relative_to(stage): path.read_bytes()
                     for path in stage.rglob("*.py")}
         if restored != baseline:
             raise RuntimeError("registration rollback did not restore the installed sources")
-        subprocess.run([*install, str(root / "reinstalled-backup")], check=True)
+        install(root / "reinstalled-backup")
         upgraded = root / "installed"
         for path in upgraded.rglob("*.py"):
             if (stage / path.relative_to(upgraded)).read_bytes() != path.read_bytes():

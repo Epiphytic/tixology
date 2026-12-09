@@ -243,9 +243,8 @@ impl<'a> View<'a> {
         }
         if target != "phase"
             && target != "changes"
-            && target
-                .strip_prefix("task/")
-                .is_none_or(|id| validate_id(id).is_err())
+            && projection::task_target(target).is_none()
+            && projection::agents_target(target).is_none()
         {
             return Reply::empty("404 Not Found");
         }
@@ -335,12 +334,16 @@ fn signed_read(
         false,
     )
     .map_err(|_| 503u16)?;
-    if !reply.status().is_success() {
-        return Err(match reply.status().as_u16() {
-            403 | 404 => 404,
-            410 => 410,
-            _ => 503,
-        });
+    let status = reply.status();
+    match status.as_u16() {
+        // The phase fallback must distinguish a missing route from an explicit denial.
+        code @ (401 | 403) if request.route.ends_with("/command-executions/latest") => {
+            return Err(code);
+        }
+        403 | 404 => return Err(404),
+        410 => {}
+        _ if !status.is_success() => return Err(503),
+        _ => {}
     }
     let mut bytes = Vec::new();
     reply
@@ -352,7 +355,17 @@ fn signed_read(
     if bytes.len() as u64 > MAX_REPLY {
         return Err(503);
     }
-    serde_json::from_slice(&bytes).map_err(|_| 503)
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| 503u16)?;
+    if status.as_u16() == 410 {
+        return Err(
+            if value["code"] == "action_resync" && value["resync"] == true {
+                410
+            } else {
+                503
+            },
+        );
+    }
+    Ok(value)
 }
 
 const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -366,9 +379,19 @@ fn read_url(request: &Request, origin: &str, project: &str) -> Result<url::Url> 
         .split('/')
         .collect::<Vec<_>>();
     let allowed = match (request.method.as_str(), parts.as_slice()) {
-        ("GET", ["nodes", id] | ["tasks", id, "status" | "turns" | "actions"]) => {
+        ("GET", ["tasks", id, "status"]) => {
             validate_id(id).is_ok()
+                && matches!(
+                    request.route.strip_prefix(route),
+                    Some("" | tixology::TASK_STATUS_LATEST_COMMAND_QUERY)
+                )
         }
+        (
+            "GET",
+            ["nodes", id]
+            | ["tasks", id, "turns" | "actions" | "command-executions"]
+            | ["tasks", id, "command-executions", "latest"],
+        ) => validate_id(id).is_ok(),
         ("GET", ["watch"]) | ("POST", ["exports", "jsonld"]) => true,
         _ => false,
     };
@@ -497,6 +520,94 @@ mod tests {
         ] {
             let request = Request::new(Method::GET, route, None);
             assert!(read_url(&request, "http://127.0.0.1:1", "project").is_err());
+        }
+    }
+
+    #[test]
+    fn dashboard_status_transport_allows_only_the_exact_enrichment_option() {
+        for (query, allowed) in [
+            ("", true),
+            ("?include=latest-command", true),
+            ("?include=other", false),
+            ("?include=latest-command&extra=1", false),
+            ("?include=latest-command&include=latest-command", false),
+            ("?include=latest%2Dcommand", false),
+        ] {
+            let request = Request::new(Method::GET, format!("/tasks/t/status{query}"), None);
+            assert_eq!(
+                read_url(&request, "http://127.0.0.1:1", "project").is_ok(),
+                allowed,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_command_cursors_are_rejected_before_the_viewer_is_loaded() {
+        let mut view = View::new("http://127.0.0.1:1", "project", "phase", None);
+        let cursor = "0123456789abcdef0123456789abcdef";
+        for target in [
+            format!("task/t/{}", cursor.to_uppercase()),
+            format!("task/t/{}", &cursor[1..]),
+            "task/t/x?limit=1".to_owned(),
+            format!("task/t/{cursor}/extra"),
+            format!("agents/t/{cursor}"),
+        ] {
+            assert_eq!(
+                view.reply(&format!("api/{target}"), None).status(),
+                "404 Not Found"
+            );
+        }
+        assert_eq!(
+            view.reply(&format!("api/task/t/{cursor}"), None).status(),
+            "503 Service Unavailable"
+        );
+    }
+
+    #[test]
+    fn command_transport_distinguishes_expiry_and_latest_access_errors() {
+        let history = "/tasks/t/command-executions?after=0123456789abcdef0123456789abcdef&limit=20";
+        let latest = "/tasks/t/command-executions/latest";
+        for (route, status, body, expected) in [
+            (
+                history,
+                "410 Gone",
+                r#"{"code":"action_resync","resync":true}"#,
+                410,
+            ),
+            (history, "410 Gone", r#"{"code":"action_retired"}"#, 503),
+            (history, "410 Gone", "gone", 503),
+            (latest, "401 Unauthorized", "private", 401),
+            (latest, "403 Forbidden", "private", 403),
+            (latest, "404 Not Found", "private", 404),
+            (latest, "503 Service Unavailable", "private", 503),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                loop {
+                    use std::io::BufRead;
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            });
+            let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+            let request = Request::new(Method::GET, route, None);
+            let result = signed_read(request, &origin, "project", &credentials);
+            server.join().unwrap();
+            assert_eq!(result, Err(expected));
         }
     }
 

@@ -19,6 +19,8 @@ PROJECT = "command-history-upgrade"
 TASK = "/tasks/clock"
 HISTORY = TASK + "/command-executions"
 ACTIONS = TASK + "/actions"
+STATUS = TASK + "/status"
+ENRICHED = STATUS + "?include=latest-command"
 REPORTER = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
 
 
@@ -77,10 +79,15 @@ def check_upgrade(open_host, previous, current, signer, state):
         old_rows = request(HISTORY)["graph"]["@graph"]
         assert [row["event_id"] for row in old_rows] == ["far-future", "delayed"]
         assert request(HISTORY + "/latest")["graph"]["@graph"] == old_rows[:1]
+        assert request(ENRICHED, key=2) == request(STATUS, key=2)
 
     with open_host(state, current) as origin:
         request = partial(send, origin, signer)
         assert request(HISTORY)["graph"]["@graph"] == old_rows
+        ordinary = request(STATUS, key=2)
+        assert request(ENRICHED, key=2) == {
+            **ordinary, "latest_command_execution": {"entry": old_rows[1]},
+        }
         successor = request(TASK + "/force", {"lease_seconds": 900})
         assert successor["generation"] != claim["generation"]
         assert request(ACTIONS, original, key=2) == receipt
@@ -92,12 +99,21 @@ def check_upgrade(open_host, previous, current, signer, state):
         latest = request(HISTORY + "/latest")["graph"]["@graph"]
         assert [row["event_id"] for row in latest] == ["next"], latest
         assert latest[0]["generation"] == successor["generation"]
+        assert request(ENRICHED, key=2) == {
+            **request(STATUS, key=2), "latest_command_execution": {"entry": latest[0]},
+        }
         first_page = request(HISTORY + "?limit=1")
         assert first_page["graph"]["@graph"] == old_rows[:1]
         assert first_page["next_cursor"] == receipt["receipts"][0]["cursor"]
         remainder = request(HISTORY + "?after=" + first_page["next_cursor"])
         assert remainder["graph"]["@graph"] == latest + old_rows[1:]
         assert remainder["next_cursor"] is None
+        request(TASK + "/complete", {"token": successor["token"]})
+        ordinary = request(STATUS, key=2)
+        assert ordinary["status"] == "completed"
+        assert request(ENRICHED, key=2) == {
+            **ordinary, "latest_command_execution": {"entry": latest[0]},
+        }
 
 
 if __name__ == "__main__":

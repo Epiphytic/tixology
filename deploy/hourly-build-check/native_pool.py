@@ -14,14 +14,14 @@ from pathlib import Path
 import re
 import shlex
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
 import time
 
 from supervision import (
-    BINDING_FIELDS, COMMAND_WINDOW, DEV, QUEUE_WINDOW, exact_binding, read_json, utc, valid_queue_counts,
+    BINDING_FIELDS, COMMAND_WINDOW, DEV, OBSERVATION_ERRORS, QUEUE_WINDOW, exact_binding, read_json, utc,
+    valid_queue_counts,
 )
 
 QUEUE_CLI = Path.home() / ".local/bin/tix"
@@ -32,8 +32,6 @@ BUILDER_CAPACITY = 3
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
 KEY = re.compile(r"[a-f0-9]{64}")
 TASK_PATH = re.compile(r"/task/(?:[A-Za-z0-9_.-]+/)+")
-OBSERVATION_ERRORS = (OSError, KeyError, TypeError, ValueError, RuntimeError, AssertionError,
-                      subprocess.SubprocessError, sqlite3.Error)
 PROBED_ENV = {b"TIXOLOGY_TURN_BINDING", b"TIXOLOGY_CLAIM_CONTEXT", b"TIXOLOGY_ACTIVITY_RUN",
               b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE", b"TIXOLOGY_ACTIVITY_WORKTREE"}
 TRACE_BYTES = 1024 * 1024
@@ -521,9 +519,9 @@ def binding_summary(value, scope=DEV):
     return {field: value[field] for field in BINDING_FIELDS}
 
 
-def operator_owned(fd, file_type):
+def operator_owned(fd, file_type, uid=0):
     info = os.fstat(fd)
-    if stat.S_IFMT(info.st_mode) != file_type or info.st_uid != 0 or info.st_mode & 0o022:
+    if stat.S_IFMT(info.st_mode) != file_type or info.st_uid != uid or info.st_mode & 0o022:
         return False
     if sys.platform != "darwin":
         return True
@@ -594,6 +592,122 @@ def enrolled_checkout(slot, binding):
             and (device, inode) == (metadata.st_dev, metadata.st_ino)):
         return checkout
     raise ValueError("retained worktree identity differs")
+
+
+COORDINATOR_RESERVATION = "coordinator-reservation.json"
+RESERVATION_SAMPLE_MAX_AGE = 60
+RESERVATION_MAX_WRAPPERS = 8
+
+
+def private_json(path):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        if (not operator_owned(stream.fileno(), stat.S_IFREG, os.getuid())
+                or os.fstat(stream.fileno()).st_mode & 0o077):
+            raise ValueError("unprotected reservation evidence")
+        contents = stream.read(ENROLLMENT_BYTES + 1)
+    if len(contents) > ENROLLMENT_BYTES:
+        raise ValueError("reservation evidence exceeds its limit")
+    value = json.loads(contents)
+    if not isinstance(value, dict):
+        raise ValueError("invalid reservation evidence")
+    return value
+
+
+def reserved_process(binding, path, receipt, checkout, identity, guardian, now):
+    host = process_info(receipt["pid"])
+    launcher = process_info(receipt["supervisor_pid"])
+    if not host or not launcher or launcher["pid"] == host["pid"]:
+        return None
+    broker = process_info(host["group"])
+    if (not broker or broker["pid"] != broker["group"] or broker["uid"] != os.getuid()
+            or launcher["group"] != broker["pid"] or Path(host["executable"]).name != "codex"):
+        return None
+    binary, _ = guardian.runtime(identity)
+    if broker["executable"] != str(Path(binary).resolve()):
+        return None
+    args, _ = process_arguments(broker["pid"])
+    scope = ["--origin", DEV[0], "--project", DEV[1], *guardian.scoped_selector(identity),
+             "session", "run", "--no-prompt", "--"]
+    if (args[1:1 + len(scope)] != scope
+            or any(process_checkout(row["pid"]) != checkout for row in (broker, launcher, host))):
+        return None
+    processes = {row["pid"]: row for row in (broker, launcher, host)}
+    wrappers = []
+    node = launcher
+    while node["parent"] != broker["pid"]:
+        parent_pid = node["parent"]
+        if parent_pid <= 1 or parent_pid in processes or len(wrappers) >= RESERVATION_MAX_WRAPPERS:
+            return None
+        parent = process_info(parent_pid)
+        if not parent or parent["pid"] != parent_pid or parent["group"] != broker["pid"]:
+            return None
+        processes[parent_pid] = parent
+        wrappers.append(parent)
+        node = parent
+    state, _, actual = verify_host(
+        processes, broker["pid"], receipt, binding, str(path), command_environment,
+        host["executable"], os.getuid(), None, now,
+    )
+    if state != "live" or ("process_start" in receipt and not matching_receipt_birth(receipt, host)):
+        return None
+    return broker, launcher, host, actual, wrappers
+
+
+def observe_coordinator_reservation(slot, select_identity, guardian, read_status, clock=None):
+    """Return a verified reservation, an empty result for uncertainty, or None if absent."""
+    clock = time.time if clock is None else clock
+    marker = slot / COORDINATOR_RESERVATION
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {}
+
+    def local():
+        reservation = private_json(marker)
+        loop, work = Path(reservation["loop"]), Path(reservation["work"])
+        if (reservation["slot"] != slot.name or loop.name != "loop" or work.name != "work"
+                or loop.parent != work.parent or not loop.is_absolute()
+                or loop.resolve(strict=True) != loop or work.resolve(strict=True) != work
+                or not loop.is_dir() or not work.is_dir()
+                or loop.parent.is_relative_to(slot) or slot.is_relative_to(loop.parent)):
+            raise ValueError("invalid reserved checkout and loop")
+        identity = select_identity()
+        if reservation["signer"] != identity["public_key"]:
+            raise ValueError("reserved signer differs from selected signer")
+        path = max(loop.glob("claim-*/binding.json"),
+                   key=lambda entry: (entry.stat().st_mtime_ns, entry), default=None)
+        if path is None or path.resolve(strict=True) != path:
+            raise ValueError("invalid reserved binding path")
+        binding = binding_summary(private_json(path))
+        if binding["signer"] != identity["public_key"] or enrolled_checkout(slot.name, binding) != work:
+            raise ValueError("reserved checkout enrollment differs")
+        receipt = private_json(path.with_suffix(".json.exit.json"))
+        if exact_binding(receipt.get("binding")) != exact_binding(binding) or receipt.get("state") != "running":
+            raise ValueError("receipt does not identify the running reserved claim")
+        process = reserved_process(binding, path, receipt, work, identity, guardian, clock())
+        if not process:
+            raise ValueError("reserved host is unverified")
+        return reservation, identity, path, binding, process
+
+    try:
+        started = clock()
+        before = local()
+        _, identity, path, binding, (broker, launcher, host, actual, _) = before
+        signed = read_status(identity, binding["ticket"])
+        if (signed["id"] != binding["ticket"] or signed["status"] != "claimed"
+                or signed.get("claimant") != binding["signer"] or signed.get("generation") != binding["generation"]
+                or type(signed.get("expires_at")) is not int or before != local()):
+            return {}
+        now = clock()
+        if signed["expires_at"] > now and 0 <= now - started <= RESERVATION_SAMPLE_MAX_AGE:
+            return dict(path=path, checkout=Path(before[0]["work"]), binding=binding, signed=signed,
+                        reservation=before[0], broker=broker, launcher=launcher, host=host, actual=actual)
+    except OBSERVATION_ERRORS:
+        pass
+    return {}
 
 
 def eligible_queue(read):
@@ -982,7 +1096,11 @@ class Pool:
             read = lambda *args: self.guardian.signed_command(identity, *args)
             row["ready"] = eligible_queue(read)
             ledger = read_json(slot / "guardian-slot.json", {})
-            broker_pid = int((slot / "supervisor.pid").read_text())
+            try:
+                broker_pid = int((slot / "supervisor.pid").read_text())
+            except (ValueError, OSError):
+                (slot / COORDINATOR_RESERVATION).lstat()
+                broker_pid = None
             paths = sorted((slot / "loop").glob("claim-*/binding.json"), key=lambda path: path.stat().st_mtime_ns)
             observed = {Path(path): live for path, live in pool_hosts.items()
                         if path and slot / "loop" in Path(path).parents}
@@ -1042,6 +1160,24 @@ class Pool:
                     not receipt or receipt["kind"] != "human_blocked"
                 ):
                     row.setdefault("outstanding_roles", []).append(binding)
+            def reservation_sample():
+                return observe_coordinator_reservation(
+                    slot, lambda: self.guardian.selected(slot, number), self.guardian,
+                    lambda identity, ticket: self.signed_status(
+                        lambda *args: self.guardian.signed_command(identity, *args), ticket),
+                )
+
+            reservation = reservation_sample()
+            if reservation is not None:
+                row["ready"] = []
+                if not reservation or reservation["binding"]["signer"] != row["owner"]:
+                    return row, settled
+                return self.observe_reserved(
+                    row, reservation, reservation_sample, active, pool_hosts, read, slot,
+                ), settled
+            if broker_pid is None:
+                row["ready"] = []
+                return row, settled
             # Multiple retained files for one generation are expected after
             # recovery. Multiple live processes on those files are a conflict.
             keys = {exact_binding(item[1]) for item in active}
@@ -1148,6 +1284,36 @@ class Pool:
         except OBSERVATION_ERRORS as error:
             row.update(scope_verified=False, status_error=type(error).__name__)
         return row, settled
+
+    def observe_reserved(self, row, evidence, resample, active, pool_hosts, read, slot):
+        binding, host, path = (evidence[key] for key in ("binding", "host", "path"))
+        loop = path.parents[1]
+        group = evidence["broker"]["group"]
+        members = [member for bound, hosts in pool_hosts.items() for member in hosts
+                   if (bound and loop in Path(bound).parents) or member["group"] == group]
+        if active or members != [host] or pool_hosts.get(str(path)) != [host]:
+            row["other_active"] = [item[1]["ticket"] for item in active] or ["unbound"]
+            return row
+        checkout = evidence["checkout"]
+        activity = self.activity(read, host, evidence["actual"], binding, slot, retained=checkout)
+        if activity:
+            authority = self.config.get("milestone_assignment_author")
+            pending = waiting_for_review(read, binding, host["birth"], authority=authority,
+                                         activity=activity, now=time.time())
+        current = resample()
+        if not current or any(current[key] != value for key, value in evidence.items() if key != "signed"):
+            return row
+        signed = current["signed"]
+        row.update(scope_verified=True, active_claim=True, same_generation=True,
+                   binding=binding, ticket=binding["ticket"], signed=signed, status="claimed",
+                   lease_expires=signed["expires_at"], retained_checkout=True, host_state="live",
+                   host=host, host_pids=[str(host["pid"])], last_worker_event_age_seconds=(
+                       max(0, int(time.time() - activity["command_at"])) if activity else None))
+        if activity:
+            row.update(command_at=activity["command_at"], operation=activity["operation"])
+            if pending:
+                row["role_work"] = "claim_review_pending"
+        return row
 
     def retained_occupied(self, number, binding_path):
         slot = self.root / f"slot-{number}"

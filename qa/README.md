@@ -1,6 +1,21 @@
 # HTTP conformance
 
-Run `python3 qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
+Run `uv run --with rdflib==7.4.0 python qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
+
+## Repository history publication
+
+Use the reviewed 8,191-statement and 8,277-statement history files to qualify the publisher with the pinned CLI. Run these commands from the repository root.
+
+```sh
+uv run --script qa/repository_history_publication.py native \
+  --cli "$PINNED_TIX" --native "$PINNED_NATIVE" \
+  --previous "$HISTORY_8191" --reviewed "$HISTORY_8277"
+uv run --script qa/repository_history_publication.py workerd \
+  --cli "$PINNED_TIX" --worker-config "$PINNED_WORKER_CONFIG" \
+  --previous "$HISTORY_8191" --reviewed "$HISTORY_8277"
+```
+
+The test uses temporary Git history and local services. It checks signed publication at 8,192 and 8,193 statements. It interrupts a part upload and a commit response. It restarts the host and checks replay, access scope and readback of both formats. To check the original limit failure, add `--expect-old --publisher "$BASE_PUBLISHER"` to each command.
 
 Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`, then run `python3 qa/approval_recovery.py crates/cli/target/debug/tix`. The fixture uses independent signers against both local hosts and verifies the original conflict, unchanged pending proposal, single post-completion retry, and resulting tix revision.
 
@@ -22,6 +37,55 @@ The client uses the test CA to verify the server certificate.
 The server checks the client certificate and gives the verified SPIFFE identity to the test application.
 The tests check certificate rejection and access through alternate hostnames and routes.
 The listener stops and the test removes the temporary files when the test ends.
+
+## Detached review recovery after a plugin upgrade
+
+Use a disposable Linux Secret Service.
+Install Git, Python 3.12 or later, Codex CLI, D-Bus, and GNOME Keyring in the Linux test environment.
+Build the CLI.
+Build the native service.
+For local workerd, install the Rust WebAssembly target, worker-build, and Node.js.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+cargo build --locked --manifest-path crates/native/Cargo.toml
+```
+
+Run `python3 qa/test_detached_recovery_upgrade.py` to check the fixture without a signing session.
+
+Run the acceptance commands from the repository root.
+The qualification below uses the 0.13.3 predecessor and the 0.13.4 candidate.
+Use the same plugin inputs for native SQLite and local workerd.
+
+```sh
+cli=crates/cli/target/debug/tix
+native=crates/native/target/debug/tixology-native
+prior=6aefae939a56470c4d3048c403ac8517e9ea48b8
+current=0db847288e9074f1d6c78323a216e5032683b27a
+qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current" --red
+qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current"
+qa/detached-recovery-upgrade.sh workerd --cli "$cli" --prior "$prior" --current "$current" --red
+qa/detached-recovery-upgrade.sh workerd --cli "$cli" --prior "$prior" --current "$current"
+```
+
+If the current plugin is in an external archive, replace `--current "$current"` with
+`--current-snapshot "$snapshot" --current-sha256 "$snapshot_sha256"`.
+Use a tar archive with `.agents/plugins` and `integrations/agent-turn` at its root.
+Set `snapshot_sha256` to the SHA-256 digest from the archive provider.
+The current plugin must have a higher version than the predecessor.
+
+The `--red` command must exit with code 0 and print `RED CONFIRMED`.
+It checks the exact 409 rejection, the absent receipt, and the signed revision acknowledgment.
+It then requires exit code 2 and the exact `unrecognized arguments: --recover-review-handoff` error with its arguments.
+
+The other commands must exit with code 0 and print `GREEN CONFIRMED`.
+The fixture uses the standard Codex update commands in one private Codex home.
+It compares each installed copy with its input snapshot.
+The scripted host calls the installed launcher and hook scripts.
+The fixture checks the foreign signer refusal.
+It interrupts the first receipt read, the read after resubmission, and the read after the new host turn and resubmission.
+It checks that each refusal preserves the armed handoff and the same signed claim.
+It checks the replacement receipt and compares the response bytes from submission and replay.
 
 ## Local dashboard
 
@@ -339,6 +403,12 @@ The Codex installer removes the old plugin directory. The active session still u
 
 In a control test, the active session used a separate Codex home. Both original hooks completed while the other home received the update. The continuity check requires an update to the active session's cache.
 
+Run `python3 qa/codex_hook_upgrade.py --marketplace-pin` to test a temporary Git marketplace ref. The test registers a disposable Git repository and uses only the loopback model. It verifies two controls on Codex CLI 0.174.0. An unpinned startup removes the old cache. An explicit marketplace upgrade also removes the old cache. Both controls check the resulting failure of the original Stop and PostToolUse hooks.
+
+With a matching ref, the test checks the Git lookup during each additional startup. It checks that the original cache stays present. It then adds a verified copy of the new release to the test cache and checks that startup keeps both copies. The original turn must complete both hooks. After the original host exits, the test removes the test copy and releases the ref. Startup must then install the new release. A fresh session must complete both hooks after native review.
+
+Use a stable ref that matches the installed marketplace revision to delay automatic replacement during active sessions. Finish those sessions before you release the ref. Review the changed hooks in a fresh session after the upgrade. The pin test verifies this delay. Use `--require-continuity` to test hook execution during replacement itself.
+
 ## Bel handoff retry
 
 Get the two job records for run `48305185804`. Run the check from the repository root.
@@ -567,3 +637,51 @@ To test the offline broker and worker without systemd, point `BEL_UPSTREAM_RUNNE
 ```sh
 BEL_UPSTREAM_RUNNERS="$BEL_UPSTREAM_CHECKOUT/scripts/runners" python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py
 ```
+
+## Laptop listener admission with low persistent storage
+
+Use an isolated Epiphytic/.github checkout. Use commit
+`8868a6b02f1ed02054012e6f7f97bde6a894921a` for the initial test. Make
+sure that `scripts/runners` in that checkout has no local changes.
+Set `UPSTREAM_CHECKOUT` to the path of that checkout.
+
+```sh
+python3 qa/laptop_listener_admission.py "$UPSTREAM_CHECKOUT" red
+```
+
+The initial test starts four Linux ARM64 and four macOS listener launch
+intents at 17 GiB free. It uses the upstream broker, pool, transport and
+worker hook. The fixture replaces GitHub operations and guest commands.
+The hook waits 900 simulated seconds on each platform. It exits with
+code 1 and has no execution lease.
+
+To check the three archived job logs from PR #159, add
+`--logs "$LOG_DIRECTORY"`. Use the file names `148443362428.github.log`,
+`148443362477.github.log` and `148443362588.github.log`.
+
+Run the qualification checks against the merge commit for
+Epiphytic/.github PR #20. Set `INSTALLER_SHA` to
+`3a8bfad1c494a3856e106d659db70b16552a61c4`. Check out that commit
+in `UPSTREAM_CHECKOUT`.
+
+```sh
+python3 qa/laptop_listener_admission.py "$UPSTREAM_CHECKOUT" qualification \
+  --revision "$INSTALLER_SHA"
+```
+
+The fixture uses temporary runner state and loopback HTTP. The status
+command for the upstream installer reads the laptop configuration.
+
+```sh
+python3 -B scripts/runners/runnerctl.py --config "$LAPTOP_CONFIG" status
+```
+
+Read `pool.storage_intake` for the storage state. Read
+`pool.awaiting_capacity` for the offer reason. The fixture checks these
+fields through the same loopback control endpoint.
+
+GitHub can assign a job after local listener shutdown has started. The fixture
+checks that an assignment before the local stop commit keeps its job
+identity. It also checks that a busy registration stays in the inventory
+after a local stop commit. Use the archived logs as evidence of the
+original incident.
