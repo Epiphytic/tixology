@@ -261,6 +261,16 @@ impl Operation<'_> {
     }
 
     pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
+        self.check_permission(tree, path, action, true)
+    }
+
+    pub(super) fn check_permission(
+        &self,
+        tree: &str,
+        path: &str,
+        action: u8,
+        audit_mutation: bool,
+    ) -> Result<bool, Failure> {
         if let Some(grant) = applicable_grant(
             self.db,
             self.req.now,
@@ -269,7 +279,7 @@ impl Operation<'_> {
             path,
             action,
         )? {
-            if matches!(action, WRITE | APPEND) {
+            if audit_mutation && matches!(action, WRITE | APPEND) {
                 self.audit_mutation(
                     if action == WRITE { "write" } else { "append" },
                     path,
