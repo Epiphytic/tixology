@@ -1824,6 +1824,8 @@ no: 159; :url <pull/159>; s: 'open';
 ev: <pull/159/files>, c:d8af275d41f136fb7a6d89f74edcabc722631402;
 l: 'Cancel superseded first attempts for pull request release checks';
 i: 'ci-superseded-pr-release-checks';
+v: 'Signed 1716 records ordinary PR 159 head 8963efc6 admitted at 15:47:21 UTC during the first attempt on d8af275d. GitHub cancelled both obsolete Linux x64 queues immediately. The two macOS and one Linux ARM64 runner setups completed cancellation at 15:52:21–22 UTC. The separate PR 157 retained its three successful jobs and its own queued checks. A job-only retry of d8af275d created attempt 2 with historical x64 job 148438497313 queued alongside the new ordinary run.';
+ev: c:8963efc6263ef9a35a6bd06ee7352e225cfa7ebd, <actions/runs/48340602904/attempts/1>, <actions/runs/48340738655/attempts/1>, <actions/runs/48340602904/job/148438497313>, <actions/runs/48336743273/attempts/1>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1715>;
 v: 'Signed 1706 and 1707 distinguish the two waiting macOS successors from the overlapping Linux ARM64 jobs. Both obsolete Linux x64 jobs were queued when the coordinator cancelled the earlier attempt. The incident records precede the policy change.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1705>;
 on: rl:, :pullRequestReleaseCheckConcurrency, rg:;
@@ -1831,7 +1833,7 @@ n: 'GitHub created the first attempt of run 48336743273 for PR 157 on December 9
 n: 'Add workflow concurrency to Release checks. The workflow uses one group per pull request for first attempts. Each rerun has a separate group.';
 v: 'The new workflow test fails on the base revision because the concurrency configuration is missing. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts. The tests check the concurrency expressions for Release checks and the per-SHA concurrency configuration for the CLI release workflow.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
-n: 'The cited GitHub runs show the original incident. Live checks of the new policy are pending. Check two first attempts for one pull request and a rerun of the earlier revision after integration publishes the candidate.';
+n: 'The original PR 157 runs established the incident. At the initial submission, live verification of two ordinary PR heads and a historical retry was pending. Signed 1716 records the subsequent PR 159 exercise.';
 ev: <pull/157>, <actions/runs/48335852331/attempts/1>, <actions/runs/48336743273/attempts/1>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks>,
   rc:, rel:, ci:test_workflows.py, st:, ht:, ot:.
