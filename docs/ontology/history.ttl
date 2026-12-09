@@ -1241,6 +1241,7 @@ ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>,
 l: 'feat(actions): add scoped tix command execution history';
 no: 112; :url <pull/112>; s: 'merged';
 m: c:11a06d8eb3b5909d292abd765e34837884ed8019; at: '2026-12-09T11:13:25Z'^^dt:;
+ev: c:05bb1994e4bee63b999d3d89b17b0465188cd9b9;
 n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
 v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
 v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
@@ -5292,7 +5293,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 :workflowSuggestionPoolReplayQualificationChange a pr:;
 l: 'test(workflow): compare signed suggestion replay across both hosts';
 no: 129; :url <pull/129>; s: 'merged';
-m: c:8616e9ddd4843632a4edc349c21e3f4c81bff427; at: '2026-12-09T11:44:17Z'^^dt:; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
+m: c:8616e9ddd4843632a4edc349c21e3f4c81bff427; at: '2026-12-09T11:44:17Z'^^dt:;
+ev: c:1545c082df7681707ab9a653423c3a499c14e95e, <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
 i: 'workflow-handoffs-2a';
 f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
 on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;
@@ -5592,6 +5594,7 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 l: 'fix(pool): review the exact signed implementation artifact';
 no: 113; :url <pull/113>; s: 'merged';
 m: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf; at: '2026-12-09T12:00:33Z'^^dt:;
+ev: c:ac8305f31d8b6317ab8ac4868459814e9ccd59f0;
 i: 'pool-slot2-review-routing-source-21c98edc';
 f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
   :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
@@ -5604,7 +5607,7 @@ n: 'Decision in the same commit: a receipt for a merged pull request has no rele
 n: 'Independent review of commit 6c4d276c4d40bb72486b87e14938a72ae89114c4 found a listener upgrade problem. The original listener reviewed the slot head from a READY FOR REVIEW marker with a review-ready turn ID and no review_ready field. The updated listener started no review and wrote no receipt for the same marker. It also recorded no event.';
 n: 'The next change adds local events for the legacy marker within its original claim and slot. An exact old receipt causes local_review_reconciled. Without an exact receipt, the listener records local_review_deferred and waits for a structured update. The original receipt and its file name are available after rollback. The listener records no signed disposition for the legacy marker.';
 n: 'Package the operator change as a patch, a helper and a digest-checked preflight, as in PR 107. PR 107 was open and unmerged at this reconciliation.';
-n: 'This record includes the merge commits and times of PR 105 and PR 110. Add the merge commit and time of PR 113 only after merge.';
+n: 'This record includes the merge commits and times of PR 105 and PR 110.';
 v: 'Local overlay qualification of commit 6c4d276c4d40bb72486b87e14938a72ae89114c4: python3 deploy/native-pool/preflight-review-artifact.py .review-evidence passed 19 synthetic listener tests in two runs in the source checkout and one run in an exported tree of the same blobs. Each run printed SHA-256 7d32c917fecbad1da6eb3cff6f53d2968e337d58d1427ac7ee8c5c368fb1273b for the patched implementation.py and 72fc53412fdb08536c3e06050fc844fe6fa8207da927d234d5b00873b73db451 for the helper. The baseline digests and the preflight command did not change.';
 v: 'Independent Opus review approved the clean archive of commit 325e6a16f68fb56763cdf831de9cfe2788a41785. The reviewer confirmed the 19 preflight tests, the ontology test and the referenced merge data. The approval applies to that commit only.';
 v: 'The 19-case suite against a private copy of the baseline listener failed 10 cases with 13 failures. The new failures include the malformed review_ready cases and the repeat scan after a disposition. The branch policy case and the two cases without a protocol sidecar passed against the baseline because the baseline never reviews another checkout.';
@@ -6294,7 +6297,8 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 :history :includes :belSupervisorUpdateDrainVerificationChange.
 
 :belSupervisorUpdateDrainVerificationChange a pr:;
-no: 152; :url <pull/152>; s: 'open';
+no: 152; :url <pull/152>; s: 'merged';
+m: c:877720d9750fc07859f3046b11519b916fdcdeb7; at: '2026-12-09T15:16:32Z'^^dt:;
 v: 'Signed 1642 records 15 Bel fixtures passing against upstream 2aeaf930 after adding the post-cleanup runner_exited heartbeat. Signed 1644 separately records a real pristine Noble ARM64 failure on the previous operator while the job held its post phase. The package upgrade restarted the supervisor and interrupted post before cleanup. Qualification of the protected guest and ordinary fleet rollout remains pending.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1640>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1643>;
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1607>;
@@ -6344,3 +6348,113 @@ n: 'Use a separate child process for the active and post-job phases. The worker 
 ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
   <https://github.com/Epiphytic/.github/commit/2aeaf930657e515769c5c6742a39d38488e1c528>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>.
+
+:history :includes :nativePoolImplementationReviewerRegistrationChange.
+
+:nativePoolImplementationReviewerRegistrationChange a pr:;
+no: 149; :url <pull/149>; s: 'open';
+v: 'Six private registration fixtures and 29 artifact review fixtures passed, along with the locked repository ontology test. Signed 1523 records the worker submission. A separate live sweep at 12:20:33 UTC observed one implementation reviewer alive.';
+ev: <pull/149/files>, c:a9b8c94566a15eb0cb8904ee4d9dd37714f6d2d6, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1522>;
+l: 'fix(pool): verify implementation reviewer registration and scope local intake';
+i: 'pool-implementation-reviewer-registration-and-routing-20261209';
+f: :nativePoolSubmittedArtifactReviewChange, :detachedReviewRoleEnrollmentChange;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration, :nativePoolSubmittedArtifactReview, rg:;
+n: 'On December 9, 2026 the observer reported an implementation reviewer exit for a stale process record. The replacement session passed its signed preflight and continued to scan. The signed incident intake records that the reviewer received HTTP 404 on status and comments for dashboard-command-history-display. The retained slot had no authorized project route for that tix. Its current claimant turn reported a retained host incident. It did not submit a review artifact. The retained successor kept the same claim and worktree.';
+n: 'Coordinator comment 1520 records that the coordinator checked the configured identity, launch arguments, user ID, process group, Python child and deployment receipt. The coordinator saved the old record and replaced it with an entry for the live signer session. The coordinator did not restart a worker or reviewer.';
+n: 'The observer log recorded status exited 2 at 12:15:08 UTC after the registration changed. Its snapshot at 12:14:07 UTC preceded the change. The worker sandbox denied the local process probe.';
+v: 'The next live observer snapshot at 2026-12-09T12:16:49.376572Z reported implementation-reviewer PID 89112 alive with no alert for that role. This verifies the coordinator correction to the registration. Qualification of the permanent patch on the live service remains pending.';
+v: 'Six registration tests passed on private operational source copies. They check the scoped launcher, the restart group identity, the observer result, the unavailable and routed bindings, the status recheck and transport failure. All 29 artifact tests passed, including rollback on a copy with the original implementation digest.';
+n: 'Independent review of a9b8c945 found two problems. The installation and rollback procedures omitted files and restart steps. When the signing session leader exited, the reviewer could keep the listener lock. The restart command reported success before the replacement passed preflight.';
+v: 'The registration preflight passed six registration cases and 29 artifact cases with the PR 143 observer patch. Install, rollback and reinstall checks passed on private copies. Four disposable restart cases passed with REVIEWER_FIXTURE_NO_PS=1. The cases include a replacement that exits because it cannot get the listener lock. This mode uses fixture process identities and operating system process groups, signals, exits and locks.';
+v: 'Private source tests started with the PR 113 listener. The tests installed this change and the observer sweep from PR 143 at 40cb58e638ec476c8c5016932cab68962dff1742 in each order. Each sweep installation passed 15 health classifier checks. Each sweep rollback passed 13 health classifier checks. Rollback in reverse installation order returned four scripts to their initial bytes and removed three new helpers.';
+n: 'Independent review of a8f95a5e found that the restart command could report success while a child of the former reviewer process was still active. The review found this problem with the signing session leader present and after it exited.';
+v: 'Run REVIEWER_FIXTURE_NO_PS=1 python3 -B qa/test_native_pool_reviewer_restart.py -v. Eight disposable restart tests passed. The tests stop reviewer workloads with and without a live signing session leader. They check the wait limit when a workload ignores SIGTERM. They also check that a retry fails if the group remains without a verified registered process. This mode uses a fixture in place of the ps process identity probe.';
+n: 'Coordinator comment 1559 records a signed display submission at sequence 1555 for the original claim and the ddd3af8e artifact in PR 146. The slot activity record still identified the preceding tix. The claim had no native review protocol record. The pool listener could not admit the signed artifact through its current route. This canary did not produce an ordinary implementation review receipt.';
+n: 'The runbook proposes an admission record for one retained claim. The proposal requires coordinator and claim owner involvement, enrolled runtime evidence, current signed readiness and an independent scoped review. This follow-up does not implement the admission path.';
+v: 'Run the source preflight and disposable restart tests in deploy/native-pool/reviewer-registration.md. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both repository graphs.';
+ev: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1519>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1530>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1558>,
+  c:a8f95a5e61841e79343c50843bc27a5501bfb51c,
+  <pull/146>, c:ddd3af8eb0f556f4e08d696b0729fd65d6697744,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1484>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1513>,
+  <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/deploy/native-pool/install-reviewer-registration.py>,
+  <blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
+  <pull/143/files>, c:40cb58e638ec476c8c5016932cab68962dff1742,
+  <blob/main/deploy/native-pool/reviewer-registration.md>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py, st:, ht:, ot:.
+
+:registerScopedReviewerAfterSignedPreflight a d:;
+l: 'Use the verified reviewer process as the observer record';
+in: :nativePoolImplementationReviewerRegistrationChange;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'Publish the reviewer and signing session identities from the reviewer process after the scoped preflight. A wrapper PID or an older record does not establish the identity of the current reviewer. Check the recorded session identity and session group before a restart sends a signal.';
+ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_registration.py.
+
+:deferUnavailableUnroutedReviewerBindings a d:;
+l: 'Defer unavailable unrouted bindings before reading readiness comments';
+in: :nativePoolImplementationReviewerRegistrationChange;
+on: :nativePoolSubmittedArtifactReview;
+n: 'Use signed status before the comments scan. An unrouted binding without a structured claim record can be absent from the pool reviewer scope. Record this case locally when the service returns node not found. Route eligible work through the designated signer. Compare signed status again when there is a possible submission. The review still requires current claimant evidence.';
+ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  qa:test_native_pool_reviewer_registration.py.
+
+:stopVerifiedReviewerProcesses a d:;
+l: 'Stop verified reviewer processes before restart';
+in: :nativePoolImplementationReviewerRegistrationChange;
+:supersedes :registerScopedReviewerAfterSignedPreflight;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'Keep the reviewer registration after signed preflight. Verify the reviewer process even when the signing session leader has exited. Send SIGTERM to each verified process. Wait for the verified processes to exit. Start one replacement. Use the new registration to confirm preflight before the restart command reports success.';
+ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_restart.py.
+
+:stopVerifiedReviewerProcessGroup a d:;
+l: 'Stop the verified reviewer process group before restart';
+in: :nativePoolImplementationReviewerRegistrationChange;
+:supersedes :stopVerifiedReviewerProcesses;
+v: 'Independent macOS verification used real ps and passed eight restart cases at 6d25ad4b. With the leader present and after leader exit, the verified group and descendant workloads exited and an unrelated same-user group remained live. Separate preflight qualification passed six registration and 29 artifact cases. The retained-readiness canary awaits a supported admission path.';
+ev: c:6d25ad4ba29a7952ce0de5f23a0ef5020cf12cec, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1561>;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'Check the recorded process identities before the restart command sends SIGTERM to the process group. Use the registered reviewer process if the signing session leader has exited. Wait for the process group to stop. If the wait limit expires, report an error. Start a replacement only after the process group stops.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_restart.py.
+
+:history :includes :nativePoolReviewerRestartExitProbeChange.
+
+:nativePoolReviewerRestartExitProbeChange a :Change;
+l: 'Confirm process group exit during an implementation reviewer restart';
+i: 'pool-reviewer-restart-exit-probe';
+v: 'Signed native updates 1621 and 1622 record the Darwin reproduction and the failing deterministic regression. Update 1625 records the staged launcher check, with one SIGTERM, three signal-zero probes and the original timeout error.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe/turns?after=1620>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe/turns?after=1624>;
+in: :nativePoolImplementationReviewerRegistrationChange;
+f: :nativePoolImplementationReviewerRegistrationChange;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration, rg:;
+n: 'A macOS restart test at aef70233 stopped after SIGTERM when the group probe returned EPERM. A subsequent run passed. On macOS 26.6, a disposable group probe returned EPERM in all 20 runs after its only process exited and before the parent collected the exit status. It returned ESRCH in all 20 runs after the parent collected the exit status. The published XNU source for the same kernel family excludes zombie processes from the group signal check.';
+n: 'Signed coordinator comment 1624 records the independent Claude plan review of aef70233. The review required the command to handle EPERM as a group still present and to keep the existing restart errors. It also required tests on the installed copy with a controlled clock and exact signal checks.';
+v: 'Before the change, the Darwin exit test and the test without a verified registered member failed with PermissionError. Run python3 -B qa/test_native_pool_reviewer_restart.py on macOS. Run python3 -B deploy/native-pool/preflight-reviewer-registration.py POOL to test the installed launcher, restore the source files, and install the upgrade again on a private copy. Set REVIEWER_FIXTURE_NO_PS=1 if the test sandbox prevents access to ps. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs.';
+v: 'The installed launcher test uses a controlled clock and a persistent EPERM result. It checks for one SIGTERM and three signal-zero probes. At the time limit the command gives the existing restart error before it starts a replacement.';
+ev: c:aef70233aceabfb21c0e411382b0fcfef0f6e8bb, <pull/149>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe/turns?after=1623>,
+  <https://github.com/apple-oss-distributions/xnu/blob/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/bsd/kern/kern_sig.c#L1676-L1722>,
+  <blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py,
+  st:, ht:, ot:.
+
+:confirmReviewerProcessGroupExit a d:;
+l: 'Check for ESRCH after a successful SIGTERM call';
+in: :nativePoolReviewerRestartExitProbeChange;
+:supersedes :stopVerifiedReviewerProcessGroup;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'If a group probe returns EPERM, continue as if the group is still present. If a group can still be present and no registered process passes the identity checks, stop with the existing refusal error. After a successful SIGTERM call to a verified group, use the existing wait limit to check for ESRCH. If the command cannot confirm exit within the limit, stop with the existing timeout error before it starts a replacement.';
+ev: <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py.
