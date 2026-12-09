@@ -1372,6 +1372,32 @@ t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:crat
 r:seeAlso :workflowChangedHeadPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cChangedHeadPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/74/files>.
 
+:workflowHandoffNotifications a k:;
+u: :workflowRuntimePinning;
+l: 'Store workflow handoff notifications with their receipts';
+c: 'The database stores one notification for each supported handoff on a predetermined-tree pin for preview.7 through preview.11. The receipt, the notification, any state change and the applicable lease disposition commit in the same transaction. A notification write failure causes the transaction to roll back.';
+c: 'The journal covers initial enrollment, artifact commit, dispatch, review decisions and re-enrollment after review or changed-head invalidation. It also covers integration authorization, single-parent integration results, changed-head invalidation and terminal closeout. Integration authorization records a notification with the same previous and new state.';
+c: 'Each notification records the tix, package digest, attempt, work revision, operation and previous and new states. It also records the actor, event ID, request ID and server UTC time from the receipt. The request ID is the receipt idempotency key. The time is in microseconds since the Unix epoch.';
+c: 'A notification for artifact commit, review or integration result records the lease role and generation from the receipt. A changed-head notification records the latest integrator generation for that authorization if its recorded lease interval contains the receipt time.';
+c: 'An exact retry returns the saved receipt under the applicable authority checks. It adds no second notification. The journal is internal to the database.';
+i: m:0053_workflow_handoff_notifications.sql, d:lib.rs;
+t: qa:workflow_handoff_notification.py;
+r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview,
+  :workflowTerminalCloseoutPreview, :workflowChangedHeadPreview, :workflowPhaseChildPreview,
+  :workflowPluginQualification, :migrations, :w2cAtomicHandoffNotificationChange, <https://github.com/Epiphytic/tixology/pull/142/files>.
+
+:workflowRuntimePinning r:seeAlso :workflowHandoffNotifications.
+:workflowBuildDispatchPreview r:seeAlso :workflowHandoffNotifications.
+:workflowSingleParentIntegrationPreview r:seeAlso :workflowHandoffNotifications.
+:workflowTerminalCloseoutPreview r:seeAlso :workflowHandoffNotifications.
+:workflowChangedHeadPreview r:seeAlso :workflowHandoffNotifications.
+:workflowPhaseChildPreview r:seeAlso :workflowHandoffNotifications.
+:workflowPluginQualification r:seeAlso :workflowHandoffNotifications.
+:migrations c: 'Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.';
+  i: m:0053_workflow_handoff_notifications.sql;
+  t: qa:workflow_handoff_notification.py;
+  r:seeAlso :workflowHandoffNotifications.
+
 :workflowPhaseChildPreview a k:;
 u: :workflowRuntimePinning;
 l: 'Bind a reviewed child tix to its accepted phase';

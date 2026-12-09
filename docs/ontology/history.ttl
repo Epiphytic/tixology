@@ -4896,6 +4896,37 @@ ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
   w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py.
 
+:history :includes :w2cAtomicHandoffNotificationChange.
+
+:w2cAtomicHandoffNotificationChange a pr:;
+no: 142; :url <pull/142>; s: 'open';
+l: 'feat(workflow): commit handoff notifications with transition receipts';
+ev: <pull/142/files>, c:ff17b3debc22cea8683b93eaab01ba05b5e0eb8e,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1461>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1467>;
+n: 'PR 142 targets the schema 52 branch from PR 133. Native turn 1462 records the implementation qualification and signed turn 1468 identifies the immutable submitted source.';
+i: 'w2c-atomic-handoff-notification';
+f: :w2cBuildDispatchPreviewChange, :w2cSingleParentIntegrationPreviewChange,
+  :w2cTerminalCloseoutPreviewChange, :w2cChangedHeadPreviewChange, :w2cPhaseChildPreviewChange;
+on: :workflowHandoffNotifications, :workflowRuntimePinning, :workflowBuildDispatchPreview,
+  :workflowSingleParentIntegrationPreview, :workflowTerminalCloseoutPreview,
+  :workflowChangedHeadPreview, :workflowPhaseChildPreview, :workflowPluginQualification, mg:, rg:;
+n: 'The coordinator selected base 177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62 and reserved migration 0053 after version 52. Both repository graphs describe the same change.';
+n: 'Version 53 adds an internal journal for the supported handoffs on preview.7 through preview.11. The journal stores the request ID and server UTC time from each new receipt. The existing storage rules apply the workflow state and lease disposition in the same transaction.';
+v: 'Run qa/workflow_handoff_notification.py separately for native SQLite and local Workerd with signed requests. The fixture fails the transaction after the journal insert. It also closes the connection before reading a successful receipt and restarts the host before retry. It checks receipt identity, journal counts, state and lease generations. The closeout fixture also checks dependent readiness.';
+v: 'Use --previous-binary for the native schema 52 host. Use --previous-config for the local Workerd schema 52 host. Add --upgrade-only to run only the upgrade check. After upgrade to schema 53, replay returns the saved artifact receipt and leaves the journal empty. Dispatch of that artifact adds the first journal row with the new dispatch receipt.';
+ev: c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62, ms:0053_workflow_handoff_notifications.sql,
+  b:crates\/domain\/src\/lib.rs, qa:workflow_handoff_notification.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2c-atomic-handoff-notification/turns?after=1444>,
+  st:, ht:, ot:.
+
+:recordWorkflowNotificationsWithReceipts a d:;
+l: 'Use the existing receipt transaction for each journal insert';
+in: :w2cAtomicHandoffNotificationChange;
+on: :workflowHandoffNotifications;
+n: 'Database triggers add the journal row during the receipt insert. The journal uses the existing receipt identity and time. The migration creates no journal rows for existing receipts.';
+ev: ms:0053_workflow_handoff_notifications.sql, qa:workflow_handoff_notification.py.
+
 :history :includes :w2cPhaseChildPreviewChange.
 
 :w2cPhaseChildPreviewChange a pr:;
