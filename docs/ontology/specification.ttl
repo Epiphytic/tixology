@@ -237,11 +237,20 @@ t: it:spiffe.rs, it:federated.rs, nt:http.rs, q:jwt.rs, qa:spiffe_session.py.
 :delegation a k:;
 u: :authority;
 l: 'Root grants, delegation and revocation';
-r:seeAlso :proposePoolReadGrants;
+r:seeAlso :proposePoolReadGrants, :exactProjectGrantReplay;
 c: 'In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective.';
 i: d:authority.rs, m:0002_authority.sql;
 t: pp:, de:, at:,
   q:http.rs, q:jwt.rs.
+
+:exactProjectGrantReplay a k:;
+u: :delegation;
+l: 'Recover an exact project grant after an interrupted reply';
+c: 'POST /grants?replay=exact lets an authorized issuer recover an exact live grant when a reply is lost. The request uses the same grant ID and grant parameters.';
+c: 'The service verifies the issuer and current parent grant authority. An exact replay returns the existing grant with HTTP 201. A conflict returns HTTP 409. POST /grants continues to return HTTP 409 for a duplicate ID.';
+i: d:authority.rs;
+t: q:grant_replay.rs, q:detached_claim_review.rs, qa:test_native_pool_routing.py;
+r:seeAlso :detachedReviewRoleEnrollment, :detachedReviewRoleEnrollmentChange.
 
 :federatedPools a k:;
 u: :delegation;
@@ -761,7 +770,7 @@ c: 'From the configured project, the repository supervisor runs scripts/phased-w
 i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
-r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :nativePoolTixProposalRecheck, :watches,
   :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/87/files>.
 
@@ -1638,7 +1647,39 @@ i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
 t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py, qa:test_build_observer.py;
-r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes, :observeSignedNativeSlotCapacity.
+
+:observeSignedNativeSlotCapacity a k:;
+u: :observeScopedBuildActivity;
+l: 'Check signed native slot capacity before a queue wake';
+c: 'The operator patch checks each of the three configured native slots with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.';
+c: 'A current claim wait needs signed completion or an exact signed release for the preceding claim to show idle capacity. A release can show idle capacity when the tix is open, awaiting review, in review, held or accepted. Compare local evidence before and after the signed read to detect a slot change.';
+c: 'Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>, <integrations/native-pool/README.md>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :signedNativeSlotCapacityChange, :detachedReviewRoleEnrollmentChange, :observeScopedNativeQueueEligibility,
+  :observeNativeBoundHostLiveness.
+
+:observeScopedNativeQueueEligibility a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check scoped eligibility before a native queue wake';
+c: 'An open tix at least three minutes old can trigger a queue wake when its ID appears in the signed ready pages of the same slot whose capacity was verified idle. Follow the ready cursor as needed. Accept a sample no more than 60 seconds old. The sentry rechecks the specific tix and the idle slot before waking it.';
+c: 'A quarantined tix absent from that slot’s signed ready list cannot trigger the queue wake. Read failures and stale or contradictory samples suppress queue wakes. Periodic process and lease monitoring continues. A missing host exit receipt leaves the host state unknown.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :scopedNativeQueueEligibilityChange, :observeNativeBoundHostLiveness.
+
+:observeNativeBoundHostLiveness a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check the bound host process for native slot alerts';
+c: 'On the first receipt write, the launcher reads the child process user ID and start time. The plugin and monitor normalize this identity with LC_ALL=C and TZ=UTC. Process matching uses the one-second resolution of lstart. Later running receipts, including lease renewals, and the terminal receipt keep the same process_start value. An unavailable initial identity keeps the value null.';
+c: 'The observer and sentry classify a review_required receipt as exited without checking the PID. For a running receipt, an absent or zombie process is exited. A live process with a different identity is exited. A live process with the recorded identity is running. A missing or unreadable receipt, an unavailable process read, or a live PID with no recorded identity gives unknown liveness.';
+c: 'Use liveness for process alerts. Signed claim occupancy, lease alerts and scoped queue eligibility still use their existing evidence.';
+i: h:scripts\/lease_heartbeat.py, h:scripts\/process_identity.py, h:scripts\/build-observer.py,
+  <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>,
+  <integrations/native-pool/README.md>;
+t: qa:agent_turn.py, qa:test_native_pool_slot_capacity.py;
+r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1685,7 +1726,17 @@ i: d:proposals.rs, d:authority.rs,
 t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
-r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
+r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
+
+:nativePoolTixProposalRecheck a k:;
+u: :reviewedProposals;
+l: 'Repeat checks for pending native pool tix proposals';
+c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
+c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
+i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1718,7 +1769,22 @@ i: <AGENTS.md>, h:README.md, h:hooks\/hooks.json, recoveryFollowup:integrations\
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
-:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview.
+:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview,
+  :managedCodexHookPreflight, :acceptedTurnOutboxSelectorRecovery;
+t: qa:codex_startup_receipt.py.
+
+:acceptedTurnOutboxSelectorRecovery a k:;
+u: :hostTurnHooks;
+l: 'Read accepted turn outboxes after a broker selector change';
+c: 'The status command can read a retained named-profile outbox through an identity pointer for the same signer. The saved outbox binding must match the project, tix and claim in the retained binding file. The command checks the signing session for the bound signer, origin and project. Signed intake must show the same project, tix and claim. Signed task status must show the claimed tix with the same signer and generation before and after these reads.';
+c: 'Each outbox row must be an accepted informational Stop. The command checks the saved payload and the signed receipt for the tix, claim, signer, turn ID and comment. It reads each necessary receipt page. A missing or different receipt makes the status command fail. An empty outbox, a pending or rejected delivery, a state change, a completion request or an armed handoff also prevents recovery. The command keeps the saved selector and payloads.';
+c: 'Each signed call gets the smaller of its recovery limit and the remaining part of a 25 s total limit. The worker loop stops the status command after 30 s. After refetching hinted candidate pages, the command scans at most 1000 further pages. A timeout or the page limit makes the status command fail without a change to the outbox.';
+c: 'The command can keep a private local hint with the next page cursor and the page of each matched receipt. A digest of the binding, the retained turn IDs and the saved payloads identifies the hint. A later status command reads each hinted page again with the signer. Only a matching receipt in a page that the command reads is accepted. If the hint does not lead to every receipt, the scan starts again from the first page. When verifying already matched pages consumes the entire time budget, repeated calls cannot advance. The binding and journal remain available for recovery.';
+c: 'The command ignores a hint that is malformed, larger than 64 KiB, identified by a different digest or not a private regular file of the current user. It does not follow a symbolic link or block on a FIFO. It replaces or removes only a missing hint or a private regular file of the current user. A failure to write or remove the hint does not change the result. A successful status command and worker cleanup each attempt to remove the private regular hint.';
+i: h:scripts\/turn-update.py, h:scripts\/turn_binding.py, h:scripts\/worker_loop.py, h:scripts\/tix_command.py, h:scripts\/intake.py;
+t: qa:agent_turn.py;
+r:seeAlso :signingSession, :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :acceptedTurnOutboxSelectorRecoveryChange,
+  :retainedOutboxReconciliationBudgetChange.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;
@@ -1776,7 +1842,7 @@ c: 'Bound manual and supervised launches assemble the effective assignment, read
 i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
 c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
-t: qa:agent_turn.py, ac:;
+t: qa:agent_turn.py, qa:codex_startup_receipt.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
@@ -1788,12 +1854,13 @@ c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as 
 c: 'In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.';
 c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
 c: 'For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.';
+c: 'For a verified tix, reviewer, coordinator and integrator guidance gives the signed tix request GET /tasks/{id}/workflow command. This command reads the same server status as tix workflow status ID. The role uses its current read authority. If the evidence is unavailable, the role reports the gap.';
 c: 'The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.';
 i: <AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/agent-launch.py, h:scripts\/codex_preflight.py, h:scripts\/role_guidance.py, cl:agent.rs, cl:main.rs, h:scripts\/review-apply.py,
   h:README.md\#give-a-scoped-role-its-next-tix-commands;
 t: qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py;
-r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :workflowRoleStartupIntakeChange.
+r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :cliWorkflowStatus, :workflowRoleStartupIntakeChange, :workflowStatusRoleGuidanceChange.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
@@ -1822,17 +1889,30 @@ c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an 
 c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
 c: 'After clean direct CLI completion, the supervisor reads the authorized effective revision. The signed completion must match the original generation and signer, and the effective revision must be at least the original claim revision. Unaccepted informational updates retain their outcome in a private completed-claim archive. A pending or rejected state change or a different completion generation keeps the binding for recovery.';
 c: 'A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.';
+c: 'If both processes stop after Stop, the exit record can still show running. A fresh supervisor can use the original claim generation and release it after a new clean turn and acknowledgement.';
 c: 'A clean host exit without a prepared handoff can leave a review_required exit record. The supervisor keeps the original binding for recovery and makes no successor claim.';
 r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
-  h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
+  h:scripts\/agent-launch.py, h:scripts\/turn-update.py, h:scripts\/codex_preflight.py,
   h:README.md\#run-a-headless-worker;
 t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh,
-  qa:agent_turn.py\#L1075.
+  qa:codex_startup_receipt.py,
+  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>.
 
-:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
-  :retainedReviewClaimsEvidenceChange,
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :managedCodexHookPreflight,
+  :acceptedTurnOutboxSelectorRecovery, :interruptedWorkerSupervisionRecoveryChange,
+  :nativePoolSupervisorTimeoutIncidentChange, :retainedReviewClaimsEvidenceChange,
   doc:native-pool-supervisor-recovery.md.
+
+:managedCodexHookPreflight a k:;
+u: :supervisedWorkerLoop;
+l: 'Check trusted hooks before a managed Codex turn';
+c: 'The supervisor asks Codex app-server for hook status before a claim attempt and before starting a bound turn. This check uses the worker options. The response must apply to the worker directory and have no discovery errors. Each agent-turn@tixology entry must be enabled and trusted. The entries must refer to the same hooks/hooks.json file. The bytes of that file and its plugin.json must match the corresponding launcher files. The handler count for each event must agree with the hook manifest.';
+c: 'A failed first check stops the supervisor before it claims. A failed bound check keeps the private binding and stops the launch. The operator uses Codex /hooks to make trust decisions. The startup hook still records the required marker for each launch.';
+i: h:scripts\/codex_preflight.py, h:scripts\/agent-launch.py, h:hooks\/hooks.json, h:plugin.json;
+t: qa:agent_turn.py, qa:codex_startup_receipt.py;
+r:seeAlso :hostTurnHooks, :boundHostIntake, :managedCodexSignerPreflight,
+  :codexHookUpgradeReview, :b2CodexStartupReceiptChange.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -1841,14 +1921,17 @@ c: 'For a supported ordinary claim, the supervised launcher requires detached-re
 c: 'The supervisor requires a clean host exit, acknowledged informational Stop, and durable enqueue and acknowledged delivery of final activity before arming the stored release. A final file write that fails transiently gets one retry of the deferred batch. Failed final enqueue or abnormal collector termination leaves the handoff unarmed. Durably recorded and delivered coverage gaps account for unavailable observation. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer replays the exact armed operation through the CLI so successful acknowledgement also retires the old local lease custody. A matching signed receipt readback can authorize another exact replay. If release conflicts, the exact receipt is absent, and fresh signed task and role status exclude the original generation and effect, the launcher quarantines the original local evidence and stops that invocation. Ambiguous failures remain armed. If the restarted CLI lacks the transport capability, the launcher preserves the armed operation, sends no release and stops before dispatch.';
 c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
 c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
+c: 'A private shared checkpoint directory lets the launcher make a Git bundle for the selected commit. The worktree must be clean. A linked worktree can use a read-only common Git directory. The default size limit is 256 MiB. A configured limit must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository. It adds the bundle location and SHA-256 to the signed evidence. Keep the directory available to the authorized reviewer and integrator.';
+c: 'Before release, the supervisor compares earlier retained bindings with the current binding if the claim ID is the same. Each field must match. A difference stops release and keeps the retained journal. After service acknowledgement, the supervisor moves earlier acknowledged journals for the same claim to private archives.';
 c: 'A current legacy readiness blocks detached release. An explicit hold is permitted after an independent reviewer records a changes-requested decision. The unconsumed readiness must match the current signer, claim, generation and work revision. A live reviewer acquisition blocks the hold. The named coordinator is distinct from the claimant and needs current scoped read and write authority. The signed release receipt records the original turn, rejected artifact head, review generation, reviewer, and decision time. The hold keeps the decision and its consumption state. After resume, both review submission paths require a different artifact head for that work revision.';
-c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
   <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, q:detached_receipt_incident.rs;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :linkedWorktreeHandoffCheckpoint, :acceptedTurnOutboxSelectorRecovery, :interruptedWorkerSupervisionRecoveryChange,
+  :detachedReviewRoleEnrollment,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
@@ -1869,6 +1952,27 @@ i: d:task_detached_review.rs, d:task_revisions.rs, h:scripts\/agent-launch.py,
   h:README.md\#recover-an-armed-submission-for-a-rejected-legacy-head;
 t: q:claim_review.rs\#L508, q:detached_receipt_incident.rs, qa:agent_turn.py, qa:agent_turn.py\#L1292;
 r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange, <https://github.com/Epiphytic/tixology/pull/125/files>.
+
+:linkedWorktreeHandoffCheckpoint a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Create a handoff checkpoint from a linked worktree';
+c: 'The helper creates the temporary ref in a private bare repository in the checkpoint directory. That repository reads the source Git objects through a Git alternate. The helper removes the temporary repository after the bundle operation. It verifies the bundle in a separate empty repository.';
+i: h:scripts\/detached_handoff.py;
+t: qa:agent_turn.py;
+r:seeAlso :linkedWorktreeHandoffCheckpointChange, :slot3ReviewedRuntimeRecoveryChange.
+
+:detachedReviewRoleEnrollment a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Enroll native pool roles after detached review release';
+c: 'The native pool routing listener uses a signed detached review release after the worker lease ends. It can enroll the reviewer and operations roles when the progress turns contain no generation marker.';
+c: 'The listener compares the signed task path and current detached review record with the original claim. It compares the operation, owner, claim, generation, revision and artifact with the release receipt.';
+c: 'The listener compares the signed review queue with the retained claim scope. The scope stays available after the slot starts new work. The original worker signer reads the release receipt. Fresh enrollment requires awaiting_review or reviewing status.';
+c: 'The listener uses the existing grant authority for the exact task leaf. It gives the reviewer read and approve access. It gives operations read and write access. The two roles use different identities. The grants prevent further delegation.';
+c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs. On both ordinary and detached routes, the listener requests exact grant replay. If the grant commits but its reply is lost, the listener can verify the existing grant and complete the route.';
+c: 'During retirement, the listener checks the exact grant ID. It can stop the role keeper after the service confirms that a grant is absent if the listener has no record of grant issuance.';
+i: <integrations/native-pool/project-routing-listener.py>, d:task_detached_review.rs;
+t: qa:test_native_pool_routing.py, q:detached_claim_review.rs;
+r:seeAlso :exactProjectGrantReplay, :detachedReviewRoleEnrollmentChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
