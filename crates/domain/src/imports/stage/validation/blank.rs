@@ -133,8 +133,9 @@ fn root(parents: &[usize], mut node: usize) -> usize {
 }
 
 // Count at most one statement beyond the row budget so a partially counted
-// final slice cannot advance the cursor. Group small slices without fetching
-// more than one slice worth of statements or bytes.
+// final slice cannot advance the cursor. Indexing also limits the statement
+// bytes it reads. Exact comparison stays in SQL and only needs the row and
+// slice limits.
 const BLANK_SLICE_WINDOW: &str = "page AS (
     SELECT slice,bytes FROM rdf_validation_blank
      WHERE stage_id=?1 AND slice>=?2 AND {filter}
@@ -146,17 +147,18 @@ const BLANK_SLICE_WINDOW: &str = "page AS (
       FROM page
 ), last AS (
     SELECT max(slice) AS slice FROM totals
-     WHERE (slice=(SELECT min(slice) FROM page) OR (rows<=?4 AND bytes<=?5 AND slices<=16))
+     WHERE (slice=(SELECT min(slice) FROM page)
+            OR (rows<=?4 AND slices<=16 AND (?5 IS NULL OR bytes<=?5)))
        AND ((SELECT count(*) FROM page)<=?4 OR slice<(SELECT max(slice) FROM page))
 )";
 
-fn slice_window_args(stage: &Stage, after: i64) -> [Value; 5] {
+fn slice_window_args(stage: &Stage, after: i64, max_bytes: Option<usize>) -> [Value; 5] {
     [
         json!(stage.id),
         json!(after),
         json!(MAX_PART_STATEMENTS + 1),
         json!(MAX_PART_STATEMENTS),
-        json!(MAX_PART_BYTES),
+        json!(max_bytes),
     ]
 }
 
@@ -187,7 +189,7 @@ impl Operation<'_> {
                      ) AS differs FROM last",
                     BLANK_SLICE_WINDOW.replace("{filter}", "side=0"),
                 ),
-                &slice_window_args(stage, blank.exact_after),
+                &slice_window_args(stage, blank.exact_after, None),
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
@@ -228,7 +230,7 @@ impl Operation<'_> {
                   ORDER BY blank.slice,blank.node,blank.statement",
                 BLANK_SLICE_WINDOW.replace("{filter}", "statement>='<'"),
             ),
-            &slice_window_args(stage, index.after_slice),
+            &slice_window_args(stage, index.after_slice, Some(MAX_PART_BYTES)),
         )?;
         if rows.is_empty() {
             index.finish(&blank.parents)?;

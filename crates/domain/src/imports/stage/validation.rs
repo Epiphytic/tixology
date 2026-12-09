@@ -198,7 +198,7 @@ impl Operation<'_> {
 
         match progress.phase {
             Phase::Reset => {
-                if !self.cleanup_validation_slice(stage)? {
+                if !self.cleanup_validation_batch(stage)? {
                     progress.phase = Phase::Incoming;
                 }
             }
@@ -280,7 +280,7 @@ impl Operation<'_> {
                 }
             }
             Phase::Clean => {
-                if !self.cleanup_validation_slice(stage)? {
+                if !self.cleanup_validation_batch(stage)? {
                     self.prepare_rdf_payload(stage, &mut progress)?;
                 }
             }
@@ -388,27 +388,33 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn cleanup_validation_slice(&self, stage: &Stage) -> Result<bool, Failure> {
+    // Neither Reset nor Clean uses the work rows again. Delete by key so a
+    // batch can span slices without making the number of deletions unbounded.
+    fn cleanup_validation_batch(&self, stage: &Stage) -> Result<bool, Failure> {
+        let args = [json!(stage.id), json!(MAX_PART_STATEMENTS / 2)];
+        self.query(
+            "DELETE FROM rdf_validation_named WHERE key IN (
+                 SELECT key FROM rdf_validation_named
+                  WHERE stage_id=?1 ORDER BY slice,key LIMIT ?2
+             )",
+            &args,
+        )?;
+        self.query(
+            "DELETE FROM rdf_validation_blank WHERE (stage_id,side,node,statement) IN (
+                 SELECT stage_id,side,node,statement FROM rdf_validation_blank
+                  WHERE stage_id=?1 ORDER BY side,node,statement LIMIT ?2
+             )",
+            &args,
+        )?;
         let row = self
             .query(
-                "SELECT min(slice) AS slice FROM (
-                 SELECT min(slice) AS slice FROM rdf_validation_named WHERE stage_id=?1
-                 UNION ALL SELECT min(slice) FROM rdf_validation_blank WHERE stage_id=?1
-             )",
+                "SELECT (EXISTS(SELECT 1 FROM rdf_validation_named WHERE stage_id=?1)
+                      OR EXISTS(SELECT 1 FROM rdf_validation_blank WHERE stage_id=?1)) AS pending",
                 &[json!(stage.id)],
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
-        let Some(slice) = row["slice"].as_i64() else {
-            return Ok(false);
-        };
-        for table in ["rdf_validation_named", "rdf_validation_blank"] {
-            self.query(
-                &format!("DELETE FROM {table} WHERE stage_id=?1 AND slice=?2"),
-                &[json!(stage.id), json!(slice)],
-            )?;
-        }
-        Ok(true)
+        Ok(row["pending"] == 1)
     }
 
     fn validation_incoming_part(&self, stage: &Stage, part: usize) -> Result<String, Failure> {

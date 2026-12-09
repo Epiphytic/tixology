@@ -580,6 +580,57 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
 }
 
 #[test]
+fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "byte-heavy-blank";
+    let mut lines = Vec::new();
+    let big = "x".repeat(25_000);
+    for part in 0..64 {
+        lines.push(format!("_:p{part} <urn:big> \"{big}\" .\n"));
+        for index in 0..127 {
+            lines.push(format!("<urn:s:{part:02}:{index:03}> <urn:p> <urn:o> .\n"));
+        }
+    }
+    assert_eq!(lines.len(), 8192);
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        assert_eq!(parts.len(), 64);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,
+                "manifest":manifest,"policy":"trust_import",
+            }),
+            parts,
+        )
+    };
+    let original = upload_graph(&mut host, lines.concat(), 0);
+    validate(&mut host, ROOT, &original);
+    raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200);
+
+    let last = &mut lines[63 * 128];
+    *last = last.replacen('x', "y", 1);
+    let candidate = upload_graph(&mut host, lines.concat(), 1);
+    let advance = format!("{candidate}/advance");
+    for count in 1..=512 {
+        let reply = raw(&mut host, ROOT, &advance, vec![], 200);
+        if reply["validated"] == true {
+            eprintln!("64-part byte-heavy blank update completed in {count} advances");
+            // Leave 64 advances for component matching in the CLI's 512.
+            assert!(count <= 448, "validation required {count} advances");
+            assert_eq!(
+                raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
+                2
+            );
+            return;
+        }
+    }
+    panic!("validation exceeded the CLI's 512 advances");
+}
+
+#[test]
 fn staged_rdf_blank_search_resumes_its_frontier_across_work_slices() {
     let mut host = Host::new();
     host.bootstrap();
