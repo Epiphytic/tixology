@@ -2383,6 +2383,38 @@ n: 'Read current ownership from the scoped status endpoint. Keep accepted run at
 ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
   cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
 
+:history :includes :agentActivityDashboardQualificationChange.
+
+:agentActivityDashboardQualificationChange a pr:;
+l: 'docs(ontology): record agent activity dashboard qualification';
+no: 111; :url <pull/111>; s: 'merged';
+m: c:1227f99ddbaf4a43e6b15884173de2d8580c4a07; at: '2026-12-09T00:36:39Z'^^dt:;
+ev: <pull/111/files>, c:327452a1201f2b150980ff0cfc8359e4903e9440;
+n: 'This graph update also records the verified merge commits and times for pull requests 91 and 102.';
+i: 'agent-activity-dashboard-qualification';
+f: :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange,
+  :boundFileActivityChange, :localAgentActivityDashboardChange;
+on: :agentActivityDashboardQualification, :localAgentActivityDashboard, :taskActionEvidence,
+  :boundHostActivity, :boundGitActivity, :boundFileActivity, rg:;
+n: 'Independent Claude Opus review accepted the phase 6 evidence. The paired Codex and Claude Code checks used distinct scoped claims and worktrees on disposable SQLite. The checks used agent-turn versions 0.11.0, 0.12.0 and 0.13.0. The 0.12.0 check used the slot plugin binary with a different outer session binary. The signed records retain earlier gaps in automatic Stop receipts and one Git ref update.';
+v: 'The scoped viewer followed the phase to the claimed tix and its worktree. It showed the accepted comment, observed commit and file paths. Signed DEV reads confirmed activity in the existing repository-only rollout.';
+v: 'The same-signer Codex handoff took 1,222.50 ms from the first file write to the second signed claim. Each file appeared once under its original generation. After service and collector restart, the pending batch drained 228.68 ms after the service was ready. Replay kept its original cursor and action count.';
+v: 'The collector comparison used three paired runs with 20 Git status measurements per run. The loads were idle, 50 paced writes and a burst of 2,000 files.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=587>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1023>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1011>,
+  qa:agent_activity.py, qa:agent_turn.py, qa:dashboard_browser.mjs, qa:file_activity.py, qa:git_activity.py, st:, ht:, ot:.
+
+:retainAgentActivityDashboardRolloutLimits a d:;
+l: 'Keep the existing repository-only rollout limits';
+in: :agentActivityDashboardQualificationChange;
+on: :agentActivityDashboardQualification;
+n: 'Keep the rollout within the Tixology DEV repository. Keep three worker slots and the 10-second file timer.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>.
+
 :history :includes :pendingApprovalWaitChange.
 
 :pendingApprovalWaitChange a pr:;
@@ -5117,6 +5149,78 @@ v: 'The source is the repository procedure. Its closure criteria require tests a
 ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
   <blob/main/AGENTS.md#recover-a-lost-tix>, st:, ht:, ot:.
 
+:history :includes :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange.
+
+:retainedReviewClaimsEvidenceChange a pr:;
+l: 'docs(workflow): reconcile signed receipts for retained pool claims';
+no: 109; :url <pull/109>; s: 'merged';
+m: c:9c01c979d917fda1c04cbd561d1493fb2124d429; at: '2026-12-09T00:37:27Z'^^dt:;
+v: 'The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence.';
+ev: <pull/109/files>, c:5c0e76c49014cdc856e85e37b5816404ad98b530;
+i: 'pool-capacity-retained-review-claims';
+f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange, :workflowRoleStartupIntakeChange, :optionalBeadsSyncChange;
+n: 'This change records the merged states, merge commits and merge times of PR 91 and PR 102.';
+on: :lostTixInvestigation, :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :phasedCoordinatorGuidance, rg:;
+n: 'On December 8, 2026, the signed dashboard hold released slot 3. The claim contention tix completed. The stack integration and W2a leases kept their original generations.';
+n: 'The signed review records show changes requested for stack integration and deferral for W2a. The status reads confirm claim state. Host activity requires separate evidence.';
+n: 'Sequence 919 records a separate routing gap after a signed release. The coordinator restored independent roles for the exact released generation and verified the signed review.';
+n: 'The 22:00 UTC host check showed no builders for slots 1 and 2. At 22:04 UTC, the coordinator verified a productive slot 3 worker.';
+v: 'Read the cited signed status and turns. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <blob/main/docs/retained-review-claims.md>, c:95c202698e47e02581babfb342031d3539df195c,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=787>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=821>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=877>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=901>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/deterministic-race-lease-conformance/turns?after=784>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+  <pull/89>, <pull/90>, <pull/91>, <pull/98>, <pull/102>, c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79,
+  c:9f6d591ddacf146575cec80525a6c6fccb9f4076, st:, ht:, ot:.
+
+:slot1DetachedReplayEvidenceChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
+l: 'Record the unacknowledged slot 1 detached hold replay';
+i: 'pool-slot1-detached-replay-unacknowledged-20261208';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;
+on: :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, rg:;
+n: 'On December 8, 2026, the slot 1 launcher reported an unacknowledged revision 2 hold. The signed read in sequence 945 shows the original generation and a null detached review state. The exact receipt lookup returned HTTP 404.';
+n: 'Sequence 852 records HTTP 409 for a separate SQLite regression. The HTTP status of the live write is unknown. The original changes_requested decision remains in effect.';
+v: 'Use the cited signed status and turns to check the active generation, review decision and hold authority. Run the repository ontology test.';
+ev: <blob/main/docs/slot1-detached-replay-evidence.md>, c:097ac8aa2306f25f46489d398437ce4ccc75daf8,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=0>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=944>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696>,
+  <pull/101>, st:, ht:, ot:.
+
+:nativePoolSupervisorTimeoutIncidentChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
+l: 'Record the dev supervisor status timeout investigation';
+i: 'pool-supervisor-timeout-reopened-20261208';
+f: :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;
+on: :lostTixInvestigation, :supervisedWorkerLoop, :leaseRecovery, rg:;
+n: 'On December 8, 2026, the guardian recorded supervisor exits and signed open status. The evidence leaves the cause of the slow responses and the exact timed-out call in each process unknown.';
+n: 'Sequence 947 records later signed status. Stack integration and W2a had claims under later generations. Dashboard qualification was held.';
+n: 'Sequence 948 records the documentation candidate and nine passes in the existing guardian fixture. Sequence 953 records the later check of the same signed claim states.';
+n: 'Pool sequence 959 confirms that the readback child completed. The supervisor incident was still awaiting review.';
+n: 'The investigation proposes retry limits for signed status reads while the original lease is active. The proposal keeps the claim generation and worktree checks. A runtime change requires approval of its source scope and independent review.';
+v: 'Read the cited signed status and turns. Run the repository ontology test. Runtime qualification requires a signed dev handoff.';
+ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b338b06b13e5b6a44044,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=946>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=947>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=821>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+  st:, ht:, ot:.
+
 :history :includes :optionalBeadsSyncChange.
 
 :optionalBeadsSyncChange a pr:;
@@ -5251,7 +5355,7 @@ ev: <pull/112/files>, c:a4907366c95d4dd39eb108ed5b96d3aef6fd4294, c:9b1fad9b3a00
 v: 'Two new behavior tests failed on the base. The command history and action suites passed ten tests on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
 i: 'dashboard-command-history-model';
 on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
-n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91 and 102.';
+n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 109 and 111.';
 v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
   <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
