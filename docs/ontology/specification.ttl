@@ -2354,6 +2354,7 @@ r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliRelease
 :nativePoolSubmittedArtifactReview r:seeAlso :nativePoolImplementationReviewerRegistration.
 
 :nativePoolImplementationReviewerRegistration a k:;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/149/files>;
 u: :observeScopedBuildActivity;
 l: 'Observe the current native pool implementation reviewer';
 c: 'The implementation reviewer takes a local lock before its signed preflight. The preflight reads /task/native-build-pool/ and compares the session public key with the configured role public key. After these checks, the reviewer replaces listener.json in one file operation. The record gives the PID, user ID and start time of the reviewer process and its scoped signing session.';

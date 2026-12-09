@@ -5849,8 +5849,11 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :nativePoolImplementationReviewerRegistrationChange.
 
-:nativePoolImplementationReviewerRegistrationChange a :Change;
-l: 'Reconcile implementation reviewer registration and retained candidate routing';
+:nativePoolImplementationReviewerRegistrationChange a pr:;
+no: 149; :url <pull/149>; s: 'open';
+v: 'Six private registration fixtures and 29 artifact review fixtures passed, along with the locked repository ontology test. Signed 1523 records the worker submission. A separate live sweep at 12:20:33 UTC observed one implementation reviewer alive.';
+ev: <pull/149/files>, c:a9b8c94566a15eb0cb8904ee4d9dd37714f6d2d6, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1522>;
+l: 'fix(pool): verify implementation reviewer registration and scope local intake';
 i: 'pool-implementation-reviewer-registration-and-routing-20261209';
 f: :nativePoolSubmittedArtifactReviewChange, :detachedReviewRoleEnrollmentChange;
 on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration, :nativePoolSubmittedArtifactReview, rg:;
