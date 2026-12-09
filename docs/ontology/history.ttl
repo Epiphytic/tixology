@@ -5244,8 +5244,11 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :detachedReviewRoleEnrollmentChange.
 
-:detachedReviewRoleEnrollmentChange a :Change;
-l: 'Enroll independent roles after detached review release';
+:detachedReviewRoleEnrollmentChange a pr:;
+l: 'fix(workflow): verify pool capacity and route detached reviews';
+no: 107; :url <pull/107>; s: 'open';
+v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
+ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907;
 i: 'pool-detached-role-enrollment-on-release';
 f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
@@ -5285,6 +5288,7 @@ ev: <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs,
 :history :includes :signedNativeSlotCapacityChange.
 
 :signedNativeSlotCapacityChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
 l: 'Check native slot capacity before waking for open work';
 i: 'pool-observer-signed-capacity-undercount';
 f: :scopedBuildObservationChange, :lostTixInvestigationChange;
@@ -5301,6 +5305,7 @@ ev: c:06603d20096fe5dcd75d479393df48a76e0323c0, <https://tix.dev.epiphytic.org/p
 :history :includes :nativePoolTixProposalRecheckChange.
 
 :nativePoolTixProposalRecheckChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
 l: 'Repeat intake checks after a native pool tix proposal deferral';
 i: 'reviewer-retry-deferred-intake';
 on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;

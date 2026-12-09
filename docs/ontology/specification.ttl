@@ -1604,7 +1604,7 @@ c: 'A current claim wait needs signed completion or an exact signed release for 
 c: 'Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.';
 i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>, <integrations/native-pool/README.md>;
 t: qa:test_native_pool_slot_capacity.py;
-r:seeAlso :signedNativeSlotCapacityChange.
+r:seeAlso :signedNativeSlotCapacityChange, :detachedReviewRoleEnrollmentChange.
 
 
 :claimResume a k:;
