@@ -2511,7 +2511,8 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-
 
 :hourlySuccessiveMilestonesChange a pr:;
 l: 'fix(ops): verify successive signed hourly milestones';
-no: 139; :url <pull/139>; s: 'open';
+no: 139; :url <pull/139>; s: 'merged';
+m: c:2454e7595453e7b2bf64c8de2236916220427cd0; at: '2026-12-09T10:46:36Z'^^dt:;
 ev: <pull/139/files>, c:5c5a901a540c256b1ad9e789371023e87103927f, <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1420>;
 n: 'Signed pool receipt 1421 records the submitted implementation. PR 139 targets PR 116. Post-upgrade live worker qualification remains pending.';
 i: 'hourly-verifier-successive-milestones';
