@@ -5514,8 +5514,9 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :workflowSuggestionPoolReplayQualificationChange.
 
-:workflowSuggestionPoolReplayQualificationChange a :Change;
-l: 'Check signed suggestion-pool replay on both hosts';
+:workflowSuggestionPoolReplayQualificationChange a pr:;
+l: 'test(workflow): compare signed suggestion replay across both hosts';
+no: 129; :url <pull/129>; s: 'open'; ev: <pull/129/files>, c:5da14f09218b02865f8ea2be459942dc5825e7b7;
 i: 'workflow-handoffs-2a';
 f: :workflowRuntimePinningChange, :workflowLifecycleQualificationChange;
 on: :workflowSuggestionIntake, :workflowRuntimePinning, :workflowPluginQualification, rg:;

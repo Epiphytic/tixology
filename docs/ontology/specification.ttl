@@ -2095,7 +2095,7 @@ t: qa:workflow_build_dispatch_preview.py, dt:workflow_build_dispatch_storage.rs;
 r:seeAlso :workflowBuildDispatchPreview;
 c: 'The signed suggestion-pool test checks the same sequence on native SQLite and local workerd. It compares workflow state, digest, steps and public receipts. It compares proposal status and entries in the approval queue. It also compares entries in the ready queue. Approval from the proposer returns 403. The independent reviewer approves the proposal and sends the intake event with its proposal ID. A retry returns the same receipt. A retry with a different proposal ID returns 409.';
 t: q:workflow_runtime.rs, qa:run.py;
-r:seeAlso :workflowSuggestionIntake, :workflowSuggestionPoolReplayQualificationChange;
+r:seeAlso :workflowSuggestionIntake, :workflowSuggestionPoolReplayQualificationChange, <https://github.com/Epiphytic/tixology/pull/129/files>;
 r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :workflowBoundaryFixtureDeclarations, :workflowLifecycleQualification, :hostTurnHooks, :supervisedWorkerLoop, :verification,
   :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :cliWorkflowReview,
   :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
