@@ -12,6 +12,9 @@ import time
 
 import project_routing as project
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/"project-routing"
 REPO=Path.home()/"repos"/"tixology"
@@ -97,9 +100,20 @@ def scope_allowed(ticket,path,graph,*,exact_leaf=False):
     return not exact_leaf and ANCESTOR_POLICY.get(ticket)==path and all(
         isinstance(paths,list) and len(paths)==1 and paths[0].startswith(path) for paths in nodes.values())
 
+def routing_identity(slot):
+    selection = slot / "guardian-identity-selection.json"
+    if not selection.exists():
+        return None
+    selected = read(selection)["identity"]
+    allowed = "identity-five.json" if slot.name in {"slot-4", "slot-5"} else "identity-cli82.json"
+    if selected == allowed:
+        return read(slot / selected)["public_key"]
+    return None
+
+
 def current(slot):
-    selected=read(slot/"guardian-identity-selection.json")["identity"]
-    if selected!="identity-cli82.json" or read(slot/"plugin-runtime.json").get("source") not in project.plugin_sources():
+    owner = routing_identity(slot)
+    if owner is None or read(slot/"plugin-runtime.json").get("source") not in project.plugin_sources():
         return None
     active=read(slot/"active.json") if (slot/"active.json").exists() else {}
     bindings=sorted((slot/"loop").glob("claim-*/binding.json"),key=lambda f:f.stat().st_mtime,reverse=True)
@@ -115,7 +129,6 @@ def current(slot):
     scope=read(sidecar)
     if scope.get("path","").startswith(project.POOL):
         return None
-    owner=read(slot/selected)["public_key"]
     return binding,scope,owner
 
 def active_claim(binding,scope,owner):
@@ -125,10 +138,9 @@ def active_claim(binding,scope,owner):
     return binding_matches(binding,scope,signed("status",ticket),signed("read",ticket),owner)
 
 def released_scopes(slot):
-    selection = slot / "guardian-identity-selection.json"
-    if not selection.exists() or read(selection).get("identity") != "identity-cli82.json":
+    owner = routing_identity(slot)
+    if owner is None:
         return
-    owner = read(slot / "identity-cli82.json")["public_key"]
     fixed = read(ROOT / "project-routes.json")
     for sidecar in sorted((slot / "loop").glob("claim-*/native-review-protocol.json")):
         scope = read(sidecar)
@@ -205,9 +217,15 @@ def current_release(scope, owner):
     return current
 
 
-def enroll_released(slot, scope, owner, issuer, parent_id):
+def enroll_released(slot, scope, owner, issuer, parent_id, enrolled):
     current = current_release(scope, owner)
     if current is None:
+        return
+    directory = DATA / "generations" / scope["generation"]
+    record = directory / "detached-submission.json"
+    expected = dict(ticket=scope["ticket"], path=scope["path"], generation=scope["generation"],
+                    claim=scope["claim"], owner=owner, dynamic=True)
+    if enrolled is not None and (enrolled != expected or read(directory / "route.json") != expected):
         return
     operation = current["handoff_operation_id"]
     route = f"/tasks/{scope['ticket']}/detached-review/receipts/{operation}"
@@ -223,8 +241,20 @@ def enroll_released(slot, scope, owner, issuer, parent_id):
         latest = current_release(scope, owner)
         return latest is not None and all(latest[key] == current[key] for key in RELEASE_FIELDS)
 
-    provision(scope, scope, owner, issuer, parent_id,
-              authorized=still_authorized, release=current)
+    if receipt.get("evidence") != current.get("evidence"):
+        return
+    if enrolled is None:
+        provision(scope, scope, owner, issuer, parent_id,
+                  authorized=still_authorized, release=current)
+    active = DATA / "active" / (scope["ticket"] + ".json")
+    if (active.exists() and read(active) == expected and read(directory / "route.json") == expected
+            and still_authorized()):
+        value = {"scope": scope, "receipt": receipt, "slot": slot.name}
+        if record.exists():
+            if read(record) != value:
+                raise RuntimeError("verified detached release differs from retained record")
+        else:
+            write(record, value)
 
 
 def ensure_identity(directory,operation,path):
@@ -369,7 +399,9 @@ def scan(issuer,parent_id):
                 retire(directory)
         except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
             event("native_route_error",stage="retire",error=type(error).__name__)
-    slots = sorted(ROOT.parent.glob("slot-[123]"))
+    from builder_roster import builder_numbers
+
+    slots = [ROOT.parent / f"slot-{number}" for number in builder_numbers(ROOT.parent)]
     for slot in slots:
         try:
             context=current(slot)
@@ -408,10 +440,10 @@ def scan(issuer,parent_id):
                 if (scope["ticket"], scope["path"], owner, scope["claim"], scope["generation"]) not in pending:
                     continue
                 enrolled = project.task(scope["ticket"])
-                if enrolled:
+                if (DATA / "generations" / scope["generation"] / "detached-submission.json").exists():
                     continue
                 try:
-                    enroll_released(slot, scope, owner, issuer, parent_id)
+                    enroll_released(slot, scope, owner, issuer, parent_id, enrolled)
                 except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
                     event("native_route_error",slot=slot.name,stage="detached-enroll",error=type(error).__name__)
         except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:

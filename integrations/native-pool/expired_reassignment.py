@@ -101,42 +101,65 @@ def prior_binding(common, slot, checkpoint, active):
 
 def settled(common, slot, signed_status, read_receipt, owner, now, *, successor=None):
     """Check all retained claim journals and look for other live local claims."""
-    checked = set()
+    tickets = set()
+    released_archives = set()
+    operations = {}
     for path in sorted((slot / "loop").glob("*/binding.json")):
         if path.resolve(strict=True) != path:
             return False
         bound = common.binding_snapshot(path)
-        if common.unsettled(common.inspect_outbox(path)):
-            return False
         journal = path.with_suffix(".json.sqlite3")
+        for file in (journal, Path(f"{journal}-wal"), Path(f"{journal}-shm"),
+                     Path(f"{journal}-journal")):
+            if file.is_symlink() or (file.exists() and not file.is_file()):
+                return False
+        outbox = common.inspect_outbox(path)
+        if common.unsettled(outbox):
+            return False
+        ticket = bound["ticket"]
         if journal.exists():
             with closing(sqlite3.connect(f"file:{quote(str(journal), safe='/')}?mode=ro",
                                          uri=True, timeout=2)) as db:
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='handoff' AND type='table'").fetchone():
                     rows = db.execute("SELECT payload, armed FROM handoff").fetchmany(2)
                     if rows:
-                        if len(rows) != 1 or rows[0][1] != 1:
+                        if len(rows) != 1:
                             return False
-                        payload = json.loads(rows[0][0])
-                        if (bound.get("signer") != owner or not operation_matches(payload, bound)
+                        raw, armed = rows[0]
+                        # The selector transition preserves the old journal after
+                        # releasing the same operation from the new binding.
+                        archived = (armed == 0 and path.parent.name.startswith("acknowledged-")
+                                    and outbox["updates"]
+                                    and all(state is None for state, _ in outbox["updates"]))
+                        if armed != 1 and not archived:
+                            return False
+                        payload = json.loads(raw)
+                        if (bound.get("signer") != owner or not isinstance(payload, dict)
+                                or payload.get("project") != bound.get("project")
+                                or not operation_matches(payload, bound)
                                 or not signed_release({
                                     **bound, "operation_id": payload["operation_id"],
                                     "revision": payload["revision"],
                                 }, read_receipt)):
                             return False
-        ticket = bound["ticket"]
-        if ticket == successor or ticket in checked or bound.get("signer") != owner:
-            continue
+                        operation = payload["operation_id"]
+                        if operations.setdefault(bound["claim"], operation) != operation:
+                            return False
+                        if archived:
+                            released_archives.add(ticket)
+        if ticket != successor and bound.get("signer") == owner:
+            tickets.add(ticket)
+    for ticket in sorted(tickets):
         status = signed_status(ticket)
-        if status.get("id") != ticket or status.get("status") not in {
-            "open", "completed", "claimed", "held", "awaiting_review",
-        }:
+        allowed = {"open", "completed", "claimed", "held", "awaiting_review"}
+        if ticket in released_archives:
+            allowed.update(("reviewing", "accepted"))
+        if status.get("id") != ticket or status.get("status") not in allowed:
             return False
         if status["status"] == "claimed" and (
             not live(status, ticket, now) or status["claimant"] == owner
         ):
             return False
-        checked.add(ticket)
     return True
 
 

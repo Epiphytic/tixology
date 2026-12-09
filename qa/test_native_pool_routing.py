@@ -10,6 +10,9 @@ from unittest.mock import patch
 LISTENER = Path(__file__).resolve().parents[1] / "integrations/native-pool/project-routing-listener.py"
 
 
+sys.path.insert(0, str(LISTENER.parent))
+
+
 class RoutingTest(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -154,6 +157,20 @@ class RoutingTest(unittest.TestCase):
         self.assertTrue(all(g["parent_id"] == "existing-parent" and g["branch"] == self.path
                             and not g["delegable"] for g in self.grants.values()))
 
+
+    def test_backfill_original_release_for_registered_route_after_binding_retirement(self):
+        self.test_existing_live_generation_marker_still_routes()
+        prior = self.route.read_bytes()
+        self.release()
+        self.binding_path.unlink()
+        self.scan()
+        record = self.router.DATA / "generations" / self.generation / "detached-submission.json"
+        self.assertEqual(self.router.read(record)["receipt"], self.receipt)
+        self.assertEqual(self.router.read(record)["scope"], self.router.read(self.sidecar))
+        self.assertEqual(self.route.read_bytes(), prior)
+        self.assertEqual(len(self.calls), 2)
+        self.router.claimant_receipt = lambda *_: self.fail("verified receipt should be retained")
+        self.scan()
 
     def test_replay_after_committed_grant_response_is_lost(self):
         self.release()

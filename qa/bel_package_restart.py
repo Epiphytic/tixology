@@ -38,7 +38,8 @@ def package_version(name):
 
 
 def invocation(unit):
-    return run("systemctl", "show", "-p", "InvocationID", "--value", unit).strip()
+    value = run("systemctl", "show", "-p", "InvocationID", "--value", unit).strip()
+    return "" if value == "0" * 32 else value
 
 
 def snapshot():
@@ -214,18 +215,76 @@ def update(expect):
         unattended_update(directory, version)
     after = snapshot()
     installed_version = int(package_version(PACKAGE))
-    result = classify(before, after, installed_version, version)
     if expect == "eventual":
         deadline = time.monotonic() + 60
-        while result == "preserved" and time.monotonic() < deadline:
+        while after["supervisor"] in ("", before["supervisor"]) and time.monotonic() < deadline:
             time.sleep(1)
             after = snapshot()
-            result = classify(before, after, installed_version, version)
+    result = classify(before, after, installed_version, version)
     return {
         "before": before,
         "after": after,
         "package_version": installed_version,
         "result": result,
+    }
+
+
+def registered_idle(gate):
+    """Verify twenty signed package updates against one registered guest listener."""
+    from bel_offline_supervisor import STATE, WORK, process_birth, read
+
+    if not gate.isascii() or not gate.isalnum():
+        raise ValueError("Use an alphanumeric workload name")
+    workload = WORK / gate
+
+    def identity():
+        registrations = list(WORK.glob("*/registration.json"))
+        if registrations != [workload / "registration.json"]:
+            return None
+        registration = read(registrations[0])
+        listener = read(workload / "listener.json")
+        status = read(STATE / "status.json")
+        workers = status.get("workers", {})
+        generation = status.get("package_update_restart", {}).get("invocation")
+        name = registration.get("worker")
+        row = workers.get(name, {})
+        if (list(workers) == [name] and row.get("phase") == "ready" and row.get("job") is None
+                and listener.get("birth") and process_birth(listener["pid"]) == listener["birth"]):
+            return generation, name, row["attempt"], listener["pid"], listener["birth"]
+        return None
+
+    baseline = snapshot()
+    initial = identity()
+    if initial is None or not baseline["supervisor"] or initial[0] != baseline["supervisor"]:
+        raise ValueError("Expected one registered idle runner on the current supervisor")
+    previous = baseline
+    cycles = []
+    for index in range(20):
+        result = update("eventual")
+        before = result["before"]
+        if (before["supervisor"], before["boot_id"]) != (previous["supervisor"], previous["boot_id"]):
+            raise ValueError(f"Package cycle {index + 1} has an unexpected change between package cycles")
+        generation = result["after"]["supervisor"]
+        if result["result"] != "restarted" or result["before"]["boot_id"] != result["after"]["boot_id"]:
+            raise ValueError(f"Package cycle {index + 1} did not restart the supervisor on the same boot")
+        deadline = time.monotonic() + 12
+        while identity() != (generation, *initial[1:]):
+            if time.monotonic() >= deadline:
+                raise ValueError(f"Package cycle {index + 1} lost the registered idle runner")
+            time.sleep(0.15)
+        receipt = read(STATE / "retire-state.json")
+        if (receipt.get("invocation") != result["before"]["supervisor"]
+                or receipt.get("carried") != [{"worker": initial[1], "attempt": initial[2]}]
+                or len(starts_since(result["before"]["time_us"])) != 1):
+            raise ValueError(f"Package cycle {index + 1} has an unexpected handoff receipt or restart count")
+        cycles.append(result)
+        previous = result["after"]
+    starts = starts_since(baseline["time_us"])
+    if len(starts) != len(cycles):
+        raise ValueError("Unexpected supervisor restart count across the full package run")
+    return {
+        "worker": initial[1], "attempt": initial[2], "listener_pid": initial[3],
+        "supervisor_starts_us": starts, "cycles": cycles,
     }
 
 
@@ -248,6 +307,8 @@ def main():
     commands.add_parser("prepare")
     update_parser = commands.add_parser("update")
     update_parser.add_argument("--expect", choices=("preserved", "restarted", "eventual"), required=True)
+    idle_parser = commands.add_parser("registered-idle")
+    idle_parser.add_argument("gate")
     snapshot_parser = commands.add_parser("snapshot")
     snapshot_parser.add_argument("--since-us", type=int)
     args = parser.parse_args()
@@ -259,6 +320,8 @@ def main():
             evidence = prepare()
         elif args.operation == "update":
             evidence = update(args.expect)
+        elif args.operation == "registered-idle":
+            evidence = registered_idle(args.gate)
         else:
             evidence = snapshot()
             if args.since_us is not None:

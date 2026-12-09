@@ -18,6 +18,32 @@ def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
 
 
+class HandoffWorkflow(unittest.TestCase):
+    def test_ordinary_runs_coalesce_per_pr_and_reruns_keep_their_own_group(self):
+        handoffs = workflow("workflow-handoffs.yml")
+        self.assertEqual(handoffs["concurrency"], {
+            "group": "${{ github.run_attempt == '1' && "
+                     "format('workflow-handoffs-pr-{0}', github.event.pull_request.number) || "
+                     "format('workflow-handoffs-rerun-{0}', github.run_id) }}",
+            "cancel-in-progress": "${{ github.run_attempt == '1' }}",
+        })
+        for name in ("release.yml", "release-checks.yml"):
+            release = workflow(name)
+            for config in (release, *release["jobs"].values()):
+                self.assertNotIn("workflow-handoffs-", str(config.get("concurrency", "")))
+
+    def test_required_handoffs_job_checks_the_same_repository_pr_head(self):
+        handoffs = workflow("workflow-handoffs.yml")
+        self.assertEqual(handoffs["name"], "Workflow handoffs")
+        self.assertEqual(handoffs["on"], {"pull_request": {"branches": ["main"]}})
+        self.assertEqual(handoffs["permissions"], {"contents": "read"})
+        job = handoffs["jobs"]["handoffs"]
+        self.assertEqual(job["if"], "github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id")
+        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
+
+
 class ReleaseWorkflows(unittest.TestCase):
     def test_release_checks_coalesce_first_attempts_per_pr_and_isolate_reruns(self):
         self.assertEqual(workflow("release-checks.yml").get("concurrency"), {

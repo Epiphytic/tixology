@@ -224,6 +224,125 @@ class EvidenceTests(unittest.TestCase):
 
 
 class OperatorTests(unittest.TestCase):
+    def test_entrypoint_publishes_finished_evidence_after_operator_failure(self):
+        for output, expected_output in (("missing", "missing"), ("empty", "empty"), ("text", "present")):
+            for productive in (False, True):
+                with self.subTest(output=output, productive=productive), tempfile.TemporaryDirectory() as directory:
+                    state = Path(directory)
+                    previous = state / "previous.md"
+                    previous.write_text("previous success\n")
+                    latest = state / "latest.md"
+                    latest.symlink_to(previous.name)
+                    (state / "instructions.txt").write_text("fixture\n")
+                    now = int(time.time())
+                    first = snapshot(current(now=now), now=now)
+                    dead = current(now=now, slot="slot-2", binding=None, host_state="missing", command_at=None)
+                    after = snapshot(current(now=now), dead, now=now) if productive else snapshot(dead, now=now)
+                    observations = iter([first, after, after, after, after, after])
+                    observed_pool = type("Pool", (), {"observe": lambda _: next(observations)})()
+                    operator = state / "operator"
+                    operator.write_text(
+                        "#!/bin/sh\ncat >/dev/null\n"
+                        'while [ "$1" != --output-last-message ]; do shift; done\n'
+                        f'test "$(readlink {shlex.quote(str(latest))})" = previous.md || exit 9\n'
+                        + {"missing": "", "empty": 'touch "$2"\n',
+                           "text": 'echo PRIVATE_FIXTURE_OUTPUT > "$2"\n'}[output]
+                        + "exit 7\n"
+                    )
+                    operator.chmod(0o700)
+                    args = ["observe.py", "--check", "--state", str(state)]
+                    with patch.object(deployment, "Pool", return_value=observed_pool), \
+                         patch.object(deployment, "CODEX", str(operator)), \
+                         patch.object(deployment, "publish"), patch.object(deployment, "trace_summary"), \
+                         patch.object(deployment.time, "sleep"), patch.object(sys, "argv", args):
+                        self.assertEqual(deployment.main(), 7)
+                    self.assertEqual(previous.read_text(), "previous success\n")
+                    self.assertNotEqual(latest.readlink(), Path(previous.name))
+                    result = hourly.read_json(state / "latest-check.json")
+                    self.assertEqual(result["state"], "unresolved")
+                    self.assertEqual(result["operator_exit"], 7)
+                    self.assertGreaterEqual(result["retry_after"], now + hourly.BACKOFF[0])
+                    report = latest.read_text()
+                    self.assertIn("Hourly verification **unresolved**", report)
+                    self.assertIn("Operator exit status 7.", report)
+                    self.assertIn(f"Operator output {expected_output}.", report)
+                    self.assertIn(f"Verified productive workers {int(productive)} of {len(after['slots'])}.", report)
+                    self.assertIn("Next recovery attempt", report)
+                    self.assertNotIn("PRIVATE_FIXTURE_OUTPUT", report)
+                    if productive:
+                        self.assertIn(f'- slot-1 ticket "build", claimant "{OWNER}", generation "{GEN}"', report)
+                        self.assertIn(f'  Host PID 111, born at {hourly.utc(HOST["birth"])}.', report)
+                        self.assertIn(f"  Operation test at {hourly.utc(now - 10)}.", report)
+                    else:
+                        self.assertNotIn("### Productive slot evidence", report)
+
+    def test_entrypoint_attributes_successful_actions_and_uses_final_slot_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / "instructions.txt").write_text("fixture\n")
+            now = int(time.time())
+            before = snapshot(current(now=now), now=now)
+            next_claim = {**BINDING, "ticket": "recovered", "generation": "d" * 64}
+            next_signed = dict(id=next_claim["ticket"], claimant=OWNER, generation=next_claim["generation"],
+                               status="claimed", expires_at=now + 800)
+            after = snapshot(current(now=now, binding=next_claim, signed=next_signed, operation="build",
+                                     host=dict(pid=112, birth=now - 5), command_at=now - 1), now=now)
+            observations = iter([before, after])
+            observed_pool = type("Pool", (), {"observe": lambda _: next(observations)})()
+            operator = state / "operator"
+            operator.write_text(
+                "#!/bin/sh\ncat >/dev/null\n"
+                'while [ "$1" != --output-last-message ]; do shift; done\n'
+                'printf "%s\\n" "Restarted the scoped worker." "# Unverified operator heading" > "$2"\n'
+                'echo PRIVATE_FIXTURE_STDERR >&2\n'
+            )
+            operator.chmod(0o700)
+            args = ["observe.py", "--check", "--state", str(state)]
+            with patch.object(deployment, "Pool", return_value=observed_pool), \
+                 patch.object(deployment, "CODEX", str(operator)), \
+                 patch.object(deployment, "publish"), patch.object(deployment, "trace_summary"), \
+                 patch.object(sys, "argv", args):
+                self.assertEqual(deployment.main(), 0)
+            report = (state / "latest.md").read_text()
+            self.assertIn("Hourly verification **productive**", report)
+            self.assertIn('ticket "recovered"', report)
+            self.assertIn(f'generation "{next_claim["generation"]}"', report)
+            self.assertIn(f"Host PID 112, born at {hourly.utc(now - 5)}.", report)
+            self.assertIn(f"Operation build at {hourly.utc(now - 1)}.", report)
+            self.assertNotIn('ticket "build"', report)
+            self.assertIn("### Operator-reported actions\n\n"
+                          "    Restarted the scoped worker.\n    # Unverified operator heading\n", report)
+            self.assertNotIn("PRIVATE_FIXTURE_STDERR", report)
+
+    def test_failed_post_observation_finishes_unresolved_with_last_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            active = snapshot(current())
+            calls = iter([active, OSError("private fixture data")])
+
+            def observe():
+                sample = next(calls)
+                if isinstance(sample, OSError):
+                    raise sample
+                return sample
+
+            coordinator = deployment.Coordinator(state, None)
+            with patch.object(deployment, "trace_summary", side_effect=OSError("private trace data")):
+                result = hourly.cycle(state, observe, lambda _: 7, lambda: NOW, finish=coordinator.finish)
+            self.assertEqual(result["state"], "unresolved")
+            self.assertEqual(result["operator_exit"], 7)
+            self.assertEqual(result["retry_after"], NOW + hourly.BACKOFF[0])
+            self.assertEqual(result["productivity"], 1)
+            self.assertEqual(hourly.read_json(state / "latest-check.json"), result)
+            report = (state / "latest.md").read_text()
+            self.assertIn("Post-recovery observation failed (OSError)", report)
+            self.assertIn("Verified productive workers 1 of 1.", report)
+            self.assertIn(f'- slot-1 ticket "build", claimant "{OWNER}", generation "{GEN}"', report)
+            self.assertNotIn("private", report)
+            trace = hourly.read_json(state / "recovery-trace.json")
+            self.assertEqual(trace["run_id"], result["recovery_run_id"])
+            self.assertEqual(trace["coverage"], "OSError")
+
     def test_no_op_and_claim_renewal_persist_through_empty_queue_and_backoff(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -437,7 +556,10 @@ class OperatorTests(unittest.TestCase):
                         self.assertEqual(result["state"], expected)
                         self.assertEqual(result["operator_exit"], 0)
                         self.assertEqual((root / "operator-calls").read_text().splitlines(), ["coordinator"])
-                        self.assertIn(expected, (state / "latest.md").read_text())
+                        report = (state / "latest.md").read_text()
+                        self.assertIn(f"Hourly verification **{expected}**", report)
+                        self.assertIn("Operator exit status 0.", report)
+                        self.assertIn(f"Verified productive workers {result['productivity']} of 1.", report)
                         if noop:
                             self.assertFalse(process_file.exists())
                             self.assertEqual(hourly.read_json(state / "observed-post.json")["slots"][0]["host_state"], "dead")
@@ -554,7 +676,7 @@ class OperatorTests(unittest.TestCase):
             state = Path(directory)
             (state / "instructions.txt").write_text("fixture\n")
             (state / "operator").write_text(
-                "#!/bin/sh\ncat >/dev/null\nsleep 25 &\necho $! > descendant\n"
+                "#!/bin/sh\ncat >/dev/null\nsleep 25 &\necho $! > descendant.pending\nmv descendant.pending descendant\n"
                 "while [ ! -f finish ]; do sleep 0.02; done\n"
             )
             (state / "operator").chmod(0o700)
@@ -581,6 +703,7 @@ supervision.cycle(state, inspect, observe.Coordinator(state, None))
                     process.kill()
                     process.wait(timeout=3)
                     self.assertFalse(deployment.observe_only(state, lambda: self.fail("operator still running")))
+                    self.assertFalse((state / "latest.md").exists())
                     busy = subprocess.run([sys.executable, "-B", installer, state], capture_output=True, text=True)
                     self.assertIn("the hourly check is running", busy.stderr)
                     (state / "finish").touch()

@@ -39,33 +39,47 @@ To qualify an observer sweep patch on the same baseline, add `--observer-patch /
 
 Install the [exact artifact review upgrade](review-artifact.md) first. Keep its backup. If an observer sweep upgrade is already installed, keep its backup and qualify the registration upgrade on that baseline. If you install an observer sweep upgrade later, keep its separate backup.
 
-Use the scoped role supervisor to pause the implementation reviewer and observer before replacing their source files. For the first upgrade, ask the coordinator to identify the live reviewer and signing session. Compare the process IDs, user IDs, start times, and process group with the scoped launch record. Stop the verified processes. A legacy registration with only a process ID cannot authorize a stop signal to a live process.
+Get the approved observer public key from the coordinator's launch record. Set `observer_key` to this value. Set `pause_roles` to the absolute path of the scoped supervisor command that stops the implementation reviewer and observer. Use the supervisor command that makes sure the processes have exited before it returns. For the first upgrade, ask the coordinator to identify the live reviewer and signing session. Compare the process IDs, user IDs, start times, and process group with the scoped launch record. A legacy registration with only a process ID cannot authorize a stop signal to a live process.
+
+Keep both roles running while you start the installer. Use the same account and state directory as the observer launcher. If the launcher uses a different credential store from the account default, stop this procedure and contact the coordinator. The installer checks the observer profile in `identity.json`. It refuses a managed worktree profile.
+
+For a managed agent profile, get the keeper PID from the coordinator. The keeper must lead a separate session and process group under the same account. The coordinator must register the keeper in the native credential inventory for the same observer profile. The installer compares the keeper process start time and user ID with the inventory record. It checks that the keeper is outside the observer and reviewer sessions. The observer records its current process ID in `monitor/observer.pid`. Keep the keeper running until the replacement observer passes the signed read check. Use the existing scoped supervisor command to stop only the observer and implementation reviewer.
+
+The installer starts a new `tix session run --no-prompt` from the observer directory with its existing `identity.json`. It uses the default native credential store for the current account. It compares the public key with the approved key. It reads `native-build-pool` from the dev `tixology` project in the same session. If a check fails, the installer exits before it runs the supervisor command. If the check is successful, the installer saves the current sources. It runs the supervisor command before it replaces the sources. For a managed agent profile, it checks the keeper again and makes a second signed read after the supervisor command returns. It replaces the sources only after these checks pass.
 
 Select a new private backup path and set `backup` to that path. Keep the backup until rollback qualification is complete.
 
 ```sh
-python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$backup"
+python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$backup" \
+  --observer-public-key "$observer_key" --observer-keeper "$keeper_pid" \
+  --pause-command "$pause_roles"
 python3 "$pool/review/restart-role.py" implementation
 ```
 
-The installer saves the prior source files before it replaces them. The restart command returns success after signed preflight and registration. Start the observer with its existing scoped signing session launcher. Use the same observer identity and state directory. Check that the observer obtains its lock. Wait for a snapshot newer than the restart. Check that it lists the replacement reviewer as alive and has no `role_process_exited` alert for that role.
+Set `keeper_pid` to the approved keeper PID before you run the installer. Omit `--observer-keeper "$keeper_pid"` for a profile that does not use a managed credential.
+
+The installer saves the prior source files before it replaces them. The restart command returns success after signed preflight and registration. Start the observer with its existing scoped signing session launcher. Use the same observer identity and state directory. Confirm that the new observer session makes a signed read of `native-build-pool` in the dev `tixology` project. Check that the observer obtains its lock. Wait for a snapshot newer than the restart. Check that it lists the replacement reviewer as alive and has no `role_process_exited` alert for that role.
+
+If the installer reports a pause error, check which roles stopped. If it reports a keeper or signed read error after the pause, give the error to the coordinator. If it reports a publication error, check the reported source recovery result. If source recovery failed, restore the sources from the backup that the error identifies. Use the existing scoped launchers to start the stopped roles. Confirm the signed read and the new observer snapshot. If either check fails, give the error to the coordinator.
 
 Check reviewer metrics for the unrouted retained binding. Use an exact coordinator-authorized route and a new signed submission to check ordinary review. Record the signed submission and its matching review receipt. Check that both claims have the expected owner and generation.
 
 ## Roll back
 
-Pause the observer with its scoped role supervisor. Stop the implementation reviewer with the installed registration helper while this helper is still available. Verify that the registered process group has exited.
+Keep both roles running while you start the rollback. Use the same approved observer public key. Use a scoped supervisor command that stops the observer and stops the implementation reviewer with the installed registration helper.
 
 ```sh
 PYTHONPATH="$pool/review" python3 -c 'import sys; from pathlib import Path; from reviewer_registration import stop_registered; stop_registered(Path(sys.argv[1]))' "$pool/review/implementation/listener.json"
 ```
 
-Save the stopped reviewer registration in the rollback evidence directory. Move it out of the listener directory before you use the old launcher. If an observer sweep upgrade followed registration, restore that observer upgrade first. If registration followed the observer sweep upgrade, restore registration first. Keep the observer stopped during both restores.
+In the supervisor command, save the stopped reviewer registration in the rollback evidence directory. Move it out of the listener directory before you use the old launcher. If an observer sweep upgrade followed registration, restore that observer upgrade in the supervisor command after the observer stops. If registration followed the observer sweep upgrade, restore registration first. Keep the observer stopped during both restores.
 
 Set `rollback_backup` to a new private backup path. Restore the saved registration baseline.
 
 ```sh
-python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$rollback_backup" --restore "$backup"
+python3 deploy/native-pool/install-reviewer-registration.py "$pool" "$rollback_backup" \
+  --restore "$backup" --observer-public-key "$observer_key" --observer-keeper "$keeper_pid" \
+  --pause-command "$pause_roles"
 ```
 
-This step restores the exact artifact listener from the registration baseline. To roll back the exact artifact upgrade too, follow its [rollback procedure](review-artifact.md) after this step. Start the restored implementation reviewer and observer with their existing scoped launchers. Check their next registration and snapshot. Check the current signed submissions and their local review receipts.
+This step restores the exact artifact listener from the registration baseline. To roll back the exact artifact upgrade too, follow its [rollback procedure](review-artifact.md) after this step. Start the restored implementation reviewer and observer with their existing scoped launchers. Confirm that the new observer session makes a signed read of `native-build-pool` in the dev `tixology` project. Check their next registration and snapshot. Check the current signed submissions and their local review receipts.

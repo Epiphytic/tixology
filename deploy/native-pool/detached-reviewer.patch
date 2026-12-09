@@ -1,0 +1,76 @@
+diff --git a/review/implementation.py b/review/implementation.py
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -16,6 +17,7 @@
+ import phased_evidence as phased
+ import review_artifact
+ import reviewer_registration
++import detached_reviewer
+
+ HOME = Path(__file__).resolve().parent / "implementation"
+ REPO = Path("/Users/newuser/repos/tixology")
+@@ -432,12 +434,14 @@
+
+
+ def review_local_candidate(slot,ticket,owner,generation,head,branch,marker,readiness,receipt,git,
+-                           *,hosted_tree=None,hosted_pr=None,hosted_merged=False,work=None,checkout_branch=None):
++                           *,hosted_tree=None,hosted_pr=None,hosted_merged=False,work=None,checkout_branch=None,
++                           detached_operation=None):
+     before=git(["git","rev-parse","origin/main"]).strip()
+     base=git(["git","merge-base",before,head]).strip()
+     if base==head:
+         return
+-    with stage_lock(f"candidate-{ticket}",base,head,generation) as acquired:
++    lock = nullcontext(True) if detached_operation else stage_lock(f"candidate-{ticket}",base,head,generation)
++    with lock as acquired:
+         if not acquired or receipt.exists():
+             return
+         check_current_readiness(ticket,readiness)
+@@ -448,7 +452,7 @@
+             native.acquire(ticket,readiness)
+         paths=git(["git","diff","--name-only",base,head]).splitlines()
+         missing_history=bool(paths and "docs/ontology/history.ttl" not in paths)
+-        if missing_history:
++        if missing_history and not detached_operation:
+             notice=HOME/f"notice-ontology-{ticket}-{head}.json"
+             notice.write_text(json.dumps({"ticket":ticket,"head":head,"claimant":owner,"generation":generation,
+                 "native_review":readiness,
+@@ -488,6 +492,10 @@
+         check_current_readiness(ticket,readiness)
+         review={"ticket":ticket,"slot":slot,"branch":branch,"head":head,"base":base,"verdict":verdict,
+                 "ontology_test_exit":test.returncode,"signed_comment_sequence":marker.get("sequence"),"claimant":owner,"generation":generation,"ontology_pending":missing_history,"native_review":readiness}
++        if detached_operation:
++            review["detached_operation"] = detached_operation
++            detached_reviewer.save_result(receipt, review)
++            return
+         if hosted_pr is not None:
+             review["hosted_pr"]=hosted_pr
+         if verdict["decision"]!="approve" or test.returncode or missing_history:
+@@ -668,9 +676,12 @@
+
+
+ def main():
++    checkpoint_config = HOME.parent / "detached-review-archive.json"
++    archive = Path(json.loads(checkpoint_config.read_text())["checkpoint_parent"]).resolve(strict=True)
+     reviewer_preflight()
+     event("started",pid=os.getpid(),scope="open same-repo PRs to main from native-pool slot branches")
+     work={}
++    last_detached = ""
+     def local_slot(slot):
+         evidence_only(slot)
+         if not (HOME.parent/"project-evidence-external").exists():
+@@ -685,6 +696,14 @@
+                         future.result()
+                     except (OSError,KeyError,ValueError,RuntimeError,subprocess.TimeoutExpired) as error:
+                         event("review_error",stage=key[0],error=type(error).__name__)
++            if sum(key[0] == "detached" for key in work) < 2 and len(work) < 6:
++                for ticket in detached_reviewer.tickets(project, last_detached):
++                    key = ("detached", ticket)
++                    if key not in work:
++                        work[key] = pool.submit(detached_reviewer.review, sys.modules[__name__],
++                                                project, ticket, archive)
++                        last_detached = ticket
++                        break
+             try:
+                 branches=active_branches()
+                 prs=json.loads(run(["gh","pr","list","--repo","Epiphytic/tixology","--state","open","--limit","100",

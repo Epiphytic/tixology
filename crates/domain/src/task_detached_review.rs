@@ -370,6 +370,11 @@ impl Operation<'_> {
                 "task cannot enter detached review from this lease",
             ));
         }
+        // Keep the specific historical rejection visible to the same live
+        // claim after a coordinator proposes or the holder acknowledges rework.
+        if let Some(head) = &input.artifact_head {
+            self.check_detached_legacy_rejected_head(id, input.revision, head)?;
+        }
         self.check_detached_work_revision(id, input.revision)?;
         let legacy = self.legacy_review_for_detachment(
             &node,
@@ -378,9 +383,6 @@ impl Operation<'_> {
             input.revision,
             input.next_owner.as_deref(),
         )?;
-        if let Some(head) = &input.artifact_head {
-            self.check_detached_legacy_rejected_head(id, input.revision, head)?;
-        }
         self.detached_watch(id)?;
         let released = self.query(
             "DELETE FROM task_leases WHERE task_id=?1 AND generation=?2 AND token=?3 AND owner=?4

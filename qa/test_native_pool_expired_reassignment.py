@@ -1,6 +1,7 @@
 """Exercise guardian restart and the actual rollover in a disposable pool."""
 import argparse
 from contextlib import closing
+import hashlib
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import agent_turn
 from run import native, worker
 
 
@@ -99,6 +101,8 @@ elif sys.argv[1] == 'status':
     print(json.dumps(state[sys.argv[2]]))
 elif sys.argv[1:] == ['request', 'GET', '/tasks/previous/revision/effective']:
     print(json.dumps(state['effective']))
+elif sys.argv[1:3] == ['request', 'GET'] and sys.argv[3] in state:
+    print(json.dumps(state[sys.argv[3]]))
 else:
     sys.exit(2)
 """)
@@ -136,6 +140,102 @@ else:
         self.statuses["display"] = dict(id="display", status="claimed", claimant="a" * 64,
                                         generation="5" * 64, path="/task/display/",
                                         expires_at=self.now + 600)
+
+    def archive(self, *, bound_changes=None, receipt_changes=None, status="accepted",
+                kind="acknowledged", armed=0, payload_changes=None, updates=None):
+        path = self.binding("archived", "6", "7")
+        bound = {**self.bound(path), **(bound_changes or {})}
+        write(path, bound)
+        payload = dict(protocol="detached-review-v1", action="hold", project=bound["project"],
+                       ticket=bound["ticket"], claim=bound["claim"], generation=bound["generation"],
+                       revision=1, evidence="Previous update acknowledged")
+        payload.update(payload_changes or {})
+        payload["operation_id"] = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        journal = path.with_suffix(".json.sqlite3")
+        with closing(sqlite3.connect(journal)) as db, db:
+            db.executescript("""
+                CREATE TABLE completion_request (comment TEXT);
+                CREATE TABLE updates (state TEXT, delivery TEXT);
+                CREATE TABLE handoff (payload TEXT, armed INTEGER);
+                INSERT INTO updates VALUES (NULL, 'accepted');
+            """)
+            db.execute("INSERT INTO handoff VALUES (?, ?)", (json.dumps(payload), armed))
+            if updates:
+                db.executescript(updates)
+        archive = path.parent.with_name(f"{kind}-archived")
+        path.parent.rename(archive)
+        route = f"/tasks/archived/detached-review/receipts/{payload['operation_id']}"
+        receipt = dict(task_id="archived", claim_id=bound["claim"], owner=self.old["signer"],
+                       generation=bound["generation"], operation_id=payload["operation_id"],
+                       revision=1, released=True, state="held")
+        receipt.update(receipt_changes or {})
+        self.statuses["archived"] = dict(id="archived", status=status, claimant=self.old["signer"],
+                                         generation=bound["generation"], expires_at=self.now + 300)
+        self.statuses[route] = receipt if receipt["released"] is not None else None
+        original = self.guardian.signed_command
+        self.guardian.signed_command = lambda identity, *args: (
+            self.statuses.get(route) if args == ("request", "GET", route) else original(identity, *args)
+        )
+        return archive / journal.name
+
+    def test_acknowledged_archive_allows_guardian_and_rollover(self):
+        journal = self.archive(status="reviewing")
+        before = journal.read_bytes()
+        self.guardian.tick(1, self.now)
+        self.assertEqual(self.started, ["fresh claim wait"])
+        self.statuses["archived"]["status"] = "accepted"
+        self.successor()
+        result = self.rollover()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.main)
+        self.assertEqual(journal.read_bytes(), before)
+
+    def test_acknowledged_archive_fences(self):
+        cases = [
+            ("ordinary", dict(kind="claim", status="held")),
+            ("wrong project", dict(payload_changes={"project": "other"})),
+            ("wrong payload claim", dict(payload_changes={"claim": "e" * 64})),
+            ("wrong payload generation", dict(payload_changes={"generation": "e" * 64})),
+            ("other signer", dict(bound_changes={"signer": "e" * 64})),
+            ("live", dict(status="claimed")),
+            ("empty", dict(updates="DELETE FROM updates;")),
+            ("state change", dict(updates="UPDATE updates SET state='completed';")),
+            ("unknown receipt", dict(receipt_changes={"released": None})),
+            ("pending", dict(updates="UPDATE updates SET delivery='pending';")),
+            ("completion", dict(updates="INSERT INTO completion_request VALUES ('prepared');")),
+            ("multiple rows", dict(updates="INSERT INTO handoff SELECT * FROM handoff;")),
+            ("malformed", dict(updates="UPDATE handoff SET payload='{}';")),
+        ] + [
+            (key, dict(receipt_changes={key: value}))
+            for key, value in dict(released=False, state="open", task_id="other", revision=2,
+                                   owner="e" * 64, generation="e" * 64, operation_id="e" * 64,
+                                   claim_id="e" * 64).items()
+        ]
+        for name, kwargs in cases:
+            with self.subTest(name=name):
+                journal = self.archive(**kwargs)
+                before = journal.read_bytes()
+                self.guardian.tick(1, self.now)
+                self.assertEqual(self.started, [])
+                self.assertEqual(journal.read_bytes(), before)
+                shutil.rmtree(journal.parent)
+
+    def test_acknowledged_archive_rejects_ambiguous_read_and_dirty_checkout(self):
+        journal = self.archive()
+        before = journal.read_bytes()
+        source = self.root / "original.sqlite3"
+        journal.rename(source)
+        journal.symlink_to(source)
+        self.guardian.tick(1, self.now)
+        self.assertEqual(self.started, [])
+        journal.unlink()
+        source.rename(journal)
+        (self.work / "dirty.txt").touch()
+        self.guardian.tick(1, self.now)
+        self.assertEqual(self.started, [])
+        self.assertEqual(journal.read_bytes(), before)
 
     def test_guardian_restarts_after_reassignment(self):
         self.guardian.tick(1, self.now)
@@ -200,7 +300,10 @@ else:
     def test_signed_replacement_completion_during_rollover_with_retry(self):
         self.exercise_signed_rollover(complete_predecessor=True)
 
-    def exercise_signed_rollover(self, *, complete_predecessor):
+    def test_signed_pointer_archive_after_actual_expiry(self):
+        self.exercise_signed_rollover(complete_predecessor=False, pointer_archive=True)
+
+    def exercise_signed_rollover(self, *, complete_predecessor, pointer_archive=False):
         if not options.host:
             self.skipTest("select a disposable signed host")
         host = native(self.root / "server", executable=options.native) if options.host == "native" else (
@@ -237,6 +340,41 @@ else:
                 "recipient": signers[actor], "branch": "/task/recovery/",
                 "actions": ["read", "claim", "suggest"], "delegable": False,
             })
+        journal = None
+        if pointer_archive:
+            post(1, "/nodes", {"id": "ticket-1", "path": "/task/recovery/ticket-1/",
+                               "title": "Archive", "priority": 20,
+                               "document": {"description": "Prior selector transition"}})
+            lease = json.loads(call(2, "claim-next", "--lease-seconds", "120").stdout)
+            self.assertEqual(lease["task"]["id"], "ticket-1")
+            fixture = agent_turn.AgentTurn()
+            self.addCleanup(fixture.doCleanups)
+            fixture.setUp()
+            fixture.env.update(TEST_BROKER_KEY=signers[2], TEST_HOLD_NEXT_OWNER=signers[1],
+                               TEST_ARCHIVE_BINDING=json.dumps(dict(
+                                   ticket="ticket-1", project="tixology",
+                                   origin="https://tix.dev.epiphytic.org", signer=signers[2],
+                                   claim=lease["claim_id"], generation=lease["generation"],
+                               )))
+            archive, released = fixture.archived_pointer_transition()
+            destination = self.slot / "loop" / archive.name
+            shutil.copytree(archive, destination)
+            journal = destination / "binding.json.sqlite3"
+            journal_bytes = journal.read_bytes()
+            with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
+                raw, armed = db.execute("SELECT payload, armed FROM handoff").fetchone()
+            self.assertEqual(armed, 0)
+            self.assertEqual(json.loads(raw), released)
+            operation = released["operation_id"]
+            route = "/tasks/ticket-1/detached-review"
+            post(2, f"{route}/hold", dict(
+                token=lease["token"], claim_id=lease["claim_id"], generation=lease["generation"],
+                revision=lease["revision"], operation_id=operation, next_owner=signers[1],
+                evidence=released["evidence"],
+            ))
+            receipt = json.loads(call(2, "request", "GET", f"{route}/receipts/{operation}").stdout)
+            self.assertIs(receipt["released"], True)
+            self.assertEqual(status(2, "ticket-1")["status"], "held")
         old = json.loads(call(2, "claim-next", "--lease-seconds", "3").stdout)
         self.assertEqual(old["task"]["id"], "previous")
         old_status = status(2, "previous")
@@ -255,7 +393,11 @@ else:
                                  body={"token": old["token"], "lease_seconds": 60},
                                  check=False).returncode, 0)
         self.guardian.signed_status = lambda identity, ticket: status(2, ticket)
-        self.guardian.signed_command = lambda identity, *args: call(2, *args).stdout.strip()
+        def guardian_read(_identity, *args):
+            output = call(2, *args).stdout.strip()
+            return json.loads(output) if args[:2] == ("request", "GET") else output
+
+        self.guardian.signed_command = guardian_read
         self.guardian.tick(1, int(time.time()))
         self.assertEqual(self.started, ["fresh claim wait"])
         new = json.loads(call(2, "claim-next", "--lease-seconds", "300").stdout)
@@ -299,6 +441,8 @@ else:
         self.assertEqual(self.git("rev-parse", "HEAD"), self.main)
         self.assertEqual(self.bound(self.prior), self.old)
         self.assertEqual(self.bound(self.new), expected_successor)
+        if journal is not None:
+            self.assertEqual(journal.read_bytes(), journal_bytes)
         if complete_predecessor:
             self.assertEqual(status(3, "previous")["status"], "completed")
             retained = f"refs/native-pool-reassigned/slot-1/previous/{old['generation']}"

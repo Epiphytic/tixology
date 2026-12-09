@@ -85,10 +85,10 @@ class Fixture:
             if path.is_symlink():
                 raise AssertionError(f"Unexpected symlink {path}")
             if path.is_file():
-                files[path.relative_to(root)] = (path.read_bytes(), path.stat().st_mode & 0o111)
+                files[path.relative_to(root)] = (path.read_bytes(), bool(path.stat().st_mode & 0o100))
         return files
 
-    def install(self, revision):
+    def extract(self, revision):
         archive = subprocess.check_output(
             ["git", "archive", revision, ".agents/plugins/marketplace.json", "integrations/agent-turn"], cwd=ROOT
         )
@@ -98,7 +98,10 @@ class Fixture:
             shutil.rmtree(extracted)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
             tree.extractall(self.market, filter="data")
-        source = self.market / "integrations/agent-turn"
+        return self.market / "integrations/agent-turn"
+
+    def install(self, revision):
+        source = self.extract(revision)
         expected_files = self.inventory(source)
         if revision == PREVIOUS:
             self.command(["codex", "plugin", "marketplace", "add", str(self.market), "--json"])
@@ -133,10 +136,10 @@ class Fixture:
                or not hook["enabled"] or hook["sourcePath"] != str(manifest)
                or hook["trustStatus"] != expected_status for hook in hooks):
             raise AssertionError(f"Unexpected native hook provenance or trust state {hooks}")
-        count = len(hooks)
         ready = self.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False)
         if ready.returncode != 1 or "requires review of agent-turn@tixology hooks" not in ready.stderr:
             raise AssertionError("Installer did not report hooks requiring native review")
+        count = len(hooks)
         with self.terminal_session() as (_, master, stream, screen):
             until = time.monotonic() + 30
             while time.monotonic() < until:
@@ -196,6 +199,112 @@ class Fixture:
                 if select.select([master], [], [], .1)[0]:
                     stream.feed(os.read(master, 65536))
             raise AssertionError("Codex terminal did not open files in its home")
+
+
+def completed_lookup(trace, url, ref):
+    if not trace.exists():
+        return False
+    # Git can still be writing the final record.
+    lines = trace.read_text().split("\n")[:-1]
+    events = [json.loads(line) for line in lines]
+    lookups = {
+        event["sid"] for event in events
+        if event.get("event") == "start" and event["argv"][-3:] == ["ls-remote", url, ref]
+    }
+    return any(event.get("event") == "exit" and event["sid"] in lookups and event["code"] == 0
+               for event in events)
+
+
+class GitMarketplace(Fixture):
+    url = "https://fixture.invalid/market.git"
+    ref = "session-pin"
+
+    def __init__(self, directory, pinned=False, trace_hook_launch=False):
+        directory.mkdir()
+        super().__init__(directory, trace_hook_launch=trace_hook_launch)
+        self.env.update({
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+        })
+        self.command(["git", "config", "--global", f"url.{self.market.as_uri()}.insteadOf", self.url])
+        self.git("init", "-qb", "main")
+        self.old, self.old_files = self.publish(PREVIOUS)
+        self.git("tag", self.ref)
+        registration = ["codex", "plugin", "marketplace", "add", self.url, "--json"]
+        if pinned:
+            registration.extend(["--ref", self.ref])
+        self.command(registration)
+        info = json.loads(self.command(["codex", "plugin", "add", "agent-turn@tixology", "--json"]).stdout)
+        if info["pluginId"] != "agent-turn@tixology" or Path(info["installedPath"]) != self.old.parent.parent:
+            raise AssertionError(f"Unexpected installation: {info}")
+        self.check_cache(self.old, self.old_files)
+        self.review(self.old, "untrusted")
+
+    def git(self, *args):
+        return self.command(["git", "-C", self.market, *args]).stdout.strip()
+
+    def publish(self, revision):
+        source = self.extract(revision)
+        self.git("add", "-A")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
+                 "commit", "--no-gpg-sign", "-qm", revision)
+        version = json.loads((source / "plugin.json").read_text())["version"]
+        manifest = self.home / "plugins/cache/tixology/agent-turn" / version / "hooks/hooks.json"
+        return manifest, self.inventory(source)
+
+    def check_cache(self, manifest, expected):
+        actual = self.inventory(manifest.parent.parent)
+        changed = sorted(path for path in actual.keys() | expected.keys() if actual.get(path) != expected.get(path))
+        if changed:
+            raise AssertionError(f"Cache bytes or executable modes differ: {manifest}: {changed}")
+
+    def release_pin(self):
+        config = self.home / "config.toml"
+        text = config.read_text()
+        setting = f'ref = "{self.ref}"\n'
+        if text.count(setting) != 1:
+            raise AssertionError("Expected one temporary marketplace ref")
+        config.write_text(text.replace(setting, "", 1))
+
+    def explicit_upgrade(self):
+        result = json.loads(self.command([
+            "codex", "plugin", "marketplace", "upgrade", "tixology", "--json",
+        ]).stdout)
+        if result["selectedMarketplaces"] != ["tixology"] or len(result["upgradedRoots"]) != 1 or result["errors"]:
+            raise AssertionError(f"Marketplace did not upgrade: {result}")
+
+    def startup(self, refreshed=None):
+        trace = self.root / "startup-git.jsonl"
+        trace.unlink(missing_ok=True)
+        with loopback_model() as (server, url):
+            command = [
+                "codex", "exec", "--ephemeral", "--skip-git-repo-check",
+                "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="fixture"',
+                "-c", f'model_providers.fixture.base_url="{url}"',
+                "-c", "analytics.enabled=false", "-c", "check_for_update_on_startup=false",
+                "-c", 'approval_policy="never"', "--sandbox", "read-only", "Run pwd",
+            ]
+            env = {**self.env, "GIT_TRACE2_EVENT": str(trace)}
+            with subprocess.Popen(command, cwd=self.workspace, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+                try:
+                    if not server.requested.wait(15):
+                        raise AssertionError("Ordinary Codex startup did not reach the loopback model")
+                    deadline = time.monotonic() + 15
+                    ref = "HEAD" if refreshed else self.ref
+                    while not completed_lookup(trace, self.url, ref) or (
+                        refreshed and (self.old.parent.parent.exists() or not refreshed.is_file())
+                    ):
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(f"Startup did not complete marketplace refresh for {ref}")
+                        time.sleep(.05)
+                    server.proceed.set()
+                    output, _ = proc.communicate(timeout=15)
+                    if proc.returncode:
+                        raise AssertionError(f"Ordinary Codex startup failed: {output}")
+                finally:
+                    server.proceed.set()
+                    if proc.poll() is None:
+                        stop_process(proc, 5)
 
 
 class Responses(BaseHTTPRequestHandler):
@@ -289,42 +398,48 @@ def client(fixture, url):
 
 
 @contextmanager
-def native_host(fixture):
+def loopback_model():
     with ThreadingHTTPServer(("127.0.0.1", 0), Responses) as server:
         server.requested = threading.Event()
         server.proceed = threading.Event()
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         try:
-            with client(fixture, f"http://127.0.0.1:{server.server_port}/v1") as (send, responses):
-                thread_id = send("thread/start", {"cwd": str(fixture.workspace), "ephemeral": True,
-                                                  "sandbox": "read-only", "approvalPolicy": "never"}, 2)["thread"]["id"]
-
-                def turn(during_request=None):
-                    server.requested.clear()
-                    server.proceed.clear()
-                    send("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "Run pwd"}]}, 3)
-                    if not server.requested.wait(30):
-                        raise AssertionError("Codex did not call the local provider")
-                    if during_request:
-                        during_request()
-                    server.proceed.set()
-                    hooks = []
-                    deadline = time.monotonic() + 60
-                    while (message := next_message(responses, deadline)) is not None:
-                        if message.get("method") == "hook/completed":
-                            hooks.append(message["params"]["run"])
-                        if message.get("method") == "turn/completed":
-                            if message["params"]["turn"]["status"] != "completed":
-                                raise AssertionError(message["params"]["turn"]["error"])
-                            return hooks
-                    raise RuntimeError("Codex exited during the turn")
-
-                yield turn
+            yield server, f"http://127.0.0.1:{server.server_port}/v1"
         finally:
             server.proceed.set()
             server.shutdown()
             server_thread.join(timeout=5)
+
+
+@contextmanager
+def native_host(fixture):
+    with loopback_model() as (server, url):
+        with client(fixture, url) as (send, responses):
+            thread_id = send("thread/start", {"cwd": str(fixture.workspace), "ephemeral": True,
+                                              "sandbox": "read-only", "approvalPolicy": "never"}, 2)["thread"]["id"]
+
+            def turn(during_request=None):
+                server.requested.clear()
+                server.proceed.clear()
+                send("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "Run pwd"}]}, 3)
+                if not server.requested.wait(30):
+                    raise AssertionError("Codex did not call the local provider")
+                if during_request:
+                    during_request()
+                server.proceed.set()
+                hooks = []
+                deadline = time.monotonic() + 60
+                while (message := next_message(responses, deadline)) is not None:
+                    if message.get("method") == "hook/completed":
+                        hooks.append(message["params"]["run"])
+                    if message.get("method") == "turn/completed":
+                        if message["params"]["turn"]["status"] != "completed":
+                            raise AssertionError(message["params"]["turn"]["error"])
+                        return hooks
+                raise RuntimeError("Codex exited during the turn")
+
+            yield turn
 
 
 def exercise(directory, require_continuity, trace_hook_launch=False):
@@ -476,6 +591,49 @@ esac
     print("Verified installer deferral, original hooks, upgrade retry, fresh native review, and rollback.")
 
 
+def exercise_marketplace_pin(directory, trace_hook_launch=False):
+    for route in ("startup", "explicit", "pinned"):
+        fixture = GitMarketplace(directory / route, pinned=route == "pinned", trace_hook_launch=trace_hook_launch)
+        with native_host(fixture) as turn:
+            require_turn(turn(), fixture.old)
+
+            def upgrade():
+                current, files = fixture.publish(NEXT)
+                replacement.extend((current, files))
+                if route == "explicit":
+                    fixture.explicit_upgrade()
+                elif route == "pinned":
+                    fixture.startup()
+                    fixture.check_cache(fixture.old, fixture.old_files)
+                    if current.exists():
+                        raise AssertionError("Pinned marketplace installed the new version")
+                    # Model a home where both verified release directories are already present.
+                    shutil.copytree(fixture.market / "integrations/agent-turn", current.parent.parent)
+                    fixture.startup()
+                    fixture.check_cache(fixture.old, fixture.old_files)
+                    fixture.check_cache(current, files)
+                else:
+                    fixture.startup(refreshed=current)
+
+            replacement = []
+            receipts = turn(upgrade)
+        current, files = replacement
+        if route == "pinned":
+            require_turn(receipts, fixture.old)
+            shutil.rmtree(current.parent.parent)
+            fixture.release_pin()
+            fixture.startup(refreshed=current)
+        elif span_result(receipts, fixture.old) != "missing_original_cache":
+            raise AssertionError(f"{route} did not reproduce the known in-flight cache failure")
+        if fixture.old.parent.parent.exists():
+            raise AssertionError(f"{route} left the original cache present after refresh")
+        fixture.check_cache(current, files)
+        fixture.review(current, "modified")
+        with native_host(fixture) as turn:
+            require_turn(turn(), current)
+        print(f"{route}: verified old and new cache state, native review, and both hook receipts", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-continuity", action="store_true",
@@ -483,9 +641,15 @@ if __name__ == "__main__":
     parser.add_argument("--installer", action="store_true", help="exercise setup.sh with live Codex hosts")
     parser.add_argument("--trace-hook-launch", action="store_true",
                         help="show the native command runner trace on stderr")
+    parser.add_argument("--marketplace-pin", action="store_true",
+                        help="compare native Git marketplace startup, explicit upgrade, and a temporary ref pin")
     args = parser.parse_args()
+    if args.marketplace_pin and (args.require_continuity or args.installer):
+        parser.error("--marketplace-pin selects a separate test from --installer or --require-continuity")
     with tempfile.TemporaryDirectory(prefix="tix-upgrade-", dir="/tmp") as tmp:
-        if args.installer:
+        if args.marketplace_pin:
+            exercise_marketplace_pin(Path(tmp), trace_hook_launch=args.trace_hook_launch)
+        elif args.installer:
             exercise_installer(Path(tmp), trace_hook_launch=args.trace_hook_launch)
         else:
             exercise(Path(tmp), args.require_continuity, trace_hook_launch=args.trace_hook_launch)
