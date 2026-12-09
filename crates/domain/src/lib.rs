@@ -20,6 +20,7 @@ mod export;
 mod forest;
 mod history;
 mod imports;
+pub use imports::{RDF_STAGE_EXPIRY_SCHEMA_VERSION, next_rdf_stage_deadline, reap_rdf_stages};
 mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
 mod phase_coverage_preview;
@@ -160,6 +161,9 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0045_detached_claim_review.sql"),
     include_str!("../../../migrations/0046_rdf_revision_index.sql"),
     include_str!("../../../migrations/0047_command_execution_index.sql"),
+    include_str!("../../../migrations/0048_rdf_transfer_identity.sql"),
+    include_str!("../../../migrations/0049_rdf_stage_reservations.sql"),
+    include_str!("../../../migrations/0050_rdf_stage_expiry.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -217,6 +221,30 @@ impl Request {
 }
 
 pub use tixology::is_read_only;
+
+/// Bound raw, numbered N-Triples before either host buffers the public body.
+pub fn request_body_limit(method: &str, target: &str) -> usize {
+    target
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'))
+        .map_or(MAX_BODY_BYTES, |(_, route)| {
+            project_body_limit(method, route)
+        })
+}
+
+fn project_body_limit(method: &str, route: &str) -> usize {
+    let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST"
+        && let Some((id, part)) = route
+            .strip_prefix("imports/rdf-stage/")
+            .and_then(|rest| rest.split_once("/parts/"))
+        && !id.contains('/')
+        && !part.contains('/')
+    {
+        return tixology::rdf::packing::MAX_PART_BYTES;
+    }
+    MAX_BODY_BYTES
+}
 
 #[derive(Debug)]
 pub struct Reply {
@@ -321,7 +349,7 @@ fn dispatch_with_context(
     evidence: Option<&PoolEvidence>,
     mechanism: Option<&'static str>,
 ) -> Result<Reply, Failure> {
-    if req.body.len() > MAX_BODY_BYTES {
+    if req.body.len() > project_body_limit(&req.method, &req.route) {
         return Err(Failure::new(413, "request body too large"));
     }
     let mut operation = Operation::new(db, req, project, now_micros);
@@ -737,7 +765,7 @@ fn dispatch_with_context(
         (
             "POST",
             ["imports", "rdf-stage"]
-            | ["imports", "rdf-stage", _, "commit" | "abort"]
+            | ["imports", "rdf-stage", _, "advance" | "commit" | "abort"]
             | ["imports", "rdf-stage", _, "parts", _],
         ) if req.route == path => false,
         ("POST", ["imports"] | ["search", "rebuild"]) => false,
@@ -764,7 +792,11 @@ fn dispatch_with_context(
         _ => return Err(Failure::new(404, "route not found")),
     };
 
-    operation.consume_event()?;
+    // Parts can acknowledge a consumed event only after checking current
+    // ownership and the manifest commitment.
+    if !matches!(parts.as_slice(), ["imports", "rdf-stage", _, "parts", _]) {
+        operation.consume_event()?;
+    }
     let body = match parts.as_slice() {
         ["proposals"] => operation.propose(),
         ["secrets", action] => operation.manage_secrets(action),
@@ -784,6 +816,7 @@ fn dispatch_with_context(
         ["imports"] => operation.import(),
         ["imports", "rdf-stage"] => operation.begin_rdf_stage(),
         ["imports", "rdf-stage", id, "parts", part] => operation.put_rdf_stage_part(id, part),
+        ["imports", "rdf-stage", id, "advance"] => operation.advance_rdf_stage(id),
         ["imports", "rdf-stage", id, "commit"] => operation.commit_rdf_stage(id),
         ["imports", "rdf-stage", id, "abort"] => operation.abort_rdf_stage(id),
         ["search", "rebuild"] => operation.rebuild_search(),
@@ -979,6 +1012,13 @@ impl<'a> Operation<'a> {
     }
 
     fn consume_event(&self) -> Result<(), Failure> {
+        if !self.record_event()? {
+            return Err(Failure::new(409, "mutation event already consumed"));
+        }
+        Ok(())
+    }
+
+    fn record_event(&self) -> Result<bool, Failure> {
         if self.req.valid_until < self.req.now {
             return Err(Failure::new(401, "authentication event expired"));
         }
@@ -991,10 +1031,7 @@ impl<'a> Operation<'a> {
              ON CONFLICT(id) DO NOTHING RETURNING id",
             &[json!(self.req.event_id), json!(self.req.valid_until)],
         )?;
-        if inserted.is_empty() {
-            return Err(Failure::new(409, "mutation event already consumed"));
-        }
-        Ok(())
+        Ok(!inserted.is_empty())
     }
 
     fn parse_empty(&self) -> Result<(), Failure> {
