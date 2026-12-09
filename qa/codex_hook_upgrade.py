@@ -134,18 +134,7 @@ class Fixture:
         ready = self.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False)
         if ready.returncode != 1 or "requires review of agent-turn@tixology hooks" not in ready.stderr:
             raise AssertionError("Installer did not report hooks requiring native review")
-        import pyte
-        from ptyprocess import PtyProcess
-
-        codex = ["codex", "--no-daemon", "-c", "analytics.enabled=false",
-                 "-c", "check_for_update_on_startup=false", "-c", 'model_provider="fixture"',
-                 "-c", 'model_providers.fixture.name="fixture"',
-                 "-c", 'model_providers.fixture.base_url="http://127.0.0.1:1/v1"']
-        screen = pyte.Screen(140, 50)
-        stream = pyte.ByteStream(screen)
-        proc = PtyProcess.spawn(codex, cwd=self.workspace, env=dict(self.env, TERM="screen"), dimensions=(50, 140))
-        master = proc.fileno()
-        try:
+        with self.terminal_session() as (_, master, stream, screen):
             until = time.monotonic() + 30
             while time.monotonic() < until:
                 if select.select([master], [], [], .1)[0]:
@@ -171,8 +160,39 @@ class Fixture:
                 if select.select([master], [], [], .1)[0]:
                     stream.feed(os.read(master, 65536))
             raise AssertionError("Native installer readiness did not pass after review")
+
+    @contextmanager
+    def terminal_session(self):
+        import pyte
+        from ptyprocess import PtyProcess
+
+        codex = ["codex", "--no-daemon", "-c", "analytics.enabled=false",
+                 "-c", "check_for_update_on_startup=false", "-c", 'model_provider="fixture"',
+                 "-c", 'model_providers.fixture.name="fixture"',
+                 "-c", 'model_providers.fixture.base_url="http://127.0.0.1:1/v1"']
+        screen = pyte.Screen(140, 50)
+        stream = pyte.ByteStream(screen)
+        proc = PtyProcess.spawn(codex, cwd=self.workspace, env=dict(self.env, TERM="screen"), dimensions=(50, 140))
+        master = proc.fileno()
+        try:
+            yield proc.pid, master, stream, screen
         finally:
             proc.close(force=True)
+
+    @contextmanager
+    def active_terminal(self):
+        with self.terminal_session() as (pid, master, stream, _):
+            deadline = time.monotonic() + 15
+            prefix = b"n" + os.fsencode(self.home) + b"/"
+            while time.monotonic() < deadline:
+                opened = subprocess.run(["lsof", "-nP", "-p", str(pid), "-F0n"],
+                                        capture_output=True, timeout=5)
+                if any(field.startswith(prefix) for field in opened.stdout.split(b"\0")):
+                    yield
+                    return
+                if select.select([master], [], [], .1)[0]:
+                    stream.feed(os.read(master, 65536))
+            raise AssertionError("Codex terminal did not open files in its home")
 
 
 class Responses(BaseHTTPRequestHandler):
@@ -349,7 +369,13 @@ case "$*" in
     "release download "*)
         for output do :; done
         printf '#!/bin/sh\nexit 2\n' > "$output" ;;
-    "attestation verify "*) echo true ;;
+    "attestation verify "*)
+        [ -z "${FIXTURE_REJECT:-}" ] || exit 1
+        if [ -n "${FIXTURE_PAUSE:-}" ]; then
+            touch "$FIXTURE_PAUSE.ready"
+            while [ ! -f "$FIXTURE_PAUSE.go" ]; do sleep 0.05; done
+        fi
+        echo true ;;
     *) exit 1 ;;
 esac
 """)
@@ -380,10 +406,53 @@ esac
     with native_host(fixture) as turn:
         require_turn(turn(), previous)
         require_turn(turn(lambda: require_deferral(setup)), previous)
-    for _ in range(2):
-        result = fixture.command(setup, check=False)
-        if result.returncode != 1 or "requires review of agent-turn@tixology hooks" not in result.stderr:
-            raise AssertionError(f"Upgrade failed to reach native review: {result.stderr}")
+    other_root = fixture.root / "other"
+    other_root.mkdir()
+    other = Fixture(other_root)
+    other_previous = other.install(PREVIOUS)
+    pause = fixture.root / "attestation"
+    before = config.read_bytes(), fixture.inventory(plugins)
+    with subprocess.Popen(
+        setup, cwd=fixture.workspace, env=dict(fixture.env, FIXTURE_PAUSE=str(pause)),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as installer:
+        try:
+            deadline = time.monotonic() + 10
+            while not pause.with_suffix(".ready").exists():
+                if installer.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError("Installer did not reach attestation")
+                time.sleep(0.05)
+            rival = fixture.command(["env", f"CODEX_HOME={alias}", "FIXTURE_REJECT=1", *setup], check=False)
+            unrelated = fixture.command(
+                ["env", f"CODEX_HOME={other.home}", "FIXTURE_REJECT=1", *setup], check=False
+            )
+            if unrelated.returncode != 1 or "Attestation verification failed" not in unrelated.stderr:
+                raise AssertionError(f"Installer blocked a writer for a different home: {unrelated.stderr}")
+            with other.review_session(other_previous, "untrusted"):
+                with fixture.active_terminal(), native_host(fixture) as turn:
+                    require_turn(turn(), previous)
+
+                    def resume_install():
+                        pause.with_suffix(".go").touch()
+                        _, stderr = installer.communicate(timeout=30)
+                        if installer.returncode != 1 or "Exit Codex sessions" not in stderr:
+                            raise AssertionError(f"Installer missed the session started during attestation: {stderr}")
+
+                    require_turn(turn(resume_install), previous)
+            if rival.returncode != 1 or "another setup" not in rival.stderr:
+                raise AssertionError(f"A second installer entered the same home: {rival.stderr}")
+            if before != (config.read_bytes(), fixture.inventory(plugins)) or install_dir.exists():
+                raise AssertionError("Late deferral changed the installation")
+        finally:
+            pause.with_suffix(".go").touch()
+            if installer.poll() is None:
+                stop_process(installer, 5)
+
+    with other.active_terminal():
+        for _ in range(2):
+            result = fixture.command(setup, check=False)
+            if result.returncode != 1 or "requires review of agent-turn@tixology hooks" not in result.stderr:
+                raise AssertionError(f"Upgrade failed to reach native review: {result.stderr}")
     fixture.review(current, "modified")
     fixture.command(setup)
     with native_host(fixture) as turn:
