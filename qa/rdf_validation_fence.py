@@ -2,6 +2,7 @@
 
 import argparse
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -140,6 +141,48 @@ def upgrade(previous_host, current_host, previous_schema, state, signer):
     print(f"schema {previous_schema} -> 55, preserved prior head and open upload")
 
 
+def legacy_commit_rows(previous_host, current_host, state, signer, count):
+    parts = pack([f'<urn:legacy:{i}> <urn:p> <urn:o> .\n'.encode()
+                  for i in range(count * 256)])
+    assert len(parts) == count
+    binding = {"destination": DESTINATION, "source": "legacy-upload"}
+    with previous_host(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+        upload = signed_post(origin, signer, ROUTE, {
+            **binding, "expected_version": 0, "manifest": manifest(parts),
+        })["id"]
+        for number, part in enumerate(parts):
+            signed_post(origin, signer, f"{ROUTE}/{upload}/parts/{number}", part)
+    database = project_db(state)
+    with closing(sqlite3.connect(database)) as db:
+        assert schema_version(db) == 44
+        assert db.execute("SELECT count(*) FROM rdf_stage_parts WHERE stage_id=?", (upload,)).fetchone() == (count,)
+
+    def payloads():
+        with closing(sqlite3.connect(database)) as db:
+            return {table: db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+                    for table in ("rdf_stage_parts", "rdf_publication_parts", "rdf_index_parts", "rdf_part_content")}
+
+    with current_host(state) as origin:
+        def post(route, payload, **kw):
+            return signed_post(origin, signer, route, payload, **kw)
+
+        commit = f"{ROUTE}/{upload}/commit"
+        post(commit, {}, status=409)
+        validate(post, commit)
+        assert post(f"{ROUTE}/version", binding)["version"] == 0
+        post(f"{ROUTE}/read", {**binding, "version": 1, "part": 0}, status=404)
+        before = payloads()
+        receipt = post(commit, {})
+        after = payloads()
+        changed = {table: len(set(rows) ^ set(after[table])) for table, rows in before.items()}
+        assert receipt["version"] == 1
+        assert post(commit, {}) == receipt
+        for number, part in enumerate(parts):
+            assert post(f"{ROUTE}/read", {**binding, "version": 1, "part": number})["turtle"].encode() == part
+        assert not any(changed.values()), f"{count} parts: final commit changed payload rows {changed}"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "workerd"))
@@ -147,16 +190,21 @@ if __name__ == "__main__":
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--previous-native", type=Path)
     parser.add_argument("--previous-worker-config", type=Path)
-    parser.add_argument("--previous-schema", type=int, choices=(50, 54))
+    parser.add_argument("--previous-schema", type=int, choices=(44, 50, 54))
+    parser.add_argument("--legacy-parts", type=int, choices=(1, 4), default=4)
+    parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="tix-rdf-fence-") as state:
         open_host = (lambda path: native(path, executable=args.native)) if args.host == "native" else (
             lambda path: worker(path, config=args.worker_config))
-        signer = build_signer()
+        signer = args.signer or build_signer()
         previous = args.previous_native if args.host == "native" else args.previous_worker_config
         if previous and args.previous_schema:
             previous_host = (lambda path: native(path, executable=previous)) if args.host == "native" else (
                 lambda path: worker(path, config=previous))
-            upgrade(previous_host, open_host, args.previous_schema, state, signer)
+            if args.previous_schema == 44:
+                legacy_commit_rows(previous_host, open_host, state, signer, args.legacy_parts)
+            else:
+                upgrade(previous_host, open_host, args.previous_schema, state, signer)
         else:
             exercise(open_host, state, signer)
