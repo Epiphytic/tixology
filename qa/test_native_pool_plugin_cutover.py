@@ -16,7 +16,9 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 OPERATOR = REPO / "deploy/native-pool/install-plugin-cutover.py"
-REVISION = os.getenv("NATIVE_POOL_REVIEWED_PLUGIN", "5fc8d3200718d8938e942b946839820b61c4b617")
+PUBLISHED_0137 = "5fc8d3200718d8938e942b946839820b61c4b617"
+PUBLISHED_0138 = "1196526e705e0b33478c5815a09cd543889f4c00"
+REVISION = os.getenv("NATIVE_POOL_REVIEWED_PLUGIN", PUBLISHED_0138)
 LEGACY_REVISION = "3e9041e2c0cb5aacbc15941ac00ba99dced5a0af"
 SOURCES = (
     "launch.py", "recover-slot.py", "plugin_runtime.py", "guardian.py", "bin/codex",
@@ -130,7 +132,7 @@ class CutoverTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("operator_cutover", OPERATOR)
         cls.operator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.operator)
-        for revision in (REVISION, LEGACY_REVISION):
+        for revision in {REVISION, LEGACY_REVISION, PUBLISHED_0137, PUBLISHED_0138}:
             probe = subprocess.run(["git", "cat-file", "-e", f"{revision}:integrations/agent-turn/plugin.json"],
                                    cwd=REPO, capture_output=True)
             if probe.returncode:
@@ -303,6 +305,36 @@ class CutoverTest(unittest.TestCase):
         self.assertEqual(self.protected(path), before)
         restored = self.launch(path, self.worker_env(key), success=True)
         self.assertIn("legacy package", restored.stdout)
+
+    def test_published_release_upgrade_and_operator_restore(self):
+        slot, owner, _ = self.create_slot(4, detached=True)
+        write_json(self.pool / "builder-roster.json", dict(builder_capacity=5))
+        before = self.protected(slot)
+        self.operate("install-operator")
+        marker = slot / self.operator.MARKER
+        for revision, version in ((PUBLISHED_0137, "0.13.7"), (PUBLISHED_0138, "0.13.8")):
+            write_json(self.trust, self.operator.inspect_hooks(revision, self.codex))
+            args = ("activate", 4, revision, "provision.json", self.trust)
+            if marker.exists():
+                prior = marker.read_bytes()
+                self.operate(*args, success=False)
+                self.assertEqual(marker.read_bytes(), prior)
+                self.operate("restore", 4)
+            self.operate(*args)
+            selected = json.loads(marker.read_text())
+            self.assertEqual((selected["revision"], selected["version"], selected["owner"]),
+                             (revision, version, owner))
+            from plugin_cutover import hook_config
+            flags = [arg for line in hook_config(slot) for arg in ("-c", line)]
+            hooks = self.operator.hook_listing(self.codex, Path(selected["original_home"]), flags)
+            self.assertEqual(len(hooks), 6)
+            self.assertTrue(all(hook["enabled"] and hook["trustStatus"] == "trusted" and
+                                hook["pluginId"] == "agent-turn@" + self.operator.alias(revision)
+                                for hook in hooks))
+            self.assertEqual(self.protected(slot), before)
+        self.operate("restore", 4)
+        self.operate("restore-operator")
+        self.assertEqual(self.protected(slot), before)
 
     def test_install_and_retry_preserve_runtime_modes(self):
         expected = {}

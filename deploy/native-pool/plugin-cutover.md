@@ -136,12 +136,13 @@ operator sources and builder roster. Use the same Codex executable as
 the operator. The test copies only operator sources. It creates the slots,
 credentials, brokers, configuration, and archives in a temporary directory.
 
-If the checkout does not have the exact source commits for the two plugin
-versions, fetch them from the repository remote. This step applies to
+If the checkout does not have the exact source commits for the plugin
+versions under test, fetch them from the repository remote. This step applies to
 shallow and single-branch checkouts.
 
 ```sh
-git fetch origin 5fc8d3200718d8938e942b946839820b61c4b617 \
+git fetch origin 1196526e705e0b33478c5815a09cd543889f4c00 \
+  5fc8d3200718d8938e942b946839820b61c4b617 \
   3e9041e2c0cb5aacbc15941ac00ba99dced5a0af
 NATIVE_POOL_CUTOVER_SOURCE="$POOL" python3 -B qa/test_native_pool_plugin_cutover.py -v
 ```
