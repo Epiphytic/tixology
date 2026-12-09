@@ -1872,6 +1872,8 @@ t: qa:agent_turn.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
+t: qa:run.py, qa:bound_claim_next.py;
+r:seeAlso :boundClaimCanonicalTempChange;
 u: :agentWorkflows;
 l: 'Give each role actionable first input';
 c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';
