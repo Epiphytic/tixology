@@ -17,6 +17,14 @@ from unittest.mock import patch
 
 class RetainedCheckout(unittest.TestCase):
     def test_guardian_and_hourly_observer(self):
+        self.check_runtime("installed")
+
+    def test_normal_installer_and_upgrade_preserve_retained_custody(self):
+        for mode in ("fresh", "upgrade"):
+            with self.subTest(mode=mode):
+                self.check_runtime(mode)
+
+    def check_runtime(self, mode):
         with tempfile.TemporaryDirectory(prefix="retained-checkout-") as directory:
             state = Path(directory).resolve()
             native = state / "native-pool"
@@ -26,11 +34,27 @@ class RetainedCheckout(unittest.TestCase):
             for name in ("guardian.py", "rollover.py", "expired_reassignment.py",
                          "recovery-common.py", "detached_release.py"):
                 shutil.copyfile(options.runtime / name, native / name)
-            for name in ("native_pool.py", "supervision.py"):
-                shutil.copyfile(options.observer / name, hourly / name)
             test = Path(__file__).resolve()
+            installer = test.parents[1] / "deploy/hourly-build-check/install.py"
+            prior = {}
+            if mode != "fresh":
+                for name in ("native_pool.py", "supervision.py"):
+                    shutil.copyfile(options.observer / name, hourly / name)
+                    prior[name] = (hourly / name).read_bytes()
+            if mode != "installed":
+                install = [sys.executable, "-B", str(installer), str(hourly)]
+                backup = subprocess.check_output(install, text=True).strip()
+                subprocess.run(install, check=True, stdout=subprocess.DEVNULL)
             subprocess.run([sys.executable, str(test), "--isolated", str(state)],
                            check=True, timeout=15)
+            if mode != "installed":
+                subprocess.run([*install, "--restore", backup], check=True,
+                               stdout=subprocess.DEVNULL)
+                for name in ("native_pool.py", "supervision.py"):
+                    if name in prior:
+                        self.assertEqual((hourly / name).read_bytes(), prior[name])
+                    else:
+                        self.assertFalse((hourly / name).exists())
 
 
 def exercise(state):

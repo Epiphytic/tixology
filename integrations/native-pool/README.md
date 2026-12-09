@@ -45,26 +45,25 @@ classifier test exits before it starts the supervision loop.
 
 ## Qualify recovery after lease expiry and reassignment
 
-Apply these patches to copies of the native pool runtime and hourly observer.
-Use the runtime with the signed detached-release receipt reader. Use the hourly
-observer with protected checkout enrollment. Copy the files from the installed
-runtime into disposable directories before you apply the patches.
+Use a disposable copy of the native pool runtime that has the signed
+detached-release receipt reader. Install the hourly observer from this
+checkout with its normal installer. The fixture exercises fresh installation,
+repeat installation, upgrade and rollback before checking retained custody.
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
 pool_fixture=$(mktemp -d)
 observer_fixture=$(mktemp -d)
 cp "$pool_dir"/{guardian,rollover,recovery-common,detached_release}.py "$pool_fixture/"
-cp "$hourly_dir"/{native_pool,supervision}.py "$observer_fixture/"
+python3 -B deploy/hourly-build-check/install.py "$observer_fixture"
 cp "$repo/integrations/native-pool/expired_reassignment.py" "$pool_fixture/"
 git -C "$pool_fixture" apply "$repo/integrations/native-pool/expired-reassignment.patch"
-git -C "$observer_fixture" apply "$repo/integrations/native-pool/retained-checkout-observer.patch"
 python3 qa/test_native_pool_expired_reassignment.py "$pool_fixture" --host native --cli "$test_cli" --native "$test_native"
 python3 qa/test_native_pool_expired_reassignment.py "$pool_fixture" --host workerd --cli "$test_cli"
 python3 qa/test_native_pool_retained_checkout.py --runtime "$pool_fixture" --observer "$observer_fixture"
 ```
 
-Set `pool_dir` and `hourly_dir` to the installed runtime directories. Set
+Set `pool_dir` to the installed pool runtime directory. Set
 `test_cli` and `test_native` to absolute paths for disposable testing.
 Build the Workerd bundle before the fixture if the build exceeds the local
 fixture time limit. Use `--worker-config` with a local configuration for that
