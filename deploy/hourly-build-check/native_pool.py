@@ -1,8 +1,10 @@
 """Read the deployed native pool and return summary-only evidence."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import ctypes
 from datetime import datetime
+import errno
 from hashlib import sha256
 from urllib.parse import unquote, urlsplit
 import importlib
@@ -35,6 +37,8 @@ OBSERVATION_ERRORS = (OSError, KeyError, TypeError, ValueError, RuntimeError, As
 PROBED_ENV = {b"TIXOLOGY_TURN_BINDING", b"TIXOLOGY_CLAIM_CONTEXT", b"TIXOLOGY_ACTIVITY_RUN",
               b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE", b"TIXOLOGY_ACTIVITY_WORKTREE"}
 TRACE_BYTES = 1024 * 1024
+ENROLLMENT_BYTES = 64 * 1024
+ENROLLMENT_FILE = Path("/private/etc" if sys.platform == "darwin" else "/etc") / "tixology/enrolled-checkouts.json"
 
 
 def run(args, **options):
@@ -318,10 +322,10 @@ def transcript_checkout(value):
             return None
         value = unquote(location.path, errors="strict")
     path = Path(value)
-    return path.resolve() if path.is_absolute() else None
+    return path if path.is_absolute() else None
 
 
-def transcript_activity(path, worktree, birth, now):
+def transcript_activity(path, worktree, birth, now, enrolled=None):
     with path.open("rb") as stream:
         end = stream.seek(0, os.SEEK_END)
         start = stream.seek(max(end - TRACE_BYTES, 0))
@@ -340,10 +344,19 @@ def transcript_activity(path, worktree, birth, now):
                 continue
             item = payload["item"]
             if (item["type"] != "CommandExecution" or item["status"] not in {"completed", "failed"}
-                    or type(item.get("exit_code")) is not int or not 0 <= item["exit_code"] < 126
-                    or transcript_checkout(item["cwd"]) != worktree):
+                    or type(item.get("exit_code")) is not int or not 0 <= item["exit_code"] < 126):
                 continue
-            operation = work_command(item["command"], worktree)
+            cwd = transcript_checkout(item["cwd"])
+            if cwd is None:
+                continue
+            resolved = cwd.resolve()
+            if resolved == worktree:
+                checkout = worktree
+            elif cwd == enrolled == resolved:
+                checkout = enrolled
+            else:
+                continue
+            operation = work_command(item["command"], checkout)
             output = item.get("aggregated_output")
             if (operation and isinstance(output, str) and OUTPUT[operation].search(output)
                     and (latest is None or stamp > latest["command_at"])):
@@ -446,6 +459,73 @@ def binding_summary(value, scope=DEV):
             or any(not KEY.fullmatch(value[field]) for field in ("signer", "generation", "claim"))):
         raise ValueError("binding outside scope")
     return {field: value[field] for field in BINDING_FIELDS}
+
+
+def operator_owned(fd, file_type):
+    info = os.fstat(fd)
+    if stat.S_IFMT(info.st_mode) != file_type or info.st_uid != 0 or info.st_mode & 0o022:
+        return False
+    if sys.platform != "darwin":
+        return True
+
+    # macOS extended ACLs can grant writes independently of the mode bits.
+    libc = ctypes.CDLL(None, use_errno=True)
+    get_acl = libc.acl_get_fd_np
+    get_acl.argtypes = (ctypes.c_int, ctypes.c_int)
+    get_acl.restype = ctypes.c_void_p
+    acl = get_acl(fd, 0x100)  # ACL_TYPE_EXTENDED
+    if acl:
+        libc.acl_free.argtypes = (ctypes.c_void_p,)
+        libc.acl_free(acl)
+        return False
+    return ctypes.get_errno() == errno.ENOENT
+
+
+def enrolled_checkout(slot, binding):
+    """Read the operator's enrollment for this exact slot and claim."""
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as descriptors:
+        directory = os.open("/", directory_flags)
+        descriptors.callback(os.close, directory)
+        for component in ENROLLMENT_FILE.parts[1:-1]:
+            if not operator_owned(directory, stat.S_IFDIR):
+                return None
+            directory = os.open(component, directory_flags, dir_fd=directory)
+            descriptors.callback(os.close, directory)
+        if not operator_owned(directory, stat.S_IFDIR):
+            return None
+        fd = os.open(ENROLLMENT_FILE.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            if not operator_owned(stream.fileno(), stat.S_IFREG):
+                return None
+            contents = stream.read(ENROLLMENT_BYTES + 1)
+    if len(contents) > ENROLLMENT_BYTES:
+        return None
+    records = json.loads(contents)
+    if not isinstance(records, list):
+        return None
+    matches = [record for record in records if isinstance(record, dict)
+               and record.get("slot") == slot and record.get("binding") == binding]
+    if len(matches) != 1:
+        return None
+    record = matches[0]
+    checkout, git_dir = Path(record["checkout"]), Path(record["git_dir"])
+    if (not checkout.is_absolute() or checkout.resolve(strict=True) != checkout
+            or not git_dir.is_absolute() or git_dir.resolve(strict=True) != git_dir
+            or (checkout / ".git").is_symlink()):
+        return None
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    paths = run(["git", "-C", str(checkout), "rev-parse", "--show-toplevel", "--absolute-git-dir"],
+                env=env, text=True).splitlines()
+    if paths != [str(checkout), str(git_dir)]:
+        return None
+    metadata = git_dir.stat()
+    device, inode = record["git_device"], record["git_inode"]
+    if (type(device) is int and type(inode) is int and stat.S_ISDIR(metadata.st_mode)
+            and (device, inode) == (metadata.st_dev, metadata.st_ino)):
+        return checkout
+    return None
 
 
 def eligible_queue(read):
@@ -737,6 +817,11 @@ class Pool:
     def activity(self, read, host, actual, binding, slot):
         activity = None
         worktree = (slot / "work").resolve()
+        enrolled = None
+        try:
+            enrolled = enrolled_checkout(slot.name, binding)
+        except OBSERVATION_ERRORS:
+            pass
         signature = Path(actual["binding"]).parent / "context.started"
         # A new process can reopen a transcript. Its birth and current claim
         # must bound every observation, including when work began.
@@ -746,14 +831,14 @@ class Pool:
         try:
             trace = open_transcript(host["pid"], actual.get("home"))
             if trace:
-                activity = transcript_activity(trace, worktree, birth, time.time())
+                activity = transcript_activity(trace, worktree, birth, time.time(), enrolled)
         except OBSERVATION_ERRORS:
             pass
         if activity is None:
             try:
                 trace = slot_transcript(host, actual.get("home"), slot / "events.jsonl", worktree, time.time())
                 if trace:
-                    activity = transcript_activity(trace, worktree, birth, time.time())
+                    activity = transcript_activity(trace, worktree, birth, time.time(), enrolled)
             except OBSERVATION_ERRORS:
                 pass
         run_id = actual.get("run")

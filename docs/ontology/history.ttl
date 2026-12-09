@@ -5566,16 +5566,62 @@ n: 'One productive slot does not show that the pool is full. Keep a partly fille
 ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
   qa:hourly_strict_occupancy.py.
 
+:history :includes :hourlyEnrolledBuildActivityChange.
+
+:hourlyEnrolledBuildActivityChange a pr:;
+l: 'fix(ops): verify hourly build evidence from enrolled checkouts';
+no: 128; :url <pull/128>; s: 'open'; ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e; ev: <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
+n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52f50c0c9645bd6ed047dbbe0737029f6c346a25f8674. PR 128 targets PR 116. The fixture supplies a local operator registration and a simulated signed status response.';
+i: 'hourly-verify-enrolled-build-activity';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision, rg:;
+n: 'Independent review of the combined milestone and checkout code at 90fd966 found that the milestone contract still described only the primary worktree. The observer also accepts the exact assigned test in an administrator-registered checkout for the current slot, signer and generation. Tests from an unrelated binding, before assignment or outside the freshness window cannot count as this later work.';
+n: 'The previous hourly build check used test output from the slot worktree. It did not use test output from a separate checkout for the same tix.';
+n: 'Independent review of cff619ca found that the recovery coordinator could write to the registration file in the hourly state directory. The signed successor assignment authorizes a correction based on 85ec3ca.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. The fixture uses output from a test command in a temporary Git checkout. The hourly build check counts one productive slot for duplicate output from the current claim. It rejects output from a checkout with no registration or a previous claim generation. The fixture also includes symbolic links, a different Git directory inode and slot worktree output without registration.';
+v: 'Before the correction, the new case gave an error because the hourly build check counted zero productive slots for the registered checkout. After the correction, the 24 occupancy tests and the 22 hourly supervision tests gave no errors.';
+v: 'Run /usr/bin/python3 -B qa/hourly_strict_occupancy.py. The registration fixture uses temporary directories and simulated root ownership. The observer ignores registration files in hourly state and slot directories. It rejects write permission for the group or other users, a symbolic link at the registration file, and a macOS extended access control list. The fixture runs the installer. It checks that installation, upgrade and restore keep the system registration outside the installer and its backups.';
+ev: c:54a7b414258bb1ada72f7a43b62ebcfa500d062e, c:85ec3ca8392dfc2d2ca71d66db08eb97f1222dc5,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/install.py>,
+  qa:hourly_strict_occupancy.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1292>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1270>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1290>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1300>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>, st:, ht:, ot:.
+
+:checkEnrollmentForHourlyCommandEvidence a d:;
+l: 'Checkout registration check for command evidence';
+in: :hourlyEnrolledBuildActivityChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
+:supersedes :countCompletedHostCommands;
+n: 'The first PR candidate read the checkout registration from the hourly state directory. The hourly build check used that registration with the command output, live host and signed claim checks.';
+ev: <blob/cff619ca360a13647e066baead1ed2667c6b6e57/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
+
+:protectHourlyCheckoutRegistration a d:;
+l: 'Protect checkout registration from recovery and slot writes';
+in: :hourlyEnrolledBuildActivityChange;
+on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision;
+:supersedes :checkEnrollmentForHourlyCommandEvidence;
+n: 'Use a system file that only the operator can change with root access. Check the file and its parent directories before using the registration. Ignore registration in the hourly state directory.';
+n: 'Independent review of 78873de requested explicit operator trust limits. Separate-checkout qualification requires a root administrator to provision the registration and service, worker and recovery identities without administrator or sudo authority, including inherited group authority. The observer, supervisor and launch configuration require separate trust. A same-user replacement of their code falls outside the registration check. The development host with an administrator-group account remains unenrolled for separate checkouts. Primary slot worktree evidence remains available there.';
+ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e, c:4d1e6277de3cdce65ba97c403cfafc325ce7f476, <pull/128/files>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1310>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>,
+  <blob/main/deploy/hourly-build-check/README.md>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
+
 :history :includes :hourlyDistinctMilestoneWorkChange.
 
 :hourlyDistinctMilestoneWorkChange a pr:;
 l: 'fix(ops): verify newly assigned work while a prior submission awaits review';
-no: 130; :url <pull/130>; s: 'open'; ev: <pull/130/files>, <pull/116>, c:b906aaaf8e18754461d70d35d94c42a984568d1a;
+no: 130; :url <pull/130>; s: 'merged'; m: c:d766a7617c5f5fc10dd11dd7355ecc5ba7784ee9; at: '2026-12-09T09:25:13Z'^^dt:; n: 'PR 130 merged into the PR 116 hourly supervision branch.'; ev: <pull/130/files>, <pull/116>, c:b906aaaf8e18754461d70d35d94c42a984568d1a;
 i: 'pool-slot2-host-exit-20261209-21c98edc';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyBuildSupervision, :hourlyDistinctMilestoneWork;
 n: 'The slot 2 claim had current review readiness 1211. Coordinator comment 1299 assigned separate work. Worker update 1309 reported the tested artifact for that assignment. The hourly check treated the entire claim generation as pending review.';
-n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in the bound worktree. Keep review readiness in the signed record.';
+n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in a checkout bound to that claim. Keep review readiness in the signed record.';
 v: 'Run python3 -B qa/hourly_strict_occupancy.py. Check that later work can count during an undisposed review. Check that ambiguous assignments, polling, stale tests and unrelated tests leave the slot unresolved.';
 v: 'Run python3 -B qa/hourly_build_supervision.py. The coordinator fixture starts a worker process and reads its test output. A worker that waits for review leaves the result unresolved. A worker that passes the test for a separate signed assignment can meet the occupancy check.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-20261209-21c98edc/turns?after=1312>,
