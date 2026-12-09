@@ -17,7 +17,7 @@ const MAX_TRIPLES: usize = 2_048;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
 pub(super) const MAX_BLANK_NODES: usize = 256;
 pub(super) const MAX_LOCAL_REFERENCES: usize = 256;
-const MAX_ISOMORPHISM_STEPS: usize = 65_536;
+pub(super) const MAX_ISOMORPHISM_STEPS: usize = 65_536;
 
 #[derive(Deserialize)]
 struct StoredGraph {
@@ -310,7 +310,7 @@ impl Operation<'_> {
             serde_json::from_value(row).map_err(|_| Failure::internal())?;
         if staged {
             let rows = self.query(
-                "SELECT publication.parts, coalesce(content.turtle,legacy.turtle) AS turtle
+                "SELECT publication.parts, coalesce(content.turtle,legacy.turtle,prepared.turtle) AS turtle
                  FROM rdf_publications publication
                  LEFT JOIN rdf_index_revisions revision ON revision.destination=publication.destination
                      AND revision.source=publication.source AND revision.version=publication.version AND revision.transport_ready=1
@@ -319,8 +319,10 @@ impl Operation<'_> {
                  LEFT JOIN rdf_publication_parts legacy ON legacy.destination=publication.destination
                      AND legacy.source=publication.source AND legacy.version=publication.version
                      AND revision.id IS NULL
+                 LEFT JOIN rdf_transfer_payload_parts prepared ON prepared.stage_id=publication.payload_stage
+                     AND revision.id IS NULL
                  WHERE publication.destination=?1 AND publication.source=?2 AND publication.version=?3
-                 ORDER BY coalesce(part.part,legacy.part)",
+                 ORDER BY coalesce(part.part,legacy.part,prepared.part)",
                 &[json!(destination), json!(source), json!(stored.version)],
             )?;
             let count = rows
@@ -624,6 +626,141 @@ fn signatures<'a>(incidence: &Incidence<'a>) -> HashMap<BlankNodeRef<'a>, Signat
         .iter()
         .map(|(&node, triples)| (node, signature(node, triples)))
         .collect()
+}
+
+pub(super) fn blank_component_fingerprint(graph: &HashSet<Triple>) -> Result<String, Failure> {
+    use sha2::{Digest, Sha256};
+    let incidence = incidence(graph);
+    let signatures = signatures(&incidence);
+    let mut keys: Vec<_> = signatures.values().collect();
+    keys.sort_unstable();
+    let bytes = serde_json::to_vec(&keys).map_err(|_| Failure::internal())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+/// Candidate positions in the deterministic depth-first traversal of one pair.
+#[derive(Default, Deserialize, Serialize)]
+pub(super) struct BlankSearch {
+    choices: Vec<usize>,
+    candidate: usize,
+    checked: Option<usize>,
+}
+
+pub(super) fn search_blank_components(
+    left: &HashSet<Triple>,
+    right: &HashSet<Triple>,
+    search: &mut BlankSearch,
+    budget: &mut usize,
+) -> Result<Option<bool>, Failure> {
+    if left.len() != right.len() {
+        return Ok(Some(false));
+    }
+    if left == right {
+        return Ok(Some(true));
+    }
+    let left_incidence = incidence(left);
+    let right_incidence = incidence(right);
+    let left_signatures = signatures(&left_incidence);
+    let right_signatures = signatures(&right_incidence);
+    let mut buckets: HashMap<&Signature, Vec<_>> = HashMap::new();
+    for (&node, signature) in &right_signatures {
+        buckets.entry(signature).or_default().push(node);
+    }
+    for bucket in buckets.values_mut() {
+        bucket.sort_unstable_by_key(|node| node.as_str());
+    }
+    let mut assignments = Vec::new();
+    for (&node, triples) in &left_incidence {
+        let signature = &left_signatures[&node];
+        let Some(candidates) = buckets.get(signature) else {
+            return Ok(Some(false));
+        };
+        assignments.push(Assignment {
+            node,
+            triples,
+            candidates,
+        });
+    }
+    assignments.sort_unstable_by_key(|assignment| {
+        (
+            assignment.candidates.len(),
+            std::cmp::Reverse(assignment.triples.len()),
+            assignment.node.as_str(),
+        )
+    });
+    let assignments = connected_order(assignments);
+    let right: HashSet<_> = right.iter().map(Triple::as_ref).collect();
+    let mut mapping = HashMap::new();
+    let mut occupied = HashSet::new();
+    for (assignment, &choice) in assignments.iter().zip(&search.choices) {
+        let candidate = *assignment
+            .candidates
+            .get(choice)
+            .ok_or_else(Failure::internal)?;
+        mapping.insert(assignment.node, candidate);
+        occupied.insert(candidate);
+    }
+    loop {
+        let Some(assignment) = assignments.get(search.choices.len()) else {
+            return Ok(Some(true));
+        };
+        let Some(&candidate) = assignment.candidates.get(search.candidate) else {
+            let Some(previous) = search.choices.pop() else {
+                return Ok(Some(false));
+            };
+            let node = assignments[search.choices.len()].node;
+            occupied.remove(&mapping.remove(&node).ok_or_else(Failure::internal)?);
+            search.candidate = previous + 1;
+            search.checked = None;
+            continue;
+        };
+        if search.checked.is_none() {
+            if !spend_match_steps(
+                budget,
+                1 + (assignment.node.as_str().len() + candidate.as_str().len()) / 128,
+            ) {
+                return Ok(None);
+            }
+            if occupied.contains(&candidate) {
+                search.candidate += 1;
+                continue;
+            }
+            search.checked = Some(0);
+        }
+        mapping.insert(assignment.node, candidate);
+        let checked = search.checked.as_mut().ok_or_else(Failure::internal)?;
+        for &triple in &assignment.triples[*checked..] {
+            let mapped = relabel(triple, |node| mapping.get(&node).copied());
+            let term_bytes: usize = blank_nodes(triple).map(|node| node.as_str().len()).sum();
+            let cost =
+                1 + term_bytes / 128 + mapped.map_or(0, |triple| 1 + triple_bytes(triple) / 128);
+            if !spend_match_steps(budget, cost) {
+                return Ok(None);
+            }
+            if mapped.is_some_and(|triple| !right.contains(&triple)) {
+                break;
+            }
+            *checked += 1;
+        }
+        if *checked == assignment.triples.len() {
+            occupied.insert(candidate);
+            search.choices.push(search.candidate);
+            search.candidate = 0;
+        } else {
+            mapping.remove(&assignment.node);
+            search.candidate += 1;
+        }
+        search.checked = None;
+    }
+}
+
+fn spend_match_steps(budget: &mut usize, cost: usize) -> bool {
+    if let Some(remaining) = budget.checked_sub(cost) {
+        *budget = remaining;
+        true
+    } else {
+        false
+    }
 }
 
 pub(super) fn equivalent_blank_components(

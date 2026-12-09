@@ -152,6 +152,7 @@ impl Host {
                 None,
                 evidence,
                 mechanism,
+                None,
             )
         } else {
             tixology_domain::dispatch_federated_project(

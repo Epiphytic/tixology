@@ -51,18 +51,18 @@ def pack(lines):
 
 
 def signed_post(origin, signer, route, payload, status=200, samples=None, *,
-                secret=SECRET, discard_receipt=False, authorization=None):
+                secret=SECRET, discard_receipt=False, authorization=None, project=PROJECT):
     accepted_statuses = (status,) if isinstance(status, int) else status
     addr = urlsplit(origin)
     body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
     headers = {
-        "Authorization": authorization or authorize(signer, origin, "POST", PROJECT + route, body, secret),
+        "Authorization": authorization or authorize(signer, origin, "POST", project + route, body, secret),
         "Content-Type": "application/json" if isinstance(payload, dict) else "application/octet-stream",
     }
     conn = HTTPConnection(addr.hostname, addr.port, timeout=30)
     try:
         started = monotonic()
-        conn.request("POST", PROJECT + route, body, headers)
+        conn.request("POST", project + route, body, headers)
         response = conn.getresponse()
         if discard_receipt:
             assert response.status in accepted_statuses
@@ -97,7 +97,7 @@ def validate_signed(origin, signer, commit_route):
 
 
 def exercise(origin, signer):
-    spans = {"part": [], "commit": []}
+    spans = {"part": [], "validation": [], "commit": []}
 
     def post(route, payload, status=200, metric=None):
         return signed_post(origin, signer, route, payload, status, spans.get(metric))
@@ -114,7 +114,7 @@ def exercise(origin, signer):
             post(f"{ROUTE}/{upload_id}/parts/{number}", part, metric="part")
         if parts:
             post(f"{ROUTE}/{upload_id}/parts/0", parts[0])
-        validate(post, f"{ROUTE}/{upload_id}/commit")
+        validate(post, f"{ROUTE}/{upload_id}/commit", samples=spans["validation"])
         if lose_receipt:
             signed_post(origin, signer, f"{ROUTE}/{upload_id}/commit", {}, discard_receipt=True)
         result = post(f"{ROUTE}/{upload_id}/commit", {}, metric="commit")

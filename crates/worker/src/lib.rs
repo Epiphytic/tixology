@@ -565,6 +565,7 @@ impl DurableObject for Project {
                         }),
                         evidence.as_ref(),
                         mechanism.audit_name(),
+                        credential_expires_at,
                     )
                 }) {
                     Ok(reply) => reply,

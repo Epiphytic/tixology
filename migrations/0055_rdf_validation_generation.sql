@@ -2,6 +2,24 @@
 ALTER TABLE rdf_publications ADD COLUMN actor TEXT;
 ALTER TABLE rdf_publications ADD COLUMN event_id TEXT;
 ALTER TABLE rdf_publications ADD COLUMN publication_sequence INTEGER;
+ALTER TABLE rdf_publications ADD COLUMN payload_stage TEXT;
+CREATE UNIQUE INDEX rdf_publication_payload_stage ON rdf_publications(payload_stage)
+    WHERE payload_stage IS NOT NULL;
+
+-- Unindexed payloads are assembled by the transfer before publication.
+-- The publication row authorizes their use after the source head moves.
+CREATE TABLE rdf_transfer_payload_parts (
+    stage_id TEXT NOT NULL,
+    part INTEGER NOT NULL CHECK (part >= 0),
+    turtle TEXT NOT NULL,
+    PRIMARY KEY (stage_id, part)
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER rdf_publication_payload_collect AFTER DELETE ON rdf_publications
+WHEN OLD.payload_stage IS NOT NULL
+BEGIN
+    DELETE FROM rdf_transfer_payload_parts WHERE stage_id=OLD.payload_stage;
+END;
 
 CREATE TABLE rdf_validation_generation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -29,6 +47,20 @@ CREATE INDEX rdf_validation_named_incoming ON rdf_validation_named(stage_id, key
     WHERE (sides & 1) = 1;
 CREATE INDEX rdf_validation_named_current ON rdf_validation_named(stage_id, key)
     WHERE (sides & 2) = 2;
+
+CREATE TABLE rdf_validation_blank (
+    stage_id TEXT NOT NULL REFERENCES rdf_stages(id) ON DELETE CASCADE,
+    side INTEGER NOT NULL CHECK (side IN (0, 1)),
+    node INTEGER NOT NULL,
+    statement TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    slice INTEGER NOT NULL,
+    PRIMARY KEY (stage_id, side, node, statement)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX rdf_validation_blank_slice ON rdf_validation_blank(stage_id, slice);
+CREATE INDEX rdf_validation_blank_incoming_slice ON rdf_validation_blank(stage_id, slice)
+    WHERE side=0;
+CREATE UNIQUE INDEX rdf_validation_blank_exact ON rdf_validation_blank(stage_id, side, statement);
 
 -- The generation follows effective project changes in the same transaction.
 -- Stage progress and immutable index maintenance leave it unchanged.

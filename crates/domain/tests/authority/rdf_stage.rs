@@ -22,7 +22,18 @@ fn packed(content: &str) -> (String, Vec<Vec<u8>>) {
     )
 }
 
-fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u16) {
+fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u16) -> Value {
+    raw_expires(host, principal, route, body, expected, None)
+}
+
+fn raw_expires(
+    host: &mut Host,
+    principal: &str,
+    route: &str,
+    body: Vec<u8>,
+    expected: u16,
+    expiry: Option<i64>,
+) -> Value {
     let req = Request {
         method: "POST".into(),
         route: route.into(),
@@ -30,26 +41,43 @@ fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u
         principal: principal.into(),
         operator: host.operator.clone(),
         event_id: format!("{:064x}", host.event),
-        valid_until: 20,
+        valid_until: host.now + 60,
         now: host.now,
     };
     host.event += 1;
     let tx = host.conn.transaction().unwrap();
-    match tixology_domain::dispatch_federated_project(
-        &Sql(&tx, None),
-        &req,
-        "alpha",
-        req.now * 1_000_000,
-        None,
-        None,
-    ) {
+    let db = Sql(&tx, None);
+    let reply = if expiry.is_some() {
+        tixology_domain::dispatch_authenticated_project(
+            &db,
+            &req,
+            "alpha",
+            req.now * 1_000_000,
+            None,
+            None,
+            "jwt_dpop",
+            expiry,
+        )
+    } else {
+        tixology_domain::dispatch_federated_project(
+            &db,
+            &req,
+            "alpha",
+            req.now * 1_000_000,
+            None,
+            None,
+        )
+    };
+    match reply {
         Ok(reply) => {
             assert_eq!(reply.status, expected, "{:?}", reply.body);
             tx.commit().unwrap();
+            reply.body
         }
         Err(error) => {
             assert_eq!(error.status, expected, "{:?}", error.body);
             tx.rollback().unwrap();
+            error.body
         }
     }
 }
@@ -177,6 +205,112 @@ fn upload(host: &mut Host, principal: &str, start: Value, parts: Vec<Vec<u8>>) -
         );
     }
     route
+}
+
+#[test]
+fn staged_rdf_progress_survives_a_request_replay_window() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "slow-validation";
+    let statements: Vec<_> = (0..4096)
+        .map(|i| format!("<urn:s:{i}> <urn:p> <urn:o> .\n"))
+        .collect();
+    let (manifest, parts) = packed(&statements.concat());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&statements.into_iter().rev().collect::<String>());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":1,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    for elapsed in 1..=512 {
+        host.now += 1;
+        let response = raw(&mut host, ROOT, &format!("{route}/advance"), vec![], 200);
+        if response["validated"] == true {
+            assert!(elapsed > 60);
+            let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+            assert_eq!(receipt["version"], 1);
+            assert_eq!(receipt["result"]["skipped"], 1);
+            return;
+        }
+    }
+    panic!("fresh authentication did not preserve validation progress across replay windows");
+}
+
+#[test]
+fn staged_rdf_expired_credential_cannot_reuse_a_validation_receipt() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:s> <urn:p> <urn:o> .\n");
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"expires","expected_version":0,"manifest":manifest}),
+        parts,
+    );
+    let advance = format!("{route}/advance");
+    let commit = format!("{route}/commit");
+    for _ in 0..4 {
+        if raw_expires(&mut host, ROOT, &advance, vec![], 200, Some(15))["validated"] == true {
+            break;
+        }
+    }
+    let deadline: i64 = host
+        .conn
+        .query_row(
+            "SELECT json_extract(progress,'$.deadline') FROM rdf_stage_validation",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(deadline, 15);
+    host.now = 15;
+    raw_expires(&mut host, ROOT, &commit, vec![], 401, Some(15));
+    raw_expires(&mut host, ROOT, &commit, vec![], 409, Some(35));
+    for _ in 0..4 {
+        if raw_expires(&mut host, ROOT, &advance, vec![], 200, Some(35))["validated"] == true {
+            break;
+        }
+    }
+    let receipt = raw_expires(&mut host, ROOT, &commit, vec![], 200, Some(35));
+    assert_eq!(receipt["version"], 1);
+}
+
+#[test]
+fn staged_rdf_equivalent_blank_components_can_span_validation_slices() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-multiset";
+    let graph: Vec<_> = (0..130)
+        .map(|i| format!("_:b{i} <urn:p> \"{}\" .\n", i % 5))
+        .collect();
+    let (manifest, parts) = packed(&graph.concat());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&graph.into_iter().rev().collect::<String>());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":1,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+    let publications: i64 = host
+        .conn
+        .query_row(
+            "SELECT count(*) FROM rdf_publications WHERE source=?1",
+            [source],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(publications, 1);
 }
 
 #[test]

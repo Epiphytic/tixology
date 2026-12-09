@@ -323,10 +323,13 @@ pub fn dispatch_federated_project(
     transport: Option<SecretTransport<'_>>,
     evidence: Option<&PoolEvidence>,
 ) -> Result<Reply, Failure> {
-    dispatch_with_context(db, req, project, now_micros, transport, evidence, None)
+    dispatch_with_context(
+        db, req, project, now_micros, transport, evidence, None, None,
+    )
 }
 
 /// Hosts pass the exact mechanism from the same verified credential as evidence.
+#[allow(clippy::too_many_arguments)]
 pub fn dispatch_authenticated_project(
     db: &dyn Db,
     req: &Request,
@@ -335,6 +338,7 @@ pub fn dispatch_authenticated_project(
     transport: Option<SecretTransport<'_>>,
     evidence: Option<&PoolEvidence>,
     mechanism: &'static str,
+    credential_expires_at: Option<i64>,
 ) -> Result<Reply, Failure> {
     dispatch_with_context(
         db,
@@ -344,9 +348,11 @@ pub fn dispatch_authenticated_project(
         transport,
         evidence,
         Some(mechanism),
+        credential_expires_at,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_with_context(
     db: &dyn Db,
     req: &Request,
@@ -355,9 +361,13 @@ fn dispatch_with_context(
     transport: Option<SecretTransport<'_>>,
     evidence: Option<&PoolEvidence>,
     mechanism: Option<&'static str>,
+    credential_expires_at: Option<i64>,
 ) -> Result<Reply, Failure> {
     if req.body.len() > project_body_limit(&req.method, &req.route) {
         return Err(Failure::new(413, "request body too large"));
+    }
+    if credential_expires_at.is_some_and(|expires| req.now >= expires) {
+        return Err(Failure::new(401, "authentication event expired"));
     }
     let mut operation = Operation::new(db, req, project, now_micros);
     if req.principal.starts_with("pool:") || operation.key_revoked(&req.principal)? {
@@ -366,6 +376,7 @@ fn dispatch_with_context(
 
     operation.evidence = evidence;
     operation.mechanism = mechanism;
+    operation.credential_expires_at = credential_expires_at;
 
     if let Some(SecretTransport::Relay {
         deployment,
@@ -1008,6 +1019,7 @@ struct Operation<'a> {
     now_micros: i64,
     evidence: Option<&'a PoolEvidence>,
     mechanism: Option<&'static str>,
+    credential_expires_at: Option<i64>,
     audited_mutations: RefCell<BTreeSet<(&'static str, String, String)>>,
 }
 
@@ -1020,6 +1032,7 @@ impl<'a> Operation<'a> {
             now_micros,
             evidence: None,
             mechanism: None,
+            credential_expires_at: None,
             audited_mutations: RefCell::default(),
         }
     }

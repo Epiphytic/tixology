@@ -1,7 +1,9 @@
 """Check staged RDF validation and publication on a disposable local host."""
 
 import argparse
+import os
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -70,9 +72,9 @@ def retract_hidden_reference(origin, signer):
     def post(route, payload, status=200):
         return signed_post(origin, signer, route, payload, status, secret=f"{2:064x}")
 
-    def stage(version, parts):
+    def stage(source, version, parts):
         upload = post(ROUTE, {
-            "destination": DESTINATION, "source": "retract", "expected_version": version,
+            "destination": DESTINATION, "source": source, "expected_version": version,
             "manifest": manifest(parts), "policy": "trust_import",
         })["id"]
         for number, part in enumerate(parts):
@@ -87,23 +89,73 @@ def retract_hidden_reference(origin, signer):
             "recipient": CHILD, "id": grant, "parent_id": parent, "branch": branch, "actions": actions,
         }, 201)
 
-    old = b'<urn:example> <urn:predicate> "typed"^^<urn:tixology:node:rdf-revision-index:ref> .\n'
-    initial = stage(0, [old])
+    ref = b"<urn:tixology:node:rdf-revision-index:ref>"
+    statements = {
+        "predicate": b"<urn:s> " + ref + b" <urn:o> .\n",
+        "object": b"<urn:s> <urn:p> " + ref + b" .\n",
+        "datatype": b'<urn:s> <urn:p> "typed"^^' + ref + b" .\n",
+    }
+    retractions = {}
+    for position, statement in statements.items():
+        initial = stage(position, 0, [statement])
+        commit = f"{ROUTE}/{initial}/commit"
+        validate(post, commit)
+        post(commit, {})
+        retraction = stage(position, 1, [])
+        retractions[position] = f"{ROUTE}/{retraction}/commit"
+    for commit in retractions.values():
+        validate(post, commit)
+    signed_post(origin, signer, "/grants/reference/revoke", {})
+    for position, commit in retractions.items():
+        post(commit, {}, 409)
+        denied = validate(post, commit, error=404)
+        assert denied["error"] == "node not found"
+        binding = {"source": position, "destination": DESTINATION}
+        assert post(f"{ROUTE}/version", binding)["version"] == 1
+        part = {**binding, "version": 1, "part": 0}
+        assert post(f"{ROUTE}/read", part)["turtle"] == ""
+        assert signed_post(origin, signer, f"{ROUTE}/read", part)["turtle"].encode() == statements[position]
+
+    subject = b"<urn:tixology:node:rdf-revision-index:spec-ref> <urn:p> <urn:o> .\n"
+    signed_post(origin, signer, "/nodes", {
+        "id": "spec-ref", "path": f"{DESTINATION}ref/", "title": "Local subject",
+    }, 201)
+    initial = stage("subject", 0, [subject])
     commit = f"{ROUTE}/{initial}/commit"
     validate(post, commit)
     post(commit, {})
-
-    retraction = stage(1, [])
+    retraction = stage("subject", 1, [])
     commit = f"{ROUTE}/{retraction}/commit"
     validate(post, commit)
-    signed_post(origin, signer, "/grants/reference/revoke", {})
-    post(commit, {}, 409)
-    denied = validate(post, commit, error=404)
-    assert denied["error"] == "node not found"
-    assert post(f"{ROUTE}/version", {"source": "retract", "destination": DESTINATION})["version"] == 1
-    assert signed_post(origin, signer, f"{ROUTE}/read", {
-        "source": "retract", "destination": DESTINATION, "version": 1, "part": 0,
-    })["turtle"].encode() == old
+    assert post(commit, {})["version"] == 2
+
+
+def deployment_read(open_host, state, signer):
+    cold = f"{11:064x}"
+    cold_root = subprocess.check_output(
+        [signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": cold}, text=True,
+    ).strip()
+    binding = {"destination": DESTINATION, "source": "deployment-read"}
+    part = b"<urn:s> <urn:p> <urn:o> .\n"
+    with open_host(state, cold_root=cold_root) as origin:
+        def post(route, value, **options):
+            return signed_post(origin, signer, route, value, **options)
+
+        post("/epochs", {"id": "rdf-working", "recipient": OPERATOR},
+             status=201, project="/v1/deployment", secret=cold)
+        post("/grants", {"id": "rdf-reader", "parent_id": "rdf-working", "recipient": CHILD},
+             status=201, project="/v1/deployment")
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        stage = post(ROUTE, {**binding, "expected_version": 0, "manifest": manifest([part])})["id"]
+        post(f"{ROUTE}/{stage}/parts/0", part)
+        commit = f"{ROUTE}/{stage}/commit"
+        validate(post, commit)
+        assert post(commit, {})["version"] == 1
+        selector = {**binding, "version": 1, "part": 0}
+        assert post(f"{ROUTE}/read", selector, secret=f"{2:064x}")["turtle"].encode() == part
+        post(f"/keys/{CHILD}/revoke", {}, project="/v1/deployment", secret=cold)
+        post(f"{ROUTE}/read", selector, secret=f"{2:064x}", status=(403, 404))
+        assert post(f"{ROUTE}/read", selector)["turtle"].encode() == part
 
 
 def upgrade(previous_host, current_host, previous_schema, state, signer):
@@ -141,13 +193,21 @@ def upgrade(previous_host, current_host, previous_schema, state, signer):
     print(f"schema {previous_schema} -> 55, preserved prior head and open upload")
 
 
-def legacy_commit_rows(previous_host, current_host, state, signer, count):
+def legacy_commit_rows(previous_host, current_host, state, signer, count, quota_full):
     parts = pack([f'<urn:legacy:{i}> <urn:p> <urn:o> .\n'.encode()
                   for i in range(count * 256)])
     assert len(parts) == count
     binding = {"destination": DESTINATION, "source": "legacy-upload"}
+    previous_binding = {**binding, "source": "previously-committed"}
+    previous_part = b"<urn:existing> <urn:p> <urn:o> .\n"
     with previous_host(state) as origin:
         signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+        old_upload = signed_post(origin, signer, ROUTE, {
+            **previous_binding, "expected_version": 0, "manifest": manifest([previous_part]),
+        })["id"]
+        signed_post(origin, signer, f"{ROUTE}/{old_upload}/parts/0", previous_part)
+        old_commit = f"{ROUTE}/{old_upload}/commit"
+        old_receipt = signed_post(origin, signer, old_commit, {})
         upload = signed_post(origin, signer, ROUTE, {
             **binding, "expected_version": 0, "manifest": manifest(parts),
         })["id"]
@@ -160,27 +220,63 @@ def legacy_commit_rows(previous_host, current_host, state, signer, count):
 
     def payloads():
         with closing(sqlite3.connect(database)) as db:
-            return {table: db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
-                    for table in ("rdf_stage_parts", "rdf_publication_parts", "rdf_index_parts", "rdf_part_content")}
+            tables = ["rdf_stage_parts", "rdf_publication_parts", "rdf_index_parts",
+                      "rdf_part_content", "rdf_transfer_payload_parts"]
+            return {
+                table: db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+                for table in tables
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
+            }
+
+    commit = f"{ROUTE}/{upload}/commit"
+    with current_host(state) as origin:
+        signed_post(origin, signer, commit, {}, 409)
+        assert signed_post(origin, signer, f"{ROUTE}/{upload}/advance", {})["validated"] is False
+
+    if quota_full:
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(
+                "INSERT INTO rdf_index_revisions(id,destination,source,bytes) VALUES('capacity',?,'capacity',?)",
+                (DESTINATION, 128 * 1024 * 1024),
+            )
 
     with current_host(state) as origin:
         def post(route, payload, **kw):
             return signed_post(origin, signer, route, payload, **kw)
 
-        commit = f"{ROUTE}/{upload}/commit"
-        post(commit, {}, status=409)
         validate(post, commit)
         assert post(f"{ROUTE}/version", binding)["version"] == 0
         post(f"{ROUTE}/read", {**binding, "version": 1, "part": 0}, status=404)
         before = payloads()
-        receipt = post(commit, {})
+        authorization = authorize(signer, origin, "POST", PROJECT + commit, b"{}")
+        post(commit, {}, discard_receipt=True, authorization=authorization)
+        receipt = post(commit, {}, authorization=authorization)
         after = payloads()
         changed = {table: len(set(rows) ^ set(after[table])) for table, rows in before.items()}
         assert receipt["version"] == 1
         assert post(commit, {}) == receipt
+        assert post(old_commit, {}) == old_receipt
+        assert post(f"{ROUTE}/read", {
+            **previous_binding, "version": 1, "part": 0,
+        })["turtle"].encode() == previous_part
         for number, part in enumerate(parts):
             assert post(f"{ROUTE}/read", {**binding, "version": 1, "part": number})["turtle"].encode() == part
         assert not any(changed.values()), f"{count} parts: final commit changed payload rows {changed}"
+        assert post("/exports/turtle", {**binding, "mode": "import"})
+        print(f"{count} parts, retained byte quota full={quota_full}, final payload rows changed={sum(changed.values())}")
+
+    if quota_full:
+        with closing(sqlite3.connect(database)) as db, db:
+            assert db.execute("SELECT sum(bytes) FROM rdf_index_revisions").fetchone() == (128 * 1024 * 1024,)
+            assert db.execute(
+                "SELECT count(*) FROM rdf_transfer_payload_parts WHERE stage_id=?", (upload,),
+            ).fetchone() == (count,)
+            db.execute("UPDATE rdf_stages SET expires_at=0 WHERE id=?", (upload,))
+        with current_host(state) as origin:
+            signed_post(origin, signer, commit, {}, 404)
+            assert signed_post(origin, signer, f"{ROUTE}/read", {
+                **binding, "version": 1, "part": count - 1,
+            })["turtle"].encode() == parts[-1]
 
 
 if __name__ == "__main__":
@@ -192,18 +288,23 @@ if __name__ == "__main__":
     parser.add_argument("--previous-worker-config", type=Path)
     parser.add_argument("--previous-schema", type=int, choices=(44, 50, 54))
     parser.add_argument("--legacy-parts", type=int, choices=(1, 4), default=4)
+    parser.add_argument("--index-quota-full", action="store_true")
+    parser.add_argument("--deployment-read", action="store_true")
     parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="tix-rdf-fence-") as state:
-        open_host = (lambda path: native(path, executable=args.native)) if args.host == "native" else (
-            lambda path: worker(path, config=args.worker_config))
+        open_host = (lambda path, **options: native(path, executable=args.native, **options)) if args.host == "native" else (
+            lambda path, **options: worker(path, config=args.worker_config, **options))
         signer = args.signer or build_signer()
         previous = args.previous_native if args.host == "native" else args.previous_worker_config
-        if previous and args.previous_schema:
+        if args.deployment_read:
+            deployment_read(open_host, state, signer)
+        elif previous and args.previous_schema:
             previous_host = (lambda path: native(path, executable=previous)) if args.host == "native" else (
                 lambda path: worker(path, config=previous))
             if args.previous_schema == 44:
-                legacy_commit_rows(previous_host, open_host, state, signer, args.legacy_parts)
+                legacy_commit_rows(previous_host, open_host, state, signer, args.legacy_parts,
+                                   args.index_quota_full)
             else:
                 upgrade(previous_host, open_host, args.previous_schema, state, signer)
         else:

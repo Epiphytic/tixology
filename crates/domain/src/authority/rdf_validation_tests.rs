@@ -76,7 +76,7 @@ fn earliest_credential_or_grant_expiry_caps_rdf_validation() {
         op.check_rdf_validation_permission("spec", "/spec/another/", READ, false, &mut deadline)
             .unwrap()
     );
-    assert_eq!(deadline, 100);
+    assert_eq!(deadline, i64::MAX);
     assert!(
         op.check_rdf_validation_permission("spec", "/spec/source/", WRITE, false, &mut deadline)
             .unwrap()

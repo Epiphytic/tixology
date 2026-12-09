@@ -6,11 +6,11 @@ use tixology::rdf::{encode_v1_statement, packing::MAX_PART_STATEMENTS};
 
 use super::*;
 use crate::imports::rdf::{
-    MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, equivalent_blank_components, iris,
-    rdf_limit, read_graph,
+    MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, iris, rdf_limit, read_graph,
 };
 
-const MATCH_STEPS: usize = 1024;
+mod blank;
+use blank::BlankProgress;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 enum Phase {
@@ -18,8 +18,12 @@ enum Phase {
     Incoming,
     Current,
     Compare,
+    CompareExactBlank,
+    IndexBlank,
     CompareBlank,
     Clean,
+    Promote,
+    Archive,
     Ready,
 }
 
@@ -33,13 +37,18 @@ pub(super) struct Validation {
     offset: usize,
     compared_key: i64,
     next_blank: usize,
-    old_labels: BTreeSet<String>,
     references: [BTreeSet<String>; 2],
-    blank_statements: [BTreeSet<String>; 2],
-    blank_bytes: usize,
+    #[serde(default)]
+    blank: BlankProgress,
     previous_part_bytes: usize,
     pub(super) links: BTreeSet<(String, String)>,
     pub(super) same: bool,
+    #[serde(default)]
+    prepared: bool,
+    #[serde(default)]
+    pub(super) index: Option<String>,
+    #[serde(default)]
+    pub(super) archive: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,7 +84,8 @@ impl Operation<'_> {
     }
 
     fn validation_evidence(&self) -> Result<String, Failure> {
-        let bytes = serde_json::to_vec(&self.evidence).map_err(|_| Failure::internal())?;
+        let bytes = serde_json::to_vec(&(self.mechanism, self.evidence))
+            .map_err(|_| Failure::internal())?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
@@ -95,6 +105,7 @@ impl Operation<'_> {
         if progress.generation != self.validation_generation()?
             || self.req.now >= progress.deadline
             || progress.evidence != self.validation_evidence()?
+            || (matches!(progress.phase, Phase::Ready) && !progress.prepared)
         {
             return Ok(None);
         }
@@ -104,7 +115,12 @@ impl Operation<'_> {
     pub(super) fn require_rdf_validation(&self, stage: &Stage) -> Result<Validation, Failure> {
         self.load_validation(stage)?
             .filter(|progress| matches!(progress.phase, Phase::Ready))
-            .ok_or_else(|| conflict(&stage.source, "RDF validation required; advance the upload"))
+            .ok_or_else(|| {
+                conflict(
+                    &stage.source,
+                    "RDF validation required; advance the upload with a current tix CLI",
+                )
+            })
     }
 
     pub(super) fn validate_rdf_stage(
@@ -117,24 +133,28 @@ impl Operation<'_> {
             Some(progress) => progress,
             None => Validation {
                 generation: self.validation_generation()?,
-                deadline: self.req.valid_until.saturating_add(1),
+                deadline: i64::MAX,
                 evidence: self.validation_evidence()?,
                 phase: Phase::Reset,
                 cursor: 0,
                 offset: 0,
                 compared_key: 0,
                 next_blank: 0,
-                old_labels: BTreeSet::new(),
                 references: Default::default(),
-                blank_statements: Default::default(),
-                blank_bytes: 0,
+                blank: BlankProgress::default(),
                 previous_part_bytes: 0,
                 links: BTreeSet::new(),
                 same: head.is_some(),
+                prepared: false,
+                index: None,
+                archive: false,
             },
         };
         if matches!(progress.phase, Phase::Ready) {
             return Ok(true);
+        }
+        if let Some(expiry) = self.credential_expires_at {
+            progress.deadline = progress.deadline.min(expiry);
         }
         let tree = tree(&stage.destination);
         let action = if tree == "history" { APPEND } else { WRITE };
@@ -158,11 +178,11 @@ impl Operation<'_> {
             }
             Phase::Incoming => {
                 if progress.cursor == expected.parts().len() {
-                    progress.phase = if head.is_some() {
-                        Phase::Current
+                    if head.is_some() {
+                        progress.phase = Phase::Current;
                     } else {
-                        Phase::Ready
-                    };
+                        self.prepare_rdf_payload(stage, &mut progress)?;
+                    }
                     progress.cursor = 0;
                 } else {
                     let content = self.validation_incoming_part(stage, progress.cursor)?;
@@ -193,23 +213,47 @@ impl Operation<'_> {
                     progress.same = false;
                     progress.phase = Phase::Clean;
                 } else if left.len() < MAX_PART_STATEMENTS / 2 {
-                    progress.phase = Phase::CompareBlank;
+                    progress.phase = Phase::CompareExactBlank;
                 } else {
                     progress.compared_key = *left.last().ok_or_else(Failure::internal)?;
                 }
             }
+            Phase::CompareExactBlank => {
+                match self.compare_exact_blank_slice(stage, &mut progress.blank)? {
+                    None => {}
+                    Some(true) => {
+                        progress.blank = BlankProgress::default();
+                        progress.phase = Phase::Clean;
+                    }
+                    Some(false) => progress.phase = Phase::IndexBlank,
+                }
+            }
+            Phase::IndexBlank => {
+                if self.index_blank_components(stage, &mut progress.blank)? {
+                    progress.phase = Phase::CompareBlank;
+                }
+            }
             Phase::CompareBlank => {
-                let [left, right] = &progress.blank_statements;
-                progress.same = equivalent_blank_components(
-                    &read_graph(&left.iter().cloned().collect::<String>())?,
-                    &read_graph(&right.iter().cloned().collect::<String>())?,
-                    MATCH_STEPS,
-                )?;
-                progress.phase = Phase::Clean;
+                if let Some(same) = self.compare_blank_components(stage, &mut progress.blank)? {
+                    progress.same = same;
+                    progress.blank = BlankProgress::default();
+                    progress.phase = Phase::Clean;
+                }
             }
             Phase::Clean => {
                 if !self.cleanup_validation_slice(stage)? {
+                    self.prepare_rdf_payload(stage, &mut progress)?;
+                }
+            }
+            Phase::Promote => self.promote_legacy_rdf_part(stage, expected, &mut progress)?,
+            Phase::Archive => {
+                if progress.cursor == expected.parts().len() {
+                    progress.archive = true;
+                    progress.prepared = true;
                     progress.phase = Phase::Ready;
+                } else {
+                    self.archive_rdf_part(stage, progress.cursor)?;
+                    progress.cursor += 1;
                 }
             }
             Phase::Ready => unreachable!(),
@@ -225,16 +269,107 @@ impl Operation<'_> {
         Ok(matches!(progress.phase, Phase::Ready))
     }
 
-    fn cleanup_validation_slice(&self, stage: &Stage) -> Result<bool, Failure> {
-        Ok(!self
+    fn prepare_rdf_payload(&self, stage: &Stage, progress: &mut Validation) -> Result<(), Failure> {
+        progress.cursor = 0;
+        if !progress.same {
+            let work = self.query(
+                "SELECT EXISTS(SELECT 1 FROM rdf_transfer_payload_parts WHERE stage_id=?1) AS archived,
+                        EXISTS(SELECT 1 FROM rdf_stage_parts WHERE stage_id=?1) AS legacy",
+                &[json!(stage.id)],
+            )?.pop().ok_or_else(Failure::internal)?;
+            if work["archived"] == 1 {
+                progress.phase = Phase::Archive;
+                return Ok(());
+            }
+            if work["legacy"] == 1 {
+                progress.phase = Phase::Promote;
+                return Ok(());
+            }
+            progress.index = self.find_stage_index(&stage.id)?;
+        }
+        progress.prepared = true;
+        progress.phase = Phase::Ready;
+        Ok(())
+    }
+
+    fn promote_legacy_rdf_part(
+        &self,
+        stage: &Stage,
+        expected: &ManifestV1,
+        progress: &mut Validation,
+    ) -> Result<(), Failure> {
+        let Some(row) = self
             .query(
-                "DELETE FROM rdf_validation_named WHERE stage_id=?1 AND slice=(
-                 SELECT slice FROM rdf_validation_named
-                 WHERE stage_id=?1 ORDER BY slice LIMIT 1
-             ) RETURNING 1 AS removed",
+                "SELECT part,turtle FROM rdf_stage_parts WHERE stage_id=?1 ORDER BY part LIMIT 1",
                 &[json!(stage.id)],
             )?
-            .is_empty())
+            .pop()
+        else {
+            progress.index = self.find_stage_index(&stage.id)?;
+            progress.prepared = true;
+            progress.phase = Phase::Ready;
+            return Ok(());
+        };
+        let part = row["part"].as_u64().ok_or_else(Failure::internal)? as usize;
+        let turtle = row["turtle"].as_str().ok_or_else(Failure::internal)?;
+        let statements = expected
+            .parts()
+            .get(part)
+            .ok_or_else(Failure::internal)?
+            .statements as usize;
+        let index = self.find_stage_index(&stage.id)?;
+        if !self.rdf_index_has_capacity(index.is_none(), turtle.len(), statements)? {
+            progress.phase = Phase::Archive;
+            return Ok(());
+        }
+        let index = match index {
+            Some(index) => index,
+            None => self.create_stage_index(stage)?,
+        };
+        let triples = parse_rdf_part(turtle, statements)?;
+        self.store_rdf_index_part(&index, part, turtle, &triples)?;
+        self.delete_legacy_rdf_part(stage, part)
+    }
+
+    fn archive_rdf_part(&self, stage: &Stage, part: usize) -> Result<(), Failure> {
+        let turtle = self.validation_incoming_part(stage, part)?;
+        self.query(
+            "INSERT INTO rdf_transfer_payload_parts(stage_id,part,turtle) VALUES(?1,?2,?3)
+             ON CONFLICT(stage_id,part) DO NOTHING",
+            &[json!(stage.id), json!(part), json!(turtle)],
+        )?;
+        self.delete_legacy_rdf_part(stage, part)
+    }
+
+    fn delete_legacy_rdf_part(&self, stage: &Stage, part: usize) -> Result<(), Failure> {
+        self.query(
+            "DELETE FROM rdf_stage_parts WHERE stage_id=?1 AND part=?2",
+            &[json!(stage.id), json!(part)],
+        )?;
+        Ok(())
+    }
+
+    fn cleanup_validation_slice(&self, stage: &Stage) -> Result<bool, Failure> {
+        let row = self
+            .query(
+                "SELECT min(slice) AS slice FROM (
+                 SELECT min(slice) AS slice FROM rdf_validation_named WHERE stage_id=?1
+                 UNION ALL SELECT min(slice) FROM rdf_validation_blank WHERE stage_id=?1
+             )",
+                &[json!(stage.id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let Some(slice) = row["slice"].as_i64() else {
+            return Ok(false);
+        };
+        for table in ["rdf_validation_named", "rdf_validation_blank"] {
+            self.query(
+                &format!("DELETE FROM {table} WHERE stage_id=?1 AND slice=?2"),
+                &[json!(stage.id), json!(slice)],
+            )?;
+        }
+        Ok(true)
     }
 
     fn validation_incoming_part(&self, stage: &Stage, part: usize) -> Result<String, Failure> {
@@ -244,7 +379,8 @@ impl Operation<'_> {
                   JOIN rdf_index_parts part ON part.revision=revision.id
                   JOIN rdf_part_content content USING(digest)
                   WHERE revision.stage_id=?1 AND part.part=?2),
-                 (SELECT turtle FROM rdf_stage_parts WHERE stage_id=?1 AND part=?2)
+                 (SELECT turtle FROM rdf_stage_parts WHERE stage_id=?1 AND part=?2),
+                 (SELECT turtle FROM rdf_transfer_payload_parts WHERE stage_id=?1 AND part=?2)
              ) AS turtle",
             &[json!(stage.id), json!(part)],
         )?
@@ -278,7 +414,11 @@ impl Operation<'_> {
                       WHERE revision.destination=?1 AND revision.source=?2 AND revision.version=?3
                         AND revision.transport_ready=1 AND part.part=?4),
                      (SELECT turtle FROM rdf_publication_parts
-                      WHERE destination=?1 AND source=?2 AND version=?3 AND part=?4)
+                      WHERE destination=?1 AND source=?2 AND version=?3 AND part=?4),
+                     (SELECT prepared.turtle FROM rdf_publications publication
+                      JOIN rdf_transfer_payload_parts prepared ON prepared.stage_id=publication.payload_stage
+                      WHERE publication.destination=?1 AND publication.source=?2
+                        AND publication.version=?3 AND prepared.part=?4)
                  ) AS turtle",
                     &[destination, source, version, json!(progress.cursor)],
                 )?
@@ -344,6 +484,7 @@ impl Operation<'_> {
         compare: bool,
     ) -> Result<(), Failure> {
         let mut named = Vec::new();
+        let mut blank = Vec::new();
         let mut paths = HashMap::new();
         let mut subjects = BTreeSet::new();
         let prefix = format!("urn:tixology:node:{}:", self.project);
@@ -435,33 +576,16 @@ impl Operation<'_> {
                     ));
                 }
             }
-            let mut blanks = blank_nodes(triple.as_ref()).peekable();
-            if blanks.peek().is_some() {
-                if side == 1 {
+            if compare {
+                if let Some(row) =
                     progress
-                        .old_labels
-                        .extend(blanks.map(|label| label.as_str().to_owned()));
-                    if progress.old_labels.len() > MAX_BLANK_NODES {
-                        return Err(rdf_limit());
-                    }
+                        .blank
+                        .statement(side, &triple, blank_nodes(triple.as_ref()))?
+                {
+                    blank.push(row);
+                } else {
+                    named.push(triple.to_string());
                 }
-                if compare {
-                    let statement = format!("{triple} .\n");
-                    let bytes = statement.len();
-                    if progress.blank_statements[side].insert(statement) {
-                        progress.blank_bytes += bytes;
-                    }
-                    let rows = progress
-                        .blank_statements
-                        .iter()
-                        .map(BTreeSet::len)
-                        .sum::<usize>();
-                    if rows > MAX_PART_STATEMENTS || progress.blank_bytes > MAX_PART_BYTES {
-                        return Err(rdf_limit());
-                    }
-                }
-            } else if compare {
-                named.push(triple.to_string());
             }
         }
         if side == 0 && lines.next().is_some() {
@@ -493,6 +617,20 @@ impl Operation<'_> {
                     json!(json!(named).to_string()),
                 ],
             )?;
+        }
+        if !blank.is_empty() {
+            let inserted = self.query(
+                "INSERT INTO rdf_validation_blank(stage_id,side,node,statement,bytes,slice)
+                 SELECT ?1,?2,value->>0,value->>1,value->>2,?3 FROM json_each(?4) WHERE true
+                 ON CONFLICT DO NOTHING RETURNING 1 AS inserted",
+                &[
+                    json!(stage.id),
+                    json!(side),
+                    json!((progress.cursor * 2) + side),
+                    json!(json!(blank).to_string()),
+                ],
+            )?;
+            progress.blank.add_rows(side, inserted.len());
         }
         Ok(())
     }

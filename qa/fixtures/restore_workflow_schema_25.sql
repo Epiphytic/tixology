@@ -14,6 +14,9 @@ DROP TRIGGER IF EXISTS rdf_validation_source_added;
 DROP TRIGGER IF EXISTS rdf_validation_source_changed;
 DROP TRIGGER IF EXISTS rdf_validation_source_removed;
 DROP TABLE IF EXISTS rdf_validation_named;
+DROP TABLE IF EXISTS rdf_validation_blank;
+DROP TRIGGER IF EXISTS rdf_publication_payload_collect;
+DROP TABLE IF EXISTS rdf_transfer_payload_parts;
 DROP TABLE IF EXISTS rdf_stage_validation;
 DROP TABLE IF EXISTS rdf_validation_generation;
 -- Remove the schema 53 and 54 notification and admission objects.

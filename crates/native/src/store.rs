@@ -287,6 +287,7 @@ impl Store {
                 transport,
                 evidence,
                 mechanism.audit_name(),
+                credential_expires_at,
             )
         };
         let result = if reconciled {
@@ -1316,6 +1317,7 @@ mod scheduler_tests {
                     None,
                     None,
                     mechanism,
+                    None,
                 )
                 .unwrap_err()
             };
@@ -2356,6 +2358,45 @@ mod scheduler_tests {
             )
             .unwrap();
         connection
+    }
+
+    #[test]
+    fn project_timer_reclaims_rdf_stages_before_validation_schema_upgrade() {
+        for version in [50, 54] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("project.sqlite3");
+            let connection =
+                open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+            for migration in &MIGRATIONS[..version as usize] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", version)
+                .unwrap();
+            connection.execute_batch(
+                "INSERT INTO rdf_stages
+                    (id,owner,intent,automatic,destination,source,expected_version,manifest,policy,bytes,expires_at)
+                 VALUES ('expired','writer','old',0,'/spec/','old',0,'manifest','conflict',1,9),
+                        ('active','writer','new',0,'/spec/','new',0,'manifest','conflict',1,20);
+                 INSERT INTO rdf_stage_parts VALUES ('expired',0,'old turtle');",
+            ).unwrap();
+            assert_eq!(
+                maintain_project(&path, &WatchHub::default(), 10).unwrap(),
+                Some(20)
+            );
+            assert_eq!(schema_version(&connection).unwrap(), version);
+            assert_eq!(
+                connection
+                    .query_row("SELECT id FROM rdf_stages", [], |row| row
+                        .get::<_, String>(0))
+                    .unwrap(),
+                "active",
+            );
+        }
     }
 
     #[test]

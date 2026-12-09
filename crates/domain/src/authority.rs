@@ -349,8 +349,6 @@ impl Operation<'_> {
             .ok_or_else(Failure::internal)?;
         let expiry: Option<i64> =
             serde_json::from_value(row["expiry"].clone()).map_err(|_| Failure::internal())?;
-        // The request replay deadline is inclusive. Grant deadlines are exclusive.
-        *deadline = (*deadline).min(self.req.valid_until.saturating_add(1));
         if let Some(expiry) = expiry {
             *deadline = (*deadline).min(expiry);
         }
