@@ -2303,6 +2303,37 @@ ev: <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#branch-finishing-pr
 
 :history :includes :devTestDeploymentChange.
 
+:history :includes :loopbackSpiffeMtlsQualificationChange.
+
+:loopbackSpiffeMtlsQualificationChange a pr:;
+no: 115; :url <pull/115>; s: 'open';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+ev: <pull/115/files>;
+i: 'spiffe-loopback-mtls-test-service', 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4';
+ev: c:911a0529f57a8d095a990dc2eba2f04d12d653c9,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>;
+l: 'test(native): qualify SPIFFE mutual TLS on loopback';
+f: fp:;
+on: :spiffe, :verification, rg:;
+n: 'A test-only module starts the native X.509 listener on an available IPv4 loopback port. The production listener code does not change. Each test creates a root CA, an intermediate CA, a server certificate for two host names and a client SPIFFE leaf. The test client uses TLS 1.3 and verifies the server certificate with the test root.';
+n: 'The handshake rejects a missing client certificate with certificate_required, an untrusted issuer and a URI SAN outside the configured trust domain with unknown_ca, and an expired or not yet valid leaf with certificate_expired. A trusted leaf with a different workload ID completes the handshake. The test application then returns HTTP 403. The client rejects a server name that is not in the server certificate.';
+n: 'The test application receives the SPIFFE ID from the verified peer and ignores an X-SPIFFE-ID request header. Each combination of two TLS server names, two Host headers and two routes returns the verified ID with a valid certificate and certificate_required without one.';
+n: 'The runtime stops before the test removes the server key and the temporary directory. After a successful scenario and after an injected panic, the tests verify that the key and directory are removed and that the port refuses connections. On Unix the directory and key have no group or other permissions.';
+n: 'The tests use the read-only peer authentication path and a test router. They do not send signed mutation headers, use TLS 1.2, rotate certificates or exercise the project routes. Deployed edge ingress and production certificates are optional for this qualification and remain untested.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: from the repository root. On December 9, 2026 on macOS at base dd364f6 with the staged candidate, the x509:: filter ran 13 tests, including the 12 loopback tests, and all passed in 0.05 seconds.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology after the candidate files are present.';
+n: 'This change records the merge commits and times of PR 105 and PR 110 in the history graph.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, b:crates\/native\/src\/x509.rs, qa:README.md\#loopback-spiffe-mtls,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, st:, ht:, ot:.
+
+:qualifySpiffeMtlsOnLoopback a d:;
+l: 'Qualify native SPIFFE mTLS with a real loopback handshake';
+in: :loopbackSpiffeMtlsQualificationChange;
+on: :spiffe, :verification;
+n: 'Use a real TLS handshake between a test client and the native listener on loopback to qualify certificate rejection and the verified peer identity. Keep the test CA, keys and listener private to each test and remove them at the end. Do not require a deployed edge or production certificates for this qualification.';
+ev: b:crates\/native\/src\/x509\/loopback.rs, qa:README.md\#loopback-spiffe-mtls.
+
 :devTestDeploymentChange a pr:;
 l: 'docs(agents): authorize dev deployments for testing';
 no: 59; :url <pull/59>; s: 'merged';

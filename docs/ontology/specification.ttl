@@ -230,9 +230,9 @@ t: it:federated.rs, nt:http.rs, wt:federation.cjs, q:jwt.rs, cf:tests\/sites.tft
 :spiffe a k:;
 u: :authority;
 l: 'Project-scoped SPIFFE workload identity';
-c: 'Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS verifies possession, a leaf with basic constraints cA=false, and the SPIFFE URI SAN under its trust-domain bundle. The handshake supplies the same principal. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication.';
+c: 'Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS verifies possession, a leaf with basic constraints cA=false, and the SPIFFE URI SAN under its trust-domain bundle. The handshake rejects a missing client certificate, an untrusted issuer, an expired or not yet valid leaf and a URI SAN outside the configured trust domains. The listener accepts each workload ID in a configured trust domain. The application authorizes the principal. The handshake supplies the same principal on every host name and route of the listener, and request headers do not change it. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication.';
 i: id:spiffe.rs, id:trust.rs, n:x509.rs, n:main.rs, w:lib.rs;
-t: it:spiffe.rs, it:federated.rs, nt:http.rs, q:jwt.rs, qa:spiffe_session.py.
+t: it:spiffe.rs, it:federated.rs, nt:http.rs, n:x509\/loopback.rs, q:jwt.rs, qa:spiffe_session.py, qa:README.md\#loopback-spiffe-mtls.
 
 :delegation a k:;
 u: :authority;
