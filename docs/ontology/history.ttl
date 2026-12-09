@@ -6899,6 +6899,10 @@ ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e
 
 :stagedRdfValidationChange a pr:;
 no: 167; :url <pull/167>; s: 'open';
+v: 'Signed 1999 records independent SQLite and workerd qualification of normalized 63b4fa32. The reordered 8,192-assertion, two-blank-node input required 232 advances. The maximum persisted progress was 1,089 bytes and the cumulative 157,014 bytes, compared with 277,304 and 13,815,940 at f525a05d. Maximum advance time was 96.32 ms on SQLite and 32.62 ms on workerd. A 60 KB legacy literal replacement took ten advances with at most 494 persisted progress bytes. Both hosts committed version two of the edited 301-statement list and passed the 44, 50 and 54 upgrade and CLI rollback cases.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1998>;
+n: 'Independent comparison of schema 54 and the first schema 55 candidate reproduced rejection of a 301-statement list that previously published. The correction covers that list, long literals and the 129-statement relabelled component. Signed 1980 records the intermediate 8,192-statement regression. Signed 1991 records the subsequent normalized SQLite validation and benchmark.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1955>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1979>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1990>;
 l: 'feat(api): validate RDF publication in bounded durable slices';
 n: 'PR 167 targets the qualified schema 54 projection. The change adds schema 55 for direct staged publications. Submission of a staged proposal remains a separate phase.';
 v: 'Signed 1932 records fresh native SQLite and workerd qualification at d3ba7e2a. On 44→55 upgrades the one- and four-part cases wrote zero final payload rows both with and without 128 MiB reservation saturation. Both hosts also passed 50 and 54 upgrade and publisher migration and rollback checks. The original pinned client required replacement for staged writes on schema 55.';
@@ -6908,7 +6912,7 @@ i: 'rdf-publication-c2';
 f: :boundedRdfStagingChange, :planAtomicRdfPublication;
 on: :stagedRdfValidation, :resumableRdfPublication, :immutableRdfRevisionIndex, rf:, rg:, :migrations;
 n: 'Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.';
-n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison persists its matching frontier between bounded advances. A component or complete search exceeding its applicable limit returns HTTP 413.';
+n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison persists its matching frontier between bounded advances. The initial implementation returned HTTP 413 for a component larger than one slice. The normalized successor walks indexed incidence across slices, preserving the total matching-work ceiling.';
 n: 'Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.';
 v: 'On the schema 50 base, the signed native fixture published a staged source without an advance request. The fixture requires HTTP 409 for that request.';
 v: 'Run qa/rdf_validation_fence.py on disposable native SQLite and local workerd. The fixture checks a restart during validation and a repeated commit of the same event.';
