@@ -4,13 +4,19 @@ The native pool monitor and sentry run from a private state directory. The
 patch applies to the existing `observe.py`, `sentry.py`, `health_signals.py`,
 and `test_health_signals.py` files in that directory.
 
-An aged open tix can cause an eligibility check when a slot has a verified
-idle wait. The observer uses the slot's selected signer to read the tix in
-its latest local binding. A matching live generation counts as occupied.
-A completed or signed released predecessor and a live, unchanged claim
-wait establish idle capacity. Missing or mismatched evidence gives an
-unknown result. The sentry samples capacity again before it uses an open
-tix alert.
+A tix that has been open for at least three minutes can cause a queue wake.
+The observer first checks for a verified idle slot. It uses the slot's
+selected signer to read the tix in its latest local binding. A matching
+live generation counts as occupied. A completed or signed released
+predecessor and a live, unchanged claim wait establish idle capacity.
+Missing or mismatched evidence gives an unknown result.
+
+The observer checks the signed ready list with the same idle slot signer.
+It keeps only ready tix that match monitored open tix. It uses the last
+task path to read the next page. A failed ready read gives no evidence
+for a queue wake from that slot. The sentry repeats the idle and signed
+ready checks before it uses a queue alert. The periodic process, lease,
+and review checks continue.
 
 Run these commands from the repository root. Set `monitor_dir` to the
 absolute path of the private monitor directory.

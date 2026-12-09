@@ -7,7 +7,7 @@
  from threading import Event, Thread
 -from health_signals import handoff_signal, queue_alerts
 +from health_signals import handoff_signal
-+from slot_capacity import observe_slots, queue_alerts
++from slot_capacity import observe_slots, queue_alerts, queue_candidates
 
  D=pathlib.Path(__file__).resolve().parent
  POOL=D.parent
@@ -21,7 +21,7 @@
              if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
              previous[tid]=row
 -        alerts.extend(queue_alerts(states,3))
-+        slots = observe_slots(POOL, guardian)
++        slots = observe_slots(POOL, guardian, queue_candidates(states))
 +        alerts.extend(queue_alerts(states, slots.values(), time.time()))
 +        for slot, evidence in slots.items():
 +            if evidence['state'] == 'occupied' and evidence['expires_at'] - time.time() <= 60:
@@ -43,7 +43,7 @@
  from pathlib import Path
  from datetime import datetime,timezone
  import fcntl,json,os,shutil,subprocess,sys,time
-+from slot_capacity import QUEUE_ALERT, can_wake, latest_binding, observe_slots
++from slot_capacity import QUEUE_ALERT, eligible_tickets, latest_binding, observe_slots
 
  D=Path(__file__).resolve().parent
  pool=D.parent
@@ -51,7 +51,7 @@
  def timestamp():return datetime.now(timezone.utc).isoformat()
  def append(name,row):
      with (D/name).open('a') as f:print(json.dumps({'at':timestamp(),**row}),file=f)
-@@ -12,34 +14,37 @@
+@@ -12,34 +14,38 @@
      if not isinstance(pid,int) or pid<2:return False
      r=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
      return r.returncode==0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith('Z')
@@ -60,9 +60,10 @@
      found=set()
      if now-snapshot_mtime>180:return {'observer_silent'}
 -    busy=sum(x['status']=='claimed' for x in snapshot['tix'].values())
++    eligible = eligible_tickets(capacity, now)
      for subject,reason in snapshot['alerts']:
 -        if reason=='open_for_3min_check_eligibility' and busy>=3:continue
-+        if reason == QUEUE_ALERT and not can_wake(capacity, now):continue
++        if reason == QUEUE_ALERT and subject not in eligible:continue
          found.add(reason+' '+subject)
      for slot,info in slot_rows.items():
          if not info['supervised']:found.add('builder_supervisor_missing '+slot)
@@ -78,6 +79,7 @@
          try: supervise=alive(int(p.read_text().strip()))
          except (OSError,ValueError):supervise=False
 -        claimed=False;host=False
++        claimed=False;host=None
 -        files=sorted(s.glob('loop/claim-*/binding.json.exit.json'),key=lambda p:p.stat().st_mtime)
 -        if files:
 -            f=files[-1]
@@ -87,7 +89,6 @@
 -                claimed=snapshot['tix'].get(b.get('ticket'),{}).get('status')=='claimed'
 -                host=alive(r.get('pid'))
 -            except (FileNotFoundError,ValueError):pass
-+        claimed=False;host=None
 +        try:
 +            binding_path = latest_binding(s)
 +            if binding_path:
@@ -104,7 +105,7 @@
          activity=max((f.stat().st_mtime for f in (s/'events.jsonl',s/'worker.err') if f.exists()),default=time.time())
          rows[s.name]={'supervised':supervise,'claimed':claimed,'host_alive':host,'silent':int(time.time()-activity)}
      return rows
-@@ -48,7 +53,18 @@
+@@ -48,7 +54,38 @@
      assert problems(1000,snap,999,{})==set()
      assert problems(1000,snap,800,{})=={'observer_silent'}
      assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
@@ -115,16 +116,36 @@
 +    assert problems(1000,snap,999,{},[occupied]*3) == {'lease_near_expiry slot-1'}
 +    outside_scope = {'slot-2': {'supervised': True, 'claimed': True, 'host_alive': None, 'silent': 0}}
 +    assert problems(1000,snap,999,outside_scope,[occupied]*3) == {'lease_near_expiry slot-1'}
++    assert problems(1000,snap,999,{},[idle]) == {'lease_near_expiry slot-1'}
++    idle['ready'] = ['open-task']
 +    assert problems(1000,snap,999,{},[idle,occupied,{'state':'unknown'}]) == {
 +        QUEUE_ALERT+' open-task', 'lease_near_expiry slot-1'}
 +    assert problems(1061,snap,1060,{},[idle]) == {'lease_near_expiry slot-1'}
-+    print('7 health classifier checks passed');sys.exit()
++
++    from tempfile import TemporaryDirectory
++    from unittest.mock import patch
++
++    with TemporaryDirectory() as directory:
++        fixture_pool = Path(directory)
++        binding = fixture_pool / 'slot-2/loop/claim-fixture/binding.json'
++        binding.parent.mkdir(parents=True)
++        binding.write_text(json.dumps({'ticket': 'claimed-task'}))
++        (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
++        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
++        with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++            sys.modules[__name__], 'alive', lambda pid: pid == 42
++        ):
++            rows = details(snapshot, {'slot-2': {'state': 'unknown'}})
++        assert rows['slot-2']['claimed'], rows
++        assert problems(1000, snapshot, 999, rows) == set(), rows
++        assert rows['slot-2']['host_alive'] is None, rows
++    print('9 health classifier checks passed');sys.exit()
 +import guardian
 +
  os.umask(0o077)
  lock=(D/'sentry.lock').open('a')
  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-@@ -58,8 +74,18 @@
+@@ -58,8 +95,18 @@
      now=time.time()
      try:
          f=D/'latest.json'
@@ -135,9 +156,9 @@
 +            sampled = os.fstat(stream.fileno()).st_mtime
 +        capacity = snap.get('slot_capacity', {})
 +        wake_capacity = ()
-+        if (now - sampled <= 180 and can_wake(capacity.values(), now)
-+                and any(reason == QUEUE_ALERT for _, reason in snap['alerts'])):
-+            capacity = observe_slots(pool, guardian)
++        candidates = {subject for subject, reason in snap['alerts'] if reason == QUEUE_ALERT}
++        if candidates and now - sampled <= 180:
++            capacity = observe_slots(pool, guardian, candidates)
 +            wake_capacity = capacity.values()
 +        checked = time.time()
 +        rows = details(snap, capacity)
@@ -167,7 +188,7 @@
  class Signals(unittest.TestCase):
      def setUp(self):
          self.row={'status':'claimed','claimant':'builder','generation':'current'}
-@@ -18,6 +19,7 @@
+@@ -18,6 +19,10 @@
          self.assertEqual(self.signal(owner='reviewer',comment='REVIEW NEEDS ONTOLOGY abc'),'answered')
          self.assertIsNone(self.signal(owner='other',comment='REVIEW ACCEPTED abc'))
      def test_queue_capacity(self):
@@ -176,5 +197,8 @@
 -        self.assertEqual(queue_alerts(data | {k:{'status':'claimed'} for k in 'abc'},3),[])
 +        data = {'open': {'status': 'open', 'age_s': 200}}
 +        self.assertEqual(queue_alerts(data, [{'state': 'unknown'}], 1000), [])
-+        self.assertEqual(queue_alerts(data, [{'state': 'idle', 'sampled_at': 1000}], 1000),
++        idle = {'state': 'idle', 'sampled_at': 1000, 'ready': ['different-ticket']}
++        self.assertEqual(queue_alerts(data, [idle], 1000), [])
++        idle['ready'] = ['open']
++        self.assertEqual(queue_alerts(data, [idle], 1000),
 +                         [('open', 'open_for_3min_check_eligibility')])

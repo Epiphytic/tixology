@@ -11,7 +11,7 @@ SAMPLE_MAX_AGE = 60
 RELEASED_STATES = {"open", "completed", "awaiting_review", "reviewing", "held", "accepted"}
 
 
-def observe_slot(local, read_status, settled, clock=time.time):
+def observe_slot(local, read_status, settled, clock=time.time, *, read_ready=None):
     try:
         before = local()
         identity, binding, wait = before
@@ -33,13 +33,20 @@ def observe_slot(local, read_status, settled, clock=time.time):
                     and status.get("generation") == generation and type(expiry) is int)
         idle = (state in RELEASED_STATES and wait is not None
                 and settled(identity, binding, status))
+        ready = []
+        if idle and read_ready is not None:
+            try:
+                ready = sorted(read_ready(identity, started + SAMPLE_MAX_AGE))
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError,
+                    subprocess.SubprocessError):
+                pass
         after = local()
         now = clock()
         if before == after and 0 <= now - started <= SAMPLE_MAX_AGE:
             if occupied and expiry > now:
                 return {"state": "occupied", "expires_at": expiry}
             if idle:
-                return {"state": "idle", "sampled_at": started}
+                return {"state": "idle", "sampled_at": started, "ready": ready}
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AssertionError,
             subprocess.SubprocessError):
         pass
@@ -51,7 +58,32 @@ def latest_binding(slot):
                key=lambda path: (path.stat().st_mtime_ns, path), default=None)
 
 
-def observe_slots(pool, guardian):
+def read_eligible(command, candidates, deadline, clock):
+    matching = set()
+    cursors = set()
+    args = ()
+    while candidates - matching and clock() < deadline:
+        page = command("ready", *args)
+        if not isinstance(page, list):
+            raise ValueError("invalid ready page")
+        if not page:
+            break
+        for row in page:
+            if row["status"] != "ready" or not isinstance(row["id"], str):
+                raise ValueError("invalid ready row")
+            if row["id"] in candidates:
+                matching.add(row["id"])
+        if matching == candidates:
+            break
+        cursor = page[-1]["path"]
+        if not isinstance(cursor, str) or not cursor.startswith("/task/") or cursor in cursors:
+            raise ValueError("invalid ready cursor")
+        cursors.add(cursor)
+        args = ("--after", cursor)
+    return matching
+
+
+def observe_slots(pool, guardian, candidates, clock=time.time):
     def sample(number):
         slot = pool / f"slot-{number}"
 
@@ -73,18 +105,28 @@ def observe_slots(pool, guardian):
                 binding, lambda route: guardian.signed_command(identity, "request", "GET", route)
             )
 
-        return observe_slot(local, guardian.signed_status, settled)
+        def ready(identity, deadline):
+            return read_eligible(
+                lambda *args: guardian.signed_command(identity, *args),
+                candidates, deadline, clock,
+            )
+
+        return observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
 
     return {f"slot-{number}": sample(number) for number in (1, 2, 3)}
 
 
-def can_wake(slots, now):
-    return any(row["state"] == "idle" and 0 <= now - row["sampled_at"] <= SAMPLE_MAX_AGE
-               for row in slots)
+def queue_candidates(states):
+    return {ticket for ticket, row in states.items()
+            if row["status"] == "open" and row["age_s"] >= 180}
+
+
+def eligible_tickets(slots, now):
+    return {ticket for row in slots
+            if row["state"] == "idle" and 0 <= now - row["sampled_at"] <= SAMPLE_MAX_AGE
+            for ticket in row.get("ready", ())}
 
 
 def queue_alerts(states, slots, now):
-    if not can_wake(slots, now):
-        return []
-    return [(ticket, QUEUE_ALERT) for ticket, row in states.items()
-            if row["status"] == "open" and row["age_s"] >= 180]
+    eligible = eligible_tickets(slots, now) & queue_candidates(states)
+    return [(ticket, QUEUE_ALERT) for ticket in states if ticket in eligible]
