@@ -1,0 +1,10 @@
+{
+  "78": {
+    "source": "tix-w2d-direct-wake-main-final-claude.jsonl",
+    "sha256": "998872969427dc7087cfafc5d8458e3937ac171d724847fefd4a41b0d6fb34a5"
+  },
+  "79": {
+    "source": "tix-w2d-inherited-wake-final-claude.jsonl",
+    "sha256": "259ac3d6da34f43aa082af61a3307e12bdf2d87bb1fd0ac94af0c9a8d88c5577"
+  }
+}

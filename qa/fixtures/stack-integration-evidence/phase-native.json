@@ -1,0 +1,20 @@
+{
+  "host": "SQLite Native",
+  "reviewed_head": "1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8",
+  "argv": [
+    "python3",
+    "/Users/newuser/.local/state/tixology/native-pool/stack-existing-evidence/source/qa/workflow_builder_direct_wake_preview.py",
+    "native",
+    "/Users/newuser/repos/tixology/crates/identity/target/release/tixology-sign",
+    "/tmp/tix-w2d-inherited-main-native-preview",
+    "--phase-wake"
+  ],
+  "started": "2026-12-07T23:28:07.453849+00:00",
+  "completed": "2026-12-07T23:28:09.845583+00:00",
+  "seconds": 2.392,
+  "exit": 0,
+  "fixture_sha256": "01e6781e4eea5b87d2eb772187662a1424893c3c1e6b909b8f3e018c4013df7e",
+  "native_binary_sha256": "3ed002ac87f21c70c761a28d70472c2e46446c5ed2bfeae0c678c60cfe70f123",
+  "stdout": "Scoped builder changes matched phase-blocked, restored, claimed and revoked readiness after restart\n",
+  "stderr": ""
+}
