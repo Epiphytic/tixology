@@ -797,7 +797,7 @@ i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/superv
   <deploy/hourly-build-check/README.md>, <deploy/hourly-build-check/install.py>;
 t: qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py,
   <../87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>;
-r:seeAlso :queue, :hourlyProjectQueueSummaryChange, :readHourlyProjectQueueSummary.
+r:seeAlso :queue, :hourlyProjectQueueSummaryChange, :readHourlyProjectQueueSummary, <https://github.com/Epiphytic/tixology/pull/120/files>, <https://github.com/Epiphytic/tixology/pull/122/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
