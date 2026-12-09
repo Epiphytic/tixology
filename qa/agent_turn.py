@@ -1403,7 +1403,8 @@ if death == "after-stop":
                     cwd=cwd, check=True,
                 )
         limit = [] if recovery else ["--max-tickets", str(max_tickets)]
-        args = ["--loop", state_dir, *limit, *recovery, "--",
+        signer_pin = ["--expected-signer", "a" * 64] if "TIXOLOGY_IDENTITY_FILE" in self.env else []
+        args = ["--loop", state_dir, *signer_pin, *limit, *recovery, "--",
                 *command, hook_path, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]
         if fast_heartbeats:

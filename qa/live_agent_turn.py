@@ -1,7 +1,7 @@
 """Exercise installed agent plugins with real model turns and a disposable native service.
 
 Usage: python3 qa/live_agent_turn.py /path/to/tixology /path/to/tixology-native
-Requires an isolated macOS VM with TIX_QA_MACOS_VM=1, authenticated codex/claude/agy,
+Requires an isolated macOS VM with TIX_QA_MACOS_VM=1, a dedicated TIXOLOGY_QA_CODEX_API_KEY for Codex, authenticated claude/agy,
 and no installed agy agent-turn plugin.
 Only fixed smoke-test prompts are sent to the model providers.
 """
@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -26,11 +25,23 @@ ROOT = PLUGIN.parents[1]
 LAUNCHER = HOOK.with_name("agent-launch.py")
 PROJECT = "agent-turn-fixture"
 HOSTS = ("codex", "claude", "agy")
+CODEX_TOOL_CREDENTIAL_POLICY = ('-c', 'shell_environment_policy.exclude=["CODEX_API_KEY"]')
 COMMENTS = {
     "codex": "Codex turn finished.",
     "claude": "Claude Code turn finished.",
     "agy": "Antigravity turn finished.",
 }
+
+
+def codex_environment(env, *, execution=False):
+    private_keys = {"OPENAI_API_KEY", "CODEX_API_KEY", "TIXOLOGY_QA_CODEX_API_KEY"}
+    result = {key: value for key, value in env.items() if key not in private_keys}
+    if execution:
+        key = os.environ.get("TIXOLOGY_QA_CODEX_API_KEY")
+        if not key:
+            raise RuntimeError("Set TIXOLOGY_QA_CODEX_API_KEY for the isolated Codex QA execution")
+        result["CODEX_API_KEY"] = key
+    return result
 
 
 def command(args, *, env, cwd=None, data=None, timeout=30):
@@ -103,14 +114,9 @@ def fixture(root, tix, server):
 def installed(root, env, hosts, verify_copy=False):
     with ExitStack() as cleanup:
         if "codex" in hosts:
-            current_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
             isolated_home = root / "codex-home"
             isolated_home.mkdir(mode=0o700)
-            authentication = current_home / "auth.json"
-            if authentication.is_file():
-                shutil.copyfile(authentication, isolated_home / "auth.json")
-                (isolated_home / "auth.json").chmod(0o600)
-            codex_env = {**env, "CODEX_HOME": str(isolated_home)}
+            codex_env = {**codex_environment(env), "CODEX_HOME": str(isolated_home)}
             command(["codex", "plugin", "marketplace", "add", ROOT], env=codex_env)
             command(["codex", "plugin", "add", "agent-turn@tixology"], env=codex_env)
             if verify_copy:
@@ -143,8 +149,8 @@ def agent(host, cwd, env, expected, prior_marker=None):
     if host == "codex":
         response = command([
             *launcher, "codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-hook-trust",
-            "--ephemeral", "--sandbox", "read-only", "--json", prompt,
-        ], cwd=cwd, env=env, timeout=90)
+            "--ephemeral", "--sandbox", "read-only", "--json", *CODEX_TOOL_CREDENTIAL_POLICY, prompt,
+        ], cwd=cwd, env=codex_environment(env, execution=True), timeout=90)
         events = [json.loads(line) for line in response.splitlines()]
         session = next(event["thread_id"] for event in events if event["type"] == "thread.started")
         answer = [

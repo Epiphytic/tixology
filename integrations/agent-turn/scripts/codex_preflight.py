@@ -141,7 +141,7 @@ def verify_worker_hooks(process, cwd):
         raise SigningPreflightBlocked(failure) from None
 
 
-def signing_preflight(binary, host, env=None, *, worker_hooks=False):
+def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None):
     if Path(host[0]).name != "codex":
         return
     command = probe_command(host)
@@ -160,6 +160,11 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False):
             ], "bound lease unavailable in Codex"),
             ([binary, "read", ticket], "signed ticket read failed in Codex"),
         ]
+    if expected_signer is not None:
+        checks.insert(1, ([
+            "/bin/sh", "-c", 'actual=$("$1" pubkey) && test "$actual" = "$2"',
+            "tix-enrolled-signer", binary, expected_signer,
+        ], "Codex signing session differs from the enrolled signer"))
     try:
         with subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

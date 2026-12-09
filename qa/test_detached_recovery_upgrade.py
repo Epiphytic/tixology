@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -15,6 +16,36 @@ import detached_recovery_upgrade as fixture
 
 
 class FixtureTests(unittest.TestCase):
+    def test_linux_session_uses_private_cargo_and_npm_homes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            commands = root / "bin"
+            commands.mkdir()
+            # Inspect the environment at the real wrapper's Secret Service boundary.
+            for name, body in {
+                "uname": "echo Linux",
+                "dbus-run-session": 'printf "%s\\n" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" '
+                                    '"${npm_config_cache:-$HOME/.npm}"',
+            }.items():
+                script = commands / name
+                script.write_text("#!/bin/sh\n" + body + "\n")
+                script.chmod(0o755)
+            caller = root / "caller"
+            cases = {"detached-recovery-upgrade.sh": ["native"],
+                     "ordinary-handoff.sh": ["/bin/sh", "/bin/sh", "native"]}
+            for name, args in cases.items():
+                wrapper = Path(__file__).with_name(name)
+                for inherited in ({}, {"CARGO_HOME": str(root / "ambient-cargo"),
+                                       "npm_config_cache": str(root / "ambient-npm")}):
+                    with self.subTest(wrapper=name, inherited=inherited):
+                        env = {"PATH": f"{commands}:{os.defpath}", "HOME": str(caller), **inherited}
+                        output = subprocess.check_output(["bash", str(wrapper), *args], env=env, text=True)
+                        home, cargo, npm = map(Path, output.splitlines())
+                        self.assertNotEqual(home, caller)
+                        self.assertEqual(cargo, home / ".cargo")
+                        self.assertEqual(npm, home / ".npm")
+                        self.assertFalse(home.exists())
+
     def test_linux_sessions_use_the_normal_command(self):
         self.assertEqual(fixture.session_command("tix", "python3", "fixture"),
                          ["tix", "session", "run", "--", "python3", "fixture"])
