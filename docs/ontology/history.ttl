@@ -5524,7 +5524,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :nativePoolSubmittedArtifactReviewChange a pr:;
 l: 'fix(pool): review the exact signed implementation artifact';
-no: 113; :url <pull/113>; s: 'open';
+no: 113; :url <pull/113>; s: 'merged';
+m: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf; at: '2026-12-09T12:00:33Z'^^dt:;
 i: 'pool-slot2-review-routing-source-21c98edc';
 f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
   :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
