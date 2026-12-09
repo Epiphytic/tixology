@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# Keep retries of historical heads in a separate concurrency group.
+concurrency:
+  group: ${{ github.run_attempt == '1' && format('workflow-handoffs-pr-{0}', github.event.pull_request.number) || format('workflow-handoffs-rerun-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.run_attempt == '1' }}
+
 jobs:
   handoffs:
     if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id

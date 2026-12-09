@@ -558,7 +558,7 @@ c: 'make check runs format checks, Rust tests and Clippy, then local Worker stor
 c: 'Signed task conformance tests contention with eight simultaneous claims on one tix under a 300-second lease. A separate short lease case waits for signed open status, checks stale completion before and after same-signer reclaim, and verifies completion with the new token. Native SQLite and local workerd run both cases.';
 c: 'The hosted handoff job sets TAR_OPTIONS to --no-same-owner for setup-node so the rootless runner owns the extracted paths and can remove its temporary tree.';
 i: <.github/workflows/workflow-handoffs.yml>;
-r:seeAlso :privateRunnerFleetRecovery;
+r:seeAlso :privateRunnerFleetRecovery, :workflowHandoffsConcurrency;
 c: 'Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.';
 c: 'Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.';
 c: 'For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.';
@@ -572,6 +572,16 @@ t: qa:live_agent_workflow.py, qa:approval_tui.py, ac:,
   q:watch.rs, q:jwt.rs, q:release.rs, q:imports.rs,
   qa:secret-service.sh, qa:README.md, nt:http.rs, n:federation.rs, doc:federated-auth-performance.md,
   <crates/workflow/tests/handoff_conformance.rs>.
+
+:workflowHandoffsConcurrency a k:;
+u: :verification;
+l: 'Concurrency groups for Workflow handoffs';
+c: 'Workflow handoffs reports the handoffs job on pull requests that target main. The job uses the exact pull request head SHA and runs only when the head and base repositories have the same ID.';
+c: 'GitHub Actions puts first attempts in a Workflow handoffs concurrency group for the pull request number. When a first attempt enters the group, it replaces a pending first attempt and requests cancellation of an in-progress first attempt in the same group. Each pull request has a separate group.';
+c: 'A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.';
+i: gh:workflow-handoffs.yml;
+t: gs:test_workflows.py;
+r:seeAlso :prHandoffQueueConcurrencyChange.
 
 :imports a k:;
 u: :specification;
