@@ -5516,7 +5516,9 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'open'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
@@ -5535,3 +5537,16 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :workflowStatusRoleGuidanceChange.
+
+:workflowStatusRoleGuidanceChange a :Change;
+l: 'Give scoped roles the signed workflow status command';
+f: :workflowRoleStartupIntakeChange;
+on: :workflowRoleStartupIntake, :cliWorkflowStatus, rg:;
+n: 'Give reviewers, coordinators and integrators a signed workflow status read for a verified tix. Use the generic request command to read the same route as tix workflow status ID. This read uses the existing signer and server authority checks.';
+v: 'Run python3 qa/test_role_guidance.py. The role guidance test checks the exact read command and the instruction to report unavailable evidence.';
+n: 'This ontology change also records the verified PR 120 merge.';
+ev: b:integrations\/agent-turn\/scripts\/role_guidance.py, b:crates\/cli\/src\/main.rs, qa:test_role_guidance.py,
+  c:c310f7682c6ab5c2085eb095a8db5b83de6af74c,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1341>, st:, ht:.

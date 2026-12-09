@@ -1787,12 +1787,13 @@ c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as 
 c: 'In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.';
 c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
 c: 'For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.';
+c: 'For a verified tix, reviewer, coordinator and integrator guidance gives the signed tix request GET /tasks/{id}/workflow command. This command reads the same server status as tix workflow status ID. The role uses its current read authority. If the evidence is unavailable, the role reports the gap.';
 c: 'The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.';
 i: <AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/agent-launch.py, h:scripts\/codex_preflight.py, h:scripts\/role_guidance.py, cl:agent.rs, cl:main.rs, h:scripts\/review-apply.py,
   h:README.md\#give-a-scoped-role-its-next-tix-commands;
 t: qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py;
-r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :workflowRoleStartupIntakeChange.
+r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :cliWorkflowStatus, :workflowRoleStartupIntakeChange, :workflowStatusRoleGuidanceChange.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
