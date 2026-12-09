@@ -476,9 +476,9 @@ c: 'Wait for active Codex turns to complete. Close each Codex session that uses 
 c: 'If a hook fails because a file is missing after an update, read the signed status and turn updates for the claimed tix before you repeat its work.';
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install, h:README.md\#update-or-recover-the-codex-plugin;
 t: qa:installer.sh, rc:;
-c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete.';
+c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete once each from the original installation after the upgrade. In the fresh session, the changed hooks must require native review and then complete from the replacement installation.';
 t: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, <.github/workflows/workflow-handoffs.yml>;
-r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification.
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification, :codexHookTrustErrorEvidenceChange.
 
 :cli a k:;
 u: :release;
@@ -2049,6 +2049,8 @@ c: 'The launcher records the original binding, renewal outcome and observed exit
 i: h:scripts\/lease_heartbeat.py, h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:README.md\#keep-a-bound-worker-lease-alive, cl:agent.rs;
 t: qa:agent_turn.py;
 r:seeAlso :supervisedWorkerLoop, :signingSession, :boundHostLeaseRenewalChange.
+
+:codexHookUpgradeReview r:seeAlso <https://github.com/Epiphytic/tixology/pull/121/files>.
 
 :managedCodexSignerPreflight a k:;
 u: :supervisedWorkerLoop;
