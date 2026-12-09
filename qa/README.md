@@ -60,8 +60,8 @@ Use the same plugin inputs for native SQLite and local workerd.
 ```sh
 cli=crates/cli/target/debug/tix
 native=crates/native/target/debug/tixology-native
-prior=6aefae939a56470c4d3048c403ac8517e9ea48b8
-current=0db847288e9074f1d6c78323a216e5032683b27a
+prior=8644176f82b655a3509e253ffd29fbf08c74cda4
+current=a215239fbc385e5cda34598cb2332677d55e8c48
 qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current" --red
 qa/detached-recovery-upgrade.sh native --cli "$cli" --native "$native" --prior "$prior" --current "$current"
 qa/detached-recovery-upgrade.sh workerd --cli "$cli" --prior "$prior" --current "$current" --red
@@ -86,6 +86,55 @@ The fixture checks the foreign signer refusal.
 It interrupts the first receipt read, the read after resubmission, and the read after the new host turn and resubmission.
 It checks that each refusal preserves the armed handoff and the same signed claim.
 It checks the replacement receipt and compares the response bytes from submission and replay.
+
+## Command delivery after a plugin upgrade
+
+Run these commands from the repository root with Git, Codex CLI and Python 3.12 or later.
+The test gets agent-turn 0.13.4 from Git revision `a215239fbc385e5cda34598cb2332677d55e8c48`.
+Make the candidate archive from the files in the checkout.
+Keep the SHA-256 digest with the archive.
+Use `--current FULL_COMMIT` in place of the two archive arguments for a candidate in Git.
+
+```sh
+archive=$(mktemp /tmp/tix-command-upgrade.XXXXXX)
+git ls-files -z -- .agents/plugins integrations/agent-turn |
+  COPYFILE_DISABLE=1 tar --null -cf "$archive" -T -
+digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
+PYTHONDONTWRITEBYTECODE=1 python3 qa/installed_command_upgrade.py fixture \
+  --current-snapshot "$archive" --current-sha256 "$digest"
+```
+
+The `fixture` mode uses the installed launcher with a fixed Codex JSONL response and a CLI fixture.
+It checks that the 0.13.5 installation keeps the predecessor's claim binding and activity records.
+It checks stdout bytes, command redaction, duplicate removal, disabled capture and rejection of an incorrect generation.
+Use `install` in place of `fixture` to check only the installation and version change.
+
+For signed checks, use a disposable Linux environment with D-Bus and GNOME Keyring.
+Supply a prebuilt Linux `tix` and `tixology-native` with command execution history support.
+Supply a local Wrangler configuration for the prebuilt Worker.
+Use a test npm cache that contains Wrangler 4.170.0 and workerd for that platform.
+Both services use loopback and temporary stores.
+
+```sh
+cli=/absolute/path/to/tix
+native=/absolute/path/to/tixology-native
+worker=/absolute/path/to/local-worker.toml
+fixture_npm_cache=/absolute/path/to/test-npm-cache
+fixture_home=$(mktemp -d /tmp/tix-command-session.XXXXXX)
+mkdir -m 700 "$fixture_home/run"
+env -i PATH="$PATH" HOME="$fixture_home" XDG_RUNTIME_DIR="$fixture_home/run" \
+  npm_config_cache="$fixture_npm_cache" PYTHONDONTWRITEBYTECODE=1 TIX_QA_PRIVATE_SESSION=1 \
+  dbus-run-session -- bash -seu -- "$archive" "$digest" "$cli" "$native" "$worker" <<'SESSION'
+printf disposable | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+python3 qa/installed_command_upgrade.py native --cli "$3" --native "$4" \
+  --current-snapshot "$1" --current-sha256 "$2"
+python3 qa/installed_command_upgrade.py workerd --cli "$3" --worker-config "$5" \
+  --current-snapshot "$1" --current-sha256 "$2"
+SESSION
+```
+
+The signed checks read the original tix's command history, latest command and action records through `tix`.
+They also check that the other tix has no command records.
 
 ## Local dashboard
 

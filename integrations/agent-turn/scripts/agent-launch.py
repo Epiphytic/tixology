@@ -11,6 +11,7 @@ import tempfile
 
 from activity import begin_host
 from codex_preflight import require_bound_claim_read, signing_preflight, worker_command
+from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
 from intake import (
     CONTEXT, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
@@ -46,6 +47,8 @@ def attached_host(binary, command):
 
 def launch(binary, runner, command, env=None, *, activity_host=None, binding=None):
     activity = None
+    commands = None
+    capture_stdout = False
     heartbeat = None
     read_fd = write_fd = None
     if binding is not None:
@@ -53,6 +56,7 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         if read_binding(path, activity=True) != binding:
             raise ValueError("the launch binding changed after verified intake")
         activity = begin_host(binary, activity_host, binding, env)
+        capture_stdout = activity is not None and capture_commands(activity_host, env)
     try:
         if binding is not None:
             heartbeat = LeaseHeartbeat(binary, env, binding)
@@ -62,7 +66,7 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         fds = () if write_fd is None else (write_fd,)
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
-            env=env, pass_fds=fds,
+            env=env, pass_fds=fds, stdout=subprocess.PIPE if capture_stdout else None,
         )
     except BaseException:
         if read_fd is not None:
@@ -83,6 +87,9 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
     status = None
     activity_flushed = True
     try:
+        if capture_stdout:
+            commands = CommandCapture(activity.outbox, activity.run, child.stdout, sys.stdout.buffer)
+            commands.thread.start()
         if activity is not None:
             activity.start()
         if heartbeat is None:
@@ -99,8 +106,12 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         if heartbeat is not None:
             os.close(read_fd)
             heartbeat.record("review_required", child.pid, child.poll())
+        command_coverage_saved = commands is None or commands.close()
+        if not command_coverage_saved:
+            activity.capture_gaps_enqueued = False
+            print("Tixology command activity could not finish collection.", file=sys.stderr)
         if activity is not None:
-            activity_flushed = activity.finish(status)
+            activity_flushed = activity.finish(status if command_coverage_saved else None)
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
         try:
