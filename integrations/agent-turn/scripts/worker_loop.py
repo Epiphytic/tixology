@@ -12,7 +12,7 @@ import tempfile
 from detached_handoff import ENABLED, PROTOCOL, StaleHandoff, arm, load as load_handoff, settle, supported
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt
-from turn_binding import read_binding
+from turn_binding import read_binding, remove_status_hint
 
 
 def serve(binary, directory, max_tickets, preflight, launch):
@@ -32,6 +32,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
 def clean(binding):
     state = binding.parent
     context = state / "context.json"
+    remove_status_hint(binding.with_suffix(".json.status-hint"))
     for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
                  binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                  binding.with_suffix(".json.lock"), exit_receipt(binding),

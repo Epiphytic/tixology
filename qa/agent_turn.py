@@ -5,15 +5,18 @@ from contextlib import closing
 import hashlib
 import fcntl
 import importlib
+import importlib.util
 import json
 import os
 import runpy
 import signal
 import sqlite3
+import stat
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -94,6 +97,363 @@ class HostReceiptIdentity(unittest.TestCase):
                         self.assertIn("process_start", saved)
                         self.assertEqual(saved["process_start"], identity)
                     probe.assert_called_once_with(142)
+
+
+class StatusReconciliationBudget(unittest.TestCase):
+    """Replay a long signed history through a fake transport on a fake clock."""
+
+    SIGNER = "a" * 64
+    RETAINED = ("codex:first", "codex:second")
+
+    def setUp(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            spec = importlib.util.spec_from_file_location("turn_update_budget", HOOK)
+            self.hook = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.hook)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name).resolve()
+        directory.chmod(0o700)
+        self.path = directory / "binding.json"
+        self.path.write_text(json.dumps(dict(project="p", ticket="t", claim="c", origin="https://example.invalid",
+                                             signer=self.SIGNER, generation="b" * 64)))
+        self.path.chmod(0o600)
+        self.binding = dict(project="p", ticket="t", claim="c")
+        self.journal = self.path.with_suffix(".json.sqlite3")
+        with closing(sqlite3.connect(self.journal)) as database:
+            self.hook.bind_outbox(database, self.binding, ["profile", "fixture"])
+            with database:
+                for turn_id in self.RETAINED:
+                    payload = {**self.binding, "turn_id": turn_id, "comment": f"{turn_id} finished."}
+                    database.execute("INSERT INTO updates (turn_id, payload, state, delivery) "
+                                     "VALUES (?, ?, NULL, 'accepted')", (turn_id, json.dumps(payload)))
+        self.selection = ["pointer", str(directory / "identity.json"), "broker", self.SIGNER]
+        environment = mock.patch.dict(os.environ, {"TIXOLOGY_TURN_BINARY": "/fixture/tix"}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.now = 1000.0
+        clock = mock.patch("time.monotonic", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def history(self, pages, at=None):
+        """Return 20 rows per page with retained receipts at the given sequences."""
+        rows = [dict(sequence=seq, kind="comment", comment="filler") for seq in range(1, pages * 20 + 1)]
+        for seq, turn_id in zip(at or (pages * 20 - 1, pages * 20), self.RETAINED):
+            rows[seq - 1].update(kind="turn_update", task_id="t", claim_id="c", owner=self.SIGNER, state=None,
+                                 turn_id=turn_id, comment=f"{turn_id} finished.")
+        return rows
+
+    def transport(self, rows, latency=1.0, stall=None, generation="b" * 64):
+        calls = []
+
+        def run(command, *, timeout, **_):
+            self.assertEqual(command[:5], ["/fixture/tix", "--origin", "https://example.invalid", "--project", "p"])
+            args = command[5:]
+            calls.append((args, timeout))
+            delay = stall if stall is not None and len(calls) == 7 else latency
+            if delay >= timeout:
+                self.now += timeout
+                raise subprocess.TimeoutExpired(command, timeout)
+            self.now += delay
+            if args == ["session", "check"]:
+                output = ""
+            elif args == ["pubkey"]:
+                output = self.SIGNER
+            elif args == ["status", "t"]:
+                output = json.dumps(dict(id="t", status="claimed", claimant=self.SIGNER, generation=generation))
+            elif args == ["request", "GET", "/tasks/t/intake"]:
+                output = json.dumps(dict(project="p", ticket="t", claim_id="c"))
+            else:
+                self.assertEqual(args[:3], ["comments", "t", "--after"])
+                after = int(args[3])
+                page = [row for row in rows if row["sequence"] > after][:20]
+                cursor = page[-1]["sequence"] if page else after
+                more = cursor < rows[-1]["sequence"]
+                output = json.dumps(dict(updates=page, cursor=cursor, next_cursor=cursor if more else None))
+            return subprocess.CompletedProcess(command, 0, output, "")
+        return calls, mock.patch.object(self.hook.subprocess, "run", side_effect=run)
+
+    def reconcile(self):
+        with closing(sqlite3.connect(self.journal)) as database:
+            with self.assertRaises(self.hook.OutboxBindingMismatch) as mismatch:
+                self.hook.bind_outbox(database, self.binding, self.selection)
+            return self.hook.reconcile_status(database, self.path, self.binding, self.selection,
+                                              mismatch.exception)
+
+    @staticmethod
+    def pages_read(calls):
+        return [int(args[3]) for args, _ in calls if args[0] == "comments"]
+
+    @property
+    def hint(self):
+        return self.path.with_suffix(".json.status-hint")
+
+    def attempts(self, rows, limit, **options):
+        """Repeat timed-out reconciliations until one succeeds and return each attempt's pages."""
+        before, history = self.journal.read_bytes(), []
+        for _ in range(limit):
+            start = self.now
+            calls, transport = self.transport(rows, **options)
+            with transport:
+                try:
+                    result = self.reconcile()
+                except (subprocess.TimeoutExpired, ValueError):
+                    result = None
+            history.append(self.pages_read(calls))
+            self.assertLessEqual(self.now - start, self.hook.STATUS_TOTAL_SECONDS)
+            self.assertEqual(self.journal.read_bytes(), before)
+            if result is not None:
+                return result, history
+        self.fail(f"no reconciliation after {limit} attempts: {history}")
+
+    def partial_hint(self, rows):
+        """Leave the hint of one real attempt that times out before the final receipt."""
+        _, transport = self.transport(rows)
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertTrue(self.hint.is_file(), "a timed-out attempt must leave a resumable hint")
+        self.assertEqual(self.hint.stat().st_mode & 0o777, 0o600)
+        return json.loads(self.hint.read_text())
+
+    def test_long_signed_history_reconciles_within_independent_call_limits(self):
+        before = self.journal.read_bytes()
+        calls, transport = self.transport(self.history(pages=15))
+        with transport:
+            rows = self.reconcile()
+        self.assertEqual(rows, [dict(turn_id=turn_id, state=None, delivery="accepted") for turn_id in self.RETAINED])
+        self.assertEqual(sum(args[0] == "comments" for args, _ in calls), 15)
+        self.assertGreater(self.now - 1000.0, 15)
+        self.assertTrue(all(timeout <= 15 for _, timeout in calls))
+        self.assertEqual(calls[-1][0], ["status", "t"])
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertFalse(self.hint.exists())
+
+    def test_worker_cleanup_removes_only_the_private_cursor(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            from worker_loop import clean
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for is_link in (False, True):
+                folder = root / str(is_link)
+                folder.mkdir(mode=0o700)
+                binding = folder / "binding.json"
+                binding.touch(mode=0o600)
+                hint = folder / "binding.json.status-hint"
+                if is_link:
+                    hint.symlink_to(root / "foreign")
+                else:
+                    hint.write_text("{}")
+                    hint.chmod(0o600)
+                clean(binding)
+                self.assertEqual(folder.exists(), is_link)
+                self.assertEqual(hint.is_symlink(), is_link)
+
+    def test_short_history_succeeds_without_a_hint(self):
+        calls, transport = self.transport(self.history(pages=1))
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls), [0])
+        self.assertFalse(self.hint.exists())
+
+    def test_stalled_signed_call_fails_closed_and_a_retry_resumes(self):
+        before = self.journal.read_bytes()
+        rows = self.history(pages=3)
+        calls, transport = self.transport(rows, stall=60)
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertEqual(calls[6][1], 15)
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(self.journal.read_bytes(), before)
+        calls, transport = self.transport(rows)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls), [40], "the retry resumes at the stalled page")
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_total_reconciliation_limit_holds_for_an_unbounded_history(self):
+        before = self.journal.read_bytes()
+        start = self.now
+        calls, transport = self.transport(self.history(pages=200))
+        with transport, self.assertRaises(subprocess.TimeoutExpired):
+            self.reconcile()
+        self.assertLessEqual(self.now - start, self.hook.STATUS_TOTAL_SECONDS)
+        self.assertLess(len(calls), 200)
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_fast_history_beyond_one_hundred_pages_reconciles_in_one_attempt(self):
+        calls, transport = self.transport(self.history(pages=150), latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(len(self.pages_read(calls)), 150)
+
+    def test_per_attempt_page_limit_resumes_on_the_next_attempt(self):
+        with mock.patch.object(self.hook, "STATUS_MAX_PAGES", 10):
+            result, history = self.attempts(self.history(pages=25), limit=3, latency=0)
+        self.assertEqual(len(result), 2)
+        self.assertEqual([len(pages) for pages in history], [10, 10, 5])
+        self.assertEqual([pages[0] for pages in history], [0, 200, 400])
+
+    def test_slow_history_resumes_across_bounded_attempts(self):
+        # The first receipt is early, so later attempts must refetch its signed page.
+        rows = self.history(pages=60, at=(45, 1200))
+        result, history = self.attempts(rows, limit=5)
+        self.assertEqual(result, [dict(turn_id=turn_id, state=None, delivery="accepted") for turn_id in self.RETAINED])
+        self.assertEqual(len(history), 4)
+        self.assertEqual(history[0][0], 0)
+        for previous, pages in zip(history, history[1:]):
+            self.assertEqual(pages[0], 40, "each attempt refetches the candidate page of the first receipt")
+            self.assertEqual(pages[1], previous[-1], "each attempt resumes at the page that timed out")
+        self.assertFalse(self.hint.exists())
+
+    def test_tampered_hints_cannot_establish_a_reconciliation(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        self.assertEqual(hint["candidates"], {"codex:first": 40})
+        before = self.journal.read_bytes()
+        missing = [dict(row, comment="different") if row.get("turn_id") else row for row in rows]
+        forged = (
+            hint,
+            {**hint, "scanned": 800, "candidates": {"codex:first": 40, "codex:second": 780}},
+            {**hint, "candidates": {"codex:first": 40, "codex:second": 780}, "matched": ["codex:second"]},
+        )
+        for value in forged:
+            with self.subTest(hint=value):
+                self.hint.write_text(json.dumps(value))
+                self.hint.chmod(0o600)
+                calls, transport = self.transport(missing, latency=0)
+                with transport, self.assertRaisesRegex(ValueError, "signed receipts"):
+                    self.reconcile()
+                self.assertEqual(self.journal.read_bytes(), before)
+                self.assertIn(0, self.pages_read(calls), "a hint that fails must fall back to a fresh scan")
+        corrupt = (
+            "not json", "[]", json.dumps({**hint, "pin": "0" * 64}), json.dumps({**hint, "scanned": -1}),
+            json.dumps({**hint, "scanned": 10_000}), json.dumps({**hint, "candidates": {"codex:first": 0}}),
+            json.dumps({**hint, "candidates": {"codex:first": "40"}}),
+        )
+        for value in corrupt:
+            with self.subTest(hint=value):
+                self.hint.write_text(value)
+                self.hint.chmod(0o600)
+                calls, transport = self.transport(rows, latency=0)
+                with transport:
+                    self.assertEqual(len(self.reconcile()), 2)
+                self.assertEqual(self.journal.read_bytes(), before)
+        self.hint.write_text(json.dumps(hint))
+        self.hint.chmod(0o644)
+        calls, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[0], 0, "a shared-readable hint is ignored")
+
+    def test_hint_from_a_stale_generation_is_not_used(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        before = self.journal.read_bytes()
+        calls, transport = self.transport(rows, latency=0, generation="f" * 64)
+        with transport, self.assertRaises(self.hook.OutboxBindingMismatch):
+            self.reconcile()
+        self.assertEqual(self.pages_read(calls), [])
+        self.assertEqual(json.loads(self.hint.read_text()), hint)
+        self.path.write_text(json.dumps({**json.loads(self.path.read_text()), "generation": "f" * 64}))
+        calls, transport = self.transport(rows, latency=0, generation="f" * 64)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[:3], [0, 20, 40])
+        self.assertEqual(self.journal.read_bytes(), before)
+
+
+    def reconcile_within(self, seconds, rows):
+        """Run one reconciliation in a thread so a blocking hint read cannot hang the suite."""
+        outcome = {}
+
+        def target():
+            try:
+                outcome["rows"] = self.reconcile()
+            except BaseException as error:
+                outcome["error"] = error
+
+        _, transport = self.transport(rows, latency=0)
+        with transport:
+            worker = threading.Thread(target=target, daemon=True)
+            worker.start()
+            worker.join(seconds)
+            blocked = worker.is_alive()
+            if blocked and stat.S_ISFIFO(os.lstat(self.hint).st_mode):
+                # Release a reader that is blocked in open() so the thread ends.
+                os.close(os.open(self.hint, os.O_WRONLY | os.O_NONBLOCK))
+                worker.join(5)
+        self.assertFalse(blocked, "opening the hint blocked the reconciliation")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["rows"]
+
+    def test_fifo_hint_does_not_block_and_is_not_replaced(self):
+        os.mkfifo(self.hint, 0o600)
+        self.assertEqual(len(self.reconcile_within(2, self.history(pages=3))), 2)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.hint).st_mode), "a foreign FIFO is left in place")
+
+    def test_oversized_hint_is_ignored_before_parsing(self):
+        rows = self.history(pages=40, at=(45, 790))
+        hint = self.partial_hint(rows)
+        self.hint.write_text(json.dumps(hint) + " " * (2 * self.hook.STATUS_HINT_MAX_BYTES))
+        calls, transport = self.transport(rows, latency=0)
+        with transport, mock.patch.object(self.hook.json, "loads", wraps=json.loads) as parse:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[0], 0, "an oversized hint selects a fresh scan")
+        self.assertFalse(any(len(call.args[0]) > self.hook.STATUS_HINT_MAX_BYTES for call in parse.call_args_list))
+
+    def test_unusable_hint_locations_do_not_fail_a_valid_reconciliation(self):
+        rows = self.history(pages=5)
+        before = self.journal.read_bytes()
+        self.hint.mkdir(mode=0o700)
+        (self.hint / "foreign").write_text("keep")
+        calls, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual((self.hint / "foreign").read_text(), "keep")
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()),
+                         sorted(["binding.json", "binding.json.sqlite3", "binding.json.status-hint"]))
+
+    def test_foreign_objects_beside_the_hint_are_never_unlinked(self):
+        rows = self.history(pages=5)
+        target = self.path.parent / "foreign-target"
+        target.write_text("keep")
+        predictable = self.path.parent / f"{self.hint.name}.{os.getpid()}.tmp"
+        predictable.write_text("keep")
+        self.hint.symlink_to(target)
+        _, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertTrue(self.hint.is_symlink(), "a symlinked hint is neither followed nor removed")
+        self.assertEqual(target.read_text(), "keep")
+        self.assertEqual(predictable.read_text(), "keep")
+        self.assertFalse([p for p in self.path.parent.iterdir() if p.name.endswith(".tmp") and p != predictable])
+
+    def test_read_only_file_system_does_not_fail_a_valid_reconciliation(self):
+        rows = self.history(pages=40, at=(45, 790))
+        self.partial_hint(rows)
+        read_only = OSError(30, "Read-only file system")
+        _, transport = self.transport(rows, latency=0)
+        with transport, mock.patch.object(self.hook.tempfile, "mkstemp", side_effect=read_only), \
+                mock.patch.object(Path, "unlink", side_effect=read_only):
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertTrue(self.hint.is_file())
+
+    def test_read_only_state_directory_does_not_fail_a_valid_reconciliation(self):
+        rows = self.history(pages=40, at=(45, 790))
+        self.partial_hint(rows)
+        before = self.journal.read_bytes()
+        directory = self.path.parent
+        directory.chmod(0o500)
+        self.addCleanup(directory.chmod, 0o700)
+        calls, transport = self.transport(rows, latency=0)
+        with transport:
+            self.assertEqual(len(self.reconcile()), 2)
+        self.assertEqual(self.pages_read(calls)[:2], [40, 400], "the hint still resumes the scan")
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertTrue(self.hint.is_file(), "the hint stays when it cannot be removed")
 
 
 class AgentTurn(unittest.TestCase):

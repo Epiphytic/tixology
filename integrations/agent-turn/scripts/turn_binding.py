@@ -28,3 +28,25 @@ def read_binding(path, *, activity=False):
         result.update({field: identifier(binding, field) for field in ("origin", "signer", "generation")
                        if field in binding})
     return result
+
+
+def own_regular_file(info):
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+
+
+def replaceable_hint(path):
+    """Allow replacement or removal only of a missing hint or this user's private regular file."""
+    try:
+        return own_regular_file(os.lstat(path))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def remove_status_hint(path):
+    if replaceable_hint(path):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
