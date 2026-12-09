@@ -709,6 +709,180 @@ mod scheduler_tests {
     use serde_json::json;
 
     #[test]
+    fn legacy_detached_release_lookup_survives_schema_upgrade_and_rejects_ambiguity() {
+        const REVIEW: &str = "/tasks/historical/detached-review";
+        const OWNER: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        const NEXT: &str = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
+        const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for old_version in [50, 51] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("legacy.sqlite3");
+            let mut prior = Connection::open(&path).unwrap();
+            prior.pragma_update(None, "foreign_keys", true).unwrap();
+            for sql in &MIGRATIONS[..old_version] {
+                prior.execute_batch(sql).unwrap();
+            }
+            prior
+                .pragma_update(None, "user_version", old_version as u32)
+                .unwrap();
+
+            let mut sequence = 0;
+            let mut call =
+                |db: &mut Connection, route: &str, payload: Option<Value>, actor: &str| {
+                    sequence += 1;
+                    let transaction = db.transaction().unwrap();
+                    let result = tixology_domain::dispatch_project(
+                        &Sqlite(&transaction),
+                        &Request {
+                            method: if payload.is_some() { "POST" } else { "GET" }.into(),
+                            route: route.into(),
+                            body: payload
+                                .map(|body| body.to_string().into_bytes())
+                                .unwrap_or_default(),
+                            principal: actor.into(),
+                            event_id: format!("{sequence:064x}"),
+                            operator: OWNER.into(),
+                            valid_until: i64::MAX,
+                            now: 1,
+                        },
+                        "test",
+                        sequence,
+                    );
+                    if result.is_ok() {
+                        transaction.commit().unwrap();
+                    }
+                    result
+                };
+            let mut prepare = |db: &mut Connection, route: &str, body: Value, actor: &str| {
+                call(db, route, Some(body), actor).unwrap().body
+            };
+            prepare(&mut prior, "/bootstrap", json!({"recipient":OWNER}), OWNER);
+            prepare(
+                &mut prior,
+                "/nodes",
+                json!({"id":"historical","path":"/task/historical/","title":"Historical"}),
+                OWNER,
+            );
+            prepare(
+                &mut prior,
+                "/grants",
+                json!({"id":"next","parent_id":"root-task","recipient":NEXT,
+                       "branch":"/task/historical/","actions":["read","write","claim"]}),
+                OWNER,
+            );
+            let claim = prepare(
+                &mut prior,
+                "/tasks/historical/claim",
+                json!({"lease_seconds":900}),
+                OWNER,
+            );
+            let release = prepare(
+                &mut prior,
+                &format!("{REVIEW}/hold"),
+                json!({"claim_id":claim["claim_id"],"generation":claim["generation"],
+                       "token":claim["token"],"revision":claim["revision"],"operation_id":"prior-hold",
+                       "evidence":"Verified checkpoint","next_owner":NEXT}),
+                OWNER,
+            );
+            prepare(
+                &mut prior,
+                &format!("{REVIEW}/resume"),
+                json!({"handoff_operation_id":"prior-hold","operation_id":"resumed","evidence":"Resume"}),
+                NEXT,
+            );
+            let newer = prepare(
+                &mut prior,
+                "/tasks/historical/claim",
+                json!({"lease_seconds":900}),
+                OWNER,
+            );
+            prepare(
+                &mut prior,
+                &format!("{REVIEW}/submit"),
+                json!({"claim_id":newer["claim_id"],"generation":newer["generation"],
+                       "token":newer["token"],"revision":newer["revision"],"operation_id":"later-submit",
+                       "evidence":"Verified changes","artifact_head":HEAD}),
+                OWNER,
+            );
+            let direct = format!("{REVIEW}/receipts/prior-hold");
+            let lookup = format!(
+                "{REVIEW}/receipts/by-claim?claim={}&generation={}",
+                claim["claim_id"].as_str().unwrap(),
+                claim["generation"].as_str().unwrap(),
+            );
+            let original = call(&mut prior, &direct, None, OWNER).unwrap().body;
+            assert_eq!(original, release);
+            drop(prior);
+
+            let mut current = Connection::open(&path).unwrap();
+            migrate(&mut current).unwrap();
+            let recovered = call(&mut current, &lookup, None, OWNER);
+            assert_eq!(
+                recovered.map(|reply| reply.body).map_err(|err| err.status),
+                Ok(original.clone()),
+                "historical claim lookup after upgrading schema {old_version}"
+            );
+            assert_eq!(schema_version(&current).unwrap(), 52);
+            assert_eq!(
+                call(&mut current, &direct, None, OWNER).unwrap().body,
+                original
+            );
+
+            // Supported claim transitions cannot create a second release. Import
+            // an inconsistent row to verify that lookup fails closed anyway.
+            current
+                .execute(
+                    "INSERT INTO task_detached_review_receipts
+                 SELECT task_id, 'duplicate', actor, action, request_sha256,
+                        json_set(response, '$.operation_id', 'duplicate')
+                 FROM task_detached_review_receipts WHERE operation_id = 'prior-hold'",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(
+                call(&mut current, &lookup, None, OWNER)
+                    .err()
+                    .unwrap()
+                    .status,
+                409
+            );
+            assert_eq!(
+                call(&mut current, &direct, None, OWNER).unwrap().body,
+                original
+            );
+        }
+    }
+
+    #[test]
+    fn detached_release_index_collision_does_not_advance_schema() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..51] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 51).unwrap();
+        connection
+            .execute_batch(
+                "CREATE INDEX task_detached_release_receipts_by_claim
+             ON task_detached_review_receipts(operation_id)",
+            )
+            .unwrap();
+        assert!(migrate(&mut connection).is_err());
+        assert_eq!(schema_version(&connection).unwrap(), 51);
+
+        connection
+            .execute_batch("DROP INDEX task_detached_release_receipts_by_claim")
+            .unwrap();
+        migrate(&mut connection).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 52);
+        let index: String = connection.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name = 'task_detached_release_receipts_by_claim'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert!(index.contains("json_extract(response, '$.claim_id')"));
+        assert!(index.contains("WHERE action IN ('submit', 'hold')"));
+    }
+
+    #[test]
     fn jwt_expiry_is_independent_of_the_replay_deadline() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::new(directory.path().canonicalize().unwrap()).unwrap();

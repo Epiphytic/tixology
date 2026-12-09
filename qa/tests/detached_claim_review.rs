@@ -178,13 +178,50 @@ fn hold_names_next_owner_and_changes_requeue_under_new_generation() {
     let fresh = claim(&p);
     assert_ne!(fresh["generation"], old["generation"]);
     request(&p, 2, "submit", submit(&old, "stale-1"), 409);
-    request(&p, 2, "submit", submit(&fresh, "submit-2"), 200);
+    let submitted = request(&p, 2, "submit", submit(&fresh, "by-claim"), 200);
+    let bound_receipt = |claim: &Value, generation: &Value| {
+        format!(
+            "{REVIEW}/receipts/by-claim?claim={}&generation={}",
+            claim.as_str().unwrap(),
+            generation.as_str().unwrap(),
+        )
+    };
+    let old_receipt = bound_receipt(&old["claim_id"], &old["generation"]);
+    let fresh_receipt = bound_receipt(&fresh["claim_id"], &fresh["generation"]);
+    assert_eq!(p.check(2, "GET", &old_receipt, None, 200), held);
+    assert_eq!(p.check(2, "GET", &fresh_receipt, None, 200), submitted);
+    assert_eq!(
+        p.check(2, "GET", &format!("{REVIEW}/receipts/by-claim"), None, 200),
+        submitted,
+    );
+    p.check(1, "GET", &old_receipt, None, 404);
+    p.check(
+        2,
+        "GET",
+        &old_receipt.replace(TASK, "/tasks/successor"),
+        None,
+        404,
+    );
+    p.check(
+        2,
+        "GET",
+        &bound_receipt(&old["claim_id"], &fresh["generation"]),
+        None,
+        404,
+    );
+    p.check(
+        2,
+        "GET",
+        &format!("{REVIEW}/receipts/by-claim?claim=invalid"),
+        None,
+        400,
+    );
     let review = request(
         &p,
         3,
         "acquire",
         json!({
-        "handoff_operation_id":"submit-2","operation_id":"acq-2","lease_seconds":900}),
+        "handoff_operation_id":"by-claim","operation_id":"acq-2","lease_seconds":900}),
         200,
     );
     assert_eq!(
@@ -193,13 +230,25 @@ fn hold_names_next_owner_and_changes_requeue_under_new_generation() {
             3,
             "decision",
             json!({
-        "handoff_operation_id":"submit-2","operation_id":"changes-2","review_generation":review["review_generation"],
+        "handoff_operation_id":"by-claim","operation_id":"changes-2","review_generation":review["review_generation"],
         "decision":"changes_requested","evidence":"Fix QA finding"}),
             200
         )["state"],
         "requeued"
     );
     assert_ne!(claim(&p)["generation"], fresh["generation"]);
+    p.check(1, "POST", "/grants/role-2/revoke", None, 200);
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"former-claimant-reader","recipient":pubkey(2),"parent_id":"root-task",
+            "branch":"/task/reviewed/","actions":["read"],"delegable":false,
+        })),
+        201,
+    );
+    p.check(2, "GET", &old_receipt, None, 404);
 }
 
 #[path = "common/socket.rs"]
