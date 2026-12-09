@@ -5516,6 +5516,8 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :loopbackSpiffeMtlsQualificationChange a pr:;
 no: 115; :url <pull/115>; s: 'open';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
 ev: <pull/115/files>;
 i: 'spiffe-loopback-mtls-test-service', 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4';
 ev: c:911a0529f57a8d095a990dc2eba2f04d12d653c9,
@@ -5540,3 +5542,30 @@ in: :loopbackSpiffeMtlsQualificationChange;
 on: :spiffe, :verification;
 n: 'Use a real TLS handshake between a test client and the native listener on loopback to qualify certificate rejection and the verified peer identity. Keep the test CA, keys and listener private to each test and remove them at the end. Do not require a deployed edge or production certificates for this qualification.';
 ev: b:crates\/native\/src\/x509\/loopback.rs, qa:README.md\#loopback-spiffe-mtls.
+
+:history :includes :taskQueueCompletionSummaryChange.
+
+:taskQueueCompletionSummaryChange a pr:;
+l: 'feat(domain): report project-wide ticket completion under signed read authority';
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+n: 'PR 120 merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+f: :workflowLifecycleQualificationChange;
+on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
+n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
+n: 'In a dev forest export, the hourly build check found eleven top-level /task/<id>/ nodes and no node at /task/. An empty signed ready list and a subtree proof could not show that all tix were complete. The shared domain adds GET /tasks/queue-summary. The server counts all nodes below /task/ and their recorded completions in the request transaction.';
+v: 'Against native SQLite and local workerd at dd364f6, the three task_queue_summary tests failed with 404 route not found. With the change, cargo test --locked --manifest-path qa/Cargo.toml --test task_queue_summary passed all three tests on each host.';
+v: 'The tests make sure that grants on every existing top-level task root return 403 without counts. A delegated /task/ READ grant returns counts. The same signed request returns 403 after revocation of the ancestor grant. With an empty ready list, five tix in two roots gave total 5, completed 1 and remaining 4. Open, claimed, held and awaiting_review tix stayed in remaining. A /spec/ node was not counted.';
+v: 'One native tix and 512 imported Beads tix gave total 513 and completed 512. After the last imported tix completed, the read returned scope /task/, total 513, completed 513 and remaining 0. The median of 10 signed reads was 21.3 ms on the native debug build and 12.7 ms on local workerd.';
+n: 'The tests do not cover READ authority through a pool binding or an expired grant. The authority check uses the same live grant query for these cases.';
+ev: c:dd364f68b651d88397f98970a25145b39d4de4d2, c:87a12f80c4c503cda4151672b512adbe39ad8615,
+  b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/lib.rs, b:crates\/domain\/src\/authority.rs,
+  test:task_queue_summary.rs, st:, ht:, ot:.
+
+:requireRootReadForTerminalQueueEvidence a d:;
+l: 'Require root READ for whole-project completion evidence';
+in: :taskQueueCompletionSummaryChange;
+on: :taskQueueCompletionSummary, :authority;
+n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
+ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.

@@ -299,6 +299,16 @@ i: m:0034_workflow_terminal_closeout.sql;
 t: qa:workflow_closeout_preview.py;
 r:seeAlso :workflowTerminalCloseoutPreview.
 
+:taskQueueCompletionSummary a k:;
+u: :queue;
+l: 'Whole-project task completion summary';
+c: 'GET /tasks/queue-summary returns the JSON object scope, total, completed and remaining. The scope is always /task/. The route has no query or body parameters. The total counts each node with a path below /task/, from all top-level task roots. This includes imported tix and tix that have no lease or state record. The completed count includes only tix with a recorded completion. Open, claimed, held and awaiting_review tix stay in remaining. An empty ready queue does not prove completion.';
+c: 'The signer must have a live READ grant whose branch covers /task/. Grants on each existing top-level task root are not sufficient. A revoked ancestor grant removes this authority. A request without this authority returns 403 with only an error member and no counts. The grant check and the count use the same request transaction on native SQLite and local workerd.';
+c: 'A host without this route returns 404. A client must then treat completion as unproven. A client can use remaining 0 as whole-project terminal evidence only after HTTP 200 with scope /task/ and integer counts where remaining is total minus completed.';
+i: d:tasks.rs, d:lib.rs, d:authority.rs;
+t: q:task_queue_summary.rs;
+r:seeAlso :taskQueueCompletionSummaryChange, :authority, :imports, :beadsImports.
+
 :taskPriority a k:;
 u: :tasks;
 l: 'Numeric priority for tix scheduling';
@@ -2201,3 +2211,5 @@ t: <../ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_
 :workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.
 :workflowPluginQualification r:seeAlso :workflowBuilderReadyPreview.
 :migrations r:seeAlso :workflowBuilderReadyPreview.
+
+:taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.
