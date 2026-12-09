@@ -42,13 +42,13 @@ def cycles(lengths):
 
 
 def components(post, samples):
-    original = pack(cycles([2] * 8))
-    changed = pack(cycles([2] * 6 + [4]))
+    original = pack(cycles([2] * 128))
+    changed = pack(cycles([2] * 126 + [4]))
     first = stage(post, "components", 0, original)
     assert post(first, {}, samples=samples)["version"] == 1
     replacement = stage(post, "components", 1, changed, policy="trust_import")
     assert post(replacement, {}, samples=samples)["version"] == 2
-    reordered = pack(cycles([4] + [2] * 6))
+    reordered = pack(cycles([4] + [2] * 126))
     assert manifest(changed) != manifest(reordered)
     replay = post(stage(post, "components", 2, reordered), {}, samples=samples)
     assert replay["version"] == 2 and replay["result"]["skipped"] == 1

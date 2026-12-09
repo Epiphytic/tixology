@@ -132,6 +132,34 @@ fn root(parents: &[usize], mut node: usize) -> usize {
     node
 }
 
+// Count at most one statement beyond the row budget so a partially counted
+// final slice cannot advance the cursor. Group small slices without fetching
+// more than one slice worth of statements or bytes.
+const BLANK_SLICE_WINDOW: &str = "page AS (
+    SELECT slice,bytes FROM rdf_validation_blank
+     WHERE stage_id=?1 AND slice>=?2 AND {filter}
+     ORDER BY slice LIMIT ?3
+), totals AS (
+    SELECT slice, sum(bytes) OVER (ORDER BY slice) AS bytes,
+           count(*) OVER (ORDER BY slice) AS rows,
+           dense_rank() OVER (ORDER BY slice) AS slices
+      FROM page
+), last AS (
+    SELECT max(slice) AS slice FROM totals
+     WHERE (slice=(SELECT min(slice) FROM page) OR (rows<=?4 AND bytes<=?5 AND slices<=16))
+       AND ((SELECT count(*) FROM page)<=?4 OR slice<(SELECT max(slice) FROM page))
+)";
+
+fn slice_window_args(stage: &Stage, after: i64) -> [Value; 5] {
+    [
+        json!(stage.id),
+        json!(after),
+        json!(MAX_PART_STATEMENTS + 1),
+        json!(MAX_PART_STATEMENTS),
+        json!(MAX_PART_BYTES),
+    ]
+}
+
 impl Operation<'_> {
     // Look for a changed exact assertion before constructing match candidates.
     // This also handles large components when the labels themselves agree.
@@ -145,20 +173,21 @@ impl Operation<'_> {
         }
         let row = self
             .query(
-                "WITH next(slice) AS (
-                SELECT min(slice) FROM rdf_validation_blank
-                 WHERE stage_id=?1 AND slice>=?2 AND side=0
-             )
-             SELECT slice,EXISTS(
-                 SELECT 1 FROM rdf_validation_blank incoming
-                 WHERE incoming.stage_id=?1 AND incoming.slice=next.slice AND incoming.side=0
-                   AND NOT EXISTS (
-                     SELECT 1 FROM rdf_validation_blank previous
-                      WHERE previous.stage_id=?1 AND previous.side=1
-                        AND previous.statement=incoming.statement
-                   )
-             ) AS differs FROM next",
-                &[json!(stage.id), json!(blank.exact_after)],
+                &format!(
+                    "WITH {}
+                     SELECT last.slice,EXISTS(
+                         SELECT 1 FROM rdf_validation_blank incoming
+                          WHERE incoming.stage_id=?1 AND incoming.side=0
+                            AND incoming.slice BETWEEN ?2 AND last.slice
+                            AND NOT EXISTS (
+                                SELECT 1 FROM rdf_validation_blank previous
+                                 WHERE previous.stage_id=?1 AND previous.side=1
+                                   AND previous.statement=incoming.statement
+                            )
+                     ) AS differs FROM last",
+                    BLANK_SLICE_WINDOW.replace("{filter}", "side=0"),
+                ),
+                &slice_window_args(stage, blank.exact_after),
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
@@ -186,30 +215,43 @@ impl Operation<'_> {
             ..Comparison::default()
         });
         let rows = self.query(
-            "WITH next(slice) AS (
-                 SELECT min(slice) FROM rdf_validation_blank WHERE stage_id=?1 AND slice>=?2
-             )
-             SELECT blank.slice,blank.node,blank.bytes,
-                    CASE WHEN blank.bytes<=?3 THEN blank.statement END AS statement,
-                    EXISTS(SELECT 1 FROM rdf_validation_blank previous
-                         WHERE previous.stage_id=?1 AND previous.side=1
-                           AND previous.statement=blank.statement) AS shared
-               FROM next JOIN rdf_validation_blank blank
-                 ON blank.stage_id=?1 AND blank.slice=next.slice
-              WHERE blank.statement>='<'
-              ORDER BY blank.node,blank.statement",
-            &[
-                json!(stage.id),
-                json!(index.after_slice),
-                json!(MAX_PART_BYTES),
-            ],
+            &format!(
+                "WITH {}
+                 SELECT blank.slice,blank.node,blank.bytes,
+                        CASE WHEN blank.bytes<=?5 THEN blank.statement END AS statement,
+                        EXISTS(SELECT 1 FROM rdf_validation_blank previous
+                             WHERE previous.stage_id=?1 AND previous.side=1
+                               AND previous.statement=blank.statement) AS shared
+                   FROM last JOIN rdf_validation_blank blank
+                     ON blank.stage_id=?1 AND blank.slice BETWEEN ?2 AND last.slice
+                  WHERE blank.statement>='<'
+                  ORDER BY blank.slice,blank.node,blank.statement",
+                BLANK_SLICE_WINDOW.replace("{filter}", "statement>='<'"),
+            ),
+            &slice_window_args(stage, index.after_slice),
         )?;
-        let Some(first) = rows.first() else {
+        if rows.is_empty() {
             index.finish(&blank.parents)?;
             index.forest.parents.clear();
             return Ok(true);
-        };
-        let slice = first["slice"].as_i64().ok_or_else(Failure::internal)?;
+        }
+        for rows in rows.chunk_by(|a, b| a["slice"] == b["slice"]) {
+            let slice = rows[0]["slice"].as_i64().ok_or_else(Failure::internal)?;
+            self.index_blank_slice(stage, &blank.labels, &blank.parents, index, slice, rows)?;
+            index.after_slice = slice + 1;
+        }
+        Ok(false)
+    }
+
+    fn index_blank_slice(
+        &self,
+        stage: &Stage,
+        labels: &[BTreeMap<String, usize>; 2],
+        parents: &[Vec<usize>; 2],
+        index: &mut Comparison,
+        slice: i64,
+        rows: &[Value],
+    ) -> Result<(), Failure> {
         let side = (slice % 2) as usize;
         let mut ground = Vec::with_capacity(rows.len());
         let mut assertions = Vec::with_capacity(rows.len());
@@ -229,16 +271,16 @@ impl Operation<'_> {
                 .map_err(|_| Failure::internal())?;
             let triple = triple.as_ref();
             let subject = match triple.subject {
-                oxrdf::NamedOrBlankNodeRef::BlankNode(node) => blank.labels[side][node.as_str()],
+                oxrdf::NamedOrBlankNodeRef::BlankNode(node) => labels[side][node.as_str()],
                 _ => NAMED,
             };
             let object = match triple.object {
-                oxrdf::TermRef::BlankNode(node) => blank.labels[side][node.as_str()],
+                oxrdf::TermRef::BlankNode(node) => labels[side][node.as_str()],
                 _ => NAMED,
             };
             let node = row["node"].as_u64().ok_or_else(Failure::internal)? as usize;
             let component = index.components[side]
-                .entry(root(&blank.parents[side], node))
+                .entry(root(&parents[side], node))
                 .or_default();
             component.rows += 1;
             component.different |= row["shared"] != 1;
@@ -284,8 +326,7 @@ impl Operation<'_> {
                 json!(json!(incidence).to_string()),
             ],
         )?;
-        index.after_slice = slice + 1;
-        Ok(false)
+        Ok(())
     }
 
     fn read_long_blank_statement(

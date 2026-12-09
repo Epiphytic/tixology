@@ -520,6 +520,66 @@ fn validate_with_control_limit(host: &mut Host, route: &str) {
 }
 
 #[test]
+fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "late-blank-change";
+    let mut lines = Vec::new();
+    for index in 0..8159 {
+        let subject = if index % 256 == 0 {
+            format!("_:small{index}")
+        } else {
+            format!("<urn:s:{index:04}>")
+        };
+        lines.push(format!("{subject} <urn:p> <urn:o> .\n"));
+    }
+    let large = "x".repeat(41_000);
+    for index in 0..33 {
+        lines.push(format!("_:large{index} <urn:p> \"{large}{index:02}\" .\n"));
+    }
+    assert_eq!(lines.len(), 8192);
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        assert_eq!(parts.len(), 64);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,
+                "manifest":manifest,"policy":"trust_import",
+            }),
+            parts,
+        )
+    };
+    let original = upload_graph(&mut host, lines.concat(), 0);
+    validate(&mut host, ROOT, &original);
+    raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200);
+
+    let last = lines.last_mut().unwrap();
+    *last = last.replacen('x', "y", 1);
+    let candidate = upload_graph(&mut host, lines.concat(), 1);
+    for count in 1..=512 {
+        let reply = raw(
+            &mut host,
+            ROOT,
+            &format!("{candidate}/advance"),
+            vec![],
+            200,
+        );
+        if reply["validated"] == true {
+            eprintln!("64-part late blank change completed in {count} advances");
+            assert!(count <= 480, "validation required {count} advances");
+            assert_eq!(
+                raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
+                2
+            );
+            return;
+        }
+    }
+    panic!("validation exceeded the CLI's 512 advances");
+}
+
+#[test]
 fn staged_rdf_blank_search_resumes_its_frontier_across_work_slices() {
     let mut host = Host::new();
     host.bootstrap();
