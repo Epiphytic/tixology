@@ -5246,8 +5246,11 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
   :interruptedWorkerSupervisionRecoveryChange, :linkedWorktreeHandoffCheckpointChange,
   :acceptedTurnOutboxSelectorRecoveryChange.
 
-:slot3ReviewedRuntimeRecoveryChange a :Change;
-l: 'Recover supervised worker launches and handoffs';
+:slot3ReviewedRuntimeRecoveryChange a pr:;
+l: 'fix(agent-turn): recover interrupted claims and verify hook readiness';
+no: 108; :url <pull/108>; s: 'open';
+v: 'The 92 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.1 installation. The plugin manifests specify the same version.';
+ev: <pull/108/files>, c:0bd2d8d8dc7d80abd4c80f9689bc71c162276e0f;
 f: :workflowRoleStartupIntakeChange, :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :managedCodexHookPreflight, :supervisedWorkerLoop, :linkedWorktreeHandoffCheckpoint,
   :acceptedTurnOutboxSelectorRecovery, :ordinaryDetachedWorkerHandoff, rg:;

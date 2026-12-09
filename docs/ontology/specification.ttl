@@ -1820,7 +1820,7 @@ l: 'Create a handoff checkpoint from a linked worktree';
 c: 'The helper creates the temporary ref in a private bare repository in the checkpoint directory. That repository reads the source Git objects through a Git alternate. The helper removes the temporary repository after the bundle operation. It verifies the bundle in a separate empty repository.';
 i: h:scripts\/detached_handoff.py;
 t: qa:agent_turn.py;
-r:seeAlso :linkedWorktreeHandoffCheckpointChange.
+r:seeAlso :linkedWorktreeHandoffCheckpointChange, :slot3ReviewedRuntimeRecoveryChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
