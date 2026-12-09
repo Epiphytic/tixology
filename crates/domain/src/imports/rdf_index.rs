@@ -1,16 +1,79 @@
 use oxrdf::Triple;
 use oxttl::NTriplesParser;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{Failure, Operation};
+use tixology::rdf::packing::MAX_PART_STATEMENTS;
 
 const MAX_INDEX_BYTES: i64 = 128 * 1024 * 1024;
 const MAX_INDEX_ASSERTIONS: i64 = 256 * 1024;
 const MAX_INDEX_REVISIONS: i64 = 4096;
 const HEAD_HISTORY_WINDOW: i64 = 4096;
 
+#[derive(Deserialize, PartialEq)]
+struct NamedAssertion {
+    subject: String,
+    predicate: String,
+    object: String,
+}
+
 impl Operation<'_> {
+    pub(super) fn indexed_named_assertions_equal(
+        &self,
+        left: &str,
+        right: &str,
+    ) -> Result<bool, Failure> {
+        // Both sets have unique keys. Compare equal-sized pages in key
+        // order and advance both cursors only when the page matches.
+        let mut after = None;
+        loop {
+            let left_page = self.named_assertion_page(left, after.as_ref())?;
+            let right_page = self.named_assertion_page(right, after.as_ref())?;
+            if left_page != right_page {
+                return Ok(false);
+            }
+            if left_page.len() < MAX_PART_STATEMENTS {
+                return Ok(true);
+            }
+            after = left_page.into_iter().last();
+        }
+    }
+
+    fn named_assertion_page(
+        &self,
+        revision: &str,
+        after: Option<&NamedAssertion>,
+    ) -> Result<Vec<NamedAssertion>, Failure> {
+        let (subject, predicate, object) = after
+            .map(|key| {
+                (
+                    key.subject.as_str(),
+                    key.predicate.as_str(),
+                    key.object.as_str(),
+                )
+            })
+            .unwrap_or_default();
+        // The writer stores IRI subjects as <...> and blank subjects as _:...
+        self.query(
+            "SELECT subject,predicate,object FROM rdf_assertions
+             WHERE revision=?1 AND (subject,predicate,object)>(?2,?3,?4)
+                 AND subject>='<' AND subject<'=' AND object NOT GLOB '_:*'
+             ORDER BY subject,predicate,object LIMIT ?5",
+            &[
+                json!(revision),
+                json!(subject),
+                json!(predicate),
+                json!(object),
+                json!(MAX_PART_STATEMENTS),
+            ],
+        )?
+        .into_iter()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .collect()
+    }
+
     pub(super) fn create_rdf_index(
         &self,
         id: &str,
@@ -248,7 +311,8 @@ impl Operation<'_> {
         self.query(
             "INSERT INTO rdf_assertions(revision,subject,predicate,object,first_part)
              SELECT ?1, value->>0, value->>1, value->>2, ?3 FROM json_each(?2) WHERE true
-             ON CONFLICT(revision,subject,predicate,object) DO NOTHING",
+             ON CONFLICT(revision,subject,predicate,object) DO UPDATE SET first_part=excluded.first_part
+             WHERE excluded.first_part<rdf_assertions.first_part",
             &[json!(revision), json!(rows.to_string()), json!(part)],
         )?;
         Ok(())

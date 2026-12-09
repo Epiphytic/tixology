@@ -590,12 +590,15 @@ r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/be
 :rdfImports a k:;
 u: :imports;
 l: 'Source-owned RDF assertions and scoped Turtle export';
-c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 weighted search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: 'The service skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect.';
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
+t: qa:rdf_semantic_revisions.py, qa:run.py;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
-  :geasProjectionQualification, :immutableRdfRevisionIndex.
+  :geasProjectionQualification, :immutableRdfRevisionIndex, <docs/ontology/README.md>,
+  :semanticRdfRevisionComparisonChange.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -619,7 +622,7 @@ c: 'Claim intake describes a staged source by destination, source, version and d
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
-t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
+t: qa:rdf_semantic_revisions.py, ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
@@ -633,11 +636,12 @@ c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares ident
 c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
 c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
 c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
+c: 'A staged commit can compare indexes when every part has an index row and the active source version has a ready index revision. It then compares the named assertions of the two revisions in key order, in pages of 256 rows. Blank-node components are compared from the parsed graphs. If either index is unavailable, the service compares the parsed graphs, with the same result and budget. If a duplicate assertion occurs in more than one part, the index records the lowest part number for any part arrival order.';
 i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
   d:imports\/rdf.rs, d:imports\/stage.rs;
 t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
-  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>;
-r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :migrations.
+  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>, qa:rdf_semantic_revisions.py;
+r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :semanticRdfRevisionComparisonChange, :migrations.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;

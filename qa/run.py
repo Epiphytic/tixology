@@ -96,11 +96,22 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
 if __name__ == "__main__":
     from approval_tui import exercise as exercise_approval_terminal
     from bound_claim_next import exercise as exercise_bound_claim_next
+    from rdf_semantic_revisions import build_signer, exercise as exercise_rdf_semantics
     from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow-role-preview", action="store_true",
                         help="build both hosts with workflow preview and run managed workflow tests")
+    parser.add_argument("--rdf-semantic-only", action="store_true",
+                        help="run the signed RDF semantic revision checks on both hosts")
     args = parser.parse_args()
+    signer = build_signer()
+    for name, host in (("native", native), ("workerd", worker)):
+        exercise_rdf_semantics(
+            name, lambda state: host(state, workflow_role_preview=args.workflow_role_preview), signer
+        )
+    if args.rdf_semantic_only:
+        raise SystemExit
+
     features = ["--features", "workflow-role-preview"] if args.workflow_role_preview else []
     cli_manifest = ROOT / "crates/cli/Cargo.toml"
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
