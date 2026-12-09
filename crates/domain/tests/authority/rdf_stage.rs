@@ -506,7 +506,9 @@ fn staged_rdf_expiration_and_cancellation_free_owner_capacity() {
     let begin = |source: &str| json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
     let first = host.invoke(ROOT, "POST", BASE, begin("first"), 200);
     let second = host.invoke(ROOT, "POST", BASE, begin("second"), 200);
-    host.invoke(ROOT, "POST", BASE, begin("third"), 429);
+    host.invoke(ROOT, "POST", BASE, begin("third"), 200);
+    host.invoke(ROOT, "POST", BASE, begin("fourth"), 200);
+    host.invoke(ROOT, "POST", BASE, begin("fifth"), 429);
     let first_route = format!("{BASE}/{}", first["id"].as_str().unwrap());
     host.invoke(
         ROOT,
@@ -515,7 +517,7 @@ fn staged_rdf_expiration_and_cancellation_free_owner_capacity() {
         Value::Null,
         200,
     );
-    host.invoke(ROOT, "POST", BASE, begin("third"), 200);
+    host.invoke(ROOT, "POST", BASE, begin("fifth"), 200);
     host.conn
         .execute(
             "UPDATE rdf_stages SET expires_at = 0 WHERE id=?1",
@@ -524,13 +526,14 @@ fn staged_rdf_expiration_and_cancellation_free_owner_capacity() {
         .unwrap();
     let second_route = format!("{BASE}/{}", second["id"].as_str().unwrap());
     host.invoke(ROOT, "GET", &second_route, Value::Null, 404);
-    host.invoke(ROOT, "POST", BASE, begin("fourth"), 200);
+    host.invoke(ROOT, "POST", BASE, begin("sixth"), 200);
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
     assert_eq!(
         host.conn
             .query_row("SELECT count(*) FROM rdf_stages", [], |row| row
                 .get::<_, i64>(0))
             .unwrap(),
-        2
+        4
     );
 }
 
@@ -688,7 +691,8 @@ fn staged_rdf_reaps_expired_receipts_in_batches_and_restarts_an_expired_id() {
     for i in 0..40 {
         host.conn
             .execute(
-                "INSERT INTO rdf_stages
+                "INSERT INTO rdf_stages (id,owner,intent,automatic,destination,source,
+                     expected_version,manifest,policy,updated_at,bytes,expires_at,version,result)
                  SELECT ?1,owner,intent,automatic,destination,source,expected_version,manifest,
                         policy,updated_at,bytes,0,1,'{}'
                  FROM rdf_stages WHERE id=?2",
@@ -714,11 +718,13 @@ fn staged_rdf_reaps_expired_receipts_in_batches_and_restarts_an_expired_id() {
     // Older receipts fill the sweep, but the two expired uploads do not use
     // the owner's live upload quota.
     let fresh = host.invoke(ROOT, "POST", BASE, begin("fresh"), 200);
-    assert_eq!(remaining(&host), 27);
+    assert_eq!(remaining(&host), 42);
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(remaining(&host), 18);
     let restarted = host.invoke(ROOT, "POST", BASE, begin("expired"), 200);
-    assert_eq!(restarted["id"], expired["id"]);
+    assert_ne!(restarted["id"], expired["id"]);
     assert_eq!(restarted["missing"], json!([0]));
-    assert_eq!(remaining(&host), 11);
+    assert_eq!(remaining(&host), 18);
     host.invoke(
         ROOT,
         "POST",
@@ -727,5 +733,6 @@ fn staged_rdf_reaps_expired_receipts_in_batches_and_restarts_an_expired_id() {
         200,
     );
     host.invoke(ROOT, "POST", BASE, begin("another"), 200);
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
     assert_eq!(remaining(&host), 0);
 }

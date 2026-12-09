@@ -882,7 +882,9 @@ fn staged_rediscovery_binds_the_complete_transfer_identity() {
     grant("c1-peer", 3, "/spec/c1/");
     grant("c1-sibling", 4, "/spec/sibling/");
     let first = begin(&p, 2, payload.clone(), 200);
-    assert_eq!(begin(&p, 2, payload.clone(), 200), first);
+    let rediscovered = begin(&p, 2, payload.clone(), 200);
+    assert_eq!(rediscovered["id"], first["id"]);
+    assert!(rediscovered["expires_at"].as_i64() >= first["expires_at"].as_i64());
     let peer = begin(&p, 3, payload.clone(), 200);
     assert_ne!(peer["id"], first["id"]);
     let route = format!("{STAGE}/{}", first["id"].as_str().unwrap());
@@ -915,17 +917,50 @@ fn staged_rediscovery_binds_the_complete_transfer_identity() {
     let mut explicit = payload.clone();
     explicit["operation"] = json!("explicit-transfer");
     let named = begin(&p, 1, explicit.clone(), 200);
-    assert_eq!(begin(&p, 1, explicit.clone(), 200), named);
+    assert_eq!(begin(&p, 1, explicit.clone(), 200)["id"], named["id"]);
     explicit["expected_version"] = json!(1);
     begin(&p, 1, explicit, 409);
     let named_abort = format!("{STAGE}/{}/abort", named["id"].as_str().unwrap());
     p.check(1, "POST", &named_abort, None, 200);
 
+    let direct = begin(&p, 1, payload.clone(), 200);
+    for (field, value) in [
+        ("destination", json!("/spec/sibling/")),
+        ("source", json!("different")),
+        ("policy", json!("trust_import")),
+        ("updated_at", json!("2026-12-05T01:02:03Z")),
+        (
+            "manifest",
+            json!("54495852444631310000000575726e3a6100000000"),
+        ),
+    ] {
+        let mut changed = payload.clone();
+        changed[field] = value;
+        let isolated = begin(&p, 1, changed, 200);
+        assert_ne!(isolated["id"], direct["id"], "{field}");
+        let abort = format!("{STAGE}/{}/abort", isolated["id"].as_str().unwrap());
+        p.check(1, "POST", &abort, None, 200);
+    }
     let mut proposal = payload.clone();
     proposal["mode"] = json!("proposal");
     let proposal_stage = begin(&p, 1, proposal.clone(), 200);
-    assert_ne!(proposal_stage["id"], begin(&p, 1, payload, 200)["id"]);
-    assert_eq!(begin(&p, 1, proposal, 200), proposal_stage);
+    assert_ne!(proposal_stage["id"], direct["id"]);
+    assert_eq!(
+        begin(&p, 1, proposal.clone(), 200)["id"],
+        proposal_stage["id"]
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"c1-proposer", "parent_id":"root-spec", "recipient":common::pubkey(5),
+            "branch":"/spec/c1/", "actions":["read", "suggest"], "delegable":false,
+        })),
+        201,
+    );
+    begin(&p, 5, payload, 403);
+    assert_ne!(begin(&p, 5, proposal, 200)["id"], proposal_stage["id"]);
     let proposal_route = format!("{STAGE}/{}/commit", proposal_stage["id"].as_str().unwrap());
     p.check(1, "POST", &proposal_route, None, 409);
 
@@ -1030,4 +1065,131 @@ fn staged_quotas_charge_declared_bytes_before_parts_arrive() {
             if index < 8 { 200 } else { 429 },
         );
     }
+}
+
+#[test]
+fn staged_numbered_parts_preserve_exact_signed_bytes() {
+    use sha2::{Digest, Sha256};
+
+    const STAGE: &str = "/imports/rdf-stage";
+    const LIMIT: usize = 48 * 1024;
+    let p = Project::new();
+    p.bootstrap();
+    let prefix = b"<urn:s> <urn:p> \"";
+    let suffix = b"\" .\n";
+    let literal_bytes = LIMIT - prefix.len() - suffix.len();
+    // Each byte of U+0800 needs three decimal digits in the Worker and
+    // signing broker JSON arrays. Fill the last bytes without splitting it.
+    let mut part = prefix.to_vec();
+    part.extend("\u{0800}".repeat(literal_bytes / 3).as_bytes());
+    part.extend([b'x'].repeat(literal_bytes % 3));
+    part.extend(suffix);
+    assert_eq!(part.len(), LIMIT);
+
+    let mut manifest = b"TIXRDF11".to_vec();
+    manifest.extend(0u32.to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend((part.len() as u32).to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend(Sha256::digest(&part));
+    let encoded = manifest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let opened = p.check(1, "POST", STAGE, Some(json!({
+        "destination":"/spec/boundary/", "source":"raw", "expected_version":0, "manifest":encoded,
+    })), 200);
+    let stage = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+    let route = format!("{stage}/parts/0");
+    let part_status = |route: &str, bytes: &[u8]| {
+        let auth = p.signed(1, "POST", route, bytes);
+        p.send("POST", route, bytes, Some(&auth)).0
+    };
+    assert_eq!(part_status(&format!("{stage}/parts/00"), &part), 400);
+    assert_eq!(part_status(&format!("{stage}/parts/1"), &part), 400);
+    let mut changed = part.clone();
+    changed[5] = b'i';
+    assert_eq!(part_status(&route, &changed), 409);
+    let sig_for_original = p.signed(1, "POST", &route, &part);
+    assert_eq!(
+        p.send("POST", &route, &changed, Some(&sig_for_original)).0,
+        401
+    );
+    assert_eq!(p.check(1, "GET", &stage, None, 200)["missing"], json!([0]));
+    let first = p.send("POST", &route, &part, Some(&sig_for_original));
+    assert_eq!(first.0, 200);
+    let (status, replay) = p.send("POST", &route, &part, Some(&sig_for_original));
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&replay).unwrap()["missing"],
+        json!([])
+    );
+    let mut over = part.clone();
+    over.push(b'\n');
+    assert_eq!(part_status(&route, &over), 413);
+    assert_eq!(part_status(&route, &part), 200);
+    let committed = p.check(1, "POST", &format!("{stage}/commit"), None, 200);
+    assert_eq!(committed["version"], 1);
+    let exported = p.check(
+        1,
+        "POST",
+        &format!("{STAGE}/read"),
+        Some(json!({
+            "destination":"/spec/boundary/", "source":"raw", "version":1, "part":0,
+        })),
+        200,
+    );
+    assert_eq!(exported["turtle"].as_str().unwrap().as_bytes(), part);
+}
+
+#[test]
+fn staged_advance_is_scoped_and_leaves_publication_invisible() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let binding = json!({"destination":"/spec/advance/", "source":"progress"});
+    let mut begin = binding.clone();
+    begin["expected_version"] = json!(0);
+    begin["manifest"] = json!("54495852444631310000000000000000");
+    let opened = p.check(1, "POST", STAGE, Some(begin), 200);
+    let path = format!("{STAGE}/{}/advance", opened["id"].as_str().unwrap());
+    let unknown = format!("{STAGE}/{}/advance", "f".repeat(64));
+    assert_eq!(
+        p.check(2, "POST", &path, None, 404),
+        p.check(2, "POST", &unknown, None, 404),
+    );
+    let advanced = p.check(1, "POST", &path, None, 200);
+    assert_eq!(advanced["id"], opened["id"]);
+    assert_eq!(advanced["state"], "staged");
+    assert_eq!(advanced["missing"], json!([]));
+    assert_eq!(
+        p.check(1, "POST", &format!("{STAGE}/version"), Some(binding), 200)["version"],
+        0
+    );
+}
+
+#[test]
+fn staged_part_ingress_limit_is_route_specific() {
+    let project = Project::new();
+    project.bootstrap();
+    let upload = format!("/imports/rdf-stage/{}/parts/0", "0".repeat(64));
+    let request = |route: &str, body: &[u8]| {
+        let auth = project.signed(1, "POST", route, body);
+        project.send("POST", route, body, Some(&auth)).0
+    };
+    assert_eq!(request(&upload, &vec![b'x'; 48 * 1024]), 404);
+    assert_eq!(request(&upload, &vec![b'x'; 48 * 1024 + 1]), 413);
+
+    let mut begin = json!({
+        "destination": "/spec/c1/",
+        "source": "begin-limit",
+        "expected_version": 0,
+        "manifest": "54495852444631310000000000000000",
+    })
+    .to_string()
+    .into_bytes();
+    begin.resize(64 * 1024, b' ');
+    assert_eq!(request("/imports/rdf-stage", &begin), 200);
+    begin.push(b' ');
+    assert_eq!(request("/imports/rdf-stage", &begin), 413);
 }

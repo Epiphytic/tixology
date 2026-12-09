@@ -17,6 +17,7 @@ mod rdf_backfill;
 mod rdf_index;
 mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};
+pub use stage::{RDF_STAGE_EXPIRY_SCHEMA_VERSION, next_rdf_stage_deadline, reap_rdf_stages};
 #[cfg(test)]
 mod tests;
 

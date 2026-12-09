@@ -191,7 +191,7 @@ def check_upgrade(open_old, open_current, state, signer):
         "WHERE source='legacy' GROUP BY ready"
     )
     with sqlite3.connect(db_path) as db:
-        assert schema_version(db) == 48
+        assert schema_version(db) == 49
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'").fetchone()
         assert db.execute(progress).fetchone() == (0, 256)
     with open_current(state) as origin:
@@ -512,8 +512,8 @@ def check_index(state):
         assert db.execute("SELECT value FROM rdf_publication_sequence").fetchone() == (5,)
         assert db.execute(
             "SELECT count(DISTINCT revision) FROM rdf_assertions JOIN rdf_index_revisions ON revision=id "
-            "WHERE source='reuse'"
-        ).fetchone() == (2,)
+            "WHERE source='reuse' AND version=1 AND ready=1"
+        ).fetchone() == (1,)
         size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute(
             "PRAGMA page_size"
         ).fetchone()[0]

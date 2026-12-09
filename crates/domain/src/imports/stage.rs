@@ -4,11 +4,13 @@ use sha2::{Digest, Sha256};
 use tixology::rdf::packing::{MAX_PART_BYTES, ManifestV1, pack_v1};
 
 use super::{
-    Import, Policy, conflict, parse_time, rdf::read_graph, rdf_index::parse_rdf_part,
+    Import, Policy, conflict, parse_time,
+    rdf::read_graph,
+    rdf_index::{parse_rdf_part, sweep_retired_rdf_index},
     validate_binding,
 };
 use crate::{
-    Failure, Operation,
+    Db, Failure, Operation,
     authority::{APPEND, READ, SUGGEST, WRITE},
     forest::{not_found, tree},
 };
@@ -21,11 +23,12 @@ const MAX_RESERVED_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RESERVED_PROJECT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATEMENTS: usize = 8192;
 const MAX_LINKS: usize = 2048;
-const TTL: i64 = 7 * 24 * 60 * 60;
+const IDLE_TTL: i64 = 24 * 60 * 60;
+const RECEIPT_TTL: i64 = 7 * 24 * 60 * 60;
+pub const RDF_STAGE_EXPIRY_SCHEMA_VERSION: u32 = 49;
 const MAX_OPEN_PER_OWNER: i64 = 4;
 const MAX_OPEN_PER_PROJECT: i64 = 16;
 const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
-const STAGE_GC_BATCH: usize = 16;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
 const ARCHIVE_GC_BATCH: usize = 1;
 
@@ -131,6 +134,49 @@ fn transport_bytes(manifest: &ManifestV1) -> usize {
         .sum()
 }
 
+/// Return the next idle expiry or indicate that a retired transfer still has index rows.
+pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
+    let mut rows = db
+        .query(
+            "SELECT min(deadline) AS deadline FROM (
+            SELECT min(expires_at) AS deadline FROM rdf_stages
+            UNION ALL SELECT ?1 WHERE EXISTS (
+                SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1
+            )
+        )",
+            &[json!(now)],
+        )
+        .map_err(|_| Failure::internal())?;
+    Ok(rows.pop().ok_or_else(Failure::internal)?["deadline"].as_i64())
+}
+
+/// Collect one batch. At most 80 legacy parts, 24 stages and 24 index
+/// revisions are touched, including trigger updates. The index sweep below
+/// deletes up to 73 additional rows from one retired revision.
+pub fn reap_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    const READY: &str = "SELECT expired.id FROM rdf_stages expired
+        WHERE expired.expires_at<=?1
+          AND NOT EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
+        ORDER BY expired.expires_at,expired.id LIMIT 24";
+    let query = |sql: &str| {
+        db.query(sql, &[json!(now)])
+            .map_err(|_| Failure::internal())
+    };
+    query(
+        "DELETE FROM rdf_stage_parts WHERE (stage_id,part) IN (
+            SELECT expired.id, parts.part FROM rdf_stages expired
+            CROSS JOIN rdf_stage_parts parts ON parts.stage_id=expired.id
+            WHERE expired.expires_at<=?1
+            ORDER BY expired.expires_at,expired.id,parts.part LIMIT 80
+         )",
+    )?;
+    query(&format!(
+        "UPDATE rdf_index_revisions SET stage_gc=1 WHERE stage_id IN ({READY})"
+    ))?;
+    query(&format!("DELETE FROM rdf_stages WHERE id IN ({READY})"))?;
+    sweep_retired_rdf_index(db, true)
+}
+
 impl Operation<'_> {
     pub(crate) fn rdf_stage_capabilities() -> Value {
         json!({"protocol":PROTOCOL,"max_parts":MAX_PARTS,"max_bytes":MAX_BYTES,
@@ -142,6 +188,7 @@ impl Operation<'_> {
         destination: &str,
         source: &str,
         mode: Option<Mode>,
+        audit_mutation: bool,
     ) -> Result<(), Failure> {
         validate_binding(destination, source)?;
         let tree = tree(destination);
@@ -158,7 +205,7 @@ impl Operation<'_> {
         if !self.permitted(tree, destination, READ)? {
             return Err(not_found());
         }
-        if mode.is_some() && !self.permitted(tree, destination, mutation)? {
+        if mode.is_some() && !self.check_permission(tree, destination, mutation, audit_mutation)? {
             return Err(Failure::forbidden());
         }
         Ok(())
@@ -177,7 +224,12 @@ impl Operation<'_> {
 
     pub(crate) fn rdf_stage_version(&self) -> Result<Value, Failure> {
         let binding: Binding = self.parse()?;
-        self.stage_scope(&binding.destination, &binding.source, Some(Mode::Publish))?;
+        self.stage_scope(
+            &binding.destination,
+            &binding.source,
+            Some(Mode::Publish),
+            true,
+        )?;
         Ok(json!({"version":self.import_version(&binding.destination,&binding.source)?}))
     }
 
@@ -200,16 +252,21 @@ impl Operation<'_> {
         .transpose()
     }
 
-    fn owned_stage(&self, id: &str) -> Result<Stage, Failure> {
+    fn owned_stage(&self, id: &str, audit_mutation: bool) -> Result<Stage, Failure> {
         let stage = self.stage(id)?.ok_or_else(not_found)?;
-        self.stage_scope(&stage.destination, &stage.source, Some(stage.mode))
-            .map_err(|error| {
-                if error.status == 403 {
-                    not_found()
-                } else {
-                    error
-                }
-            })?;
+        self.stage_scope(
+            &stage.destination,
+            &stage.source,
+            Some(stage.mode),
+            audit_mutation,
+        )
+        .map_err(|error| {
+            if error.status == 403 {
+                not_found()
+            } else {
+                error
+            }
+        })?;
         Ok(stage)
     }
 
@@ -248,12 +305,33 @@ impl Operation<'_> {
     }
 
     pub(crate) fn rdf_stage_status(&self, id: &str) -> Result<Value, Failure> {
-        self.stage_response(&self.owned_stage(id)?)
+        self.stage_response(&self.owned_stage(id, true)?)
+    }
+
+    pub(crate) fn advance_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
+        self.parse_empty()?;
+        self.touch_rdf_stage(self.owned_stage(id, true)?)
+    }
+
+    fn touch_rdf_stage(&self, mut stage: Stage) -> Result<Value, Failure> {
+        let expires = self
+            .req
+            .now
+            .checked_add(IDLE_TTL)
+            .ok_or_else(Failure::internal)?;
+        if stage.version.is_none() && expires > stage.expires_at {
+            self.query(
+                "UPDATE rdf_stages SET expires_at=?2 WHERE id=?1",
+                &[json!(stage.id), json!(expires)],
+            )?;
+            stage.expires_at = expires;
+        }
+        self.stage_response(&stage)
     }
 
     pub(crate) fn begin_rdf_stage(&self) -> Result<Value, Failure> {
         let input: Begin = self.parse()?;
-        self.stage_scope(&input.destination, &input.source, Some(input.mode))?;
+        self.stage_scope(&input.destination, &input.source, Some(input.mode), true)?;
         if !(0..9_007_199_254_740_991).contains(&input.expected_version) {
             return Err(Failure::bad_request("invalid expected RDF version"));
         }
@@ -329,7 +407,7 @@ impl Operation<'_> {
                         "RDF operation source version changed",
                     ));
                 }
-                return self.stage_response(&stage);
+                return self.touch_rdf_stage(stage);
             }
         } else {
             // A committed retry can use either the original CAS base or the
@@ -353,35 +431,33 @@ impl Operation<'_> {
                 .pop();
             if let Some(row) = retry {
                 let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-                return self.rdf_stage_status(id);
+                return self.touch_rdf_stage(self.owned_stage(id, true)?);
             }
         }
         if active != input.expected_version {
             return Err(conflict(&input.source, "RDF source version changed"));
         }
 
-        // Bound reclamation of legacy parts to one upload.
-        self.query(
-            "DELETE FROM rdf_stages WHERE id=coalesce(
-                (SELECT expired.id FROM rdf_stages expired WHERE expired.expires_at<=?1
-                 AND EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
-                 ORDER BY expired.expires_at,expired.id LIMIT 1),
-                (SELECT stale.id FROM rdf_stages stale WHERE stale.automatic=1
-                 AND stale.version IS NULL AND stale.expected_version<>coalesce((
-                     SELECT current.version FROM import_graphs current
-                     WHERE current.destination=stale.destination AND current.source=stale.source
-                 ),0) ORDER BY stale.id LIMIT 1)
-             )",
-            &[json!(self.req.now)],
-        )?;
-        self.query(
-            "DELETE FROM rdf_stages WHERE id IN (
-                SELECT expired.id FROM rdf_stages expired WHERE expired.expires_at<=?1
-                AND NOT EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
-                ORDER BY expired.expires_at,expired.id LIMIT ?2
-            )",
-            &[json!(self.req.now), json!(STAGE_GC_BATCH - 1)],
-        )?;
+        // A new automatic transfer for this binding supersedes an open
+        // automatic transfer whose expected source version has changed.
+        if automatic {
+            self.query(
+                "UPDATE rdf_stages SET expires_at=?1 WHERE id=(
+                    SELECT id FROM rdf_stages
+                    WHERE owner=?2 AND destination=?3 AND source=?4 AND mode=?5
+                      AND automatic=1 AND version IS NULL AND expected_version<>?6 AND expires_at>?1
+                    ORDER BY expires_at,id LIMIT 1
+                )",
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    json!(input.destination),
+                    json!(input.source),
+                    json!(input.mode),
+                    json!(active),
+                ],
+            )?;
+        }
         self.reap_unpinned_rdf_publications()?;
         self.sweep_rdf_index()?;
         let quotas = self
@@ -409,7 +485,7 @@ impl Operation<'_> {
         let expires = self
             .req
             .now
-            .checked_add(TTL)
+            .checked_add(IDLE_TTL)
             .ok_or_else(Failure::internal)?;
         let row = self.query(
             "INSERT INTO rdf_stages (id,owner,intent,automatic,destination,source,expected_version,
@@ -429,7 +505,8 @@ impl Operation<'_> {
     }
 
     pub(crate) fn put_rdf_stage_part(&self, id: &str, part: &str) -> Result<Value, Failure> {
-        let stage = self.owned_stage(id)?;
+        let fresh_event = self.record_event()?;
+        let stage = self.owned_stage(id, fresh_event)?;
         let parsed = manifest(&stage.manifest)?;
         let index = part
             .parse::<usize>()
@@ -442,12 +519,23 @@ impl Operation<'_> {
         if self.req.body.len() != descriptor.byte_length as usize || digest != descriptor.digest {
             return Err(conflict(&stage.source, "RDF part does not match manifest"));
         }
+        if !fresh_event {
+            let response = self.stage_response(&stage)?;
+            if response["missing"]
+                .as_array()
+                .ok_or_else(Failure::internal)?
+                .contains(&json!(index))
+            {
+                return Err(Failure::new(409, "mutation event already consumed"));
+            }
+            return Ok(response);
+        }
         let content = std::str::from_utf8(&self.req.body)
             .map_err(|_| Failure::bad_request("RDF part is not UTF-8"))?;
         if stage.version.is_none() {
             self.store_staged_rdf_part(&stage, index, content, descriptor.statements as usize)?;
         }
-        self.stage_response(&stage)
+        self.touch_rdf_stage(stage)
     }
 
     fn store_staged_rdf_part(
@@ -524,7 +612,7 @@ impl Operation<'_> {
 
     pub(crate) fn commit_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
-        let stage = self.owned_stage(id)?;
+        let stage = self.owned_stage(id, true)?;
         if stage.mode == Mode::Proposal {
             return Err(Failure::new(
                 409,
@@ -597,9 +685,19 @@ impl Operation<'_> {
                 &document,
             )?;
         }
+        let expires = self
+            .req
+            .now
+            .checked_add(RECEIPT_TTL)
+            .ok_or_else(Failure::internal)?;
         self.query(
-            "UPDATE rdf_stages SET version=?2,result=?3 WHERE id=?1",
-            &[json!(id), json!(version), json!(result.to_string())],
+            "UPDATE rdf_stages SET version=?2,result=?3,expires_at=?4 WHERE id=?1",
+            &[
+                json!(id),
+                json!(version),
+                json!(result.to_string()),
+                json!(expires),
+            ],
         )?;
         self.query(
             "DELETE FROM rdf_stage_parts WHERE stage_id=?1",
@@ -707,20 +805,27 @@ impl Operation<'_> {
 
     pub(crate) fn abort_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
-        let stage = self.owned_stage(id)?;
+        let stage = self.owned_stage(id, true)?;
         if stage.version.is_some() {
             return Err(conflict(
                 &stage.source,
                 "committed RDF staging cannot be cancelled",
             ));
         }
-        self.query("DELETE FROM rdf_stages WHERE id=?1", &[json!(id)])?;
+        self.query(
+            "UPDATE rdf_stages SET expires_at=?2 WHERE id=?1",
+            &[json!(id), json!(self.req.now)],
+        )?;
+        self.query(
+            "UPDATE rdf_index_revisions SET stage_id=NULL,retired=1,stage_gc=1 WHERE stage_id=?1",
+            &[json!(id)],
+        )?;
         Ok(json!({"id":id,"state":"aborted"}))
     }
 
     pub(crate) fn read_rdf_publication_part(&self) -> Result<Value, Failure> {
         let read: PartRead = self.parse()?;
-        self.stage_scope(&read.destination, &read.source, None)?;
+        self.stage_scope(&read.destination, &read.source, None, false)?;
         if !(1..=9_007_199_254_740_991).contains(&read.version) || read.part >= MAX_PARTS {
             return Err(Failure::bad_request("invalid published RDF part selector"));
         }
