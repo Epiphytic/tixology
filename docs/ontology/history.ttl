@@ -5514,12 +5514,13 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :codexHookTrustErrorEvidenceChange.
 
-:codexHookTrustErrorEvidenceChange a :Change;
-l: 'Record the Codex hook trust_error evidence after a same-cache upgrade';
+:codexHookTrustErrorEvidenceChange a pr:;
+l: 'test(plugin): identify native hook trust errors across upgrades';
+no: 121; :url <pull/121>; s: 'open'; ev: <pull/121/files>, c:4fd7ff84ee8e8bdd8556875709f6e5f042495224;
 i: 'codex-plugin-cache-upgrade-continuity';
 f: :nativeCodexHookUpgradeQualification, :codexHookCacheContinuityChange;
 on: :codexHookUpgradeReview, :verification, rg:;
-n: 'Awaiting a PR number on branch fix/cache-hook-continuity-dec09 from dd364f6. Associate this change with its pull request when the pull request opens.';
+n: 'PR 121 records the native observations and diagnostic from base dd364f6.';
 n: 'Add the --trace-hook-launch option to qa/codex_hook_upgrade.py. The option sets RUST_LOG to codex_hooks::engine::command_runner=trace and LOG_FORMAT to json for the native host and shows its standard error. Without the option, the fixture discards standard error as before. The option adds diagnostics only. It changes no hook selection, receipt check or continuity result.';
 n: 'The QA guide states that continuity requires Stop and PostToolUse to complete once each from the original approved release after the upgrade. In a fresh session, the changed hooks must require review and complete after native approval.';
 n: 'This change records evidence only. It contains no correction of hook continuity. On macOS, Codex CLI 0.174.0 and 0.175.0 passed the fresh-session checks and failed the continuity check. Both original hooks reported No such file or directory (os error 2). The command runner trace gave hook.command_outcome=trust_error. The host checks the content of the removed original cache directory before it starts the hook command. A separate Codex home for the active session kept both original hooks complete. The upstream defect remains open, and the continuity hold remains in effect.';
