@@ -4499,7 +4499,7 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 :history :includes :workflowRoleHoldQualificationChange.
 
 :workflowRoleHoldQualificationChange a pr:;
-no: 135; :url <pull/135>; s: 'open';
+no: 135; :url <pull/135>; s: 'merged'; m: c:ae4ab473adbd8253bc2f2ebbd316b9a7c8c77f65; at: '2026-12-09T19:50:53Z'^^dt:;
 ev: <pull/135/files>, c:5df9f6c6cdc89a628f1bdfa7635e99ea553d3c6e, c:7147292af61a4017d96875486fc2b3f9f4e887e3;
 l: 'Qualify holds for review and integration roles';
 i: 'workflow-handoffs-2a';
@@ -5592,12 +5592,25 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
 
 :history :includes :boundedRdfStagingChange.
 
+:history :includes :repositoryHistoryPublicationCapacityChange.
+
+:repositoryHistoryPublicationCapacityChange a pr:;
+no: 166; :url <pull/166>; s: 'open';
+l: 'fix(deploy): publish and verify repository histories beyond one source';
+i: 'repository-history-publication-capacity';
+f: :boundedRdfStagingChange;
+on: :repositoryHistorySnapshots, :repositoryOntologies, :resumableRdfPublication, :rdfPublicationPreflightV1, rg:;
+n: 'The pinned CLI packed the merged PR 114 history into 8,191 statements and the PR 117 history into 8,277. One transfer accepts at most 8,192. The new repository publisher preserves the historical direct source format where it fits. Larger snapshots publish verified immutable shards before exposing the manifest. Operators distribute and qualify the signed reader with each consumer before switching the writer.';
+v: 'Disposable SQLite and local workerd qualified the pinned CLI with the direct PR 114 graph and the reconstructed PR 117 graph, repeat reads, boundary rejection and interrupted writes. Signed 1934 records a separate 2,657,194-byte graph containing 4,096 statements. Interrupted publication, restart, replay and reconstruction passed on both hosts in 8.70 and 8.19 seconds respectively. These are local service qualification results.';
+ev: <pull/166/files>, c:dcdffcf369b89aeac9813c1c99d894485bba9c13, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1885>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1933>, qa:repository_history_publication.py;
+:verifiedBy qa:repository_history_publication.py, test:repository_ontology.rs.
+
 :boundedRdfStagingChange a pr:;
 v: 'The complete claim-review and detached-claim-review suites on the corrected integration passed 13 tests on SQLite and 13 on workerd.';
 v: 'The hosted handoffs fixture expired its two-second predecessor before signed review acquisition. A controlled three-second delay reproduced HTTP 409 on SQLite and workerd. With a 15-second lease the fixture polls signed readiness until expiry and verifies that the same signer acquires a different generation and cannot replay the stale review. The delayed case passed in 15.85 seconds on SQLite and 15.60 seconds on workerd.';
 ev: <https://github.com/Epiphytic/tixology/actions/jobs/148380441257>, test:claim_review.rs;
 l: 'feat(api): stage RDF transfers under bounded project quotas';
-no: 114; :url <pull/114>; s: 'open';
+no: 114; :url <pull/114>; s: 'merged'; m: c:de2a037ad20932e39d43482d401ec027ca1e552c; at: '2026-12-09T19:58:28Z'^^dt:;
 v: 'On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.';
 ev: c:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3, <actions/runs/48290064761/job/148254875526>;
 i: 'rdf-publication-c1';
@@ -6568,7 +6581,7 @@ ev: <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_nativ
 :spiffeLoopbackEdgeEvidenceChange a pr:;
 n: 'PR 115 supplied the test-only loopback service on main at 877984aa. This qualification reports local client and server verification against that service.';
 ev: c:877984aab3a1426f5e46251a3bc506ef280ac01e;
-no: 151; :url <pull/151>; s: 'open';
+no: 151; :url <pull/151>; s: 'merged'; m: c:a67617450d391045e2d70dea0fb75261ff1243e2; at: '2026-12-09T19:24:54Z'^^dt:;
 v: 'Signed original-ticket submission 1558 identifies fb1d0ef6 as the local qualification evidence; signed 1561 records the subsequent fixture verification. PR 115 merged the implementation fixture at 877984aa.';
 ev: <pull/151/files>, c:554a7f307f28d26e790f14162a8acc223d90848d, c:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e, <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1560>;
 l: 'docs(qa): record the original SPIFFE loopback qualification';
