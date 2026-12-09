@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -24,7 +25,7 @@ TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
 KEY = re.compile(r"[a-f0-9]{64}")
 TASK_PATH = re.compile(r"/task/(?:[A-Za-z0-9_.-]+/)+")
 OBSERVATION_ERRORS = (OSError, KeyError, TypeError, ValueError, RuntimeError, AssertionError,
-                      subprocess.SubprocessError)
+                      subprocess.SubprocessError, sqlite3.Error)
 PROBED_ENV = {b"TIXOLOGY_TURN_BINDING", b"TIXOLOGY_CLAIM_CONTEXT", b"TIXOLOGY_ACTIVITY_RUN",
               b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE", b"TIXOLOGY_ACTIVITY_WORKTREE"}
 TRACE_BYTES = 1024 * 1024

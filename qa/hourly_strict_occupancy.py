@@ -2,11 +2,13 @@
 
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from contextlib import closing
+from unittest.mock import Mock, patch
 
 from hourly_build_supervision import BINDING, GEN, HOST, OWNER, current, deployment, hourly, native, snapshot
 
@@ -31,6 +33,36 @@ def inspect(*rows, **extra):
 
 
 class StrictOccupancyTests(unittest.TestCase):
+    def test_locked_handoff_journal_leaves_slot_unverified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = object.__new__(native.Pool)
+            pool.root = Path(directory)
+            slot = pool.root / "slot-1"
+            binding = slot / "loop" / "claim-current" / "binding.json"
+            binding.parent.mkdir(parents=True)
+            binding.write_text(json.dumps(dict(BINDING, origin=native.DEV[0], project=native.DEV[1])))
+            (slot / "supervisor.pid").write_text("123")
+            pool.guardian = Mock()
+            pool.guardian.selected.return_value = {"public_key": OWNER}
+            pool.check_signer = Mock()
+            status = dict(current()["signed"], path="/task/build/")
+            pool.guardian.signed_command.return_value = status
+
+            def read_journal(path, bound):
+                with closing(sqlite3.connect(path.with_suffix(".json.sqlite3"), timeout=0)) as reader:
+                    reader.execute("SELECT payload FROM handoff").fetchone()
+
+            pool.guardian.armed.side_effect = read_journal
+            with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as writer:
+                writer.execute("CREATE TABLE handoff(payload TEXT)")
+                writer.execute("BEGIN EXCLUSIVE")
+                with patch.object(native, "eligible_queue", return_value=[]):
+                    row, settled = pool.observe_slot(1, {}, {}, [])
+            self.assertFalse(row["scope_verified"])
+            self.assertEqual(row["status_error"], "OperationalError")
+            self.assertEqual(settled, [])
+            self.assertEqual(inspect(row, worker(2), worker(3))["state"], "unresolved")
+
     def test_idle_human_block_and_gate_fail_with_other_active_workers(self):
         for fields in ({}, {"human_block": True}, {"role_work": "awaiting_review"}):
             with self.subTest(fields=fields):

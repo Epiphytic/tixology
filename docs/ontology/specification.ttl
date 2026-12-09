@@ -771,6 +771,7 @@ r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecove
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md, doc:native-pool-supervisor-recovery.md.
 
 :hourlyBuildSupervision a k:;
+c: 'An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.';
 u: :agentWorkflows;
 l: 'Hourly supervision of native build work';
 c: 'The hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree and its output must show that operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.';
