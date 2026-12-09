@@ -423,3 +423,56 @@ fn detached_review_queue_handoff_cursor_can_fetch_second_page_in_scope() {
     assert_eq!(tail["reviews"][0]["task_id"], "page-50");
     assert!(tail["next"].is_null());
 }
+
+#[test]
+fn independent_roles_enroll_and_read_back_after_detached_release() {
+    const GRANTS: &str = "/grants?replay=exact";
+    const OPERATION: &str = "late-role-release";
+    let p = setup();
+    let lease = claim(&p);
+    let receipt = request(&p, 2, "submit", submit(&lease, OPERATION), 200);
+    let receipt_path = format!("{REVIEW}/receipts/{OPERATION}");
+    assert_eq!(p.check(2, "GET", &receipt_path, None, 200), receipt);
+    p.check(1, "GET", &receipt_path, None, 404);
+
+    let queue = p.check(1, "GET", "/tasks/detached-review/queue", None, 200);
+    let pending = &queue["reviews"][0];
+    assert_eq!(pending["path"], "/task/reviewed/");
+    assert_eq!(pending["claim_id"], lease["claim_id"]);
+    assert_eq!(pending["generation"], lease["generation"]);
+    assert_eq!(pending["handoff_operation_id"], OPERATION);
+    assert_eq!(pending["artifact_head"], HEAD);
+
+    p.check(6, "GET", REVIEW, None, 404);
+    p.check(7, "GET", REVIEW, None, 404);
+    for (key, action) in [(6, "approve"), (7, "write")] {
+        let grant = json!({
+            "id":format!("late-role-{key}"), "recipient":pubkey(key), "parent_id":"root-task",
+            "branch":"/task/reviewed/", "actions":["read",action], "delegable":false,
+        });
+        let issued = p.check(1, "POST", GRANTS, Some(grant.clone()), 201);
+        assert_eq!(p.check(1, "POST", GRANTS, Some(grant), 201), issued);
+        let readback = p.check(key, "GET", REVIEW, None, 200);
+        assert_eq!(readback["handoff_operation_id"], OPERATION);
+        assert_eq!(readback["generation"], lease["generation"]);
+        assert_eq!(readback["artifact_head"], HEAD);
+        p.check(key, "GET", "/tasks/successor/status", None, 404);
+    }
+    let acquire = json!({
+        "handoff_operation_id":OPERATION, "operation_id":"late-review", "lease_seconds":900,
+    });
+    request(&p, 7, "acquire", acquire.clone(), 403);
+    let review = request(&p, 6, "acquire", acquire, 200);
+    assert_eq!(review["reviewer"], pubkey(6));
+    assert_eq!(review["generation"], lease["generation"]);
+    let decision = json!({
+        "handoff_operation_id":OPERATION, "operation_id":"late-decision",
+        "review_generation":review["review_generation"], "decision":"accepted",
+        "evidence":"Verified the artifact after release.",
+    });
+    assert_eq!(
+        request(&p, 6, "decision", decision, 200)["state"],
+        "accepted"
+    );
+    assert_eq!(p.check(7, "GET", REVIEW, None, 200)["state"], "accepted");
+}

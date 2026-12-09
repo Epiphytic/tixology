@@ -1,0 +1,200 @@
+"""Test trusted Codex worker hooks with an isolated local Responses provider."""
+
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+
+from agent_turn import PLUGIN
+
+sys.path.insert(0, str(PLUGIN / "scripts"))
+from codex_preflight import SigningPreflightBlocked, exchange, probe_command, verify_worker_hooks
+from intake import CONTEXT, launch_environment, prepare_command, require_startup, save_payload, session_receipt
+
+
+PROMPT = "Reply to the synthetic worker prompt."
+TASK = "Synthetic worker startup receipt."
+
+
+class Provider(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/v1/responses" and not self.headers.get("Authorization")
+        length = int(self.headers["Content-Length"])
+        assert 0 < length < 1024 * 1024
+        request = json.loads(self.rfile.read(length))
+        text = [
+            content.get("text", "")
+            for message in request["input"]
+            for content in message.get("content", [])
+        ]
+        self.server.observations.append((any(TASK in item for item in text), text.count(PROMPT)))
+        response = {"type": "response.completed", "response": {"id": "resp_fixture", "output": []}}
+        wire = f"data: {json.dumps(response)}\n\n".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(wire)))
+        self.end_headers()
+        self.wfile.write(wire)
+
+    def log_message(self, *_args):
+        pass
+
+
+@contextmanager
+def fixture_provider():
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        server.observations = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@contextmanager
+def fixture_app_server(command, cwd, env):
+    with subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, encoding="utf-8",
+    ) as process:
+        timer = threading.Timer(10, process.kill)
+        timer.start()
+        try:
+            exchange(process, "initialize", {"clientInfo": {"name": "startup-fixture", "version": "1"}}, 0)
+            exchange(process, "initialized")
+            yield process
+        finally:
+            timer.cancel()
+            process.kill()
+            timer.join()
+
+
+def trust_fixture_hooks(codex, cwd, env, config):
+    with fixture_app_server([codex, "app-server"], cwd, env) as process:
+        [entry] = exchange(process, "hooks/list", {"cwds": [str(cwd)]}, 1)["data"]
+    assert not entry["errors"] and entry["hooks"]
+    with config.open("a", encoding="utf-8") as stream:
+        for hook in entry["hooks"]:
+            # Install trust only in this disposable home for the local fixture plugin.
+            assert hook["pluginId"] == "agent-turn@tixology"
+            digest = re.match(r"sha256:[0-9a-f]{64}", hook["currentHash"])[0]
+            stream.write(f'\n[hooks.state.{json.dumps(hook["key"])}]\ntrusted_hash="{digest}"\n')
+
+
+def fake_turn_service(root):
+    binary = root / "tix"
+    database = root / "receipt.sqlite3"
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sqlite3, sys\n"
+        "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
+        "turn_id = json.load(sys.stdin)['turn_id']\n"
+        f"with sqlite3.connect({str(database)!r}) as db:\n"
+        "    db.execute('CREATE TABLE IF NOT EXISTS receipts (turn TEXT PRIMARY KEY, attempts INTEGER)')\n"
+        "    fresh = db.execute('INSERT OR IGNORE INTO receipts VALUES (?, 0)', (turn_id,)).rowcount\n"
+        "    db.execute('UPDATE receipts SET attempts = attempts + 1 WHERE turn = ?', (turn_id,))\n"
+        "sys.exit(3 if fresh else 0)\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    return binary, database
+
+
+def main():
+    codex = shutil.which("codex")
+    if not codex:
+        raise SystemExit("Install Codex to run this fixture.")
+    repo = PLUGIN.parents[1]
+    with tempfile.TemporaryDirectory(prefix="tix-codex-startup-") as tmp, fixture_provider() as server:
+        root = Path(tmp).resolve()
+        workspace = root / "worker"
+        workspace.mkdir()
+        config_home = root / "codex-home"
+        config_home.mkdir(mode=0o700)
+        env = {"PATH": os.environ["PATH"], "HOME": str(root), "CODEX_HOME": str(config_home)}
+        subprocess.run([codex, "plugin", "marketplace", "add", str(repo)],
+                       cwd=workspace, env=env, check=True, capture_output=True, timeout=20)
+        install = subprocess.run([codex, "plugin", "add", "agent-turn@tixology", "--json"],
+                                 cwd=workspace, env=env, check=True, capture_output=True, timeout=20)
+        installed = Path(json.loads(install.stdout)["installedPath"])
+        subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed], check=True)
+        config = config_home / "config.toml"
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write(
+                f'\n[model_providers.fixture]\nname="fixture"\n'
+                f'base_url="http://127.0.0.1:{server.server_port}/v1"\n'
+                'wire_api="responses"\nrequest_max_retries=0\nstream_max_retries=0\n'
+            )
+        trust_fixture_hooks(codex, workspace, env, config)
+        binding = root / "binding.json"
+        binding.write_text(json.dumps({"project": "fixture", "ticket": "worker", "claim": "fixture"}))
+        binding.chmod(0o600)
+        context = root / "context.json"
+        save_payload(context, {"task": {"title": TASK}, "context": {}, "intake": {}})
+        binary, database = fake_turn_service(root)
+        env.update({
+            CONTEXT: str(context), "TIXOLOGY_TURN_BINDING": str(binding),
+            "TIXOLOGY_PROFILE": "fixture", "TIXOLOGY_TURN_BINARY": str(binary),
+        })
+        host = [codex, "-a", "never", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
+                "--disable", "apps", "-c", 'model_provider="fixture"', "-m", "gpt-5.4"]
+        # Discovery in a plain installer view passes on the same home.
+        with fixture_app_server([codex, "app-server"], workspace, env) as process:
+            verify_worker_hooks(process, workspace)
+        disabled = [*host, "--disable", "codex_hooks", PROMPT]
+        with fixture_app_server(probe_command(disabled), workspace, env) as process:
+            try:
+                verify_worker_hooks(process, workspace)
+            except SigningPreflightBlocked as error:
+                assert "Codex worker hooks are unavailable" in str(error)
+            else:
+                raise AssertionError("The worker preflight accepted disabled hooks.")
+
+        # Exercise the failure that an unguarded launch would encounter.
+        disabled_env = launch_environment(disabled, binding, managed=True, env=env)
+        subprocess.run(prepare_command(disabled, disabled_env), cwd=workspace, env=disabled_env,
+                       stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=30)
+        try:
+            require_startup(disabled_env)
+        except ValueError as error:
+            assert "intake startup hook did not run" in str(error)
+        else:
+            raise AssertionError("The disabled startup hook created a receipt.")
+        assert server.observations == [(False, 1)] and not session_receipt(binding).exists()
+        assert not database.exists() and not binding.with_suffix(".json.sqlite3").exists()
+
+        # Restore the launch configuration and use the same private binding.
+        host = [*host, PROMPT]
+        with fixture_app_server(probe_command(host), workspace, env) as process:
+            verify_worker_hooks(process, workspace)
+        env = launch_environment(host, binding, managed=True, env=env)
+        subprocess.run(prepare_command(host, env), cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+                       check=True, capture_output=True, timeout=30)
+        require_startup(env)
+        assert server.observations == [(False, 1), (True, 1)], server.observations
+        assert session_receipt(binding).is_file()
+        # The first Stop delivery commits and loses its response. Two retry commands
+        # produce one replay and one durable service receipt.
+        hook = installed / "scripts/turn-update.py"
+        for _ in range(2):
+            subprocess.run([sys.executable, hook, "retry"], cwd=workspace, env=env,
+                           check=True, capture_output=True, timeout=10)
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT attempts FROM receipts").fetchall() == [(2,)]
+        with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
+            assert db.execute("SELECT delivery FROM updates").fetchall() == [("accepted",)]
+        print("Trusted preflight, disabled hooks, restored startup, and one-effect Stop replay passed.")
+
+
+if __name__ == "__main__":
+    main()

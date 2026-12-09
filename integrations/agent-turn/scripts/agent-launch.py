@@ -170,13 +170,13 @@ def main(arguments):
                 require_bound_claim_read(binary)
 
         def launch_ticket(env, binding):
-            signing_preflight(binary, host, env)
+            signing_preflight(binary, host, env, worker_hooks=True)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
-                     lambda: signing_preflight(binary, host), launch_ticket)
+                     lambda: signing_preflight(binary, host, worker_hooks=True), launch_ticket)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")

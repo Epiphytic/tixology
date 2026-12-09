@@ -5459,6 +5459,255 @@ ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
 
+
+:history :includes :slot3ReviewedRuntimeRecoveryChange, :b2CodexStartupReceiptChange,
+  :interruptedWorkerSupervisionRecoveryChange, :linkedWorktreeHandoffCheckpointChange,
+  :acceptedTurnOutboxSelectorRecoveryChange, :retainedOutboxReconciliationBudgetChange.
+
+:slot3ReviewedRuntimeRecoveryChange a pr:;
+l: 'fix(agent-turn): recover interrupted claims and verify hook readiness';
+no: 108; :url <pull/108>; s: 'open';
+n: 'The two plugin manifests now specify 0.13.2 so the recovery update can follow the 0.13.1 process identity update. Reconciliation records the merges of PRs 105 and 110.';
+ev: <pull/108>, <pull/107>;
+v: 'The hold replay regression verifies that the supervisor archives the acknowledged original journal and preserves its exit record after the same claim resumes and releases.';
+ev: <pull/108>, qa:agent_turn.py;
+v: 'Before the bounded reconciliation change, all 94 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.2 installation. The native upgrade fixture verified ordinary trust and fresh-turn delivery after upgrading from 0.13.1 to 0.13.2. Both manifests specify 0.13.2.';
+ev: <pull/108/files>, c:0bd2d8d8dc7d80abd4c80f9689bc71c162276e0f;
+f: :workflowRoleStartupIntakeChange, :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :managedCodexHookPreflight, :supervisedWorkerLoop, :linkedWorktreeHandoffCheckpoint,
+  :acceptedTurnOutboxSelectorRecovery, :ordinaryDetachedWorkerHandoff, rg:;
+n: 'The four slot 3 candidates share base ab13cbf. The integration applies their plugin and verification changes to base 9f6d591. It preserves the worker intake from PR 91. PR 103 covers installer readiness. PR 105 covers recovery after a clean host exit without a prepared handoff. This entry includes the paired graph updates.';
+n: 'This ontology reconciliation keeps the retained claim and supervisor incident links from PR 109. It also records the verified merge commits and times of PR 109 and PR 111.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both graphs.';
+ev: c:ab13cbf25ead22e47c04af5127d4baf01842d579, c:9f6d591ddacf146575cec80525a6c6fccb9f4076,
+  <pull/91>, <pull/103>, <pull/105>, st:, ht:, ot:.
+
+:b2CodexStartupReceiptChange a :Change;
+l: 'Check hook discovery before managed Codex launch';
+in: :slot3ReviewedRuntimeRecoveryChange;
+i: 'b2-codex-startup-receipt-missing';
+f: :workflowRoleStartupIntakeChange, :managedCodexSignerPreflightChange, :codexHookUpgradeChange;
+on: :managedCodexHookPreflight, :supervisedWorkerLoop, :boundHostIntake, hooks:;
+n: 'Use the worker options to read Codex hook status. Check native trust, both manifest files and handler counts. Keep the private binding when the check fails after the claim. A stale plugin can have the same hook manifest as the launcher. Compare plugin.json to detect this case.';
+v: 'Run python3 qa/codex_startup_receipt.py for the local Codex and SQLite fixture. The fixture disables hooks for a worker and checks that its launch has no startup receipt. It enables the hooks and checks the startup receipt and delivery of the fixture intake. The first Stop delivery writes one SQLite receipt and simulates loss of the response. Two retry commands produce one replay and one accepted outbox entry.';
+v: 'Run python3 qa/agent_turn.py AgentTurn.test_codex_hook_preflight_blocks_missing_or_modified_hooks_before_claim AgentTurn.test_codex_hook_preflight_retains_binding_if_hooks_disappear AgentTurn.test_codex_hook_preflight_blocks_trusted_stale_plugin_with_same_manifest. These cases check refusal before claim and preservation of the binding after claim.';
+n: 'The signed worker checkpoint was 9dcaebd3c0e0cfd76d626414f18ce21870189194. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/b2-codex-startup-receipt-missing/turns?after=913>,
+  b:integrations\/agent-turn\/scripts\/codex_preflight.py, b:integrations\/agent-turn\/scripts\/agent-launch.py,
+  qa:agent_turn.py, qa:codex_startup_receipt.py.
+
+:checkCodexHookDiscoveryBeforeManagedLaunch a d:;
+l: 'Require trusted hook discovery before claim and launch';
+in: :b2CodexStartupReceiptChange;
+on: :managedCodexHookPreflight, :supervisedWorkerLoop, :boundHostIntake;
+n: 'Read trusted hook discovery through the Codex signing probe. Compare the hook manifest and plugin metadata from the discovered installation with the launcher files. Keep trust decisions in Codex /hooks. Require the startup marker after a successful host exit.';
+ev: b:integrations\/agent-turn\/scripts\/codex_preflight.py, b:integrations\/agent-turn\/scripts\/agent-launch.py,
+  qa:agent_turn.py, qa:codex_startup_receipt.py.
+
+:interruptedWorkerSupervisionRecoveryChange a :Change;
+l: 'Test recovery when a worker and supervisor stop before handoff';
+in: :slot3ReviewedRuntimeRecoveryChange;
+i: 'hook-continuity-interrupted-worker';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop, :lostTixInvestigation;
+n: 'The test covers the incident where the supervisor and worker stopped after Stop. The saved exit record still showed running. The test passed on the integration base and adds coverage of existing behavior.';
+v: 'Run python3 qa/agent_turn.py AgentTurn.test_worker_loop_recovers_stale_running_marker_after_supervisor_and_host_death. The test stops both processes. A fresh supervisor resumes the original generation. The test checks one release for that generation before a fresh worker starts.';
+n: 'The signed worker checkpoint was 1402e8e84c9858b29076ce8624206a641e7b2c5a. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd, qa:agent_turn.py, <pull/103>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=841>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hook-continuity-interrupted-worker/turns?after=872>.
+
+:linkedWorktreeHandoffCheckpointChange a :Change;
+l: 'Create handoff checkpoints from a sandboxed linked worktree';
+in: :slot3ReviewedRuntimeRecoveryChange;
+i: 'pool-handoff-checkpoint-linked-worktree-sandbox';
+f: :ordinaryWorkerHandoffReleaseChange;
+on: :linkedWorktreeHandoffCheckpoint, :ordinaryDetachedWorkerHandoff;
+n: 'Create the temporary ref in a private bare repository. Read source objects through a Git alternate. Remove the bare repository after the bundle operation. The linked worktree shared Git directory can remain read-only.';
+v: 'Run python3 qa/agent_turn.py AgentTurn.test_detached_checkpoint_contains_only_exact_head_and_can_be_imported. The fixture blocks writes to shared refs. A separate repository restores the exact commit and its parent. The fixture also checks the size limit, file mode, symlink refusal and removal of temporary files.';
+n: 'The signed worker checkpoint was 389534290021ab0c56525043d09d9192e92c650b. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-handoff-checkpoint-linked-worktree-sandbox>,
+  b:integrations\/agent-turn\/scripts\/detached_handoff.py, qa:agent_turn.py.
+
+:acceptedTurnOutboxSelectorRecoveryChange a :Change;
+l: 'Recover accepted turn outboxes after a broker selector change';
+in: :slot3ReviewedRuntimeRecoveryChange;
+i: 'pool-slot1-outbox-selector-mismatch';
+f: :ordinaryWorkerHandoffReleaseChange;
+on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, hooks:;
+n: 'After PR 89, a named profile could no longer select the assigned signer. An approved identity pointer selected the same signer. The supervisor stopped before release because earlier outboxes recorded the named profile.';
+n: 'Check the original binding and compare the signed task status, intake and receipts before release. Check that the generation stays the same across the reads. Keep earlier acknowledged journals after release.';
+v: 'Run python3 qa/agent_turn.py AgentTurn.test_supervisor_status_reconciles_only_exact_accepted_profile_rows AgentTurn.test_worker_loop_reconciles_retained_profile_outbox_after_pointer_restart AgentTurn.test_worker_loop_refuses_changed_retained_binding_after_pointer_restart. The status fixture checks two receipt pages and refuses a different signer, scope, claim or receipt. The restart fixture checks one hold release and compares the archived bytes with the original outbox bytes. The changed generation test checks that release stops and the binding remains.';
+n: 'The signed worker checkpoint was c434861314adbfc561b61ea1506d6aa293d457c9. The public integration commit preserves its changes.';
+ev: c:e1084dbb29114519ccc3b33b93dd3d5af4c61edd, <pull/89>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-outbox-selector-mismatch>,
+  b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  qa:agent_turn.py.
+
+:readAcceptedOutboxWithoutRebinding a d:;
+l: 'Check signed turn receipts before release under a changed selector';
+in: :acceptedTurnOutboxSelectorRecoveryChange;
+on: :acceptedTurnOutboxSelectorRecovery, :ordinaryDetachedWorkerHandoff;
+n: 'Keep the original selector and payloads in the outbox. Permit status reads only when the signing session and receipts match the bound claim and each row is an accepted informational Stop. Keep the original selector check for commands that write or retry delivery.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:retainedOutboxReconciliationBudgetChange a :Change;
+l: 'Limit the time of retained outbox reconciliation and resume it from a local hint';
+in: :slot3ReviewedRuntimeRecoveryChange;
+f: :acceptedTurnOutboxSelectorRecoveryChange;
+on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop, hooks:;
+n: 'Before this change, all signed calls of one retained outbox reconciliation used one recovery limit of 15 s. A long signed receipt history could not finish in that limit. The worker loop also stops the status hook after 30 s.';
+n: 'Each signed call now gets the smaller of its recovery limit and the remaining part of a 25 s total limit. After refetching hinted candidate pages, a status call scans at most 1000 further pages. A timeout or the page limit makes the status call fail. The outbox bytes do not change.';
+n: 'After each receipt page, the hook can write a private local hint. The hint records the next page cursor and the page of each matched receipt. A digest of the binding, the retained turn IDs and the saved payloads identifies the hint. A later status call reads each hinted page again with the signer. Only a matching receipt in a page read in that call removes a turn from the expected set. If a hinted page does not contain its receipt, the scan starts again from the first page. If a resumed scan gets to the end of the history, the scan also starts again from the first page.';
+n: 'The hook ignores a hint with a different digest, a negative or non-integer position, malformed JSON or a size above 64 KiB. It also ignores a hint that is not a private regular file of the current user. The hook opens the hint without following a symbolic link and without blocking on a FIFO. It replaces or removes only a missing hint or a private regular file of the current user. A failure to write or remove the hint does not change the result. A successful reconciliation removes the hint.';
+n: 'Fresh signed task status must show the same tix, claimed state, signer and generation before and after the receipt reads. Signed intake must show the same project, tix and claim. A different generation stops the reconciliation before any receipt read and keeps the hint. The hint digest includes the generation, so a hint from an earlier generation is not used after the binding changes.';
+n: 'Limitations: The tests use a simulated transport and a simulated clock. No test has run a long receipt history against the live dev service or through a live Codex or Claude Code host. Both manifests still specify 0.13.2. A host that installed 0.13.2 before this change must refresh its plugin cache to get this behavior. A host with an earlier 0.13.2 cache or an earlier plugin keeps the single shared recovery limit. The worker loop does not repeat a failed status call. A later status call can resume from the hint only when all previously matched pages can be fetched and verified within its budget. In a deterministic test with one second per signed call and one required receipt per page, 19 receipts succeeded. At 20 receipts each of twelve calls timed out while refetching the same pages. The binding and journal remained intact. Retained journals need no migration, and the journal schema does not change.';
+v: 'Run python3 -B -m unittest qa.agent_turn.StatusReconciliationBudget. The fixture replays a signed receipt history of 20 rows per page through a simulated transport and clock. It checks the per-call limit of 15 s, the total limit of 25 s, the page limit, resumption after a stalled call, refetch of the hinted pages, the fallback to a fresh scan, rejection of a stale generation and unchanged outbox bytes.';
+v: 'The red.log file records three errors and one failure in the first four budget tests before the change. The green.log file records four passing tests. The full.log file records 98 passing adapter tests. The resume-red.log file records five failures and one error in nine tests before the hint change. The resume-green.log file records nine passing tests. The resume-full.log file records 103 passing adapter tests. These files are in /tmp/pr108-budget-logs.';
+v: 'The integrated suite passed all 110 adapter tests in a disposable home. The final cleanup regression first left a private hint in the worker directory. Cleanup now removes a private regular hint and preserves unrelated objects.';
+ev: b:integrations\/agent-turn\/scripts\/turn_binding.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py;
+v: 'The mutations.log file records four mutations. Each mutation makes at least one test fail. The mutations accept a hinted candidate as a match, ignore the digest, keep a resumed scan after the end of the history, and remove the final generation check.';
+ev: <pull/108>, b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/tix_command.py,
+  b:integrations\/agent-turn\/scripts\/intake.py, qa:agent_turn.py.
+
+:limitRetainedOutboxReconciliationTime a d:;
+l: 'Give each signed reconciliation call its own limit inside a total limit';
+in: :retainedOutboxReconciliationBudgetChange;
+on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop;
+n: 'Give each signed call the smaller of its recovery limit and the remaining total limit. Keep the total limit of 25 s below the 30 s limit of the worker loop. Fail closed when a limit expires.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:useStatusHintsOnlyToSelectSignedPages a d:;
+l: 'Use a local hint only to select signed receipt pages';
+in: :retainedOutboxReconciliationBudgetChange;
+on: :acceptedTurnOutboxSelectorRecovery;
+n: 'Treat the hint as untrusted. Use it only to select the pages to read. Accept a receipt only from a page that the current call reads with the signer. Start again from the first page when the hint does not lead to the receipts. Keep the requirement of readAcceptedOutboxWithoutRebinding for exact signed receipts.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:history :includes :detachedReviewRoleEnrollmentChange.
+
+:detachedReviewRoleEnrollmentChange a pr:;
+l: 'fix(workflow): verify pool capacity and route detached reviews';
+no: 107; :url <pull/107>; s: 'merged';
+m: c:7147292af61a4017d96875486fc2b3f9f4e887e3; at: '2026-12-09T09:45:42Z'^^dt:;
+on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
+n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
+v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
+n: 'The ordinary route also requests exact grant replay. If the grant commits and its reply is lost, a retry checks the same grant and can publish the route. This uses the same request as detached enrollment.';
+v: 'The ordinary lost-reply fixture reproduced the missing route before the correction. All 26 focused operator tests passed after the correction.';
+ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907, c:d3e90b23215a4038e34de5e1de603495c5401bb2;
+i: 'pool-detached-role-enrollment-on-release';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
+n: 'The candidate records a detached review release for optional-beads-sync generation b224251c and operation 7489bda1. It identifies turns 891 and 894 as progress records without a generation marker. The listener required a live claim and a legacy readiness record or a generation marker. The candidate reports that the reviewer and operations grants were absent after release.';
+n: 'The candidate records restoration of both roles for the exact leaf and a signed review decision for changes. For generation c30fdaa6, the candidate identifies the marker in turn 909 as evidence that the listener enrolled both roles before release.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing. The candidate reports that the release-between-scans fixture failed on the previous listener because the active route was absent. It reports 11 passing tests in 0.08 s. The fixture checks a disconnect before the grant commit and a lost reply after the commit.';
+v: 'The fixture verifies both role grants and the role readbacks. It tests denial for a different scope, claim or receipt. It tests denial after reassignment and after a review decision. It also verifies the existing route and the live generation-marker path.';
+n: 'Retire a role after an interrupted grant request when the service confirms that the grant ID is absent and the local grant record does not exist. The listener can then stop the role keeper and continue retirement.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing qa.test_native_pool_slot_capacity. The integration worktree passed 18 tests. The retirement test checks a grant that did not commit before the route became stale.';
+v: 'Set TIXOLOGY_TEST_URL to a disposable Native SQLite or local Workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test grant_replay. The candidate reports HTTP 409 for exact replay on the Native SQLite base and passing tests in 0.42 s on Native SQLite and 0.30 s on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review independent_roles_enroll_and_read_back_after_detached_release with the same disposable host. This test checks late grant enrollment, exact replay and independent review. The candidate reports passes in 0.69 s on Native SQLite and 0.45 s on local Workerd.';
+ev: c:dde00732350e590b701260b8d298b8294f33cc44, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=890>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=908>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=929>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=935>,
+  <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs, test:detached_claim_review.rs,
+  st:, ht:, ot:.
+
+:requireCurrentSignedReleaseForDetachedRoleEnrollment a d:;
+l: 'Use the current signed release for detached role enrollment';
+in: :detachedReviewRoleEnrollmentChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff;
+n: 'Use the signed release receipt for the original claim. Compare it with the current detached review record before the listener issues a grant. Use the existing exact leaf scope and the existing reviewer and operations grant actions. Keep the same grant IDs for a retry.';
+ev: <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>.
+
+:recoverExactProjectGrantAfterReplyLoss a d:;
+l: 'Recover the same project grant after a lost reply';
+in: :detachedReviewRoleEnrollmentChange;
+on: :exactProjectGrantReplay, :delegation, :detachedReviewRoleEnrollment;
+n: 'Use the same grant ID and parameters for a retry. Require current parent grant authority. Return the existing grant only when the issuer and grant parameters agree.';
+ev: <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs,
+  test:detached_claim_review.rs, qa:test_native_pool_routing.py.
+
+:history :includes :signedNativeSlotCapacityChange.
+
+:signedNativeSlotCapacityChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Check native slot capacity before waking for open work';
+i: 'pool-observer-signed-capacity-undercount';
+f: :scopedBuildObservationChange, :lostTixInvestigationChange;
+on: :observeSignedNativeSlotCapacity, :observeScopedBuildActivity, rg:;
+n: 'Use a signed task status read from each slot signer to check its current claim across task branches. A retained review claim occupies a slot. Require current local claim-wait evidence and signed settlement of the preceding claim to establish idle capacity. Treat missing or stale evidence as unknown. Keep periodic checks and process and lease alerts.';
+n: 'Supply an operator patch for the private observer and sentry. Application to the live monitor remains with the operator.';
+n: 'Check the exact release receipt when signed status shows awaiting_review, reviewing, held or accepted. Task status alone gives no proof of idle capacity for these states.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity. Six tests passed on the integration worktree. The detached release test checks each of the four review and hold states with and without a release receipt.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the capability, evidence and history links in both graphs.';
+ev: c:06603d20096fe5dcd75d479393df48a76e0323c0, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-capacity-undercount>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch,
+  b:integrations\/native-pool\/README.md, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
+:history :includes :nativePoolTixProposalRecheckChange.
+
+:nativePoolTixProposalRecheckChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Repeat intake checks after a native pool tix proposal deferral';
+i: 'reviewer-retry-deferred-intake';
+on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
+n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
+v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
+v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
+ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=957>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=958>,
+  b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
+  b:deploy\/native-pool\/README.md, qa:test_native_pool_listener.py, st:, ht:, ot:.
+
+:recheckPendingNativePoolTixProposals a d:;
+l: 'Use current intake evidence for each pending tix proposal';
+in: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :reviewedProposals;
+n: 'A recoverable intake deferral leaves the proposal eligible for a new assessment. A signed settled outcome ends local assessment of that proposal. A new approval attempt uses the current proposal, authorization, target version and evidence.';
+ev: b:deploy\/native-pool\/reviewer-intake.patch, qa:test_native_pool_listener.py.
+
+:history :includes :scopedNativeQueueEligibilityChange.
+
+:scopedNativeQueueEligibilityChange a :Change;
+l: 'Check the idle slot signer for native queue eligibility';
+i: 'pool-observer-quarantined-ready-eligibility';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange;
+on: :observeScopedNativeQueueEligibility, :observeSignedNativeSlotCapacity, rg:;
+n: 'The sentry reported a quarantined open tix that the idle slot signer could not claim. The observer and sentry now require the same tix ID in that slot’s signed ready pages.';
+v: 'The idle-only baseline reproduced the erroneous wake. On integration, nine slot tests, thirteen routing tests, seven reviewer listener tests, five monitor tests and nine sentry classifier checks passed. Missing exit evidence remained unknown.';
+ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df839689c406a90a0010d2368f975846,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-quarantined-ready-eligibility/turns?after=1035>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/dev-detached-canary-08201642-review/turns?after=806>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, qa:test_native_pool_slot_capacity.py.
+
+:history :includes :nativeBoundHostReceiptIdentityChange.
+
+:nativeBoundHostReceiptIdentityChange a :Change;
+l: 'Check the original host identity when a PID is reused';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange, :scopedNativeQueueEligibilityChange;
+on: :observeNativeBoundHostLiveness, :observeSignedNativeSlotCapacity, :supervisedWorkerLoop, rg:;
+n: 'A later process can reuse a host PID after the host stops. The earlier observer used PID presence to mark the host as running. The isolated regression reproduced this for slot 2.';
+n: 'Record the child UID and start time once. Use one liveness classifier in the observer and sentry. Keep a terminal receipt authoritative for exit. Treat a live PID without comparable receipt identity as unknown. Keep signed occupancy and queue gates separate from process liveness.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity qa.agent_turn.HostReceiptIdentity. Check terminal, missing, matching, replaced and unreadable processes and older receipts. Check that the initial, renewed and terminal receipts keep one identity, including a null result after an unavailable read. Check both readers against the same process data. Run the observer and sentry checks on the patched disposable monitor.';
+v: 'Refresh the plugin in a disposable Codex home. Compare the installed files with the selected reviewed tree before testing and before rollout. PR 107 shipped version 0.13.1. The original PR 108 candidate selected the same version. Its revised manifests select version 0.13.2 for the changed plugin bytes.';
+ev: <pull/107/files>, <pull/108>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reused-host-pid-17531-20261209/turns?after=1069>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, b:integrations\/native-pool\/README.md,
+  b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/process_identity.py,
+  b:integrations\/agent-turn\/scripts\/build-observer.py, qa:agent_turn.py, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
 :history :includes :legacyChangesRequestedDetachedHoldChange.
 
 :legacyChangesRequestedDetachedHoldChange a pr:;
@@ -5510,15 +5759,14 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <actions/runs/48190800943>, <actions/runs/48190800712>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
-  qa:agent_turn.py\#L1075, st:, ht:, ot:.
+  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, st:, ht:, ot:.
 
 :history :includes :taskQueueCompletionSummaryChange.
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'merged';
-m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
-ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged'; m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+v: 'On dev, the signed queue-summary route returned HTTP 404 before deployment. At the verified Wasm deployment of c310f76, the active project began serving the new route after about five minutes. The signed read returned scope /task/, total 214, completed 152 and remaining 62.'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
@@ -5542,6 +5790,7 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :workflowStatusRoleGuidanceChange a pr:;
 no: 132; :url <pull/132>; s: 'open';
+n: 'PR 108 selects plugin version 0.13.2 after PR 107. The changed role guidance uses the next paired manifest version 0.13.3 so each version identifies its own bytes. Existing active sessions retain their original plugin cache during qualification.';
 ev: <pull/132/files>, c:8efb4063698e0e2d45ec949b4347966e65e34c92;
 l: 'Give scoped roles the signed workflow status command';
 f: :workflowRoleStartupIntakeChange;
