@@ -3,26 +3,30 @@
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from datetime import datetime
+from urllib.parse import unquote, urlsplit
 import importlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
-from supervision import BINDING_FIELDS, exact_binding, read_json, utc
+from supervision import BINDING_FIELDS, COMMAND_WINDOW, exact_binding, read_json, utc
 
 DEV = ("https://tix.dev.epiphytic.org", "tixology")
+BUILDER_CAPACITY = 3
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
 KEY = re.compile(r"[a-f0-9]{64}")
 TASK_PATH = re.compile(r"/task/(?:[A-Za-z0-9_.-]+/)+")
 OBSERVATION_ERRORS = (OSError, KeyError, TypeError, ValueError, RuntimeError, AssertionError,
                       subprocess.SubprocessError)
 PROBED_ENV = {b"TIXOLOGY_TURN_BINDING", b"TIXOLOGY_CLAIM_CONTEXT", b"TIXOLOGY_ACTIVITY_RUN",
-              b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE"}
+              b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE", b"TIXOLOGY_ACTIVITY_WORKTREE"}
 TRACE_BYTES = 1024 * 1024
 
 
@@ -72,7 +76,7 @@ def command_environment(pid):
     return {"binding": binding, "context": bool(binding and context and
             Path(binding).parent == Path(context).parent and Path(context).name == "context.json"),
             "identity": kept.get("TIXOLOGY_IDENTITY_FILE"), "run": kept.get("TIXOLOGY_ACTIVITY_RUN"),
-            "home": kept.get("CODEX_HOME")}
+            "home": kept.get("CODEX_HOME"), "worktree": kept.get("TIXOLOGY_ACTIVITY_WORKTREE")}
 
 
 def process_ids(name):
@@ -178,63 +182,131 @@ def verify_host(processes, broker_pid, receipt, binding, binding_path, environme
     return "live", host, actual
 
 
-def work_command(command):
-    """Exclude lease and status polling, including compound polling commands."""
+def work_command(command, worktree=None):
+    """Return the category of a direct build, test, or diagnostic command."""
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
         command = shlex.join(command)
     if not isinstance(command, str):
-        return False
+        return None
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
         lexer.whitespace_split = True
         words = list(lexer)
     except ValueError:
-        return False
+        return None
     if not words:
-        return False
-    exe = Path(words[0]).name
-    if exe in {"bash", "sh", "zsh"} and len(words) == 3 and words[1] in {"-c", "-lc"}:
-        return work_command(words[2])
-    # Treat only a direct invocation as evidence. A polling wrapper may launch
-    # many commands, and its output cannot determine which one ran.
-    if any(word and all(c in ";&|()" for c in word) for word in words):
-        return False
-    if exe == "git":
-        args = words[1:]
-        while len(args) >= 2 and args[0] in {"-C", "-c", "--git-dir", "--work-tree"}:
-            args = args[2:]
-        return bool(args and args[0] in {"add", "apply", "checkout", "cherry-pick", "commit",
-                                        "fetch", "merge", "rebase", "restore", "switch"})
-    if exe in {"python", "python3", "node"}:
-        args = words[1:]
+        return None
+    exe, args = Path(words[0]).name, words[1:]
+    if exe in {"bash", "sh", "zsh"} and len(args) == 2 and args[0] in {"-c", "-lc"}:
+        return work_command(args[1], worktree)
+    for arg in args:
+        if (re.search(r"[$`\n]", arg) or arg and all(c in ";&|()<>" for c in arg)
+                or arg in {"--version", "--help", "-V", "-h"}):
+            return None
+        target = Path(arg.split("=", 1)[-1])
+        if ".." in target.parts or (worktree and target.is_absolute()
+                                    and not target.resolve().is_relative_to(worktree)):
+            return None
+
+    if exe == "cargo":
+        return {"build": "build", "test": "test", "check": "diagnostic",
+                "clippy": "diagnostic", "bench": "test"}.get(next(iter(args), None))
+    if exe in {"python", "python3"}:
         if args[:1] == ["-B"]:
             args = args[1:]
-        if args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
-            return True
-        if not args or not args[0].endswith((".py", ".js", ".mjs")):
-            return False
-        return not re.search(r"activity|heartbeat|lease|observe|operator|progress|supervision|review.status|turn.update",
-                             Path(args[0]).name, re.I)
-    if exe == "cargo":
-        return len(words) > 1 and words[1] in {"build", "check", "clippy", "fmt", "test", "bench", "run"}
-    return exe in {"rustc", "pytest", "make", "npm", "pnpm", "bun", "go", "terraform",
-                   "diff", "patch", "apply_patch", "just", "cmake", "ninja"}
+        return "test" if args[:2] in (["-m", "unittest"], ["-m", "pytest"]) else None
+    if exe in {"npm", "pnpm", "bun"}:
+        if args[:1] == ["run"]:
+            args = args[1:]
+        return {"build": "build", "test": "test", "typecheck": "diagnostic"}.get(next(iter(args), None))
+    if exe in {"go", "node"}:
+        return "test" if args[:1] in (["test"], ["--test"]) else None
+    if exe == "pytest":
+        return "test"
+    if exe == "git" and args[:2] == ["diff", "--check"]:
+        return "diagnostic"
+    return None
 
 
-def signed_command_activity(events, binding, run_id):
-    stamps = []
+OUTPUT = {
+    "test": re.compile(r"(?im)^\s*(?:running [1-9]\d* tests?\b|Ran [1-9]\d* tests?\b|"
+                       r"collected [1-9]\d* items?\b|tests [1-9]\d*\s*$|"
+                       r"test result: (?:ok|FAILED)\. [1-9]\d* (?:passed|failed)|"
+                       r"(?:ok|FAIL)\s+\S+\s+\d+(?:\.\d+)?s\b|"
+                       r"Test Suites:\s+[1-9]\d*|Tests\s+[1-9]\d*\s+(?:passed|failed))"),
+    "build": re.compile(r"(?im)^\s*(?:Compiling \S+|Finished `[^`]+` profile|"
+                        r"vite v[\d.]+ building|[✓✔] built in \d)"),
+    "diagnostic": re.compile(r"(?im)^\s*(?:Checking \S+|Finished `[^`]+` profile|"
+                             r"--> [A-Za-z0-9_-][\w./-]*:\d+:\d+|"
+                             r"[A-Za-z0-9_-][\w./-]*:\d+: (?:trailing whitespace|new blank line at EOF))"),
+}
+
+
+def edit_path(path):
+    if not isinstance(path, str) or not path:
+        return False
+    relative = Path(path)
+    return (not relative.is_absolute() and not any(part.startswith(".") for part in relative.parts)
+            and relative.suffix in {".rs", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs",
+                                    ".go", ".c", ".h", ".cpp", ".sql", ".sh", ".lean",
+                                    ".toml", ".yaml", ".yml", ".md", ".ttl", ".json", ".html", ".css"})
+
+
+def signed_command_activity(events, binding, run_id, worktree_id, birth, now):
+    """The service reports action times in Unix seconds, including received_at."""
+    latest = None
     for event in events:
-        target = event.get("binding") or {}
-        if (target.get("project") == binding["project"] and target.get("task") == binding["ticket"]
-                and target.get("generation") == binding["generation"] and target.get("reporter") == binding["signer"]
-                and target.get("run_id") == run_id and event.get("type") == "git_command"
-                and work_command(["git", (event.get("payload") or {}).get("operation", "")])
-                and type(event.get("observed_at")) is int):
-            stamps.append(event["observed_at"] / 1_000_000)
-    return max(stamps, default=None)
+        target = event.get("binding") if isinstance(event, dict) else None
+        if (not isinstance(target, dict) or target.get("project") != binding["project"]
+                or target.get("task") != binding["ticket"]
+                or target.get("generation") != binding["generation"] or target.get("reporter") != binding["signer"]
+                or target.get("run_id") != run_id or target.get("worktree_id") != worktree_id
+                or target.get("host") != "codex" or type(event.get("version")) is not int
+                or event["version"] != 1 or event.get("future_clock") is not False):
+            continue
+        stamp, received = event.get("observed_at"), event.get("received_at")
+        if (type(stamp) is not int or type(received) is not int
+                or not max(birth, now - COMMAND_WINDOW) <= stamp <= received <= now):
+            continue
+        if event.get("type") == "run_end":
+            return None
+        payload = event.get("payload")
+        if event.get("type") != "file_batch" or not isinstance(payload, dict):
+            continue
+        changes = payload.get("changes")
+        if not isinstance(changes, list):
+            continue
+        if any(isinstance(change, dict) and change.get("operation") in {"create", "modify", "delete", "rename"}
+               and (edit_path(change.get("path")) or edit_path(change.get("destination")))
+               for change in changes):
+            latest = max(latest or 0, stamp)
+    return {"command_at": latest, "operation": "edit"} if latest is not None else None
 
 
-def transcript_activity(path):
+def trace_time(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid trace timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("trace timestamp has no timezone")
+    return parsed.timestamp()
+
+
+def transcript_checkout(value):
+    # Native Codex serializes cwd as a local file URI on macOS.
+    if not isinstance(value, str):
+        return None
+    location = urlsplit(value)
+    if location.scheme:
+        if (location.scheme != "file" or location.netloc not in ("", "localhost")
+                or location.query or location.fragment):
+            return None
+        value = unquote(location.path, errors="strict")
+    path = Path(value)
+    return path.resolve() if path.is_absolute() else None
+
+
+def transcript_activity(path, worktree, birth, now):
     with path.open("rb") as stream:
         end = stream.seek(0, os.SEEK_END)
         start = stream.seek(max(end - TRACE_BYTES, 0))
@@ -246,15 +318,42 @@ def transcript_activity(path):
             payload = event["payload"]
             if event["type"] != "event_msg" or payload["type"] != "item_completed":
                 continue
+            stamp = trace_time(event["timestamp"])
+            started, finished = payload.get("started_at_ms"), payload.get("completed_at_ms")
+            if (type(started) is not int or type(finished) is not int
+                    or not max(birth, now - COMMAND_WINDOW) <= started / 1000 <= finished / 1000 <= stamp <= now):
+                continue
             item = payload["item"]
-            if (item["type"] == "CommandExecution" and item["status"] in {"completed", "failed"}
-                    and type(item.get("exit_code")) is int and 0 <= item["exit_code"] < 126
-                    and work_command(item.get("command"))):
-                stamp = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
-                latest = max(latest or 0, stamp)
-        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+            if (item["type"] != "CommandExecution" or item["status"] not in {"completed", "failed"}
+                    or type(item.get("exit_code")) is not int or not 0 <= item["exit_code"] < 126
+                    or transcript_checkout(item["cwd"]) != worktree):
+                continue
+            operation = work_command(item["command"], worktree)
+            output = item.get("aggregated_output")
+            if (operation and isinstance(output, str) and OUTPUT[operation].search(output)
+                    and (latest is None or stamp > latest["command_at"])):
+                latest = {"command_at": stamp, "operation": operation}
+        except (AttributeError, KeyError, OverflowError, OSError, TypeError, ValueError):
             continue
     return latest
+
+
+def worktree_activity_id(worktree):
+    # Match the launcher's marker to this checkout's Git directory without enrolling it.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    directory = Path(run(["git", "-C", str(worktree), "rev-parse", "--absolute-git-dir"],
+                         env=env, text=True).strip())
+    metadata = directory.stat()
+    fd = os.open(directory / "tixology-activity-worktree", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as marker:
+        info = os.fstat(marker.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("invalid worktree marker")
+        identifier, device, inode = marker.read(128).split()
+    if (device != str(metadata.st_dev) or inode != str(metadata.st_ino)
+            or not re.fullmatch(r"[a-f0-9]{32}", identifier)):
+        raise ValueError("worktree marker does not match")
+    return identifier
 
 
 def open_transcript(pid, home):
@@ -316,7 +415,7 @@ def slot_transcript(host, home, events, worktree, now):
     with trace.open("rb") as stream:
         record = json.loads(stream.readline(TRACE_BYTES))
     meta = record["payload"]
-    stamp = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00")).timestamp()
+    stamp = trace_time(meta["timestamp"])
     if (record["type"] == "session_meta" and meta["id"] == thread
             and Path(meta["cwd"]).resolve() == worktree.resolve() and host["birth"] <= stamp <= now):
         return trace
@@ -349,6 +448,101 @@ def eligible_queue(read):
             return ready
         args = ("ready", "--after", batch[-1]["path"])
     raise ValueError("ready queue coverage incomplete")
+
+
+def queue_readback(read, root_id):
+    """Only a readable canonical task root can establish complete coverage."""
+    unknown = {"state": "unknown"}
+    if not isinstance(root_id, str) or not TICKET.fullmatch(root_id):
+        return unknown
+
+    def inventory(selection):
+        graph = read("request", "POST", "/exports/jsonld", "--json", str(selection))
+        nodes = graph.get("@graph", graph.get("nodes"))
+        if not isinstance(nodes, list):
+            raise ValueError("unexpected task export")
+        paths = {}
+        for node in nodes:
+            if "@graph" in graph:
+                def term(name):
+                    values = node.get("urn:tixology:vocab:" + name, [])
+                    if len(values) == 1:
+                        value = values[0]
+                        return value if isinstance(value, str) else value.get("@value")
+                    return None
+
+                if term("tree") != "task":
+                    if term("path") is not None or term("id") is not None:
+                        raise ValueError("unexpected tree in task export")
+                    continue
+                ticket, path = term("id"), term("path")
+            else:
+                ticket, path = node["id"], node["path"]
+            if (not TICKET.fullmatch(ticket) or ticket in paths or
+                    not (path == "/task/" and ticket == root_id or TASK_PATH.fullmatch(path))):
+                raise ValueError("invalid task export node")
+            paths[ticket] = path
+        if paths.get(root_id) != "/task/" or len(set(paths.values())) != len(paths):
+            raise ValueError("task root coverage unverified")
+        return paths
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="hourly-queue-") as directory:
+            selection = Path(directory) / "selection.json"
+            selection.write_text(json.dumps({"mode": "subtree", "id": root_id, "history_limit": 0}))
+            paths = inventory(selection)
+            for ticket, path in paths.items():
+                signed = read("status", ticket)
+                if signed["id"] != ticket or signed["path"] != path:
+                    raise ValueError("inventory status mismatch")
+                if signed["status"] != "completed":
+                    return {"state": "incomplete", "source": "signed_task_root", "task_count": len(paths)}
+            if inventory(selection) == paths:
+                return {"state": "complete", "source": "signed_task_root", "task_count": len(paths)}
+    except OBSERVATION_ERRORS:
+        pass
+    return unknown
+
+
+def waiting_for_review(read, binding, since):
+    """Check the exact current structured readiness and the legacy signed marker."""
+    cursor = 0
+    readiness = None
+    legacy = False
+    for _ in range(10):
+        page = read("comments", binding["ticket"], "--after", str(cursor))
+        if not isinstance(page["updates"], list):
+            raise ValueError("invalid signed comments")
+        for item in page["updates"]:
+            if item.get("task_id") != binding["ticket"] or item.get("owner") != binding["signer"]:
+                continue
+            if ((item.get("review_ready") or {}).get("generation") == binding["generation"]
+                    and item.get("claim_id") == binding["claim"]):
+                readiness = item["turn_id"]
+            if (item.get("kind") == "comment" and type(item.get("recorded_at")) is int
+                    and item["recorded_at"] >= since
+                    and re.match(r"^READY FOR REVIEW(?:\s|$)", item.get("comment") or "")):
+                legacy = True
+        end = page["next_cursor"]
+        if end is None:
+            break
+        if type(end) is not int or end <= cursor:
+            raise ValueError("invalid comments cursor")
+        cursor = end
+    else:
+        raise ValueError("signed comments coverage incomplete")
+    if readiness is None:
+        return legacy
+    if not re.fullmatch(r"review-ready:[a-f0-9]{64}", readiness):
+        raise ValueError("invalid review readiness ID")
+    receipt = read("request", "GET", f"/tasks/{binding['ticket']}/review-readiness/{readiness}")
+    if (receipt["task_id"], receipt["owner"], receipt["claim_id"], receipt["generation"],
+            receipt["turn_id"]) != (binding["ticket"], binding["signer"], binding["claim"],
+                                    binding["generation"], readiness):
+        raise ValueError("review readiness mismatch")
+    if receipt.get("current") is not True:
+        raise ValueError("review readiness changed")
+    return (receipt["disposition"] or {}).get("decision") != "changes_requested"
 
 
 class Pool:
@@ -421,43 +615,62 @@ class Pool:
         return False
 
     def activity(self, read, host, actual, binding, slot):
-        command_at = None
+        activity = None
+        worktree = (slot / "work").resolve()
+        signature = Path(actual["binding"]).parent / "context.started"
+        # A new process can reopen a transcript. Its birth and current claim
+        # must bound every observation, including when work began.
+        birth = host["birth"]
+        if signature.is_file():
+            birth = max(birth, signature.stat().st_mtime)
         try:
             trace = open_transcript(host["pid"], actual.get("home"))
             if trace:
-                command_at = transcript_activity(trace)
+                activity = transcript_activity(trace, worktree, birth, time.time())
         except OBSERVATION_ERRORS:
             pass
-        if command_at is None:
+        if activity is None:
             try:
-                trace = slot_transcript(host, actual.get("home"), slot / "events.jsonl", slot / "work", time.time())
+                trace = slot_transcript(host, actual.get("home"), slot / "events.jsonl", worktree, time.time())
                 if trace:
-                    command_at = transcript_activity(trace)
+                    activity = transcript_activity(trace, worktree, birth, time.time())
             except OBSERVATION_ERRORS:
                 pass
         run_id = actual.get("run")
         if not run_id or not re.fullmatch(r"[a-f0-9]{32}", run_id):
-            return command_at
+            return activity
         try:
-            page = read("request", "GET", f"/tasks/{binding['ticket']}/actions?run_id={run_id}&limit=100")
+            worktree_id = worktree_activity_id(worktree)
+            if actual.get("worktree") != worktree_id:
+                return activity
+            route = f"/tasks/{binding['ticket']}/actions?run_id={run_id}&limit=100"
+            page = read("request", "GET", route)
+            events, cursors = [], set()
             for _ in range(10):
-                event_time = signed_command_activity(page["actions"], binding, run_id)
-                if event_time is not None:
-                    command_at = max(command_at or 0, event_time)
+                if not isinstance(page["actions"], list) or type(page["has_more"]) is not bool:
+                    break
+                events.extend(page["actions"])
                 if not page["has_more"]:
+                    signed = signed_command_activity(events, binding, run_id, worktree_id, birth, time.time())
+                    if signed and (activity is None or signed["command_at"] > activity["command_at"]):
+                        activity = signed
                     break
                 cursor = page["next_cursor"]
-                if not re.fullmatch(r"[a-f0-9]{32}", cursor):
+                if not re.fullmatch(r"[a-f0-9]{32}", cursor) or cursor in cursors:
                     break
-                page = read("request", "GET", f"/tasks/{binding['ticket']}/actions?run_id={run_id}&limit=100&after={cursor}")
+                cursors.add(cursor)
+                page = read("request", "GET", route + f"&after={cursor}")
         except OBSERVATION_ERRORS:
             pass
-        return command_at
+        return activity
 
     def observe_slot(self, number, pool_hosts, previous, pending):
         slot = self.root / f"slot-{number}"
         row = dict(slot=slot.name, host_pids=[], last_worker_event_age_seconds=None, ready=None, host_state="unknown")
         settled = []
+        if not slot.is_dir():
+            row["host_state"] = "missing"
+            return row, settled
         try:
             identity = self.guardian.selected(slot, number)
             row["owner"] = identity["public_key"]
@@ -526,7 +739,8 @@ class Pool:
                        same_generation=signed.get("generation") == binding["generation"],
                        lease_expires=signed.get("expires_at"))
             row["active_claim"] = signed["status"] == "claimed" or bool(observed)
-            row["human_block"] = any(item["kind"] == "human_blocked" for item in settled)
+            row["human_block"] = any(item["kind"] == "human_blocked" and exact_binding(item) == exact_binding(binding)
+                                     for item in settled)
             if signed["status"] in {"awaiting_review", "reviewing", "held", "accepted"} and not row["human_block"]:
                 row["role_work"] = signed["status"]
             if not row["active_claim"]:
@@ -567,7 +781,11 @@ class Pool:
                 if not scoped:
                     row["host_state"] = "unknown"
                     return row, settled
-                row["command_at"] = self.activity(read, host, actual, binding, slot)
+                activity = self.activity(read, host, actual, binding, slot)
+                if activity:
+                    row.update(activity)
+                    if waiting_for_review(read, binding, host["birth"]):
+                        row["role_work"] = "claim_review_pending"
                 # Re-read both the signed claim and the process after collecting
                 # activity. Avoid certifying a process that changed during a read.
                 signed = self.signed_status(read, binding["ticket"])
@@ -578,7 +796,7 @@ class Pool:
                         or int((slot / "supervisor.pid").read_text()) != broker_pid):
                     row["host_state"] = "unknown"
                 else:
-                    age = None if row["command_at"] is None else int(time.time() - row["command_at"])
+                    age = int(time.time() - row["command_at"]) if activity else None
                     row.update(host=host, host_pids=[str(host["pid"])], last_worker_event_age_seconds=age)
             elif observed and row["host_state"] == "dead":
                 row["host_state"] = "unbound"
@@ -589,7 +807,17 @@ class Pool:
     def hosts(self):
         hosts = {}
         for pid in process_ids("codex"):
-            proc = process_info(pid)
+            try:
+                proc = process_info(pid)
+            except OSError:
+                # Missing executable metadata cannot certify a host. Keep its
+                # group so the owning slot reports any unverified member.
+                try:
+                    group = os.getpgid(pid)
+                except ProcessLookupError:
+                    continue
+                hosts.setdefault("", []).append({"pid": pid, "group": group})
+                continue
             if not proc or proc["uid"] != os.getuid():
                 continue
             try:
@@ -623,24 +851,51 @@ class Pool:
         return role_issues
 
     def observe(self):
+        capacity = self.config.get("builder_capacity", BUILDER_CAPACITY)
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("invalid builder capacity")
+        roster = [f"slot-{number}" for number in range(1, capacity + 1)]
         previous = {row["slot"]: row for row in read_json(self.state / "observed-post.json", {"slots": []})["slots"]}
         issues = read_json(self.state / "latest-check.json", {}).get("issues", [])
         try:
             hosts = self.hosts()
         except OBSERVATION_ERRORS:
-            return dict(sampled_at=time.time(), utc=utc(time.time()), slots=[], role_issues=["pool_process_scan"])
+            now = time.time()
+            return dict(sampled_at=now, utc=utc(now), configured_slots=roster, slots=[],
+                        role_issues=["pool_process_scan"])
         with ThreadPoolExecutor(max_workers=4) as executor:
             role = executor.submit(self.roles)
             futures = [executor.submit(
                 self.observe_slot, number, hosts, previous.get(slot, {}),
                 [item["binding"] for item in issues if item["slot"] == slot and exact_binding(item.get("binding"))],
-            ) for number in (1, 2, 3) for slot in [f"slot-{number}"]]
+            ) for number, slot in enumerate(roster, 1)]
             rows, receipts = zip(*(future.result() for future in futures))
             role_issues = role.result()
+        queue = {"state": "unknown"}
+        root_id = self.config.get("queue_root")
+        if root_id and not role_issues and all(
+            row.get("host_state") == "idle" and row.get("ready") == [] for row in rows
+        ):
+            for number, slot in enumerate(roster, 1):
+                try:
+                    identity = self.guardian.selected(self.root / slot, number)
+                    self.check_signer(identity)
+                    queue = queue_readback(lambda *args: self.guardian.signed_command(identity, *args), root_id)
+                    if queue["state"] != "unknown":
+                        break
+                except OBSERVATION_ERRORS:
+                    continue
         for row in rows:
             duplicates = any(len(pids) > 1 for path, pids in hosts.items()
                              if self.root / row["slot"] in Path(path).parents)
             if duplicates:
                 row["other_active"] = [row.get("ticket", "unbound")]
+            if row.get("host_state") == "live":
+                try:
+                    if process_info(row["host"]["pid"]) != row["host"]:
+                        row["host_state"] = "unknown"
+                except OBSERVATION_ERRORS:
+                    row["host_state"] = "unknown"
         now = time.time()
-        return dict(sampled_at=now, utc=utc(now), slots=list(rows), settled=sum(receipts, []), role_issues=role_issues)
+        return dict(sampled_at=now, utc=utc(now), configured_slots=roster, slots=list(rows),
+                    settled=sum(receipts, []), role_issues=role_issues, queue=queue)

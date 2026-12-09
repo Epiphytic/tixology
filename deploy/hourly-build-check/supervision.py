@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -15,7 +17,9 @@ import uuid
 LEASE_MARGIN = 45
 COMMAND_WINDOW = 20 * 60
 BACKOFF = (5 * 60, 15 * 60, 30 * 60, 60 * 60)
-HEALTHY = {"productive", "idle", "human_blocked"}
+HEALTHY = {"productive", "queue_complete"}
+VERIFICATION_VERSION = 2
+WORK_OPERATIONS = {"build", "edit", "test", "diagnostic"}
 BINDING_FIELDS = ("origin", "project", "ticket", "signer", "generation", "claim")
 
 
@@ -25,17 +29,39 @@ def exact_binding(binding):
     return None
 
 
-def classify(row, now, duplicates):
+def finite_time(value):
+    return type(value) in (int, float) and 0 <= value < 2**53 and math.isfinite(value)
+
+
+def live_identity(row):
+    host = row.get("host")
+    if row.get("host_state") == "live" and isinstance(host, dict):
+        pid, birth = host.get("pid"), host.get("birth")
+        if type(pid) is int and pid > 1 and finite_time(birth):
+            return pid, birth
+    return None
+
+
+def classify(row, now, duplicates, duplicate_pids):
     binding = row.get("binding")
     host_state = row.get("host_state")
     signed = row.get("signed")
     active = row.get("active_claim", bool(binding))
     if row.get("other_active") or exact_binding(binding) and binding["ticket"] in duplicates:
         return "duplicate_claim"
+    identity = live_identity(row)
+    if identity and identity[0] in duplicate_pids:
+        return "duplicate_process"
     if host_state == "unbound":
         return "unbound_host_activity"
+    if host_state == "missing":
+        return "missing_slot"
     if not row.get("scope_verified"):
         return "scope_unverified"
+    if row.get("human_block") is True:
+        return "human_blocked"
+    if row.get("role_work"):
+        return "claim_review_pending" if row["role_work"] == "claim_review_pending" else "handoff_role_pending"
     if active:
         if not isinstance(signed, dict):
             return "claim_unverified"
@@ -45,37 +71,67 @@ def classify(row, now, duplicates):
             return "claim_mismatch"
         if type(signed.get("expires_at")) is not int or signed["expires_at"] < now + LEASE_MARGIN:
             return "lease_not_fresh"
-        if host_state != "live":
+        if not identity:
             return "claimed_without_host" if host_state == "dead" else "host_unverified"
         command = row.get("command_at")
-        if type(command) not in (int, float) or not max(now - COMMAND_WINDOW, row["host"]["birth"]) <= command <= now:
+        if (row.get("operation") not in WORK_OPERATIONS or not finite_time(command)
+                or not max(now - COMMAND_WINDOW, identity[1]) <= command <= now):
             return "no_recent_command"
         return "productive" if isinstance(row.get("ready"), list) else "queue_unknown"
     if host_state not in ("idle", "dead"):
         return "host_unverified"
     if not isinstance(row.get("ready"), list):
         return "queue_unknown"
-    if row.get("role_work"):
-        return "handoff_role_pending"
     if row["ready"]:
         return "eligible_work_without_host"
-    return "human_blocked" if row.get("human_block") is True else "idle"
+    return "idle"
+
+
+def valid_roster(roster):
+    return (isinstance(roster, list) and bool(roster)
+            and all(isinstance(slot, str) and re.fullmatch(r"slot-[1-9][0-9]*", slot) for slot in roster)
+            and len(set(roster)) == len(roster))
+
+
+def complete_queue(queue):
+    return (isinstance(queue, dict) and queue.get("state") == "complete"
+            and queue.get("source") == "signed_task_root"
+            and type(queue.get("task_count")) is int and queue["task_count"] >= 0)
 
 
 def assess(snapshot):
-    rows = snapshot["slots"]
+    roster = snapshot.get("configured_slots")
+    if not valid_roster(roster):
+        roster = []
+    rows = [row for row in snapshot["slots"] if row["slot"] in roster]
+    row_counts = Counter(row["slot"] for row in rows)
+    by_slot = {row["slot"]: row for row in rows}
     counts = Counter(row["binding"]["ticket"] for row in rows
                      if exact_binding(row.get("binding")) and row.get("active_claim", True))
     for row in rows:
         counts.update(set(row.get("other_active", ())) - { (row.get("binding") or {}).get("ticket") })
     duplicate = {ticket for ticket, count in counts.items() if count > 1}
-    issues = []
+    pids = Counter(identity[0] for row in rows if (identity := live_identity(row)))
+    duplicate_pids = {pid for pid, count in pids.items() if count > 1}
+    queue = snapshot.get("queue", {"state": "unknown"})
+    issues = [] if roster else [{"slot": "pool", "reason": "no_slot_evidence"}]
     slots = {}
-    for row in rows:
-        slot = row["slot"]
-        state = classify(row, snapshot["sampled_at"], duplicate)
+    evidence = []
+    for slot in roster:
+        row = by_slot.get(slot, {})
+        if row_counts[slot] == 1:
+            state = classify(row, snapshot["sampled_at"], duplicate, duplicate_pids)
+        else:
+            state = "duplicate_slot" if row_counts[slot] else "missing_slot"
         slots[slot] = state
-        if state not in HEALTHY:
+        if state == "productive":
+            signed = row["signed"]
+            pid, birth = live_identity(row)
+            evidence.append(dict(slot=slot, ticket=signed["id"], claimant=signed["claimant"],
+                                 generation=signed["generation"], lease_valid=True,
+                                 lease_expires_at=signed["expires_at"], host=dict(pid=pid, birth=birth),
+                                 operation=row["operation"], command_at=row["command_at"]))
+        elif state != "idle" or not complete_queue(queue):
             issue = {"slot": slot, "reason": state}
             if exact_binding(row.get("binding")) and (row.get("active_claim", True) or state == "handoff_role_pending"):
                 issue["binding"] = row["binding"]
@@ -87,13 +143,19 @@ def assess(snapshot):
                 issues.append({"slot": slot, "reason": "handoff_role_pending", "binding": binding})
     for role in snapshot.get("role_issues", []):
         issues.append({"slot": role, "reason": "role_unverified"})
-    if not rows:
-        issues.append({"slot": "pool", "reason": "no_slot_evidence"})
-    productive = sum(state == "productive" for state in slots.values())
-    state = "unresolved" if issues else (
-        "productive" if productive else "human_blocked" if "human_blocked" in slots.values() else "idle"
-    )
-    return {"state": state, "productivity": productive, "issues": issues, "slot_states": slots}
+    productive = len(evidence)
+    state = "unresolved"
+    if not issues:
+        if productive == len(roster):
+            state = "productive"
+        elif not productive and complete_queue(queue):
+            state = "queue_complete"
+        else:
+            issues.append({"slot": "pool", "reason": "queue_observations_conflict"})
+    eligible = {ticket for row in rows for ticket in (row.get("ready") or [])}
+    return dict(state=state, productivity=productive, issues=issues, slot_states=slots,
+                configured_slots=roster, shortfall=len(roster) - productive, eligible_count=len(eligible),
+                evidence=evidence, queue=queue, verification_version=VERIFICATION_VERSION)
 
 
 def read_json(path, default=None):
@@ -118,7 +180,7 @@ def write_json(path, value):
 
 def issue_key(issue):
     binding = exact_binding(issue.get("binding"))
-    reason = issue["reason"] if not binding or issue["reason"] == "handoff_role_pending" else ""
+    reason = issue["reason"] if not binding or issue["reason"] in {"handoff_role_pending", "claim_review_pending"} else ""
     return (issue["slot"], binding, reason)
 
 
@@ -126,15 +188,15 @@ def reconcile(prior, snapshot, result):
     pending = {issue_key(item): item for item in prior}
     receipts = {exact_binding(receipt): receipt["kind"] for receipt in snapshot.get("settled", [])
                 if exact_binding(receipt) and receipt.get("kind") in {"completed", "released", "human_blocked"}}
-    if any(receipt.get("kind") == "human_blocked" and exact_binding(receipt) in receipts
-           for receipt in snapshot.get("settled", [])) and result["state"] == "idle":
-        result["state"] = "human_blocked"
-    rows = {row["slot"]: row for row in snapshot["slots"]}
+    rows = {row["slot"]: row for row in snapshot["slots"] if row["slot"] in result["configured_slots"]}
     productive_rows = [row for row in rows.values() if result["slot_states"][row["slot"]] == "productive"]
     for key, item in pending.copy().items():
         slot, binding, _ = key
         if item["reason"] == "handoff_role_pending":
             cleared = receipts.get(binding) in {"completed", "human_blocked"}
+        elif item["reason"] == "claim_review_pending" and binding:
+            cleared = binding in receipts or any(exact_binding(worker["binding"]) == binding
+                                                 for worker in productive_rows)
         elif binding:
             # A signed claim for the same ticket can replace an expired one.
             # The productive row already proves the new signed generation and
@@ -142,6 +204,8 @@ def reconcile(prior, snapshot, result):
             cleared = binding in receipts or any(
                 worker["command_at"] >= item["since"]
                 and exact_binding(worker["binding"])[:3] == binding[:3]
+                and (exact_binding(worker["binding"]) == binding
+                     or worker["host"]["birth"] >= item["since"])
                 for worker in productive_rows
             )
         elif item.get("eligible"):
@@ -149,9 +213,13 @@ def reconcile(prior, snapshot, result):
                            for worker in productive_rows)
                        or any(ticket[2] in item["eligible"] for ticket in receipts))
         else:
-            cleared = (result["slot_states"].get(slot) in HEALTHY
+            current = result["slot_states"].get(slot)
+            cleared = (result["slot_states"].get(slot) == "productive"
+                       or result["state"] == "queue_complete" and result["slot_states"].get(slot) == "idle"
+                       or item["reason"] in {"idle", "human_blocked"} and current != item["reason"]
                        or item["reason"] == "role_unverified" and slot not in snapshot.get("role_issues", [])
-                       or item["reason"] == "no_slot_evidence" and bool(rows))
+                       or item["reason"] == "no_slot_evidence" and bool(rows)
+                       or item["reason"] == "queue_observations_conflict" and result["state"] in HEALTHY)
         if cleared:
             del pending[key]
     for issue in result["issues"]:
@@ -166,7 +234,7 @@ def reconcile(prior, snapshot, result):
 
 def kick_due(result, now):
     at = result.get("sampled_at")
-    if type(at) not in (int, float) or at > now:
+    if result.get("verification_version") != VERIFICATION_VERSION or not finite_time(at) or at > now:
         return True
     if result.get("state") in HEALTHY:
         return int(at) // 3600 < int(now) // 3600
@@ -197,7 +265,14 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
         write_json(state / "observed.json", before)
         initial = reconcile(prior.get("issues", []), before, assess(before))
         now = clock()
-        if not kick_due(prior, now):
+        if complete_queue(initial["queue"]):
+            initial["sampled_at"] = before["sampled_at"]
+            if initial["state"] == "unresolved":
+                initial["retry_after"] = now + BACKOFF[0]
+            write_json(durable, initial)
+            return initial
+        new_shortfall = prior.get("state") in HEALTHY and initial["state"] == "unresolved"
+        if not (new_shortfall or kick_due(prior, now)):
             prior = {**prior, **initial, "sampled_at": before["sampled_at"]}
             write_json(durable, prior)
             return prior
@@ -227,7 +302,7 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
                 retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
             result.update(final, sampled_at=after["sampled_at"], operation="observed", retry_after=retry)
             write_json(durable, result)
-            if final["state"] in HEALTHY or not wait():
+            if complete_queue(final["queue"]) or final["state"] in HEALTHY or not wait():
                 break
         if finish:
             finish(result)

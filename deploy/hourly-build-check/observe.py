@@ -35,6 +35,11 @@ recovered path using its scoped identity. Check prior recovery traces and signed
 receipts for uncertain writes before retrying. Leave the exact remaining blocker
 if recovery is unsafe or evidence is missing. A successful exit, lease renewal
 or report is not proof of recovery.
+Use only the configured builder slots. Each slot needs a distinct worker with a
+current signed claim and attributable build, edit, test or diagnosis. Recheck
+eligibility for each shortfall. Leave a gated or human-only slot incomplete.
+Do not create work to fill a slot. Stop dispatch when the signed inventory
+confirms completion of the entire task queue.
 """
 
 
@@ -152,8 +157,11 @@ class Coordinator:
         if exit_code == 0 and self.report.is_file():
             with self.report.open("a") as report:
                 print(f"\n\nHourly verification **{result['state']}**. "
-                      f"Verified productive workers {result['productivity']}.", file=report)
+                      f"Verified productive workers {result['productivity']} of "
+                      f"{len(result['configured_slots'])}.", file=report)
                 if result["issues"]:
+                    print(f"Builder shortfall {result['shortfall']}. "
+                          f"Visible ready tickets {result['eligible_count']}.", file=report)
                     for item in result["issues"]:
                         print(f"- {item['slot']} {item['reason']}", file=report)
                     print(f"Next recovery attempt at or after {utc(result['retry_after'])}.", file=report)
@@ -197,8 +205,6 @@ def main():
 
         result = cycle(args.state, pool.observe, coordinator, wait=wait,
                        publisher=lambda: publish(args.state), finish=coordinator.finish)
-        if result["state"] == "busy":
-            return 0
         if result.get("operator_exit") not in (None, 0):
             status = result["operator_exit"]
             return status if status > 0 else 128 - status

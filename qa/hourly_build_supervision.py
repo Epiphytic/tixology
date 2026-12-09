@@ -31,18 +31,21 @@ BINDING = dict(origin=SCOPE[0], project=SCOPE[1], ticket="build", generation=GEN
 HOST = dict(pid=111, birth=NOW - 60, parent=110, uid=502, executable="/bin/codex")
 BROKER = dict(pid=109, birth=NOW - 120, parent=1, uid=502, executable="/bin/tix")
 PARENT = dict(pid=110, birth=NOW - 100, parent=109, uid=502, executable="/usr/bin/python3")
+COMPLETE = {"state": "complete", "source": "signed_task_root", "task_count": 1}
 
 
 def current(now=NOW, **changes):
     row = dict(slot="slot-1", binding=BINDING, scope_verified=True, owner=OWNER,
                signed=dict(id="build", status="claimed", claimant=OWNER,
                            generation=GEN, expires_at=now + 800),
-               host_state="live", host=HOST, command_at=now - 10, ready=[])
+               host_state="live", host=HOST, command_at=now - 10, operation="test", ready=[])
     return {**row, **changes}
 
 
 def snapshot(*rows, now=NOW, **extra):
-    return dict(sampled_at=now, slots=list(rows), settled=[], **extra)
+    return dict(sampled_at=now, slots=list(rows), settled=[]) | {
+        "configured_slots": list(dict.fromkeys(row["slot"] for row in rows)), **extra,
+    }
 
 
 class EvidenceTests(unittest.TestCase):
@@ -75,12 +78,12 @@ class EvidenceTests(unittest.TestCase):
 
     def test_queue_coverage_and_explicit_human_block(self):
         empty = current(binding=None, host=None, host_state="idle", command_at=None)
-        self.assertEqual(hourly.assess(snapshot(empty))["state"], "idle")
+        self.assertEqual(hourly.assess(snapshot(empty))["state"], "unresolved")
         self.assertEqual(hourly.assess(snapshot({**empty, "ready": ["next"]}))["state"], "unresolved")
         self.assertEqual(hourly.assess(snapshot({**empty, "ready": None}))["state"], "unresolved")
         self.assertEqual(hourly.assess(snapshot(empty, role_issues=["review_unknown"]))["state"], "unresolved")
         held = {**empty, "human_block": True}
-        self.assertEqual(hourly.assess(snapshot(held))["state"], "human_blocked")
+        self.assertEqual(hourly.assess(snapshot(held))["issues"][0]["reason"], "human_blocked")
         self.assertEqual(hourly.assess(snapshot({**held, "ready": ["next"]}))["state"], "unresolved")
 
     def test_exact_process_requires_birth_lineage_receipt_and_binding(self):
@@ -100,22 +103,26 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(check({109: BROKER, 110: PARENT})[0], "dead")
 
     def test_only_exact_timestamped_work_counts(self):
+        run, checkout = "1" * 32, "2" * 32
         events = [
-            dict(binding=dict(project="fixture", task="build", generation=GEN, reporter=OWNER, run_id="run"),
-                 type="git_command", observed_at=NOW * 1_000_000 - 1_000_000,
-                 payload={"operation": "commit"}),
+            dict(binding=dict(project="fixture", task="build", generation=GEN, reporter=OWNER, run_id=run,
+                              worktree_id=checkout, host="codex"),
+                 type="file_batch", version=1, future_clock=False, observed_at=NOW - 1, received_at=NOW,
+                 payload={"changes": [{"operation": "modify", "path": "src/main.rs"}]}),
         ]
-        self.assertEqual(native.signed_command_activity(events, BINDING, "run"), NOW - 1)
-        for change in [dict(type="run_start"), dict(type="file_batch"),
+        self.assertEqual(native.signed_command_activity(events, BINDING, run, checkout, NOW - 60, NOW),
+                         {"command_at": NOW - 1, "operation": "edit"})
+        for change in [dict(type="run_start"), dict(type="git_command"),
                        dict(payload={"operation": "status"}),
                        dict(binding={**events[0]["binding"], "generation": "old"})]:
-            self.assertIsNone(native.signed_command_activity([{**events[0], **change}], BINDING, "run"))
+            self.assertIsNone(native.signed_command_activity(
+                [{**events[0], **change}], BINDING, run, checkout, NOW - 60, NOW))
         for cmd, expected in [("tix heartbeat build", False), ("sleep 30; tix status build", False),
                               ("/bin/bash -lc 'cargo test --locked'", True), ("git status --short", False),
-                              ("python3 /tmp/build-test.py", True),
+                              ("python3 /tmp/build-test.py", False),
                               ("python3 -c 'import os; os.utime(\"log\")'", False),
                               ("sed -n 1,10p lease.json", False), ("rg heartbeat worker.err", False)]:
-            self.assertEqual(native.work_command(cmd), expected)
+            self.assertEqual(bool(native.work_command(cmd)), expected)
 
     def test_process_list_finds_exact_child(self):
         process = subprocess.Popen(["/bin/sleep", "60"])
@@ -129,8 +136,10 @@ class EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             reader = object.__new__(native.Pool)
             reader.state = Path(directory)
+            reader.config = {}
             with patch.object(native, "process_ids", return_value=[111]), \
-                 patch.object(native, "process_info", side_effect=PermissionError("fixture")):
+                 patch.object(native, "process_info", side_effect=PermissionError("fixture")), \
+                 patch.object(native.os, "getpgid", side_effect=PermissionError("fixture")):
                 observed = reader.observe()
             self.assertEqual(observed["role_issues"], ["pool_process_scan"])
             self.assertEqual(hourly.assess(observed)["state"], "unresolved")
@@ -158,15 +167,18 @@ class EvidenceTests(unittest.TestCase):
             def event(command, status, seconds, exit_code=0):
                 item = dict(type="CommandExecution", command=["/bin/bash", "-lc", command],
                             source="unified_exec_startup", status=status, exit_code=exit_code,
-                            aggregated_output="private fixture command output")
+                            cwd=str(root), aggregated_output="running 1 test")
                 return dict(type="event_msg", timestamp=hourly.utc(NOW + seconds),
-                            payload=dict(type="item_completed", item=item))
+                            payload=dict(type="item_completed", item=item,
+                                         started_at_ms=(NOW + seconds) * 1000 - 50,
+                                         completed_at_ms=(NOW + seconds) * 1000))
             rows = [event("cargo test", "completed", 2),
                     event("tix heartbeat build", "completed", 3),
                     event("cargo test", "declined", 4, None),
                     event("cargo test", "failed", 5, 127)]
             trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            self.assertEqual(native.transcript_activity(trace), NOW + 2)
+            self.assertEqual(native.transcript_activity(trace, root.resolve(), NOW, NOW + 5),
+                             {"command_at": NOW + 2, "operation": "test"})
 
     def test_match_rollout_through_exact_stdout_and_thread_birth(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -258,7 +270,7 @@ class OperatorTests(unittest.TestCase):
                 read = lambda *args: signed if args == ("status", "next") else self.fail(args)
                 signed_status = native.Pool.signed_status(None, read, "next")
                 row = current(now=command_at, binding=task, signed=signed_status, host=host,
-                              command_at=native.transcript_activity(trace))
+                              **native.transcript_activity(trace, state.resolve(), host["birth"], command_at))
                 return {
                     **snapshot(row, now=command_at),
                     "settled": [{**BINDING, "kind": "completed"}],
@@ -281,8 +293,9 @@ class OperatorTests(unittest.TestCase):
                     type="event_msg", timestamp=hourly.utc(command_at),
                     payload=dict(type="item_completed", item=dict(
                         type="CommandExecution", status="completed", exit_code=0,
-                        command=["python3", str(state / "fixture-build.py")],
-                    )),
+                        command=["python3", "-m", "unittest"], cwd=str(state),
+                        aggregated_output="Ran 1 test\n\nOK",
+                    ), started_at_ms=(command_at - 1) * 1000, completed_at_ms=command_at * 1000),
                 )) + "\n")
                 return 0
 
@@ -357,6 +370,8 @@ class OperatorTests(unittest.TestCase):
                             return data["status"][args[1]]
                         if args == ("ready",):
                             return data["ready"]
+                        if args == ("comments", "next", "--after", "0"):
+                            return {"updates": [], "next_cursor": None}
                         if args == ("request", "GET", "/tasks/build/revision/effective"):
                             return {"completion": data["completion"]}
                         raise ValueError("unexpected fixture signed read")
@@ -419,7 +434,7 @@ class OperatorTests(unittest.TestCase):
             views = iter([snapshot(idle), snapshot(dead, now=NOW + 1), snapshot(idle, now=NOW + 2)])
             def wait():
                 latest = hourly.read_json(state / "latest-check.json")
-                self.assertEqual(latest["issues"][0]["reason"], "claimed_without_host")
+                self.assertIn("claimed_without_host", {issue["reason"] for issue in latest["issues"]})
                 return latest["sampled_at"] == NOW + 1
             result = hourly.cycle(state, lambda: next(views), lambda _: 0, lambda: NOW, wait=wait)
             self.assertEqual(result["state"], "unresolved")
@@ -430,12 +445,12 @@ class OperatorTests(unittest.TestCase):
         for match in (False, True):
             with self.subTest(match=match), tempfile.TemporaryDirectory() as directory:
                 observed = iter([snapshot(dead), {
-                    **snapshot(idle, now=NOW + 2), "settled": [
+                    **snapshot(idle, now=NOW + 2, queue=COMPLETE), "settled": [
                         {**BINDING, "generation": GEN if match else "old", "kind": "completed"}],
                 }])
                 final = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0,
                                      lambda: NOW, wait=lambda: False)
-                self.assertEqual(final["state"], "idle" if match else "unresolved")
+                self.assertEqual(final["state"], "queue_complete" if match else "unresolved")
 
     def test_concurrent_run_holds_operator_lock(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -448,7 +463,7 @@ class OperatorTests(unittest.TestCase):
                 self.assertFalse(deployment.observe_only(state, lambda: self.fail("overwrote active snapshot")))
                 return 0
             result = hourly.cycle(state, lambda: snapshot(idle), operator, lambda: NOW)
-            self.assertEqual(result["state"], "idle")
+            self.assertEqual(result["state"], "unresolved")
 
     def test_install_snapshot_rollback_in_disposable_directory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -476,15 +491,17 @@ class OperatorTests(unittest.TestCase):
             with self.subTest(ticket=ticket), tempfile.TemporaryDirectory() as directory:
                 work = current(now=NOW + 2, binding={**new, "ticket": ticket},
                                signed={**dead["signed"], "id": ticket, "generation": new["generation"]},
-                               command_at=NOW + 1)
+                               host={**HOST, "birth": NOW + 0.5}, command_at=NOW + 1)
                 observed = iter([snapshot(dead), snapshot(work, now=NOW + 2)])
                 result = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0, lambda: NOW)
                 self.assertEqual(result["state"], expected)
 
     def test_cron_uses_durable_health_and_retry_deadline(self):
         self.assertTrue(hourly.kick_due({}, NOW))
-        self.assertFalse(hourly.kick_due({"sampled_at": NOW, "state": "idle"}, NOW))
-        row = {"sampled_at": NOW, "state": "unresolved", "retry_after": NOW + 60}
+        self.assertFalse(hourly.kick_due({"sampled_at": NOW, "state": "queue_complete",
+                                        "verification_version": hourly.VERIFICATION_VERSION}, NOW))
+        row = {"sampled_at": NOW, "state": "unresolved", "retry_after": NOW + 60,
+               "verification_version": hourly.VERIFICATION_VERSION}
         self.assertFalse(hourly.kick_due(row, NOW + 59))
         self.assertTrue(hourly.kick_due(row, NOW + 60))
 

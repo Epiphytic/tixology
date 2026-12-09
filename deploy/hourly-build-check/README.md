@@ -10,12 +10,13 @@ From the root of the repository, run these commands.
 
 ```sh
 /usr/bin/python3 -B qa/hourly_build_supervision.py
+/usr/bin/python3 -B qa/hourly_strict_occupancy.py
 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology
 ```
 
-The Python test uses temporary state and local child processes. It checks a
-dead worker, a productive successor, a recovery that exits with no effect,
-and installation and rollback.
+The Python tests use temporary state and local child processes. They check
+the configured slots, activity evidence, queue completion, recovery, and
+installation and rollback.
 
 ## Install or update
 
@@ -46,19 +47,38 @@ and installation and rollback.
    gaps in trace coverage. Compare the report at `latest.md` with this
    evidence. Use the same signed roles to examine gaps before a retry.
 
-The observer uses the deployed native pool's selected identities, scope,
-and detached receipt reader. It uses exact process and binding evidence.
-The observer uses a timestamped command from the live host's transcript or
-its signed Git activity. Lease renewal and file modification times do not
-show command activity. Missing evidence leaves the check unresolved.
+The check records success when each configured slot has a different live
+worker on a different signed ticket. Each worker must show recent build,
+edit, test, or diagnostic activity for its current claim and worktree.
+Read `evidence` in `latest-check.json` for the verified ticket, claimant,
+generation, lease deadline, process ID, birth time, operation, and time.
+The check uses seconds since the Unix epoch for those times. It keeps
+fractional seconds from the host transcript.
+
+Read `shortfall` for the number of configured slots without verified
+activity. A slot can stay open because the queue has too few eligible
+tickets. A worker that waits for review or a human decision leaves the
+check unresolved. A watchdog use of a result from an earlier version
+starts a new check.
 
 The default approval roles are `implementation`, `operations`, `ontology`,
 and `tix`. Verify their coverage and the assigned project role routes before
 the first run. Check that the approved Tix CLI runtimes support
 `tix trace recovery-report --help`. If a runtime does not support this
-command, record the gap in trace coverage with the parent. Use `supervision-config.json` in the hourly state directory
-only when the approved role roster changes. Its `approval_roles` field
-lists the approved native role directories.
+command, record the gap in trace coverage with the parent.
+
+Use `supervision-config.json` in the hourly state directory for approved
+configuration changes. The `approval_roles` field lists the approved native
+role directories. The `builder_capacity` field gives the number of builder
+slots. Its default value is 3. Set this field to the native pool capacity.
+
+The optional `queue_root` field gives the ID of the existing node at
+`/task/`. Use a native read identity with access to that node. The observer
+requests a signed export of the full subtree. It reads the signed status of
+each ticket, including the root. It checks that the same tickets remain in
+the export. When all tickets are complete, the check can report
+`queue_complete` and stop dispatch. When the observer cannot verify the
+full subtree, an empty ready list leaves the check unresolved.
 
 An optional `human_block_author` field gives the public key of the
 maintainer who can identify a human-only hold. The observer requires a

@@ -58,14 +58,24 @@ def worker(root):
     trace.parent.mkdir(parents=True)
     meta = dict(type="session_meta", payload=dict(id=thread, cwd=str(slot / "work"), timestamp=timestamp()))
     print(json.dumps(dict(type="thread.started", thread_id=thread)), flush=True)
-    args = ["/usr/bin/python3", *child(root, "build")[1:]]
-    completed = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, check=False, text=True)
-    if completed.returncode or completed.stdout.strip() != "42":
+    work = slot / "work"
+    (work / "test_checkout.py").write_text(
+        "import unittest\nclass BuildTest(unittest.TestCase):\n"
+        "    def test_artifact(self):\n        self.assertEqual(6 * 7, 42)\n"
+    )
+    args = [sys.executable, "-B", "-m", "unittest", "test_checkout"]
+    start = time.time_ns() // 1_000_000
+    completed = subprocess.run(args, cwd=work, stdin=subprocess.DEVNULL,
+                               capture_output=True, check=False, text=True)
+    end = time.time_ns() // 1_000_000
+    if completed.returncode or "Ran 1 test" not in completed.stderr:
         raise ValueError("fixture build did not succeed")
-    item = dict(type="CommandExecution", status="completed", exit_code=completed.returncode, command=args)
-    record = dict(type="event_msg", timestamp=timestamp(), payload=dict(type="item_completed", item=item))
+    item = dict(type="CommandExecution", status="completed", exit_code=completed.returncode, command=args,
+                cwd=str(work), aggregated_output=completed.stderr)
+    record = dict(type="event_msg", timestamp=timestamp(),
+                  payload=dict(type="item_completed", item=item, started_at_ms=start, completed_at_ms=end))
     trace.write_text(json.dumps(meta) + "\n" + json.dumps(record) + "\n")
-    save(root / "work-result.json", {"value": int(completed.stdout)})
+    save(root / "work-result.json", {"value": 42})
     time.sleep(30)
 
 
@@ -136,13 +146,11 @@ def recover(root, argv):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in {"worker", "broker", "build"}:
+    if len(sys.argv) > 1 and sys.argv[1] in {"worker", "broker"}:
         mode, root = sys.argv[1], Path(sys.argv[2])
         if mode == "worker":
             worker(root)
-        elif mode == "broker":
-            broker(root)
         else:
-            print(6 * 7)
+            broker(root)
     else:
         recover(Path(os.environ["HOURLY_FIXTURE_ROOT"]), sys.argv[1:])
