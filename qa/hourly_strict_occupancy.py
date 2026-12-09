@@ -1,5 +1,6 @@
 """Acceptance checks for the hourly occupancy and activity gates."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from hourly_build_supervision import BINDING, GEN, HOST, OWNER, current, deployment, hourly, native, snapshot
@@ -363,13 +365,32 @@ class ActivityContractTests(unittest.TestCase):
                 checkout.mkdir()
                 subprocess.run(["git", "init", "-q", str(checkout)], check=True)
             binding = dict(worker(1)["binding"], origin=native.DEV[0], project=native.DEV[1])
-            pool = object.__new__(native.Pool)
-            pool.state = root
             git_dir = enrolled / ".git"
             metadata = git_dir.stat()
             registration = dict(slot=slot.name, binding=binding, checkout=str(enrolled),
                                 git_dir=str(git_dir), git_device=metadata.st_dev, git_inode=metadata.st_ino)
-            registrations = root / "enrolled-checkouts.json"
+            state = root / "state"
+            state.mkdir()
+            (state / "enrolled-checkouts.json").write_text(json.dumps([registration]))
+            (state / "enrolled-checkouts.json").chmod(0o600)
+            (slot / "enrolled-checkouts.json").write_text(json.dumps([registration]))
+            (slot / "enrolled-checkouts.json").chmod(0o600)
+            system = root / "system"
+            operator = system / "tixology"
+            operator.mkdir(parents=True, mode=0o755)
+            system.chmod(0o755)
+            registrations = operator / "enrolled-checkouts.json"
+            real_open, real_fstat = os.open, os.fstat
+            operator_owned = {system.stat().st_ino, operator.stat().st_ino}
+
+            def open_fixture(path, flags, *args, **kwargs):
+                return real_open(system if path == "/" else path, flags, *args, **kwargs)
+
+            def fixture_ownership(fd):
+                info = real_fstat(fd)
+                return SimpleNamespace(st_mode=info.st_mode,
+                                       st_uid=0 if info.st_ino in operator_owned else 501)
+
             host = worker(1)["host"]
             actual = {"binding": str(binding_path)}
             trace = root / "rollout.jsonl"
@@ -384,22 +405,56 @@ class ActivityContractTests(unittest.TestCase):
             ).stderr
             alias = root / "alias"
             alias.symlink_to(enrolled, target_is_directory=True)
-            for cwd, observed_binding, generation, records, expected in (
-                (enrolled, binding, GEN, [registration], 1),
-                (sibling, binding, GEN, [registration], 0),
-                (alias, binding, GEN, [registration], 0),
-                (alias, binding, GEN, [dict(registration, checkout=str(alias))], 0),
-                (enrolled, binding, GEN, [dict(registration, git_inode=metadata.st_ino + 1)], 0),
-                (enrolled, binding, GEN, None, 0),
-                (enrolled, dict(binding, generation="d" * 64), "d" * 64, [registration], 0),
-                (enrolled, binding, "d" * 64, [registration], 0),
-                (primary, binding, GEN, None, 1),
-            ):
-                with self.subTest(cwd=cwd.name, generation=generation, enrolled=records is not None):
+            installer = Path(native.__file__).with_name("install.py")
+
+            def install(*args):
+                return Path(subprocess.check_output(
+                    [sys.executable, "-B", installer, state, *args], text=True
+                ).strip())
+
+            baseline = install()
+            self.assertFalse((baseline / registrations.name).exists())
+            installed = state / "native_pool.py"
+            spec = importlib.util.spec_from_file_location("installed_hourly_pool", installed)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            pool = object.__new__(module.Pool)
+
+            cases = [
+                (enrolled, binding, GEN, [registration], "operator", 1),
+                (sibling, binding, GEN, [registration], "operator", 0),
+                (alias, binding, GEN, [registration], "operator", 0),
+                (alias, binding, GEN, [dict(registration, checkout=str(alias))], "operator", 0),
+                (enrolled, binding, GEN, [dict(registration, git_inode=metadata.st_ino + 1)], "operator", 0),
+                (enrolled, binding, GEN, None, "operator", 0),
+                (enrolled, dict(binding, generation="d" * 64), "d" * 64, [registration], "operator", 0),
+                (enrolled, binding, "d" * 64, [registration], "operator", 0),
+                (enrolled, binding, GEN, [registration], "unprivileged", 0),
+                (enrolled, binding, GEN, [registration], "writable-directory", 0),
+                (enrolled, binding, GEN, [registration], "writable-file", 0),
+                (enrolled, binding, GEN, [registration], "symlink", 0),
+                (primary, binding, GEN, None, "operator", 1),
+            ]
+            if sys.platform == "darwin":
+                cases.append((enrolled, binding, GEN, [registration], "acl", 0))
+
+            for cwd, observed_binding, generation, records, trust, expected in cases:
+                with self.subTest(cwd=cwd.name, generation=generation, trust=trust, registered=records is not None):
+                    if registrations.exists() and not registrations.is_symlink():
+                        operator_owned.discard(registrations.stat().st_ino)
                     registrations.unlink(missing_ok=True)
+                    operator.chmod(0o775 if trust == "writable-directory" else 0o755)
                     if records is not None:
                         registrations.write_text(json.dumps(records))
-                        os.chmod(registrations, 0o600)
+                        registrations.chmod(0o666 if trust == "writable-file" else 0o644)
+                        if trust != "unprivileged":
+                            operator_owned.add(registrations.stat().st_ino)
+                        if trust == "symlink":
+                            registrations.unlink()
+                            registrations.symlink_to(state / registrations.name)
+                        if trust == "acl":
+                            subprocess.run(["/bin/chmod", "+a", "everyone allow write", registrations],
+                                           check=True)
                     item = dict(type="CommandExecution", status="completed", exit_code=0,
                                 cwd=cwd.as_uri(), command=command, aggregated_output=output)
                     record = dict(type="event_msg", timestamp=hourly.utc(NOW - 1),
@@ -407,14 +462,29 @@ class ActivityContractTests(unittest.TestCase):
                                                started_at_ms=(NOW - 2) * 1000, completed_at_ms=(NOW - 1) * 1000))
                     trace.write_text((json.dumps(record) + "\n") * 2)
                     read = Mock(side_effect=AssertionError("unexpected signed activity read"))
-                    with patch.object(native, "open_transcript", return_value=trace), \
-                         patch.object(native, "slot_transcript", return_value=None), \
-                         patch.object(native.time, "time", return_value=NOW):
+                    with patch.object(module, "ENROLLMENT_FILE", Path("/tixology") / registrations.name, create=True), \
+                         patch.object(module.os, "open", side_effect=open_fixture), \
+                         patch.object(module.os, "fstat", side_effect=fixture_ownership), \
+                         patch.object(module, "open_transcript", return_value=trace), \
+                         patch.object(module, "slot_transcript", return_value=None), \
+                         patch.object(module.time, "time", return_value=NOW):
                         activity = pool.activity(read, host, actual, observed_binding, slot)
                     row = current(now=NOW, host=host, binding=observed_binding,
                                   signed=dict(worker(1)["signed"], generation=generation), command_at=None)
                     result = hourly.assess(snapshot(dict(row, **(activity or {})), now=NOW))
                     self.assertEqual(result["productivity"], expected)
+
+            registrations.unlink(missing_ok=True)
+            registrations.write_text(json.dumps([registration]))
+            approved = registrations.read_bytes()
+            upgrade = install()
+            self.assertFalse((upgrade / registrations.name).exists())
+            install("--restore", str(upgrade))
+            self.assertEqual(registrations.read_bytes(), approved)
+            install("--restore", str(baseline))
+            self.assertFalse(installed.exists())
+            self.assertEqual(registrations.read_bytes(), approved)
+            self.assertTrue((state / registrations.name).is_file())
 
     def signed(self, events):
         return native.signed_command_activity(events, BINDING, RUN, WORKTREE, NOW - 200, NOW)

@@ -1,8 +1,10 @@
 """Read the deployed native pool and return summary-only evidence."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import ctypes
 from datetime import datetime
+import errno
 from urllib.parse import unquote, urlsplit
 import importlib
 import json
@@ -30,6 +32,7 @@ PROBED_ENV = {b"TIXOLOGY_TURN_BINDING", b"TIXOLOGY_CLAIM_CONTEXT", b"TIXOLOGY_AC
               b"CODEX_HOME", b"TIXOLOGY_IDENTITY_FILE", b"TIXOLOGY_ACTIVITY_WORKTREE"}
 TRACE_BYTES = 1024 * 1024
 ENROLLMENT_BYTES = 64 * 1024
+ENROLLMENT_FILE = Path("/private/etc" if sys.platform == "darwin" else "/etc") / "tixology/enrolled-checkouts.json"
 
 
 def run(args, **options):
@@ -441,17 +444,45 @@ def binding_summary(value, scope=DEV):
     return {field: value[field] for field in BINDING_FIELDS}
 
 
-def enrolled_checkout(state, slot, binding):
+def operator_owned(fd, file_type):
+    info = os.fstat(fd)
+    if stat.S_IFMT(info.st_mode) != file_type or info.st_uid != 0 or info.st_mode & 0o022:
+        return False
+    if sys.platform != "darwin":
+        return True
+
+    # macOS extended ACLs can grant writes independently of the mode bits.
+    libc = ctypes.CDLL(None, use_errno=True)
+    get_acl = libc.acl_get_fd_np
+    get_acl.argtypes = (ctypes.c_int, ctypes.c_int)
+    get_acl.restype = ctypes.c_void_p
+    acl = get_acl(fd, 0x100)  # ACL_TYPE_EXTENDED
+    if acl:
+        libc.acl_free.argtypes = (ctypes.c_void_p,)
+        libc.acl_free(acl)
+        return False
+    return ctypes.get_errno() == errno.ENOENT
+
+
+def enrolled_checkout(slot, binding):
     """Read the operator's enrollment for this exact slot and claim."""
-    directory = state.stat()
-    if directory.st_uid != os.getuid() or directory.st_mode & 0o022:
-        return None
-    fd = os.open(state / "enrolled-checkouts.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as descriptors:
+        directory = os.open("/", directory_flags)
+        descriptors.callback(os.close, directory)
+        for component in ENROLLMENT_FILE.parts[1:-1]:
+            if not operator_owned(directory, stat.S_IFDIR):
+                return None
+            directory = os.open(component, directory_flags, dir_fd=directory)
+            descriptors.callback(os.close, directory)
+        if not operator_owned(directory, stat.S_IFDIR):
             return None
-        contents = stream.read(ENROLLMENT_BYTES + 1)
+        fd = os.open(ENROLLMENT_FILE.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            if not operator_owned(stream.fileno(), stat.S_IFREG):
+                return None
+            contents = stream.read(ENROLLMENT_BYTES + 1)
     if len(contents) > ENROLLMENT_BYTES:
         return None
     records = json.loads(contents)
@@ -697,7 +728,7 @@ class Pool:
         worktree = (slot / "work").resolve()
         enrolled = None
         try:
-            enrolled = enrolled_checkout(self.state, slot.name, binding)
+            enrolled = enrolled_checkout(slot.name, binding)
         except OBSERVATION_ERRORS:
             pass
         signature = Path(actual["binding"]).parent / "context.started"
