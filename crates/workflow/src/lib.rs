@@ -100,6 +100,59 @@ impl Facts {
             independent_maintainer: false,
         }
     }
+
+    fn mask(self) -> GuardMask {
+        let mask = (GuardMask::from(self.phase_ready) * PHASE_READY)
+            | (GuardMask::from(self.current_revision) * CURRENT_REVISION)
+            | (GuardMask::from(self.independent_reviewer) * INDEPENDENT_REVIEWER);
+        #[cfg(feature = "workflow-role-preview")]
+        let mask = mask
+            | (GuardMask::from(self.active_role_lease) * ACTIVE_ROLE_LEASE)
+            | (GuardMask::from(self.rework_available) * REWORK_AVAILABLE)
+            | (GuardMask::from(self.independent_integrator) * INDEPENDENT_INTEGRATOR)
+            | (GuardMask::from(self.integration_authorized) * INTEGRATION_AUTHORIZED)
+            | (GuardMask::from(self.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
+            | (GuardMask::from(self.independent_maintainer) * INDEPENDENT_MAINTAINER);
+        mask
+    }
+}
+
+/// A lease window verified by the caller for the selected role and state.
+#[cfg(feature = "workflow-role-preview")]
+#[derive(Clone, Copy, Debug)]
+pub struct LeaseWindow<'a> {
+    pub generation: &'a str,
+    pub issued_at: u64,
+    pub expires_at: u64,
+}
+
+/// Trusted workflow inputs at the time of selection.
+///
+/// Time values use the same caller-supplied clock. The request identities are
+/// those already accepted for this workflow instance.
+#[cfg(feature = "workflow-role-preview")]
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionState<'a> {
+    pub stage: &'a str,
+    pub revision: u64,
+    pub now: u64,
+    pub last_event_at: u64,
+    pub last_sequence: u64,
+    pub lease: Option<LeaseWindow<'a>>,
+    pub accepted_requests: &'a BTreeSet<String>,
+}
+
+/// Typed event from a caller that verified the actor, role and evidence.
+#[cfg(feature = "workflow-role-preview")]
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionEvent<'a> {
+    pub role: &'a str,
+    pub event: &'a str,
+    pub kind: EventKind,
+    pub revision: u64,
+    pub sequence: u64,
+    pub request_id: &'a str,
+    pub lease_generation: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -413,6 +466,13 @@ const INTEGRATION_AUTHORIZED: GuardMask = 64;
 const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
 #[cfg(feature = "workflow-role-preview")]
 const INDEPENDENT_MAINTAINER: GuardMask = 256;
+#[cfg(feature = "workflow-role-preview")]
+const FRESH_EVENT: GuardMask = 512;
+
+#[cfg(feature = "workflow-role-preview")]
+const POSITIVE_ONLY_GUARDS: GuardMask = FRESH_EVENT;
+#[cfg(not(feature = "workflow-role-preview"))]
+const POSITIVE_ONLY_GUARDS: GuardMask = 0;
 
 fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
@@ -431,6 +491,8 @@ fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
         Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
         #[cfg(feature = "workflow-role-preview")]
         Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("freshEvent") => Ok(FRESH_EVENT),
         _ => Err(ValidationError::Schema),
     }
 }
@@ -630,6 +692,7 @@ impl Package {
                 || !roles.contains(&role)
                 || !node.properties.is_empty()
                 || require_true & require_false != 0
+                || require_false & POSITIVE_ONLY_GUARDS != 0
                 || (event_kind == EventKind::Automatic && operation.is_some())
             {
                 return Err(ValidationError::Schema);
@@ -731,6 +794,54 @@ impl Package {
         facts: Facts,
         evidence: &BTreeSet<Evidence>,
     ) -> Result<&Transition, Denied> {
+        self.evaluate_with_mask(state, role, event, event_kind, facts.mask(), evidence)
+    }
+
+    /// Select a transition with explicit revision, clock, sequence and lease inputs.
+    ///
+    /// Rules opt in to the sequence, clock and unused request checks through the
+    /// freshEvent guard. Selection has no side effects and does not look up receipts.
+    #[cfg(feature = "workflow-role-preview")]
+    pub fn evaluate_event(
+        &self,
+        state: SelectionState<'_>,
+        event: SelectionEvent<'_>,
+        mut facts: Facts,
+        evidence: &BTreeSet<Evidence>,
+    ) -> Result<&Transition, Denied> {
+        facts.current_revision = event.revision == state.revision;
+        let active_lease = state
+            .lease
+            .filter(|lease| (lease.issued_at..lease.expires_at).contains(&state.now));
+        if active_lease.is_some_and(|lease| lease.generation.is_empty())
+            || active_lease.map(|lease| lease.generation) != event.lease_generation
+        {
+            return Err(Denied::Guard);
+        }
+        facts.active_role_lease = active_lease.is_some();
+        let fresh_event = state.now >= state.last_event_at
+            && state.last_sequence.checked_add(1) == Some(event.sequence)
+            && !event.request_id.is_empty()
+            && !state.accepted_requests.contains(event.request_id);
+        self.evaluate_with_mask(
+            state.stage,
+            event.role,
+            event.event,
+            event.kind,
+            facts.mask() | (GuardMask::from(fresh_event) * FRESH_EVENT),
+            evidence,
+        )
+    }
+
+    fn evaluate_with_mask(
+        &self,
+        state: &str,
+        role: &str,
+        event: &str,
+        event_kind: EventKind,
+        fact_mask: GuardMask,
+        evidence: &BTreeSet<Evidence>,
+    ) -> Result<&Transition, Denied> {
         let rules = self
             .transitions
             .get(&(state.to_owned(), role.to_owned(), event.to_owned()))
@@ -738,17 +849,6 @@ impl Package {
         if rules[0].event_kind != event_kind {
             return Err(Denied::EventKind);
         }
-        let fact_mask = (GuardMask::from(facts.phase_ready) * PHASE_READY)
-            | (GuardMask::from(facts.current_revision) * CURRENT_REVISION)
-            | (GuardMask::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
-        #[cfg(feature = "workflow-role-preview")]
-        let fact_mask = fact_mask
-            | (GuardMask::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
-            | (GuardMask::from(facts.rework_available) * REWORK_AVAILABLE)
-            | (GuardMask::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
-            | (GuardMask::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
-            | (GuardMask::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
-            | (GuardMask::from(facts.independent_maintainer) * INDEPENDENT_MAINTAINER);
         let rule = rules
             .iter()
             .find(|rule| {
