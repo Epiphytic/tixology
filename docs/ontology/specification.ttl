@@ -1784,11 +1784,14 @@ u: :observeNativeBoundHostLiveness;
 l: 'Verify a live native host in a retained checkout';
 c: 'The hourly observer uses an enrolled checkout for the exact binding. Signed status must show the same live claim generation and signer. The observer checks the bound host receipt, process parent, process start time and broker identity. It checks the scoped broker arguments and the checkout of both processes.';
 c: 'The guardian uses the same observer check before it starts a replacement. A verified retained host keeps the slot occupied. Missing enrollment, a different checkout or a different claim generation prevents a retained host match.';
+c: 'A new guardian process reads the current host evidence. If both processes have stopped, the hourly observer reports a dead host. It reports no work activity for that host.';
+c: 'The guardian checks the scoped signer and signed claim again after process exit. If the exact active claim still belongs to the enrolled checkout, the guardian keeps that checkout assignment. This assignment prevents recovery in the canonical checkout and prevents a new claim wait.';
 c: 'The observer uses the retained checkout when it reads the bound host transcript for work activity.';
 c: 'Fresh installation and reinstallation use the same retained-host reader as the guardian. The reader verifies enrollment through the trusted descriptor chain. Restoring a saved installation restores its original files.';
 i: <deploy/hourly-build-check/install.py>, <deploy/hourly-build-check/native_pool.py>, <integrations/native-pool/expired-reassignment.patch>;
 t: qa:test_native_pool_retained_checkout.py;
-r:seeAlso :nativePoolExpiredReassignedCheckoutChange, :recoverExpiredReassignedNativeCheckout, :supervisedWorkerLoop.
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange,
+  :recoverExpiredReassignedNativeCheckout, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1998,7 +2001,8 @@ u: :supervisedWorkerLoop;
 l: 'Recover a native checkout after claim expiry and reassignment';
 c: 'The native pool guardian records the process start time and signed lease expiry for the original claim. After expiry, the guardian checks the signed status for the same tix and path. A live claim with a different signer and generation permits further checks.';
 c: 'The guardian checks the prior binding, process exit, checkout and local delivery records before it starts a fresh claim wait. An unreadable or inconsistent check stops recovery.';
-c: 'Before rollover changes the checkout, it checks the same signed reassignment. Rollover also checks the live binding for the successor tix under the original signer. Rollover keeps the prior commit under a Git ref for the original generation. It keeps the original binding and delivery records.';
+c: 'Before rollover changes the checkout, it checks the same signed reassignment. If the prior tix is complete, rollover reads the signed effective revision. The completion record must match the recorded replacement signer and generation for the same tix and path. Its time must be at or after the original lease expiry and at or before the time of the check. Rollover reads the signed completed status again and requires the same result.';
+c: 'Rollover checks the live binding for the successor tix under the original signer. Rollover keeps the prior commit under a Git ref for the original generation. It keeps the original binding and delivery records.';
 c: 'The rollover plan binds the successor claim and Git target. Rollover uses that plan to continue after an interruption following the checkout change.';
 i: <integrations/native-pool/expired_reassignment.py>, <integrations/native-pool/expired-reassignment.patch>;
 t: qa:test_native_pool_expired_reassignment.py;

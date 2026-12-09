@@ -60,6 +60,33 @@ def same_reassignment(checkpoint, status, now):
     ) and status["expires_at"] >= checkpoint["replacement"]["expires_at"]
 
 
+def verified_replacement(checkpoint, signed_status, read_receipt, now):
+    """Verify the recorded replacement lease or its exact terminal completion."""
+    ticket = checkpoint["ticket"]
+    status = signed_status(ticket)
+    if same_reassignment(checkpoint, status, now):
+        return True
+    replacement = checkpoint["replacement"]
+    original_expiry = checkpoint["expires_at"]
+    path = checkpoint["path"]
+    if (status.get("status") != "completed" or status.get("id") != ticket
+            or status.get("path") != path or type(original_expiry) is not int
+            or original_expiry > now or not reassigned(checkpoint, replacement, original_expiry)):
+        return False
+    receipt = read_receipt(f"/tasks/{ticket}/revision/effective")
+    if not isinstance(receipt, dict):
+        return False
+    task, completion = receipt.get("task"), receipt.get("completion")
+    if not isinstance(task, dict) or not isinstance(completion, dict):
+        return False
+    completed_at = completion.get("completed_at")
+    return (task.get("id") == ticket and task.get("path") == path
+            and completion.get("owner") == replacement["claimant"]
+            and completion.get("generation") == replacement["generation"]
+            and type(completed_at) is int and original_expiry <= completed_at <= now
+            and signed_status(ticket) == status)
+
+
 def prior_binding(common, slot, checkpoint, active):
     path = Path(checkpoint["binding"])
     if (path.name != "binding.json" or path.parent.parent != slot / "loop"

@@ -20,7 +20,7 @@
 
  def signed_status(identity,ticket):
      return signed_command(identity,'status',ticket)
-@@ -267,6 +268,71 @@
+@@ -267,6 +268,83 @@
      return True
 
 
@@ -65,7 +65,7 @@
 +    return True
 +
 +
-+def retained_occupied(n, paths):
++def retained_custody(n, paths, identity):
 +    hourly=root.parent/'hourly-build-check'
 +    source=hourly/'native_pool.py'
 +    if not source.is_file():
@@ -87,24 +87,36 @@
 +            continue
 +        if pool.retained_occupied(n,path) is not False:
 +            return True
++        binding=observer.binding_summary(bound)
++        if observer.enrolled_checkout(f'slot-{n}',binding) is None:
++            continue
++        if identity['public_key']!=binding['signer']:
++            raise RuntimeError('retained checkout and selected signer differ')
++        pool.check_signer(identity)
++        status=pool.signed_status(lambda *args:signed_command(identity,*args),binding['ticket'])
++        # Host death ends activity credit but does not transfer checkout custody.
++        # A claimed row for this generation remains fenced even with an unclear deadline.
++        if status['status']=='claimed' and status['claimant']==binding['signer'] and status['generation']==binding['generation']:
++            return True
++
 +    return False
 +
  def tick(n,now):
      slot=root/f'slot-{n}'
      pending=slot/'guardian-slot.json'
-@@ -274,8 +340,10 @@
+@@ -274,8 +352,10 @@
      selected_pid=int((slot/'supervisor.pid').read_text())
      identity=selected(slot,n)
      is_alive=active_native(selected_pid)
 -    if stage_idle_recovery(slot,n,identity,selected_pid,now,is_alive): return
      paths=sorted(slot.glob('loop/claim-*/binding.json'),key=lambda p:p.stat().st_mtime)
-+    if not is_alive and paths and retained_occupied(n,paths):
++    if not is_alive and paths and retained_custody(n,paths,identity):
 +        return
 +    if stage_idle_recovery(slot,n,identity,selected_pid,now,is_alive): return
      if not paths: return
      previous=paths[-1]
      binding=common.binding_snapshot(previous)
-@@ -313,6 +381,8 @@
+@@ -313,6 +393,8 @@
      status=signed_status(identity,binding['ticket'])
      candidate={'ticket':binding['ticket'],'claim':binding['claim'],'owner':identity['public_key'],
                 'binding':str(previous),'worktree':worktree_signature(slot)}
@@ -113,7 +125,7 @@
      if not is_alive and restart_expired(slot,n,identity,selected_pid,now,ledger,previous,candidate,status):
          return
      if not is_alive and ledger.get('halted_pid')==selected_pid: return
-@@ -329,6 +399,13 @@
+@@ -329,6 +411,13 @@
              note(slot,'bound_generation_observed',ticket=candidate['ticket'],supervisor_pid=selected_pid)
              ledger={}
          ledger.update(candidate,last_checked=now)
@@ -127,7 +139,7 @@
          atomic(pending,ledger)
      elif status['status']=='completed' and ledger.get('claim')==candidate['claim']:
          if is_alive: return
-@@ -379,7 +456,7 @@
+@@ -379,7 +468,7 @@
          while not (root/'stop-guardian').exists():
              for n in (1,2,3):
                  try: tick(n,int(time.time()))
@@ -151,7 +163,7 @@
 
  root = Path(__file__).resolve().parent
  spec = importlib.util.spec_from_file_location('recovery_common', root / 'recovery-common.py')
-@@ -47,15 +49,62 @@
+@@ -47,15 +49,61 @@
          return False
      if json.loads(marker.read_text()).get('reviewed_deployed_source')!=json.loads(chosen.read_text()).get('source'):
          return False
@@ -186,7 +198,6 @@
 +    if (intake['id'] != ticket or type(context.get('resumed')) is not bool
 +            or not planned and context['resumed'] is not False):
 +        return False
-+    old = checkpoint['ticket']
 +    if (not expiry.prior_binding(common, slot, checkpoint, previous)
 +            or checkpoint['worktree'] != git('rev-parse', '--absolute-git-dir')
 +            or current_head not in (checkpoint['head'], target)
@@ -203,11 +214,10 @@
 +    current = task_status(ticket)
 +    if not expiry.settled(common, slot, task_status, fetch_receipt, signer, now, successor=ticket):
 +        return False
-+    if not expiry.same_reassignment(checkpoint, task_status(old), int(time.time())):
++    if signer != successor['signer']:
 +        return False
 +    latest = task_status(ticket)
-+    return (signer == successor['signer']
-+            and current.get('path') == intake['path']
++    return (current.get('path') == intake['path']
 +            and re.fullmatch(r'/task/(?:[A-Za-z0-9_.-]+/)+', intake['path'])
 +            and common.same_generation(
 +                current, {'ticket': ticket, 'owner': signer, 'generation': successor['generation']}, now)
@@ -215,6 +225,7 @@
 +            and common.same_generation(
 +                latest, {'ticket': ticket, 'owner': signer,
 +                                      'generation': successor['generation']}, int(time.time()))
++            and expiry.verified_replacement(checkpoint, task_status, fetch_receipt, int(time.time()))
 +            and expiry.retired(checkpoint)
 +            and git('rev-parse', 'HEAD') == current_head
 +            and not git('status', '--porcelain', '--untracked-files=all'))
@@ -222,7 +233,7 @@
  remembered = slot / 'active.json'
  previous = json.loads(remembered.read_text()) if remembered.exists() else None
  if previous and previous['ticket'] == ticket:
-@@ -65,6 +114,11 @@
+@@ -65,6 +113,11 @@
      old = previous['ticket']
      if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', old):
          raise SystemExit('invalid preceding task ID')
@@ -234,7 +245,7 @@
      recovery = slot / 'recovery-d.json'
      approved = json.loads(recovery.read_text()) if recovery.exists() else {}
      orphan_release = (
-@@ -75,7 +129,7 @@
+@@ -75,7 +128,7 @@
      )
      prior = task_status(old)
      marker = slot / 'stale-restart.json'
@@ -243,7 +254,7 @@
          expired = json.loads(marker.read_text())
          original = Path(expired['binding'])
          previous_binding = common.binding_snapshot(original)
-@@ -97,11 +151,11 @@
+@@ -97,11 +150,11 @@
                                                   'generation': bound['generation']}, int(time.time()))
              and common.settled_task_journals(slot, old)
          )
@@ -257,7 +268,7 @@
          operation = Path(git('rev-parse', '--path-format=absolute', '--git-path', marker))
          if operation.exists():
              raise SystemExit(f'workspace rollover is blocked by Git {marker}; preserve it for operator review')
-@@ -110,6 +164,42 @@
+@@ -110,6 +163,42 @@
          fcntl.flock(lock, fcntl.LOCK_EX)
          git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main')
          new_head = git('rev-parse', 'refs/remotes/origin/main')

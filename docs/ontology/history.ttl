@@ -5611,8 +5611,16 @@ n: 'Signed sequences 1489 and 1491 record the hourly observer result for a retai
 v: 'Run the isolated guardian and rollover fixture against the original runtime. Both cases must fail. Apply the patch to a disposable runtime. Run the same fixture again.';
 v: 'The signed expiry fixture uses the ordinary claim-next command on native SQLite and local Workerd. It checks the exact successor claim and new tix work. The rollover fixture also checks replay after the checkout change.';
 v: 'Run the retained checkout fixture with the patched guardian and hourly observer. The fixture supplies process observations, enrollment and signed status. It runs a Python test after creating new files in the retained checkout. The observer reads the captured test result from the fixture transcript.';
+n: 'Signed update 1509 requested separate tests for guardian start and retained host exit. The exit test failed when the guardian used the canonical worktree after both retained processes stopped. The same claim generation was active in the enrolled checkout.';
+v: 'Run the live, restart and exited steps of the retained checkout fixture in new Python processes. The fixture checks the same generation and compares the saved binding, receipt, transcript and checkout bytes. After exit, the observer reports a dead host with no work activity. The retained checkout assignment prevents recovery in the canonical checkout and prevents a new claim wait.';
+n: 'Signed update 1512 records a second rollover failure. The replacement claimant completed the prior tix after the guardian saved its checkpoint and the original signer claimed the successor tix. The rollover stopped before the Git switch. The signed native SQLite and local Workerd fixtures reproduced this stop.';
+v: 'Run the signed replacement completion case on native SQLite and local Workerd. It completes the prior tix under the recorded replacement generation and reads its completion record. It stops the first rollover after the Git switch. It runs rollover again with the same successor claim. It checks the original and successor bindings and the retained Git ref.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1488>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1507>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1509>,
+  <blob/d90be6134c39701e18cef13a5bd4e59b86fdfc75/deploy/hourly-build-check/native_pool.py>,
+  <pull/145/files>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1481>,
   b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
   b:deploy\/hourly-build-check\/native_pool.py,

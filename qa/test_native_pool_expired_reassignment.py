@@ -97,6 +97,8 @@ if sys.argv[1] == 'pubkey':
     print('a' * 64)
 elif sys.argv[1] == 'status':
     print(json.dumps(state[sys.argv[2]]))
+elif sys.argv[1:] == ['request', 'GET', '/tasks/previous/revision/effective']:
+    print(json.dumps(state['effective']))
 else:
     sys.exit(2)
 """)
@@ -193,6 +195,12 @@ else:
             self.assertEqual(self.started, ["fresh claim wait"])
 
     def test_signed_claim_next_after_actual_expiry(self):
+        self.exercise_signed_rollover(complete_predecessor=False)
+
+    def test_signed_replacement_completion_during_rollover_with_retry(self):
+        self.exercise_signed_rollover(complete_predecessor=True)
+
+    def exercise_signed_rollover(self, *, complete_predecessor):
         if not options.host:
             self.skipTest("select a disposable signed host")
         host = native(self.root / "server", executable=options.native) if options.host == "native" else (
@@ -260,12 +268,44 @@ else:
                          "generation": new["generation"], "signer": signers[2]})
         self.cli = options.cli
         self.statuses["display"] = status(2, "display")
+        expected_successor = self.bound(self.new)
+        if complete_predecessor:
+            post(3, "/tasks/previous/complete",
+                 {"token": replacement["token"], "revision": replacement["revision"]})
+            receipt = json.loads(call(2, "request", "GET", "/tasks/previous/revision/effective").stdout)
+            self.assertEqual(status(2, "previous")["status"], "completed")
+            self.assertEqual(receipt["completion"]["generation"], replacement["generation"])
+            self.assertEqual(receipt["completion"]["owner"], signers[3])
         with patch.dict(os.environ, {**env, "TIXOLOGY_SECRET_KEY": f"{2:064x}"}, clear=True):
-            result = self.rollover()
+            if complete_predecessor:
+                # Fail after Git switches. The next process uses the saved plan.
+                git = self.bin / "git"
+                real_git = shutil.which("git")
+                git.write_text(f"#!{sys.executable}\n"
+                               "import subprocess, sys\n"
+                               f"code = subprocess.call([{real_git!r}, *sys.argv[1:]])\n"
+                               "sys.exit(125 if code == 0 and sys.argv[1:3] == "
+                               "['switch', '--detach'] else code)\n")
+                git.chmod(0o700)
+                interrupted = self.rollover()
+                self.assertNotEqual(interrupted.returncode, 0)
+                self.assertEqual(self.git("rev-parse", "HEAD"), self.main, interrupted.stderr)
+                self.assertEqual(self.bound(self.slot / "active.json")["ticket"], "previous")
+                git.unlink()
+                result = self.rollover(resumed=True)
+            else:
+                result = self.rollover()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.main)
         self.assertEqual(self.bound(self.prior), self.old)
-        self.assertEqual(status(3, "previous")["generation"], replacement["generation"])
+        self.assertEqual(self.bound(self.new), expected_successor)
+        if complete_predecessor:
+            self.assertEqual(status(3, "previous")["status"], "completed")
+            retained = f"refs/native-pool-reassigned/slot-1/previous/{old['generation']}"
+            self.assertEqual(self.git("rev-parse", retained), self.head)
+            self.assertEqual(self.bound(self.slot / "active.json")["ticket"], "display")
+        else:
+            self.assertEqual(status(3, "previous")["generation"], replacement["generation"])
         self.assertEqual(json.loads(call(2, "read", "display").stdout)["document"]["description"],
                          "display work")
         (self.work / "display.txt").write_text("display work\n")
@@ -296,10 +336,36 @@ else:
         self.assertNotEqual(self.rollover(resumed=True).returncode, 0)
         self.statuses["previous"]["generation"] = "8" * 64
         self.assertNotEqual(self.rollover().returncode, 0)
+        self.statuses["previous"]["status"] = "open"
+        self.assertNotEqual(self.rollover().returncode, 0)
+        self.statuses["previous"]["status"] = "claimed"
         self.statuses["previous"]["generation"] = "3" * 64
         (self.bin / "ps").write_text("#!/bin/sh\nprintf 'live PID\\n'\n")
         self.assertNotEqual(self.rollover().returncode, 0)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_rollover_rejects_completion_outside_recorded_replacement(self):
+        self.guardian.tick(1, self.now)
+        self.assertEqual(self.started, ["fresh claim wait"])
+        self.successor()
+        replacement = self.statuses["previous"]
+        self.statuses["previous"] = {"id": "previous", "path": replacement["path"], "status": "completed"}
+        receipt = {
+            "task": {"id": "previous", "path": replacement["path"]},
+            "completion": {"owner": replacement["claimant"], "generation": replacement["generation"],
+                           "completed_at": self.now},
+        }
+        for group, field, value in (
+            ("task", "id", "different"), ("task", "path", "/task/different/"),
+            ("completion", "owner", "e" * 64), ("completion", "generation", "8" * 64),
+            ("completion", "completed_at", self.now - 10),
+        ):
+            with self.subTest(group=group, field=field):
+                self.statuses["effective"] = {**receipt, group: {**receipt[group], field: value}}
+                self.assertNotEqual(self.rollover().returncode, 0)
+                self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        self.assertEqual(self.bound(self.prior), self.old)
+        self.assertEqual(self.bound(self.slot / "active.json")["ticket"], "previous")
 
     def test_rollover_with_exact_reassignment_checkpoint(self):
         # Supply the checkpoint directly to reproduce the independent rollover gate.
