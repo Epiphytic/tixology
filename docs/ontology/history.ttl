@@ -5516,7 +5516,9 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'open'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
@@ -5535,3 +5537,15 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :workflowPreviewHostFeatureDiagnosticChange.
+
+:workflowPreviewHostFeatureDiagnosticChange a :Change;
+l: 'Give the required host feature for stored workflow preview steps';
+i: 'workflow-handoffs-2a';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowRuntimePinning, :workflowTaskAuthorizationPreview, :workflowPluginQualification, rg:;
+n: 'The signed status response for a stored preview pin on a default host gives required_host_feature with value workflow-role-preview on each current step. The response also gives the preview_host_required reason and the declared operation. Both repository ontology graphs describe this change.';
+ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
+v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
