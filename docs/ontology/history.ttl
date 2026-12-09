@@ -4952,8 +4952,11 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :history :includes :workflowLifecycleQualificationChange.
 
-:workflowLifecycleQualificationChange a :Change;
-l: 'Add workflow lifecycle transition qualification';
+:workflowLifecycleQualificationChange a pr:;
+l: 'feat(workflow): qualify typed lifecycle transition selection';
+no: 110; :url <pull/110>; s: 'open';
+ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0;
+v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
 i: 'workflow-handoffs-2a';
 on: :workflowLifecycleQualification, :workflowPackageEvaluation, :workflowPluginQualification, rg:;
