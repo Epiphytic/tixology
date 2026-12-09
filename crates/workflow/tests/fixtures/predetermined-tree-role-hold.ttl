@@ -1,0 +1,175 @@
+# Add these rules to the lifecycle qualification fixture at version
+# 0.2.0-role-hold-qualification. No host adapter executes these rules.
+# The caller verifies the actor, lease and hold evidence. An unconfirmed
+# hold keeps the last verified checkpoint. The caller must fence the
+# prior lease before it offers the resume event.
+
+build:request-role-hold a w:SignedEvent .
+build:acknowledge-role-hold a w:SignedEvent .
+build:expire-role-hold a w:SignedEvent .
+build:force-role-hold a w:SignedEvent .
+build:resume-role-hold a w:SignedEvent .
+build:ontology-in-review-hold-requested a w:State .
+build:ontology-in-review-hold-confirmed a w:State .
+build:ontology-in-review-hold-unconfirmed a w:State .
+
+build:ontology-in-review-hold-request-transition a w:Transition ;
+    w:from build:ontology-in-review ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:ontology-in-review-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:ontology-in-review-hold-acknowledge-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:ontology-reviewer ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:ontology-in-review-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease .
+
+build:ontology-in-review-hold-expire-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:ontology-in-review-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:ontology-in-review-hold-force-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:ontology-in-review-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:ontology-in-review-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:ontology-in-review-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:ontology-in-review-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:technical-in-review-hold-requested a w:State .
+build:technical-in-review-hold-confirmed a w:State .
+build:technical-in-review-hold-unconfirmed a w:State .
+
+build:technical-in-review-hold-request-transition a w:Transition ;
+    w:from build:technical-in-review ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:technical-in-review-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:technical-in-review-hold-acknowledge-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:technical-reviewer ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:technical-in-review-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease .
+
+build:technical-in-review-hold-expire-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:technical-in-review-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:technical-in-review-hold-force-transition a w:Transition ;
+    w:from build:technical-in-review-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:technical-in-review-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:technical-in-review-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:technical-in-review-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:technical-in-review-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:technical-in-review-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:integrating-hold-requested a w:State .
+build:integrating-hold-confirmed a w:State .
+build:integrating-hold-unconfirmed a w:State .
+
+build:integrating-hold-request-transition a w:Transition ;
+    w:from build:integrating ;
+    w:role build:hold-controller ;
+    w:event build:request-role-hold ;
+    w:to build:integrating-hold-requested ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:integrating-hold-acknowledge-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:integrator ;
+    w:event build:acknowledge-role-hold ;
+    w:to build:integrating-hold-confirmed ;
+    w:requireEvidence w:holdCheckpoint ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:activeRoleLease .
+
+build:integrating-hold-expire-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:expire-role-hold ;
+    w:to build:integrating-hold-unconfirmed ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:integrating-hold-force-transition a w:Transition ;
+    w:from build:integrating-hold-requested ;
+    w:role build:hold-controller ;
+    w:event build:force-role-hold ;
+    w:to build:integrating-hold-unconfirmed ;
+    w:requireEvidence w:holdRequest ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:independentHoldController, w:activeRoleLease .
+
+build:integrating-hold-resume-confirmed-transition a w:Transition ;
+    w:from build:integrating-hold-confirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+
+build:integrating-hold-resume-unconfirmed-transition a w:Transition ;
+    w:from build:integrating-hold-unconfirmed ;
+    w:role build:hold-controller ;
+    w:event build:resume-role-hold ;
+    w:to build:ready-to-push ;
+    w:requireEvidence w:resolvedHold ;
+    w:requireTrue w:currentRevision, w:freshEvent, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .

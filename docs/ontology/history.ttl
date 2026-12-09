@@ -5549,3 +5549,16 @@ n: 'The signed status response for a stored preview pin on a default host gives 
 ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
 v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
 v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
+
+:history :includes :workflowRoleHoldQualificationChange.
+
+:workflowRoleHoldQualificationChange a :Change;
+l: 'Qualify holds for review and integration roles';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecycleQualificationChange;
+on: :workflowRoleHoldQualification, :workflowLifecycleQualification, rg:;
+n: 'Give the new hold paths a separate qualification version. Keep the published package digests.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1384>,
+  b:crates\/workflow\/tests\/fixtures\/predetermined-tree-role-hold.ttl,
+  b:crates\/workflow\/tests\/lifecycle_conformance.rs, st:, ht:, ot:;
+v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. The test uses confirmed and unconfirmed hold states. It checks denial for an incorrect role, a late acknowledgment, or a fenced lease generation. It checks that the original role can return to its prior stage with a new lease. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.

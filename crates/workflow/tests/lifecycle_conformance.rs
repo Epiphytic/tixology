@@ -543,6 +543,157 @@ mod preview {
     }
 
     #[test]
+    fn non_builder_hold_resolution_restores_the_same_stage_through_a_fresh_claim() {
+        let source = PREVIEW.replace("0.1.0-qualification", "0.2.0-role-hold-qualification");
+        let companion = include_str!("fixtures/predetermined-tree-role-hold.ttl");
+        let package = Package::parse_turtle(&format!("{source}\n{companion}")).unwrap();
+        let original = Package::parse_turtle(PREVIEW).unwrap();
+        assert_ne!(package.digest(), original.digest());
+        let accepted = BTreeSet::new();
+
+        for (role_name, active, ready, claim, advance) in [
+            (
+                "ontology-reviewer",
+                "ontology-in-review",
+                "ontology-ready",
+                "claim-ontology-review",
+                "approve-ontology",
+            ),
+            (
+                "technical-reviewer",
+                "technical-in-review",
+                "technical-review-ready",
+                "claim-technical-review",
+                "approve-technical",
+            ),
+            (
+                "integrator",
+                "integrating",
+                "ready-to-push",
+                "claim-integration",
+                "integrate",
+            ),
+        ] {
+            let pending = format!("{active}-hold-requested");
+            let confirmed = format!("{active}-hold-confirmed");
+            let unconfirmed = format!("{active}-hold-unconfirmed");
+            let evaluate = |stage: &str,
+                            (actor, name, proof): (&str, &str, Option<Evidence>),
+                            (now, window, generation),
+                            guard_facts| {
+                package
+                    .evaluate_event(
+                        SelectionState {
+                            stage: &iri(stage),
+                            revision: 4,
+                            now,
+                            last_event_at: 109,
+                            last_sequence: 6,
+                            lease: window,
+                            accepted_requests: &accepted,
+                        },
+                        SelectionEvent {
+                            role: &iri(actor),
+                            event: &iri(name),
+                            kind: EventKind::Signed,
+                            revision: 4,
+                            sequence: 7,
+                            request_id: "next-event",
+                            lease_generation: generation,
+                        },
+                        guard_facts,
+                        &proof.into_iter().collect(),
+                    )
+                    .map(|transition| transition.next_state())
+            };
+            let live = (110, Some(lease()), Some(lease().generation));
+            let wrong_generation = (110, live.1, Some("fenced-generation"));
+            let expired = (lease().expires_at, live.1, None);
+            let released = (110, None, None);
+            let released_old_generation = (110, None, live.2);
+            let replacement = LeaseWindow {
+                generation: "generation-3",
+                issued_at: 120,
+                expires_at: 140,
+            };
+
+            let request = Some(Evidence::HoldRequest);
+            let checkpoint = Some(Evidence::HoldCheckpoint);
+            let resolved = Some(Evidence::ResolvedHold);
+            let hold = ("hold-controller", "request-role-hold", request);
+            let acknowledge = (role_name, "acknowledge-role-hold", checkpoint);
+            let expire = ("hold-controller", "expire-role-hold", resolved);
+            let force = ("hold-controller", "force-role-hold", request);
+            let resume = ("hold-controller", "resume-role-hold", resolved);
+            let reclaim = (role_name, claim, None);
+            let select = |stage: &str, event, clock| evaluate(stage, event, clock, facts());
+
+            assert_eq!(select(active, hold, live), Ok(iri(&pending).as_str()));
+            let conflicted = Facts {
+                independent_hold_controller: false,
+                ..facts()
+            };
+            assert_eq!(evaluate(active, hold, live, conflicted), Err(Denied::Guard));
+            assert_eq!(
+                select(&pending, (role_name, advance, None), live),
+                Err(Denied::Unavailable)
+            );
+            assert_eq!(
+                select(&pending, ("builder", acknowledge.1, checkpoint), live),
+                Err(Denied::Unavailable)
+            );
+            assert_eq!(
+                select(&pending, acknowledge, wrong_generation),
+                Err(Denied::Guard)
+            );
+            assert_eq!(
+                select(&pending, acknowledge, live),
+                Ok(iri(&confirmed).as_str())
+            );
+            assert_eq!(select(&pending, acknowledge, expired), Err(Denied::Guard));
+            assert_eq!(select(&pending, expire, live), Err(Denied::Guard));
+            assert_eq!(
+                select(&pending, (expire.0, expire.1, None), expired),
+                Err(Denied::Evidence)
+            );
+            assert_eq!(
+                select(&pending, expire, expired),
+                Ok(iri(&unconfirmed).as_str())
+            );
+            assert_eq!(
+                select(&pending, force, wrong_generation),
+                Err(Denied::Guard)
+            );
+            assert_eq!(
+                select(&pending, force, live),
+                Ok(iri(&unconfirmed).as_str())
+            );
+
+            for held in [&confirmed, &unconfirmed] {
+                assert_eq!(select(held, resume, live), Err(Denied::Guard));
+                assert_eq!(
+                    select(held, resume, released_old_generation),
+                    Err(Denied::Guard)
+                );
+                assert_eq!(select(held, resume, released), Ok(iri(ready).as_str()));
+            }
+
+            assert_eq!(
+                select(ready, reclaim, (125, Some(replacement), live.2)),
+                Err(Denied::Guard)
+            );
+            assert_eq!(
+                select(
+                    ready,
+                    reclaim,
+                    (125, Some(replacement), Some(replacement.generation))
+                ),
+                Ok(iri(active).as_str())
+            );
+        }
+    }
+
+    #[test]
     fn held_builder_cannot_advance_or_resume_with_a_live_lease() {
         let package = Package::parse_turtle(PREVIEW).unwrap();
         let accepted = BTreeSet::new();
