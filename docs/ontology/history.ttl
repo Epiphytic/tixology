@@ -2422,7 +2422,8 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :hourlyBuildSupervisionChange a pr:;
 l: 'feat(ops): verify hourly build recovery';
-no: 116; :url <pull/116>; s: 'open';
+no: 116; :url <pull/116>; s: 'merged';
+m: c:b016790948d66c718f14f4ac36191eedfad690ea; at: '2026-12-09T12:36:18Z'^^dt:;
 f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
@@ -5633,6 +5634,8 @@ ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b
 :history :includes :nativePoolExpiredReassignedCheckoutChange.
 
 :nativePoolExpiredReassignedCheckoutChange a pr:;
+v: 'Signed 1516 records retained-host exit and signed replacement completion on native SQLite and workerd. Integrating actual PR 116 main b0167909 produced the same qualified cumulative tree 2a7134ced90ec2d3b756a56ca2d0acce64e339d2 as the prospective merge.';
+ev: <pull/116>, c:b016790948d66c718f14f4ac36191eedfad690ea, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1515>;
 v: 'Fresh installation and upgrade through the ordinary hourly installer initially lost the retained-host reader. Integrating it into the installed source then exposed a regression in the registered-checkout descriptor fixture. After correction the retained-host and fresh/reinstall/rollback cases passed. The hourly suite ran 71 cases with one host-dependent skip.';
 n: 'Install retained-host observation from the version-controlled hourly native_pool.py. This replaces the earlier private observer patch. The enrollment check traverses the trusted descriptor chain before associating a retained checkout with an active claim.';
 ev: <https://github.com/Epiphytic/tixology/blob/f48fbc4f09055516b53ac48e013b890c13327d94/integrations/native-pool/retained-checkout-observer.patch>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1506>, b:deploy\/hourly-build-check\/install.py;
