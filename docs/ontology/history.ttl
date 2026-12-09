@@ -5148,6 +5148,77 @@ v: 'The source is the repository procedure. Its closure criteria require tests a
 ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
   <blob/main/AGENTS.md#recover-a-lost-tix>, st:, ht:, ot:.
 
+:history :includes :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange.
+
+:retainedReviewClaimsEvidenceChange a pr:;
+l: 'docs(workflow): reconcile signed receipts for retained pool claims';
+no: 109; :url <pull/109>; s: 'open';
+v: 'The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence.';
+ev: <pull/109/files>, c:5c0e76c49014cdc856e85e37b5816404ad98b530;
+i: 'pool-capacity-retained-review-claims';
+f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange, :workflowRoleStartupIntakeChange, :optionalBeadsSyncChange;
+n: 'This change records the merged states, merge commits and merge times of PR 91 and PR 102.';
+on: :lostTixInvestigation, :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :phasedCoordinatorGuidance, rg:;
+n: 'On December 8, 2026, the signed dashboard hold released slot 3. The claim contention tix completed. The stack integration and W2a leases kept their original generations.';
+n: 'The signed review records show changes requested for stack integration and deferral for W2a. The status reads confirm claim state. Host activity requires separate evidence.';
+n: 'Sequence 919 records a separate routing gap after a signed release. The coordinator restored independent roles for the exact released generation and verified the signed review.';
+n: 'The 22:00 UTC host check showed no builders for slots 1 and 2. At 22:04 UTC, the coordinator verified a productive slot 3 worker.';
+v: 'Read the cited signed status and turns. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <blob/main/docs/retained-review-claims.md>, c:95c202698e47e02581babfb342031d3539df195c,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=787>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=821>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=877>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=901>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/deterministic-race-lease-conformance/turns?after=784>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+  <pull/89>, <pull/90>, <pull/91>, <pull/98>, <pull/102>, c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79,
+  c:9f6d591ddacf146575cec80525a6c6fccb9f4076, st:, ht:, ot:.
+
+:slot1DetachedReplayEvidenceChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
+l: 'Record the unacknowledged slot 1 detached hold replay';
+i: 'pool-slot1-detached-replay-unacknowledged-20261208';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;
+on: :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, rg:;
+n: 'On December 8, 2026, the slot 1 launcher reported an unacknowledged revision 2 hold. The signed read in sequence 945 shows the original generation and a null detached review state. The exact receipt lookup returned HTTP 404.';
+n: 'Sequence 852 records HTTP 409 for a separate SQLite regression. The HTTP status of the live write is unknown. The original changes_requested decision remains in effect.';
+v: 'Use the cited signed status and turns to check the active generation, review decision and hold authority. Run the repository ontology test.';
+ev: <blob/main/docs/slot1-detached-replay-evidence.md>, c:097ac8aa2306f25f46489d398437ce4ccc75daf8,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=0>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-replay-unacknowledged-20261208/turns?after=944>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=851>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=696>,
+  <pull/101>, st:, ht:, ot:.
+
+:nativePoolSupervisorTimeoutIncidentChange a :Change;
+in: :retainedReviewClaimsEvidenceChange;
+l: 'Record the dev supervisor status timeout investigation';
+i: 'pool-supervisor-timeout-reopened-20261208';
+f: :lostTixInvestigationChange, :retainedReviewClaimsEvidenceChange;
+on: :lostTixInvestigation, :supervisedWorkerLoop, :leaseRecovery, rg:;
+n: 'On December 8, 2026, the guardian recorded supervisor exits and signed open status. The evidence leaves the cause of the slow responses and the exact timed-out call in each process unknown.';
+n: 'Sequence 947 records later signed status. Stack integration and W2a had claims under later generations. Dashboard qualification was held.';
+n: 'Sequence 948 records the documentation candidate and nine passes in the existing guardian fixture. Sequence 953 records the later check of the same signed claim states.';
+n: 'Pool sequence 959 confirms that the readback child completed. The supervisor incident was still awaiting review.';
+n: 'The investigation proposes retry limits for signed status reads while the original lease is active. The proposal keeps the claim generation and worktree checks. A runtime change requires approval of its source scope and independent review.';
+v: 'Read the cited signed status and turns. Run the repository ontology test. Runtime qualification requires a signed dev handoff.';
+ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b338b06b13e5b6a44044,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=946>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=947>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-supervisor-timeout-reopened-20261208/turns?after=952>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=821>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=855>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
+  st:, ht:, ot:.
+
 :history :includes :optionalBeadsSyncChange.
 
 :optionalBeadsSyncChange a pr:;

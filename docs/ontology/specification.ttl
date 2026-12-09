@@ -323,7 +323,8 @@ t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_co
 :leaseRecovery a k:;
 u: :tasks;
 l: 'Lease expiry, fencing and completion';
-  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody, :deterministicClaimConformanceChange;
+  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody, :deterministicClaimConformanceChange,
+    :nativePoolSupervisorTimeoutIncidentChange;
 c: 'Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer.';
 i: d:tasks.rs, d:authority.rs,
   d:forest.rs, d:history.rs, n:store.rs,
@@ -741,7 +742,8 @@ i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
 r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
-  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, <https://github.com/Epiphytic/tixology/pull/87/files>.
+  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
+  <https://github.com/Epiphytic/tixology/pull/87/files>.
 
 :lostTixInvestigation a k:;
 u: :agentWorkflows;
@@ -752,7 +754,9 @@ c: 'Reproduce the failure in a handoff test. Correct the plugin or transition co
 c: 'At each hourly check, compare signed receipts and observed worker activity with the previous check. Include each required review, approval and integration role. Investigate each new loss and dispatch eligible work within the phase limit.';
 i: <AGENTS.md#recover-a-lost-tix>;
 t: q:repository_ontology.rs;
-r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange.
+r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange,
+  doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md, doc:native-pool-supervisor-recovery.md.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
@@ -1687,7 +1691,8 @@ c: 'The review-ready command takes a full Git commit ID and verification text un
 c: 'A signer with task read and approve authority, distinct from the claimant, can acquire the exact current artifact, claimant, generation and revision for review for up to 900 seconds. The acquisition is exclusive while current. The signer records a disposition with that acquisition generation before expiry. Acceptance includes an attested merge commit and verification evidence. An exact repeat returns the saved decision. After changes requested, a successor must use a new artifact head. A deferred artifact can be submitted again with fresh readiness evidence and a new turn ID. Completion of a tix with structured readiness requires a current, accepted, unconsumed decision. A different generation cannot use a prior claim decision. Successful completion records consumption.';
 i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
 t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
-r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange, <https://github.com/Epiphytic/tixology/pull/84/files>.
+r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange, :retainedReviewClaimsEvidenceChange,
+  <https://github.com/Epiphytic/tixology/pull/84/files>.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;
@@ -1784,7 +1789,9 @@ i: h:scripts\/worker_loop.py,
   h:README.md\#run-a-headless-worker;
 t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh.
 
-:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :nativePoolSupervisorTimeoutIncidentChange,
+  :retainedReviewClaimsEvidenceChange,
+  doc:native-pool-supervisor-recovery.md.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -1799,6 +1806,8 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
+  doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>.
 
 :boundHostLeaseRenewal a k:;
