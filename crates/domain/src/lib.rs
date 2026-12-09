@@ -658,6 +658,11 @@ fn dispatch_with_context(
                 .ready_tasks()
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", "queue-summary"]) if req.route == path => {
+            return operation
+                .task_queue_summary()
+                .map(|body| Reply { status: 200, body });
+        }
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["workflow", "builder-ready"]) => {
             return operation
