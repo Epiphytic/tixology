@@ -2387,7 +2387,8 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :agentActivityDashboardQualificationChange a pr:;
 l: 'docs(ontology): record agent activity dashboard qualification';
-no: 111; :url <pull/111>; s: 'open';
+no: 111; :url <pull/111>; s: 'merged';
+m: c:1227f99ddbaf4a43e6b15884173de2d8580c4a07; at: '2026-12-09T00:36:39Z'^^dt:;
 ev: <pull/111/files>, c:327452a1201f2b150980ff0cfc8359e4903e9440;
 n: 'This graph update also records the verified merge commits and times for pull requests 91 and 102.';
 i: 'agent-activity-dashboard-qualification';
@@ -5152,7 +5153,8 @@ ev: <pull/100>, c:509f053674d6449761988b1f8fd7117118cea64d,
 
 :semanticRdfRevisionComparisonChange a pr:;
 l: 'fix(rdf): compare semantic revisions deterministically';
-no: 104; :url <pull/104>; s: 'open';
+no: 104; :url <pull/104>; s: 'merged';
+m: c:134da3f8222c78dcb337572a88f1945dc0c335b9; at: '2026-12-09T01:02:19Z'^^dt:;
 i: 'rdf-publication-b2';
 f: :immutableRdfRevisionIndexChange;
 on: :rdfImports, :immutableRdfRevisionIndex, :resumableRdfPublication, rg:;
@@ -5218,7 +5220,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :retainedReviewClaimsEvidenceChange a pr:;
 l: 'docs(workflow): reconcile signed receipts for retained pool claims';
-no: 109; :url <pull/109>; s: 'open';
+no: 109; :url <pull/109>; s: 'merged';
+m: c:9c01c979d917fda1c04cbd561d1493fb2124d429; at: '2026-12-09T00:37:27Z'^^dt:;
 v: 'The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence.';
 ev: <pull/109/files>, c:5c0e76c49014cdc856e85e37b5816404ad98b530;
 i: 'pool-capacity-retained-review-claims';
@@ -5409,3 +5412,19 @@ n: 'Disable plugins for the disposable run. Cap the request before reading its c
 ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
+
+:history :includes :legacyChangesRequestedDetachedHoldChange.
+
+:legacyChangesRequestedDetachedHoldChange a pr:;
+l: 'fix(workflow): preserve rejected legacy reviews across held handoffs';
+no: 101; :url <pull/101>; s: 'open';
+f: :ordinaryWorkerHandoffReleaseChange, :poolClaimantHandoffChange, :lostTixInvestigationChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange;
+on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :agentWorkflows, rg:;
+n: 'A retained-claim review could request changes while the original builder remained leased. The signed detached hold then returned HTTP 409, which left the builder slot occupied while the task awaited a coordinator.';
+n: 'Permit an explicit hold for a current unconsumed legacy readiness after an independent changes-requested decision. Require the exact lease and revision and a distinct coordinator with scoped read and write authority. Deny the hold while a reviewer acquisition is live. Record the rejected head and review binding in the release receipt. After resume, both review paths reject that head at the same work revision.';
+n: 'This ontology reconciliation also records the verified merge commits and times of PR 109 and PR 111.';
+v: 'The signed claim-review conformance test checks the hold and exact replay. It verifies that the prior disposition stays unconsumed. The test also checks that both submission paths reject the same head after resume and reclaim. Run the test against disposable native SQLite and local workerd with TIXOLOGY_TEST_URL.';
+ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
+  b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
+  test:claim_review.rs, test:detached_claim_review.rs, st:, ht:, ot:.
