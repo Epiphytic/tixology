@@ -1844,7 +1844,7 @@ c: 'After each refusal, the signed status gives the same workflow pin, work revi
 c: 'The test compares project tables before and after each refusal. It excludes signed-event consumption records. The task watch gives no notification during the observation interval after each refusal. A subsequent signed claim sends a task watch notification.';
 i: d:workflow_packages.rs;
 t: qa:test_lifecycle_admission_rollback.py;
-r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollbackChange.
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollbackChange, <https://github.com/Epiphytic/tixology/pull/141/files>.
 
 :workflowLifecyclePreviewPackages a k:;
 u: :workflowLifecycleQualification;
