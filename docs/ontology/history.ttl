@@ -5510,17 +5510,18 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <actions/runs/48190800943>, <actions/runs/48190800712>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
-  qa:agent_turn.py\#L1112, st:, ht:, ot:.
+  <blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>, st:, ht:, ot:.
 
 :history :includes :rejectedDetachedReviewRecoveryChange.
 
-:rejectedDetachedReviewRecoveryChange a :Change;
-l: 'Recover an armed submission after a legacy review rejection';
+:rejectedDetachedReviewRecoveryChange a pr:;
+l: 'fix(workflow): recover rejected handoffs on an acknowledged revision';
+no: 125; :url <pull/125>; s: 'open'; ev: <pull/125/files>, <pull/123>, c:1b2912196925f3c7628cd3b7f862ae6dee0b1540;
 i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
 f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange, :slot3RetainedHostExitQualification;
 on: :rejectedDetachedReviewRecovery, :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop,
   :claimedTicketRevisions, :agentWorkflows, rg:;
-n: 'The slot 1 incident concerns a new claim of the same tix at revision 2. Its armed submission selected the head from the prior changes-requested decision. The service rejected the submission and kept the new claim. The worker continued to replay the armed operation after the coordinator proposed revision 3.';
+n: 'The slot 1 incident concerns a new claim of the same tix at revision 2. Its armed submission selected the head from the prior changes-requested decision. The fixture reproduces the specific rejection and retention of the claim. The incident record identifies the immutable operation, missing exact receipt and coordinator proposal for revision 3. The response to the original dev submission remains unverified.';
 n: 'Keep the original operation and the prior review decision available for audit. Require the exact active lease, the specific legacy rejection and an absent exact receipt. Use the existing signed revision acknowledgment to authorize a different artifact head on the same claim.';
 n: 'Give each recovery attempt its own Stop reference after the host prepares the replacement. Check that the service accepted that Stop in the local transaction that arms the replacement. Include the original operation ID in the signed replacement evidence.';
 n: 'The launcher records the original operation, the checks and the proposed replacement in a private file before it replaces the armed operation. This file records the evidence for the replacement. Use the signed replacement receipt to verify release.';

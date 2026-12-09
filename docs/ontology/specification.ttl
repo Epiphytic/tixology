@@ -1836,7 +1836,7 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
-  qa:agent_turn.py\#L1112;
+  <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
@@ -1856,7 +1856,7 @@ i: d:task_detached_review.rs, d:task_revisions.rs, h:scripts\/agent-launch.py,
   h:scripts\/worker_loop.py, h:scripts\/detached_handoff.py, h:scripts\/intake.py, h:scripts\/turn-update.py,
   h:README.md\#recover-an-armed-submission-for-a-rejected-legacy-head;
 t: q:claim_review.rs\#L508, qa:agent_turn.py, qa:agent_turn.py\#L1292;
-r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange.
+r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange, <https://github.com/Epiphytic/tixology/pull/125/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
