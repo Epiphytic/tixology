@@ -1175,7 +1175,9 @@ if death == "after-stop":
         receipt = json.loads(receipt_path.read_text())
         self.assertEqual((receipt["state"], receipt["operation_id"], receipt["next_owner"]),
                          ("held", hold["operation_id"], hold["next_owner"]))
-        self.assertFalse(list(directory.iterdir()))
+        archived = exit_path.parent.with_name(exit_path.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual(list(directory.iterdir()), [archived])
+        self.assertEqual(json.loads((archived / exit_path.name).read_text()), exit_record)
 
     def test_worker_loop_recovers_accepted_release_after_supervisor_death(self):
         self.detached_handoff()
