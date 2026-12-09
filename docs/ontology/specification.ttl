@@ -457,7 +457,9 @@ c: 'Wait for active Codex turns to complete. Close each Codex session that uses 
 c: 'If a hook fails because a file is missing after an update, read the signed status and turn updates for the claimed tix before you repeat its work.';
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install, h:README.md\#update-or-recover-the-codex-plugin;
 t: qa:installer.sh, rc:;
-r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange.
+c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete.';
+t: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification.
 
 :cli a k:;
 u: :release;

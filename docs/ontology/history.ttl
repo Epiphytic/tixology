@@ -5344,7 +5344,8 @@ ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c
 
 :codexHookCacheContinuityChange a pr:;
 l: 'fix(installer): verify hook readiness after plugin upgrades';
-no: 103; :url <pull/103>; s: 'open';
+no: 103; :url <pull/103>; s: 'merged';
+m: c:bbf3ceb7a885f1f68bd7a06970f4fbeb050a777a; at: '2026-12-09T04:09:30Z'^^dt:;
 f: :codexHookUpgradeChange;
 on: :codexHookUpgradeReview, :cliInstaller, rg:;
 n: 'Setup does checks of the native Codex cache path, hook manifest and scripts. During an explicit installation, setup makes sure that Codex gives the path of the release version directory. The install instructions give the procedure for plugin replacement and the readiness check after an update.';
@@ -5435,7 +5436,8 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :legacyChangesRequestedDetachedHoldChange a pr:;
 l: 'fix(workflow): preserve rejected legacy reviews across held handoffs';
-no: 101; :url <pull/101>; s: 'open';
+no: 101; :url <pull/101>; s: 'merged';
+m: c:8a1c6a1ddf5b2194f392a0e8c40343784c2ed9a3; at: '2026-12-09T04:02:05Z'^^dt:;
 f: :ordinaryWorkerHandoffReleaseChange, :poolClaimantHandoffChange, :lostTixInvestigationChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :agentWorkflows, rg:;
@@ -5446,3 +5448,20 @@ v: 'The signed claim-review conformance test checks the hold and exact replay. I
 ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
   b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
   test:claim_review.rs, test:detached_claim_review.rs, st:, ht:, ot:.
+
+:history :includes :nativeCodexHookUpgradeQualification.
+
+:nativeCodexHookUpgradeQualification a pr:;
+l: 'test(installer): qualify native hook upgrades through a PTY';
+no: 106; :url <pull/106>; s: 'open';
+f: :codexHookCacheContinuityChange;
+on: :codexHookUpgradeReview, :cliInstaller, :verification, rg:;
+n: 'The fixture installs the 0.11.0 plugin in a temporary Codex home. It checks the files against the reviewed Git tree. It reviews hooks in the native terminal. While a local provider holds an active request, the fixture updates the same cache to 0.12.0. It checks the replacement files and observes the original turn and a fresh turn.';
+v: 'The handoff workflow runs five deterministic fixture tests. A sentinel failure returned exit 17 from the test step. The tests include the fixture deadline and termination of a subprocess that ignores SIGTERM. The native exercise with two ordinary turns and one active turn across two versions took 3.10 seconds.';
+ev: <blob/main/.github/workflows/workflow-handoffs.yml>;
+v: 'On Codex CLI 0.174.0 the ordinary review and fresh turn recovery passed. The original PostToolUse and Stop commands failed when the previous cache directory was removed. The --require-continuity option fails in this case. The fixture does not change the behavior of the marketplace.';
+n: 'This change records the verified merge commits and times of PR 101 and PR 103 in the history graph.';
+ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd72470edb2e7747e799fc243e345a2, c:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af,
+  qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1007>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1016>, st:, ht:, ot:.
