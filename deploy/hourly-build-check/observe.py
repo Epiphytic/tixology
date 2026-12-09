@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from native_pool import DEV, OBSERVATION_ERRORS, Pool
-from supervision import HEALTHY, cycle, read_json, utc, write_json
+from supervision import HEALTHY, cycle, read_json, supervisor_lock, utc, write_json
 
 HOME = Path.home()
 REPO = HOME / "repos/tixology"
@@ -167,6 +167,14 @@ class Coordinator:
                               f"verification={result['state']}")
 
 
+def observe_only(state, observe):
+    with supervisor_lock(state) as lock:
+        if lock is None:
+            return False
+        write_json(state / "observed.json", observe())
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -176,7 +184,7 @@ def main():
     try:
         pool = Pool(args.state, NATIVE, CODEX)
         if not args.check:
-            write_json(args.state / "observed-manual.json", pool.observe())
+            observe_only(args.state, pool.observe)
             return 0
         coordinator = Coordinator(args.state, pool)
         remaining = iter(range(4))

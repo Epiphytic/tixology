@@ -31,8 +31,8 @@ and installation and rollback.
 
 4. Keep the backup path from the installer. The installer records the
    hashes before and after the update. It saves the available observation
-   and health files in the backup. A manual run of `observe.py` saves a
-   separate `observed-manual.json` file.
+   and health files in the backup. A manual run of `observe.py` uses the
+   hourly check lock before it updates `observed.json`.
 5. Use the existing launchd job to run the check. This command does not
    stop an active check.
 

@@ -1,6 +1,7 @@
 """Verify hourly build supervision independently of the operator report."""
 
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -172,14 +173,23 @@ def kick_due(result, now):
     return now >= result.get("retry_after", 0)
 
 
-def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publisher=None, finish=None):
-    """Hold one lock across observation, operation and signed readback."""
+@contextmanager
+def supervisor_lock(state):
     lock_path = state / "supervisor.lock"
     fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            yield None
+            return
+        yield lock
+
+
+def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publisher=None, finish=None):
+    """Hold one lock across observation, operation and signed readback."""
+    with supervisor_lock(state) as lock:
+        if lock is None:
             return {"state": "busy"}
         durable = state / "latest-check.json"
         prior = read_json(durable, {})

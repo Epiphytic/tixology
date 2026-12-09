@@ -445,6 +445,7 @@ class OperatorTests(unittest.TestCase):
                 nested = hourly.cycle(state, lambda: self.fail("duplicate observe"),
                                       lambda _: self.fail("duplicate launch"), lambda: NOW)
                 self.assertEqual(nested["state"], "busy")
+                self.assertFalse(deployment.observe_only(state, lambda: self.fail("overwrote active snapshot")))
                 return 0
             result = hourly.cycle(state, lambda: snapshot(idle), operator, lambda: NOW)
             self.assertEqual(result["state"], "idle")
