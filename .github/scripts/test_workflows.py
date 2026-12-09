@@ -45,6 +45,16 @@ class HandoffWorkflow(unittest.TestCase):
 
 
 class ReleaseWorkflows(unittest.TestCase):
+    def test_release_checks_coalesce_first_attempts_per_pr_and_isolate_reruns(self):
+        self.assertEqual(workflow("release-checks.yml").get("concurrency"), {
+            "group": (
+                "${{ github.run_attempt == 1 "
+                "&& format('release-checks-pr-{0}', github.event.pull_request.number) "
+                "|| format('release-checks-rerun-{0}-{1}', github.run_id, github.run_attempt) }}"
+            ),
+            "cancel-in-progress": "${{ github.run_attempt == 1 }}",
+        })
+
     def test_release_checks_run_trusted_same_repository_heads_on_bel(self):
         checks = workflow("release-checks.yml")
         self.assertEqual(set(checks["on"]), {"pull_request"})
@@ -82,6 +92,10 @@ class ReleaseWorkflows(unittest.TestCase):
     def test_release_builds_for_four_targets_on_the_organization_runners(self):
         release = workflow("release.yml")
         self.assertEqual(release["on"], {"push": {"branches": ["main"]}})
+        self.assertEqual(release["concurrency"], {
+            "group": "release-${{ github.sha }}",
+            "cancel-in-progress": "false",
+        })
         jobs = release["jobs"]
         for name in ("select", "publish"):
             with self.subTest(job=name):

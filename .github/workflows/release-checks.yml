@@ -28,6 +28,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # First attempts share a group for each PR. Each rerun has its own group.
+  group: >-
+    ${{ github.run_attempt == 1
+    && format('release-checks-pr-{0}', github.event.pull_request.number)
+    || format('release-checks-rerun-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
 jobs:
   install:
     # Branches in this repository require write access to push.
