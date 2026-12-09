@@ -444,6 +444,17 @@ Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the 
 
 Install `lsof` to test the setup guard. Run `python3 qa/codex_hook_upgrade.py --installer`. The test uses a temporary Codex home and a mock GitHub CLI. It checks setup deferral during native terminal and app-server sessions. It pauses attestation and starts overlapping terminal sessions in two Codex homes. It checks that a second installer for the same home defers and a second installer for a different home reaches attestation. It checks that late deferral preserves the cache and trust and that the original hooks run. The test then retries setup after the old sessions exit. It checks that the new hooks require native approval.
 
+Run `python3 qa/phased_worker_upgrade.py` in a full-history checkout with Codex installed to exercise a native 0.13.6 upgrade and reinstall. Two fixture workers retain distinct enrollment data. The installed launcher accepts each original signer and refuses a swapped signer before launch.
+
+At commit `017310e408c956745d5ab3347dedc17d7fafd390`, `python3 qa/agent_turn.py` passed all 117 adapter tests in 122.747 seconds. Development qualification on 2026-12-09 used agent-turn 0.13.7, Git package tree `0c2037b6d95ff9de5506b6c68e725570c6a08683`, and Codex 0.174.0. The operator compared the installed package with its source, opened each worker’s own scoped signing session, and ran `agent-launch.py --expected-signer PUBLIC_KEY -- /usr/bin/touch MARKER`. Each trial used a fresh marker. The table records exit status and whether the host created it.
+
+| Worker | Original key, first install | Other worker’s key, first install | Original key, reinstall | Other worker’s key, reinstall |
+| --- | --- | --- | --- | --- |
+| Development slot 4 | 0, created | 1, absent | 0, created | 1, absent |
+| Development slot 5 | 0, created | 1, absent | 0, created | 1, absent |
+
+The operator compared hashes and presence of the identity pointer, original provisioning receipt, guardian identity selection, optional runtime selector, and private archive configuration before and after both installations. All ten comparisons matched. A fresh Codex app-server command executor for each slot passed session check, matched the original public key and completed a signed development queue read. Both refused a mismatched expected key before the read. These were read-only development checks. The reproducible fixture above uses synthetic stores.
+
 Run `python3 qa/codex_hook_upgrade.py --require-continuity --trace-hook-launch` to test continuity and show the native command runner trace. For continuity, Stop and PostToolUse must each complete once from the original approved release after the upgrade. In a fresh session, the changed hooks must require review and complete after native approval.
 
 On macOS, Codex CLI 0.174.0 and 0.175.0 pass the fresh-session checks. The continuity check fails for both versions. Both original hooks report `No such file or directory (os error 2)` and the trace gives `hook.command_outcome=trust_error`. The same failure occurs with `codex plugin marketplace upgrade tixology` on a Git marketplace. Before the setup guard was added, the same failure occurred with `setup.sh --codex-plugin` and the installer test's synthetic release and GitHub responses. A test hook that uses a system executable to check the session working directory gives the same result.
@@ -686,6 +697,8 @@ To test the offline broker and worker without systemd, point `BEL_UPSTREAM_RUNNE
 ```sh
 BEL_UPSTREAM_RUNNERS="$BEL_UPSTREAM_CHECKOUT/scripts/runners" python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py
 ```
+
+The live Codex turn, trace, workflow proposer, and hook-probe tools create a fresh Codex home per run. Set `TIXOLOGY_QA_CODEX_API_KEY` to an independently issued QA credential. Only the Codex execution receives it as `CODEX_API_KEY`. File-based login and configuration in the caller’s home stay there. Run `python3 -m unittest discover -s qa -p test_live_codex_credentials.py` to exercise both temporary-home setup paths with synthetic credentials.
 
 ## Laptop listener admission with low persistent storage
 

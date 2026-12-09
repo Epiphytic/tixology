@@ -5,11 +5,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 
-from live_agent_turn import command
+from live_agent_turn import CODEX_TOOL_CREDENTIAL_POLICY, codex_environment, command
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop")
 RULE = "SYNTHETIC_RULE_MARKER_NEPHEL"
@@ -55,18 +54,15 @@ def probe(host):
         env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
         env.pop("CLAUDECODE", None)
         if host == "codex":
-            source = Path(env.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
             home = root / "codex-home"
             home.mkdir(mode=0o700)
-            if source.is_file():
-                shutil.copyfile(source, home / "auth.json")
-                (home / "auth.json").chmod(0o600)
             (home / "hooks.json").write_text(json.dumps(configuration))
+            env = codex_environment(env, execution=True)
             env["CODEX_HOME"] = str(home)
             args = [
                 "codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-hook-trust",
                 "--ephemeral", "--sandbox", "read-only", "--json", "--enable", "multi_agent_v2",
-                "-c", 'model_reasoning_effort="low"', PROMPT,
+                "-c", 'model_reasoning_effort="low"', *CODEX_TOOL_CREDENTIAL_POLICY, PROMPT,
             ]
         else:
             plugin = root / "probe-plugin"

@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -131,6 +132,24 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
     return status if status >= 0 else 128 - status
 
 
+def verify_enrolled_signer(binary, expected):
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("expected signer must be a 64-character lowercase public key")
+    # A local profile can also answer pubkey. Require the live session first.
+    options = dict(cwd=workspace_directory(), stdin=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=5)
+    try:
+        subprocess.run([binary, "session", "check"], stdout=subprocess.DEVNULL, check=True, **options)
+        actual = subprocess.check_output([binary, "pubkey"], text=True, **options).strip()
+        if actual != expected:
+            raise ValueError("signing session differs from the enrolled signer")
+        binding = os.environ.get("TIXOLOGY_TURN_BINDING")
+        read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
+        subprocess.run([binary, *read], stdout=subprocess.DEVNULL, check=True, **options)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("cannot verify the enrolled signer in this signing session") from error
+
+
 def main(arguments):
     pin_workspace(identity_selection())
     binary = tix_binary()
@@ -152,6 +171,8 @@ def main(arguments):
     parser.add_argument("--max-tickets", type=int)
     parser.add_argument("--recover-review-handoff", nargs=3, metavar=("OPERATION", "REVISION", "HEAD"),
                         help="recover one rejected review on its original lease")
+    parser.add_argument("--expected-signer", metavar="PUBLIC_KEY",
+                        help="public signer key from this worker’s original enrollment receipt")
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     options = parser.parse_args(arguments[:separator])
     host = arguments[separator + 1:]
@@ -161,18 +182,22 @@ def main(arguments):
         parser.error("--max-tickets requires --loop and a positive count")
     if options.recover_review_handoff and (not options.loop or options.max_tickets is not None):
         parser.error("--recover-review-handoff requires --loop and runs for one retained review")
+    if options.loop and os.environ.get("TIXOLOGY_IDENTITY_FILE") and options.expected_signer is None:
+        raise ValueError("a pointer-based worker loop requires --expected-signer from its enrollment receipt")
     if not supervised and not in_session:
         if options.loop:
             os.environ.pop("TIXOLOGY_TURN_BINDING", None)
-        if socket:
+        if socket and options.expected_signer is None:
             subprocess.run([binary, "session", "check"], cwd=workspace_directory(), check=True,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-        else:
+        elif not socket:
             session = [binary, "session", "run"]
             if options.loop and sys.platform == "darwin" and Path(host[0]).name == "codex":
                 session.append("--no-prompt")
             os.execv(binary, [*session, "--", sys.executable,
                               str(Path(__file__).resolve()), "--in-session", *arguments])
+    if options.expected_signer is not None:
+        verify_enrolled_signer(binary, options.expected_signer)
     host_name = Path(host[0]).name
     if options.loop and host_name != "codex" and resume_target(host):
         raise ValueError("a managed tix worker requires a fresh host context")
@@ -185,13 +210,13 @@ def main(arguments):
                 require_bound_claim_read(binary)
 
         def launch_ticket(env, binding):
-            signing_preflight(binary, host, env, worker_hooks=True)
+            signing_preflight(binary, host, env, worker_hooks=True, expected_signer=options.expected_signer)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
-                     lambda: signing_preflight(binary, host, worker_hooks=True), launch_ticket,
+                     lambda: signing_preflight(binary, host, worker_hooks=True, expected_signer=options.expected_signer), launch_ticket,
                      options.recover_review_handoff)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)

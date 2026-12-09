@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from live_agent_turn import LAUNCHER, PLUGIN, command, fixture, installed
+from live_agent_turn import LAUNCHER, PLUGIN, codex_environment, command, fixture, installed
 
 
 def read_events(output):
@@ -54,7 +54,7 @@ def run_proposer(directory, env, proposal):
         "-c", 'shell_environment_policy.inherit="all"',
         "-c", "shell_environment_policy.include_only=" + json.dumps(shell_names),
         prompt,
-    ], env=env, cwd=directory, timeout=120))
+    ], env=codex_environment(env, execution=True), cwd=directory, timeout=120))
     require_codex_success(events, "tix suggest -")
     print(f"Codex invoked tix suggest in {time.monotonic() - start:.2f}s", flush=True)
 

@@ -101,9 +101,10 @@ class Fixture:
         return self.market / "integrations/agent-turn"
 
     def install(self, revision):
+        register = not (self.market / ".agents/plugins/marketplace.json").exists()
         source = self.extract(revision)
         expected_files = self.inventory(source)
-        if revision == PREVIOUS:
+        if register:
             self.command(["codex", "plugin", "marketplace", "add", str(self.market), "--json"])
         info = json.loads(self.command(["codex", "plugin", "add", "agent-turn@tixology", "--json"]).stdout)
         version = json.loads((source / "plugin.json").read_text())["version"]

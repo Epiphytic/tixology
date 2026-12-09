@@ -8,7 +8,7 @@ The hook sends the turn ID and a short comment through `tix turn-update --stdin`
 
 ## Phased build pool
 
-From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" OPERATION IDENTITY_FILE` once per slot. Use one unique operation and absolute pointer path per worker. Pass the pointer to the slot launcher with `TIXOLOGY_IDENTITY_FILE`. The worker can claim across the project and propose changes to tix and specifications. Independent reviewers approve proposed changes. [Phase setup and dispatch](skills/phase-dependency-review/SKILL.md#enroll-phased-builders)
+From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" OPERATION IDENTITY_FILE` once per slot. Use one unique operation and absolute pointer path per worker. Pass the pointer with `TIXOLOGY_IDENTITY_FILE` and the original receipt’s public key with `agent-launch.py --expected-signer "$public_key"`. The worker can claim across the project and propose changes to tix and specifications. Independent reviewers approve proposed changes. [Phase setup and dispatch](skills/phase-dependency-review/SKILL.md#enroll-phased-builders)
 
 ## Install
 
@@ -149,6 +149,12 @@ If any of these values change, stop and ask for a new review.
 
 Run `python3 qa/test_ontology_merge_preview.py` with the same interpreter and
 dependency to test the preview on local Git commits.
+
+## Preserve each worker’s signer
+
+Keep each worker’s credential configuration with its own enrollment when installing, expanding, or upgrading a pool. A template can supply reviewed plugin code. Preserve the destination worker’s identity pointer, signing broker, credential-store selection (including an unset `XDG_STATE_HOME`), and private archive. Provision a fresh signer for a new worker. Copying another worker’s runtime configuration, keychain, session socket, capability, or Codex authentication file can silently select that worker’s credentials.
+
+Read the public key from the original provisioning receipt (`jq -er '.identity.public_key' "$receipt"`) independently of the configuration being installed. Pass it as `--expected-signer "$public_key"` before `--` in that worker’s `agent-launch.py` invocation, including on restart. Pointer-based worker loops require this argument. Keep the original public enrollment receipt when upgrading an existing launcher. Verify the live signer and a signed read from the destination before and after an upgrade. On mismatch keep the previous enrollment and stop before claiming work.
 
 ## Configure a worktree
 
@@ -425,6 +431,9 @@ Run linked-worktree qualification inside an isolated macOS VM with authenticated
 Codex and Claude Code and disposable SQLite and Keychain state. It checks the exact submitted
 text before and after a real tix revision, an independently injected rule,
 recorded coverage gaps, private and aggregate exports, and signed completion.
+For Codex turns, workflow proposals, and hook probes, supply a dedicated QA credential in
+`TIXOLOGY_QA_CODEX_API_KEY`. The tools install into a fresh home and pass the
+credential to Codex execution only.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_trace.py /absolute/path/to/tix /absolute/path/to/tixology-native
@@ -634,7 +643,7 @@ Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. R
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
 ```
 
-Run the live test in an isolated macOS VM with signed-in Codex, Claude Code, and Antigravity. The test refuses to prepare a Keychain on physical Macs. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
+Run the live test in an isolated macOS VM with a dedicated `TIXOLOGY_QA_CODEX_API_KEY` for Codex and signed-in Claude Code and Antigravity. The test refuses to prepare a Keychain on physical Macs. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
 
 To measure intake traversal, point `TIXOLOGY_TEST_URL` at a disposable service
 and run `cargo test --locked --manifest-path qa/Cargo.toml --test agent_context

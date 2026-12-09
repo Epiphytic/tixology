@@ -7,6 +7,12 @@ Use the installed `tix` CLI. Installing this plugin or loading this skill does n
 
 For an ordinary phased pool builder, follow the phased enrollment procedure in the phase-dependency-review skill. The repository supervisor creates a distinct project worker and passes its public identity pointer to the slot launcher. Use the explicit linked-worktree scopes below for other roles or requested isolation.
 
+## Preserve each worker’s signer
+
+Keep each worker’s credential configuration with its own enrollment when installing, expanding, or upgrading a pool. A template can supply reviewed plugin code. Preserve the destination worker’s identity pointer, signing broker, credential-store selection (including an unset `XDG_STATE_HOME`), and private archive. Provision a fresh signer for a new worker. Copying another worker’s runtime configuration, keychain, session socket, capability, or Codex authentication file can silently select that worker’s credentials.
+
+Read the public key from the original provisioning receipt (`jq -er '.identity.public_key' "$receipt"`) independently of the configuration being installed. Pass it as `--expected-signer "$public_key"` before `--` in that worker’s `agent-launch.py` invocation, including on restart. Pointer-based worker loops require this argument. Keep the original public enrollment receipt when upgrading an existing launcher. Verify the live signer and a signed read from the destination before and after an upgrade. On mismatch keep the previous enrollment and stop before claiming work.
+
 ## Choose the configuration target
 
 Run `tix credentials workspace` to check for an existing binding before worktree setup. Leave any existing binding in place. In a worker session, give the setup command to the operator to run in their own shell. Perform enrollment only in an operator-controlled session when the operator has requested that change.
