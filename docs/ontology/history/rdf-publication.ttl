@@ -766,14 +766,18 @@ tx:scopedImportsImplementation a tx:PullRequest ;
 
 tx:history tx:includes tx:rdfPublicationC3Change .
 
-tx:rdfPublicationC3Change a tx:Change ;
-    rdfs:label "Preserve RDF history and review staged specification revisions" ;
+tx:rdfPublicationC3Change a tx:PullRequest ;
+    tx:number 175 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/175> ;
+    rdfs:label "feat(api): review immutable staged RDF proposals" ;
     rdfs:comment "Check the history rule before applying a conflict policy. Return a skipped receipt for an equivalent graph. Reject a different graph under the existing history source.",
         "Keep immutable index revisions for each pending staged proposal. Use the expected source version to prevent approval after a competing publication.",
         "Use the existing suggestion and review checks. Recheck local reference paths during review. Release the pinned revisions when the proposal ends." ;
     tx:affects tx:rdfImports, tx:rdfPublicationPolicies, tx:resumableRdfPublication,
         tx:reviewedProposals, tx:stagedRdfProposals, tx:stagedRdfValidation ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+    tx:evidence commit:5eb59947a75930a9c6e6a517a0eb30daf281e09a,
+        <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/rdf-publication.ttl>,
