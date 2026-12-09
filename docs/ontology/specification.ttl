@@ -237,11 +237,20 @@ t: it:spiffe.rs, it:federated.rs, nt:http.rs, q:jwt.rs, qa:spiffe_session.py.
 :delegation a k:;
 u: :authority;
 l: 'Root grants, delegation and revocation';
-r:seeAlso :proposePoolReadGrants;
+r:seeAlso :proposePoolReadGrants, :exactProjectGrantReplay;
 c: 'In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective.';
 i: d:authority.rs, m:0002_authority.sql;
 t: pp:, de:, at:,
   q:http.rs, q:jwt.rs.
+
+:exactProjectGrantReplay a k:;
+u: :delegation;
+l: 'Recover an exact project grant after an interrupted reply';
+c: 'POST /grants?replay=exact lets an authorized issuer recover an exact live grant when a reply is lost. The request uses the same grant ID and grant parameters.';
+c: 'The service verifies the issuer and current parent grant authority. An exact replay returns the existing grant with HTTP 201. A conflict returns HTTP 409. POST /grants continues to return HTTP 409 for a duplicate ID.';
+i: d:authority.rs;
+t: q:grant_replay.rs, q:detached_claim_review.rs, qa:test_native_pool_routing.py;
+r:seeAlso :detachedReviewRoleEnrollment, :detachedReviewRoleEnrollmentChange.
 
 :federatedPools a k:;
 u: :delegation;
@@ -724,11 +733,9 @@ t: qa:live_agent_workflow.py, ac:, pp:,
 c: 'The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer.';
 i: cl:dashboard.rs;
 t: ct:dashboard.rs;
-c: 'The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.';
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification,
-  :lostTixInvestigation, :hourlyBuildSupervision.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :agentActivityDashboardQualification, :lostTixInvestigation.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -763,7 +770,7 @@ c: 'From the configured project, the repository supervisor runs scripts/phased-w
 i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
-r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :nativePoolTixProposalRecheck, :watches,
   :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/87/files>.
 
@@ -777,73 +784,8 @@ c: 'At each hourly check, compare signed receipts and observed worker activity w
 i: <AGENTS.md#recover-a-lost-tix>;
 t: q:repository_ontology.rs;
 r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange,
-  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange, :hourlyBuildSupervision,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md, doc:native-pool-supervisor-recovery.md.
-
-:hourlyBuildSupervision a k:;
-c: 'An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.';
-u: :agentWorkflows;
-l: 'Hourly supervision of native build work';
-c: 'The hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree or in a registered checkout for the current claim. The command output must show the operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.';
-c: 'The configured builder capacity sets the slots. The default capacity is 3. The check observes a configured slot also before its directory exists. Each configured slot must have one row. A productive pool result requires productive work in each configured slot. Each productive slot must have its own live host process and its own signed tix. An idle slot, a human block or a missing slot is a shortfall while another slot has work. A slot with a pending review is a shortfall unless the check verifies work on a separate milestone. A worker in a slot that is not configured cannot fill a missing slot. A shortfall keeps the result unresolved and starts a recovery attempt. An idle pool needs a current signed queue summary for the full project. An unresolved claim or handoff can require recovery even when the queue is complete.';
-c: 'The check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.';
-c: 'The check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.';
-c: 'The check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.';
-c: 'The hourly check, manual observation and installer use the same lock. A separate process keeps the lock while the operator runs, even if the hourly check stops. The operator starts with the lock file descriptor closed. Background processes from the operator cannot keep the lock open after the operator exits.';
-i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
-  <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
-  <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
-t: qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py;
-r:seeAlso :hourlyBuildSupervisionChange, :hourlyProjectQueueEvidence, :hourlyVerifierWatchdog, :hourlyEnrolledBuildActivity, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
-
-:hourlyEnrolledBuildActivity a k:;
-u: :hourlyBuildSupervision;
-l: 'Command evidence from a registered checkout';
-c: 'The hourly build check uses command output from a checkout with operator registration for the current claim. It reads /etc/tixology/enrolled-checkouts.json. On macOS it uses the canonical path /private/etc/tixology/enrolled-checkouts.json. The root user must own the file and its parent directories. The path must have no symbolic links. The file and its parent directories must have no write permission for the group or other users. On macOS they must also have no extended access control lists. The observer ignores registration files in the hourly state directory.';
-c: 'A root administrator authorizes each separate checkout. This evidence applies only when the service, worker and recovery accounts lack administrator and sudo access, including access inherited from groups. The installed observer, supervisor, their executable paths and launch configuration are separate trusted inputs. The registration file checks cannot detect replacement of those inputs by another process running as their owner. When this ownership separation is unavailable, the operator leaves separate checkouts unenrolled and the observer still evaluates command evidence from the primary slot worktree.';
-c: 'There must be one registration for the slot and the complete current signed claim binding. The canonical checkout path and the Git directory path, device and inode must agree with the registration. The hourly build check rejects symbolic link substitutions and registrations for previous claim generations.';
-c: 'The hourly build check does the same live host and signed claim checks for the registered checkout and the slot worktree. It uses the command and its output from the live host transcript as evidence. If there is no applicable registration, it uses only command output from the slot worktree.';
-c: 'The hourly installer and its backups omit the system registration file. An installation or restore keeps that file under administrator control.';
-i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/install.py>;
-t: qa:hourly_strict_occupancy.py;
-r:seeAlso :hourlyEnrolledBuildActivityChange, :protectHourlyCheckoutRegistration,
-  <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/128/files>.
-
-:hourlyVerifierWatchdog a k:;
-u: :hourlyBuildSupervision;
-l: 'Set the cron interval for the hourly build check';
-c: 'The watchdog crontab tool reads the current crontab snapshot. It selects the watchdog entry by its exact command. Provision adds the watchdog entry if it is absent. Upgrade changes only the minute field from 12 to 2-59/5. Restore uses the watchdog entry in the saved crontab snapshot. If the saved crontab snapshot has no watchdog entry, restore removes the provisioned watchdog entry. The tool keeps unrelated crontab data. It rejects duplicate watchdog entries and unexpected watchdog schedules.';
-c: 'The watchdog checks when the hourly build check is due. After a successful result, the next launch is due in the next clock hour. After an incomplete result, the launch is due at the recorded retry time. The watchdog uses launchctl kickstart without the -k option.';
-i: <deploy/hourly-build-check/watchdog-crontab.py>, <deploy/hourly-build-check/cron-check.py>,
-  <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/README.md>;
-t: qa:hourly_watchdog.py;
-r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog, <https://github.com/Epiphytic/tixology/pull/126/files>.
-
-:hourlyProjectQueueEvidence a k:;
-u: :hourlyBuildSupervision;
-l: 'Signed queue summary for the hourly build check';
-c: 'The observer uses the queue_reader profile for the tixology project at https://tix.dev.epiphytic.org. The observer checks the origin and project. It verifies the configured public key in the same signing session before it sends GET /tasks/queue-summary. The signer needs read access to /task/. The signing session has an 8-second limit and starts with --no-prompt.';
-c: 'The observer accepts integer HTTP status 200 and scope /task/ with nonnegative integer total, completed and remaining counts. The total must equal the sum of completed and remaining. A valid result can have zero total tix. A permission failure, a missing endpoint or an invalid response supplies no completion evidence. An empty ready list supplies no completion evidence.';
-c: 'The check uses a summary that is at most 8 seconds old. Its observation time must be at or before the sample time. The sample time must be at or before the current time. The check needs zero remaining tix and verified idle slots to report queue_complete. It also checks for unresolved claims and role work. If these checks permit queue_complete, the check stops before it starts the recovery operator or publisher. When the host process scan fails, the observer still reads the queue summary and the check stays unresolved. A current summary with zero remaining tix permits receipt recovery with dispatch disabled.';
-c: 'After installation, verification version 3 requires a new check for an earlier health result. A routine install preserves the operator configuration. An explicit --queue-reader takes the dev origin, project, profile and public key and updates only the reader setting under the hourly lock. A repeated matching selection preserves the file. Restoring a backup from a reader change recovers the original bytes or removes a newly created configuration. Keep the legacy queue_root field if you can restore a version that uses it. The new observer ignores queue_root.';
-i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/observe.py>,
-  <deploy/hourly-build-check/README.md>, <deploy/hourly-build-check/install.py>;
-t: qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py,
-  <../87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>;
-r:seeAlso :queue, :hourlyProjectQueueSummaryChange, :readHourlyProjectQueueSummary, <https://github.com/Epiphytic/tixology/pull/120/files>, <https://github.com/Epiphytic/tixology/pull/122/files>.
-
-:hourlyBuildSupervision r:seeAlso :hourlyDistinctMilestoneWork.
-
-:hourlyDistinctMilestoneWork a k:;
-u: :hourlyBuildSupervision;
-l: 'Work on a separate milestone during a pending review';
-c: 'The milestone_assignment_author setting gives the public key of the coordinator for this check. The coordinator can use a signed comment on the same tix to identify a separate milestone and its test. The comment must follow the current review readiness. The comment line has the form HOURLY MILESTONE READINESS_ID MILESTONE_ID TEST_SHA256.';
-c: 'The hourly check requires one declaration for the pending readiness. The test digest is the SHA-256 digest of the UTF-8 output of Python shlex.join(argv) without a trailing newline. The argument list contains the direct test command without a shell wrapper.';
-c: 'The live host must start the specified test after the assignment in the primary slot worktree or a separate checkout registered by the administrator for that exact live claim. A registration for a different signer, slot or claim generation cannot qualify this test. The test must end with exit status zero and show test output. The test must start in the last 20 minutes. The check still requires a live host and an active lease for the same signer and claim generation.';
-c: 'The check preserves the review readiness. A legacy readiness marker or a review disposition cannot use this exception. Polling, stale tests, unrelated tests and ambiguous assignments leave the slot unresolved.';
-i: <deploy/hourly-build-check/native_pool.py>;
-t: qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py;
-r:seeAlso :hourlyDistinctMilestoneWorkChange, <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/130/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
@@ -1696,6 +1638,76 @@ r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitAct
 <http://www.w3.org/2000/01/rdf-schema#comment> "PR #30, decisions 1 and 2: planned signed run registration, generation-bound atomic action appends and read-scoped replay and paging. Planned limits are 64 KiB, 128 events, 100 per page, 25 MiB per tix and 256 MiB per project, with 90-day expiry, purge and cursor resync. This describes planned behavior; qualification on SQLite and workerd is pending.";
 <http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#1-record-actions-against-a-claim>, <https://github.com/Epiphytic/tixology/pull/30>.
 
+<urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#comment> "The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time." .
+<urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:hourlyBuildSupervision> .
+
+<urn:tixology:repo:lostTixInvestigation> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:hourlyBuildSupervision> .
+
+:hourlyBuildSupervision a k:;
+c: 'An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.';
+u: :agentWorkflows;
+l: 'Hourly supervision of native build work';
+c: 'The hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree or in a registered checkout for the current claim. The command output must show the operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.';
+c: 'The configured builder capacity sets the slots. The default capacity is 3. The check observes a configured slot also before its directory exists. Each configured slot must have one row. A productive pool result requires productive work in each configured slot. Each productive slot must have its own live host process and its own signed tix. An idle slot, a human block or a missing slot is a shortfall while another slot has work. A slot with a pending review is a shortfall unless the check verifies work on a separate milestone. A worker in a slot that is not configured cannot fill a missing slot. A shortfall keeps the result unresolved and starts a recovery attempt. An idle pool needs a current signed queue summary for the full project. An unresolved claim or handoff can require recovery even when the queue is complete.';
+c: 'The check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.';
+c: 'The check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.';
+c: 'The check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.';
+c: 'The hourly check, manual observation and installer use the same lock. A separate process keeps the lock while the operator runs, even if the hourly check stops. The operator starts with the lock file descriptor closed. Background processes from the operator cannot keep the lock open after the operator exits.';
+i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
+  <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
+  <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py;
+r:seeAlso :hourlyBuildSupervisionChange, :hourlyProjectQueueEvidence, :hourlyVerifierWatchdog, :hourlyEnrolledBuildActivity, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
+
+:hourlyEnrolledBuildActivity a k:;
+u: :hourlyBuildSupervision;
+l: 'Command evidence from a registered checkout';
+c: 'The hourly build check uses command output from a checkout with operator registration for the current claim. It reads /etc/tixology/enrolled-checkouts.json. On macOS it uses the canonical path /private/etc/tixology/enrolled-checkouts.json. The root user must own the file and its parent directories. The path must have no symbolic links. The file and its parent directories must have no write permission for the group or other users. On macOS they must also have no extended access control lists. The observer ignores registration files in the hourly state directory.';
+c: 'A root administrator authorizes each separate checkout. This evidence applies only when the service, worker and recovery accounts lack administrator and sudo access, including access inherited from groups. The installed observer, supervisor, their executable paths and launch configuration are separate trusted inputs. The registration file checks cannot detect replacement of those inputs by another process running as their owner. When this ownership separation is unavailable, the operator leaves separate checkouts unenrolled and the observer still evaluates command evidence from the primary slot worktree.';
+c: 'There must be one registration for the slot and the complete current signed claim binding. The canonical checkout path and the Git directory path, device and inode must agree with the registration. The hourly build check rejects symbolic link substitutions and registrations for previous claim generations.';
+c: 'The hourly build check does the same live host and signed claim checks for the registered checkout and the slot worktree. It uses the command and its output from the live host transcript as evidence. If there is no applicable registration, it uses only command output from the slot worktree.';
+c: 'The hourly installer and its backups omit the system registration file. An installation or restore keeps that file under administrator control.';
+i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_strict_occupancy.py;
+r:seeAlso :hourlyEnrolledBuildActivityChange, :protectHourlyCheckoutRegistration,
+  <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/128/files>.
+
+:hourlyVerifierWatchdog a k:;
+u: :hourlyBuildSupervision;
+l: 'Set the cron interval for the hourly build check';
+c: 'The watchdog crontab tool reads the current crontab snapshot. It selects the watchdog entry by its exact command. Provision adds the watchdog entry if it is absent. Upgrade changes only the minute field from 12 to 2-59/5. Restore uses the watchdog entry in the saved crontab snapshot. If the saved crontab snapshot has no watchdog entry, restore removes the provisioned watchdog entry. The tool keeps unrelated crontab data. It rejects duplicate watchdog entries and unexpected watchdog schedules.';
+c: 'The watchdog checks when the hourly build check is due. After a successful result, the next launch is due in the next clock hour. After an incomplete result, the launch is due at the recorded retry time. The watchdog uses launchctl kickstart without the -k option.';
+i: <deploy/hourly-build-check/watchdog-crontab.py>, <deploy/hourly-build-check/cron-check.py>,
+  <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/README.md>;
+t: qa:hourly_watchdog.py;
+r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog, <https://github.com/Epiphytic/tixology/pull/126/files>.
+
+:hourlyProjectQueueEvidence a k:;
+u: :hourlyBuildSupervision;
+l: 'Signed queue summary for the hourly build check';
+c: 'The observer uses the queue_reader profile for the tixology project at https://tix.dev.epiphytic.org. The observer checks the origin and project. It verifies the configured public key in the same signing session before it sends GET /tasks/queue-summary. The signer needs read access to /task/. The signing session has an 8-second limit and starts with --no-prompt.';
+c: 'The observer accepts integer HTTP status 200 and scope /task/ with nonnegative integer total, completed and remaining counts. The total must equal the sum of completed and remaining. A valid result can have zero total tix. A permission failure, a missing endpoint or an invalid response supplies no completion evidence. An empty ready list supplies no completion evidence.';
+c: 'The check uses a summary that is at most 8 seconds old. Its observation time must be at or before the sample time. The sample time must be at or before the current time. The check needs zero remaining tix and verified idle slots to report queue_complete. It also checks for unresolved claims and role work. If these checks permit queue_complete, the check stops before it starts the recovery operator or publisher. When the host process scan fails, the observer still reads the queue summary and the check stays unresolved. A current summary with zero remaining tix permits receipt recovery with dispatch disabled.';
+c: 'After installation, verification version 3 requires a new check for an earlier health result. A routine install preserves the operator configuration. An explicit --queue-reader takes the dev origin, project, profile and public key and updates only the reader setting under the hourly lock. A repeated matching selection preserves the file. Restoring a backup from a reader change recovers the original bytes or removes a newly created configuration. Keep the legacy queue_root field if you can restore a version that uses it. The new observer ignores queue_root.';
+i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/observe.py>,
+  <deploy/hourly-build-check/README.md>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py,
+  <../87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>;
+r:seeAlso :queue, :hourlyProjectQueueSummaryChange, :readHourlyProjectQueueSummary, <https://github.com/Epiphytic/tixology/pull/120/files>, <https://github.com/Epiphytic/tixology/pull/122/files>.
+
+:hourlyBuildSupervision r:seeAlso :hourlyDistinctMilestoneWork.
+
+:hourlyDistinctMilestoneWork a k:;
+u: :hourlyBuildSupervision;
+l: 'Work on a separate milestone during a pending review';
+c: 'The milestone_assignment_author setting gives the public key of the coordinator for this check. The coordinator can use a signed comment on the same tix to identify a separate milestone and its test. The comment must follow the current review readiness. The comment line has the form HOURLY MILESTONE READINESS_ID MILESTONE_ID TEST_SHA256.';
+c: 'The hourly check requires one declaration for the pending readiness. The test digest is the SHA-256 digest of the UTF-8 output of Python shlex.join(argv) without a trailing newline. The argument list contains the direct test command without a shell wrapper.';
+c: 'The live host must start the specified test after the assignment in the primary slot worktree or a separate checkout registered by the administrator for that exact live claim. A registration for a different signer, slot or claim generation cannot qualify this test. The test must end with exit status zero and show test output. The test must start in the last 20 minutes. The check still requires a live host and an active lease for the same signer and claim generation.';
+c: 'The check preserves the review readiness. A legacy readiness marker or a review disposition cannot use this exception. Polling, stale tests, unrelated tests and ambiguous assignments leave the slot unresolved.';
+i: <deploy/hourly-build-check/native_pool.py>;
+t: qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py;
+r:seeAlso :hourlyDistinctMilestoneWorkChange, <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/130/files>.
+
 :observeScopedBuildActivity a k:;
 u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
@@ -1705,7 +1717,39 @@ i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
 t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py, qa:test_build_observer.py;
-r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes, :observeSignedNativeSlotCapacity.
+
+:observeSignedNativeSlotCapacity a k:;
+u: :observeScopedBuildActivity;
+l: 'Check signed native slot capacity before a queue wake';
+c: 'The operator patch checks each of the three configured native slots with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.';
+c: 'A current claim wait needs signed completion or an exact signed release for the preceding claim to show idle capacity. A release can show idle capacity when the tix is open, awaiting review, in review, held or accepted. Compare local evidence before and after the signed read to detect a slot change.';
+c: 'Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>, <integrations/native-pool/README.md>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :signedNativeSlotCapacityChange, :detachedReviewRoleEnrollmentChange, :observeScopedNativeQueueEligibility,
+  :observeNativeBoundHostLiveness.
+
+:observeScopedNativeQueueEligibility a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check scoped eligibility before a native queue wake';
+c: 'An open tix at least three minutes old can trigger a queue wake when its ID appears in the signed ready pages of the same slot whose capacity was verified idle. Follow the ready cursor as needed. Accept a sample no more than 60 seconds old. The sentry rechecks the specific tix and the idle slot before waking it.';
+c: 'A quarantined tix absent from that slot’s signed ready list cannot trigger the queue wake. Read failures and stale or contradictory samples suppress queue wakes. Periodic process and lease monitoring continues. A missing host exit receipt leaves the host state unknown.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :scopedNativeQueueEligibilityChange, :observeNativeBoundHostLiveness.
+
+:observeNativeBoundHostLiveness a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check the bound host process for native slot alerts';
+c: 'On the first receipt write, the launcher reads the child process user ID and start time. The plugin and monitor normalize this identity with LC_ALL=C and TZ=UTC. Process matching uses the one-second resolution of lstart. Later running receipts, including lease renewals, and the terminal receipt keep the same process_start value. An unavailable initial identity keeps the value null.';
+c: 'The observer and sentry classify a review_required receipt as exited without checking the PID. For a running receipt, an absent or zombie process is exited. A live process with a different identity is exited. A live process with the recorded identity is running. A missing or unreadable receipt, an unavailable process read, or a live PID with no recorded identity gives unknown liveness.';
+c: 'Use liveness for process alerts. Signed claim occupancy, lease alerts and scoped queue eligibility still use their existing evidence.';
+i: h:scripts\/lease_heartbeat.py, h:scripts\/process_identity.py, h:scripts\/build-observer.py,
+  <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>,
+  <integrations/native-pool/README.md>;
+t: qa:agent_turn.py, qa:test_native_pool_slot_capacity.py;
+r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1752,7 +1796,17 @@ i: d:proposals.rs, d:authority.rs,
 t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
-r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
+r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
+
+:nativePoolTixProposalRecheck a k:;
+u: :reviewedProposals;
+l: 'Repeat checks for pending native pool tix proposals';
+c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
+c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
+i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1915,10 +1969,24 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
   qa:agent_turn.py\#L1075;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :detachedReviewRoleEnrollment,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
   :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>.
+
+:detachedReviewRoleEnrollment a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Enroll native pool roles after detached review release';
+c: 'The native pool routing listener uses a signed detached review release after the worker lease ends. It can enroll the reviewer and operations roles when the progress turns contain no generation marker.';
+c: 'The listener compares the signed task path and current detached review record with the original claim. It compares the operation, owner, claim, generation, revision and artifact with the release receipt.';
+c: 'The listener compares the signed review queue with the retained claim scope. The scope stays available after the slot starts new work. The original worker signer reads the release receipt. Fresh enrollment requires awaiting_review or reviewing status.';
+c: 'The listener uses the existing grant authority for the exact task leaf. It gives the reviewer read and approve access. It gives operations read and write access. The two roles use different identities. The grants prevent further delegation.';
+c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs. On both ordinary and detached routes, the listener requests exact grant replay. If the grant commits but its reply is lost, the listener can verify the existing grant and complete the route.';
+c: 'During retirement, the listener checks the exact grant ID. It can stop the role keeper after the service confirms that a grant is absent if the listener has no record of grant issuance.';
+i: <integrations/native-pool/project-routing-listener.py>, d:task_detached_review.rs;
+t: qa:test_native_pool_routing.py, q:detached_claim_review.rs;
+r:seeAlso :exactProjectGrantReplay, :detachedReviewRoleEnrollmentChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -2278,5 +2346,31 @@ t: <../ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_
 :workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.
 :workflowPluginQualification r:seeAlso :workflowBuilderReadyPreview.
 :migrations r:seeAlso :workflowBuilderReadyPreview.
+
+:stackIntegrationEvidenceVerification a k:;
+c: 'The verifier requires the complete set of seven retained main release attempts. The retained readiness and hold must identify the pinned claim generation and revision. The signed DEV export must name the designated reviewer, distinct from the proposer.';
+u: :verification;
+l: 'Verify the retained evidence for the reviewed PR 79 stack integration';
+c: 'Run python3 qa/stack_integration_evidence.py to check the retained records offline. The command reads the pins in pins.json and the GitHub receipts in github.json. For each pinned PR, the check requires the pinned head, merge, merge time and main base. It requires the merge parents, the same tree at head and merge, merge ancestry of the artifact base and the exact changed path set and count. The Release checks workflow must be the same at the first parent and the head and must have 20 pull request path rules. No changed path can match these rules. The head must have zero check runs and zero commit statuses.';
+c: 'For each pinned main release run attempt, the check requires a push to main with .github/workflows/release.yml and the pinned SHA and attempt. Runs for PRs 78 and 79 must succeed with select successful and build and publish skipped. Each other pinned attempt must fail with select successful, publish skipped, the x86_64 Linux build successful and the other three builds failed. Missing or additional jobs cause a failure.';
+c: 'For each historical release run attempt, the recorded build tag must agree with the pinned version. The record must show no exact tag reference for v0.22.0 through v0.25.0. With --github, the check reads the TAG entry from the successful Linux x86_64 build log for each attempt. It checks for the four exact tag references in GitHub.';
+c: 'The check reads tix-provenance.json. The retained service review must be at readiness 697 for the PR 79 head, with decision changes_requested and no consumption. The hold must be supported and held for the same generation and revision. Each signed record at sequence 831 and 838 must have kind comment and the coordinator key as its owner.';
+c: 'The check compares the DEV readback with SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The approved edit content must be equal to the readback and have 27 distinct lines. The approval must create /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Each default host receipt must identify a clean checkout of the PR 79 head and tree, the exact test command, exit 0 and the pinned log digest. Each log must contain one passing test. Each phase-wake receipt must have its pinned digest, the PR 79 head, exit 0 and the SHA-256 of the PR 79 phase fixture.';
+c: 'Add --github to compare the retained GitHub receipts with read-only GitHub API responses. Add --dev-readback FILE to check a separately obtained signed export. Add --transcripts DIR to compare the SHA-256 of the two archived review transcripts with the recorded digests. The command reports how many digests agree.';
+c: 'The --default-hosts CHECKOUT mode requires a clean checkout at the exact PR 79 head and tree. It keeps only toolchain variables and uses temporary build, configuration, state, cache and npm cache directories. It refuses stale build output. It builds the Worker with the pinned default command worker-build --release --locked before the local listener starts. It runs the default admission test on Native SQLite and local Workerd. It prints a receipt for each host with the artifact name, binary SHA-256 and clean checkout result. It fails if the test changes the checkout.';
+c: 'Specify --host-receipts DIR with --default-hosts CHECKOUT to save the new receipts and their logs. Use --verify-host-receipts DIR to check the new receipts against their paired logs. The offline check requires the canonical log digests for the retained fixtures. A failed check exits with status 1.';
+i: qa:stack_integration_evidence.py, qa:fixtures\/stack-integration-evidence\/README.md, qa:fixtures\/stack-integration-evidence\/pins.json, qa:fixtures\/stack-integration-evidence\/github.json,
+  qa:fixtures\/stack-integration-evidence\/tix-provenance.json, qa:fixtures\/stack-integration-evidence\/local-code-reviews.json, qa:fixtures\/stack-integration-evidence\/dev-approval.json, qa:fixtures\/stack-integration-evidence\/dev-readback.ttl,
+  qa:fixtures\/stack-integration-evidence\/default-native.json, qa:fixtures\/stack-integration-evidence\/default-native.log, qa:fixtures\/stack-integration-evidence\/default-worker.json, qa:fixtures\/stack-integration-evidence\/default-worker.log,
+  qa:fixtures\/stack-integration-evidence\/phase-native.json, qa:fixtures\/stack-integration-evidence\/phase-worker.json;
+t: qa:test_stack_integration_evidence.py;
+r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliReleasePublication,
+  :stackIntegrationEvidenceChange, :stackIntegrationEvidenceReviewCorrection,
+  :retainHistoricalReleaseFailures, <https://github.com/Epiphytic/tixology/pull/119/files>.
+
+:verification r:seeAlso :stackIntegrationEvidenceVerification.
+:workflowBuilderScopeWakePreview r:seeAlso :stackIntegrationEvidenceVerification.
+:workflowRuntimePinning r:seeAlso :stackIntegrationEvidenceVerification.
+:cliReleasePublication r:seeAlso :stackIntegrationEvidenceVerification.
 
 :taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.

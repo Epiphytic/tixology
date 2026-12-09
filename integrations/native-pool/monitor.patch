@@ -1,0 +1,240 @@
+--- a/observe.py
++++ b/observe.py
+@@ -1,10 +1,13 @@
+ """Observe the live native pool. No claim, completion, or force operation."""
+-import datetime, fcntl, json, os, pathlib, signal, subprocess, time
++import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
+ from threading import Event, Thread
+-from health_signals import handoff_signal, queue_alerts
++from health_signals import handoff_signal
++from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
+
+ D=pathlib.Path(__file__).resolve().parent
+ POOL=D.parent
++sys.path.insert(0, str(POOL))
++import guardian
+ TIX=[str(pathlib.Path.home()/'.local/bin/tix'),'--identity-file',str(D/'identity.json')]
+ BRANCH='native-build-pool'
+ active=Event()
+@@ -48,7 +51,12 @@
+         for f in sorted(slot.glob('loop/claim-*/binding.json.exit.json'),key=lambda x:x.stat().st_mtime)[-2:]:
+             try:
+                 x=json.loads(f.read_text())
+-                info['receipts'].append({'state':x.get('state'),'host_alive':alive(x.get('pid')),'last_renewed_at':x.get('last_renewed_at')})
++                if isinstance(x, dict):
++                    info['receipts'].append({
++                        'state': x.get('state'),
++                        'host_alive': host_alive(x),
++                        'last_renewed_at': x.get('last_renewed_at'),
++                    })
+             except (OSError,ValueError): pass
+         for f in [slot/'supervisor.pid',slot/'pid',slot/'worker.pid']:
+             if f.is_file():
+@@ -107,14 +115,18 @@
+             if state=='claimed' and now-last_activity.get(tid,now)>=480:alerts.append((tid,'no_lease_renewal_8min'))
+             if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
+             previous[tid]=row
+-        alerts.extend(queue_alerts(states,3))
++        slots = observe_slots(POOL, guardian, queue_candidates(states))
++        alerts.extend(queue_alerts(states, slots.values(), time.time()))
++        for slot, evidence in slots.items():
++            if evidence['state'] == 'occupied' and evidence['expires_at'] - time.time() <= 60:
++                alerts.append((slot, 'lease_near_expiry'))
+         r=roles()
+         for role,info in r.items():
+             if info.get('alive') is False:alerts.append((role,'role_process_exited'))
+         for tid,why in alerts:
+             if now-last_alert.get((tid,why),0)>=900:
+                 record('alerts.ndjson',{'id':tid,'reason':why});last_alert[(tid,why)]=now
+-        snap={'tix':states,'roles':r,'alerts':alerts}
++        snap={'tix':states,'roles':r,'alerts':alerts,'slot_capacity':slots}
+         snapshot(snap);record('health.ndjson',snap)
+     except Exception as e:record('alerts.ndjson',{'reason':'observation_failed','detail':str(e)[:110]})
+     wake.wait(60);wake.clear()
+--- a/sentry.py
++++ b/sentry.py
+@@ -2,9 +2,11 @@
+ from pathlib import Path
+ from datetime import datetime,timezone
+ import fcntl,json,os,shutil,subprocess,sys,time
++from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
+
+ D=Path(__file__).resolve().parent
+ pool=D.parent
++sys.path.insert(0, str(pool))
+ def timestamp():return datetime.now(timezone.utc).isoformat()
+ def append(name,row):
+     with (D/name).open('a') as f:print(json.dumps({'at':timestamp(),**row}),file=f)
+@@ -12,34 +14,38 @@
+     if not isinstance(pid,int) or pid<2:return False
+     r=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
+     return r.returncode==0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith('Z')
+-def problems(now,snapshot,snapshot_mtime,slot_rows):
++def problems(now,snapshot,snapshot_mtime,slot_rows,capacity=()):
+     found=set()
+     if now-snapshot_mtime>180:return {'observer_silent'}
+-    busy=sum(x['status']=='claimed' for x in snapshot['tix'].values())
++    eligible = eligible_tickets(capacity, now)
+     for subject,reason in snapshot['alerts']:
+-        if reason=='open_for_3min_check_eligibility' and busy>=3:continue
++        if reason == QUEUE_ALERT and subject not in eligible:continue
+         found.add(reason+' '+subject)
+     for slot,info in slot_rows.items():
+         if not info['supervised']:found.add('builder_supervisor_missing '+slot)
+-        if info['claimed'] and not info['host_alive']:found.add('bound_host_exited '+slot)
++        if info['claimed'] and info['host_alive'] is False:found.add('bound_host_exited '+slot)
+         if info['claimed'] and info['host_alive'] and info['silent']>900:found.add('no_observed_host_output_15min '+slot)
+     return found
+-def details(snapshot):
++def details(snapshot, capacity):
+     rows={}
+     for s in sorted(pool.glob('slot-*')):
+         p=s/'supervisor.pid'
+         try: supervise=alive(int(p.read_text().strip()))
+         except (OSError,ValueError):supervise=False
+-        claimed=False;host=False
+-        files=sorted(s.glob('loop/claim-*/binding.json.exit.json'),key=lambda p:p.stat().st_mtime)
+-        if files:
+-            f=files[-1]
+-            try:
+-                r=json.loads(f.read_text())
+-                b=json.loads((f.parent/'binding.json').read_text())
+-                claimed=snapshot['tix'].get(b.get('ticket'),{}).get('status')=='claimed'
+-                host=alive(r.get('pid'))
+-            except (FileNotFoundError,ValueError):pass
++        claimed=False;host=None
++        try:
++            binding_path = latest_binding(s)
++            if binding_path:
++                b = json.loads(binding_path.read_text())
++                evidence = capacity.get(s.name, {})
++                claimed = (evidence.get('state') == 'occupied'
++                           or (evidence.get('state') in {None, 'unknown'}
++                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
++                receipt = binding_path.with_suffix('.json.exit.json')
++                if receipt.exists():
++                    host = host_alive(json.loads(receipt.read_text()))
++        except (OSError, ValueError):
++            pass
+         activity=max((f.stat().st_mtime for f in (s/'events.jsonl',s/'worker.err') if f.exists()),default=time.time())
+         rows[s.name]={'supervised':supervise,'claimed':claimed,'host_alive':host,'silent':int(time.time()-activity)}
+     return rows
+@@ -48,7 +54,60 @@
+     assert problems(1000,snap,999,{})==set()
+     assert problems(1000,snap,800,{})=={'observer_silent'}
+     assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
+-    print('3 health classifier checks passed');sys.exit()
++    snap['alerts'] = [('open-task', QUEUE_ALERT), ('slot-1', 'lease_near_expiry')]
++    idle = {'state': 'idle', 'sampled_at': 1000}
++    occupied = {'state': 'occupied', 'expires_at': 1050}
++    assert problems(1000,snap,999,{},[occupied]*3) == {'lease_near_expiry slot-1'}
++    outside_scope = {'slot-2': {'supervised': True, 'claimed': True, 'host_alive': None, 'silent': 0}}
++    assert problems(1000,snap,999,outside_scope,[occupied]*3) == {'lease_near_expiry slot-1'}
++    assert problems(1000,snap,999,{},[idle]) == {'lease_near_expiry slot-1'}
++    idle['ready'] = ['open-task']
++    assert problems(1000,snap,999,{},[idle,occupied,{'state':'unknown'}]) == {
++        QUEUE_ALERT+' open-task', 'lease_near_expiry slot-1'}
++    assert problems(1061,snap,1060,{},[idle]) == {'lease_near_expiry slot-1'}
++
++    from tempfile import TemporaryDirectory
++    from unittest.mock import patch
++
++    with TemporaryDirectory() as directory:
++        fixture_pool = Path(directory)
++        binding = fixture_pool / 'slot-2/loop/claim-fixture/binding.json'
++        binding.parent.mkdir(parents=True)
++        binding.write_text(json.dumps({'ticket': 'claimed-task'}))
++        (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
++        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
++        with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++            sys.modules[__name__], 'alive', lambda pid: pid == 42
++        ):
++            rows = details(snapshot, {'slot-2': {'state': 'unknown'}})
++        assert rows['slot-2']['claimed'], rows
++        assert problems(1000, snapshot, 999, rows) == set(), rows
++        assert rows['slot-2']['host_alive'] is None, rows
++        receipt = binding.with_suffix('.json.exit.json')
++        classifier = host_alive
++        running = {'state': 'running', 'pid': 42, 'process_start': '501 original'}
++        for measurement, start, expected in (
++            (running, '501 original', True),
++            (running, '501 later', False),
++            (running, None, None),
++            ({'state': 'review_required', 'pid': 42}, '501 later', False),
++        ):
++            receipt.write_text(json.dumps(measurement))
++            with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++                sys.modules[__name__], 'alive', lambda pid: pid == 42
++            ), patch.object(
++                sys.modules[__name__], 'host_alive',
++                lambda value: classifier(value, lambda pid: start),
++            ):
++                rows = details(snapshot, {'slot-2': {'state': 'occupied'}})
++            assert rows['slot-2']['claimed'], rows
++            assert rows['slot-2']['host_alive'] is expected, rows
++            assert problems(1000, snapshot, 999, rows) == (
++                {'bound_host_exited slot-2'} if expected is False else set()
++            ), rows
++    print('13 health classifier checks passed');sys.exit()
++import guardian
++
+ os.umask(0o077)
+ lock=(D/'sentry.lock').open('a')
+ fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+@@ -58,8 +117,18 @@
+     now=time.time()
+     try:
+         f=D/'latest.json'
+-        snap=json.loads(f.read_text());rows=details(snap)
+-        flags=problems(now,snap,f.stat().st_mtime,rows)
++        with f.open() as stream:
++            snap = json.load(stream)
++            sampled = os.fstat(stream.fileno()).st_mtime
++        capacity = snap.get('slot_capacity', {})
++        wake_capacity = ()
++        candidates = {subject for subject, reason in snap['alerts'] if reason == QUEUE_ALERT}
++        if candidates and now - sampled <= 180:
++            capacity = observe_slots(pool, guardian, candidates)
++            wake_capacity = capacity.values()
++        checked = time.time()
++        rows = details(snap, capacity)
++        flags = problems(checked,snap,sampled,rows,wake_capacity)
+         for key in flags:started.setdefault(key,now)
+         started={k:v for k,v in started.items() if k in flags}
+         triggered=sorted(k for k,v in started.items() if now-v>=60 and now-handled.get(k,0)>1800)
+--- a/health_signals.py
++++ b/health_signals.py
+@@ -9,9 +9,3 @@
+     if author in reviewer_keys and text.startswith(('REVIEW ACCEPTED','REVIEW NEEDS','REVIEW CHANGES','CHANGES REQUESTED')):
+         return 'answered'
+     return None
+-
+-def queue_alerts(states, capacity):
+-    if sum(row['status'] == 'claimed' for row in states.values()) >= capacity:
+-        return []
+-    return [(key,'open_for_3min_check_eligibility') for key,row in states.items()
+-            if row['status'] == 'open' and row['age_s'] >= 180]
+--- a/test_health_signals.py
++++ b/test_health_signals.py
+@@ -1,5 +1,6 @@
+ import unittest
+-from health_signals import handoff_signal, queue_alerts
++from health_signals import handoff_signal
++from slot_capacity import queue_alerts
+ class Signals(unittest.TestCase):
+     def setUp(self):
+         self.row={'status':'claimed','claimant':'builder','generation':'current'}
+@@ -18,6 +19,10 @@
+         self.assertEqual(self.signal(owner='reviewer',comment='REVIEW NEEDS ONTOLOGY abc'),'answered')
+         self.assertIsNone(self.signal(owner='other',comment='REVIEW ACCEPTED abc'))
+     def test_queue_capacity(self):
+-        data={'open':{'status':'open','age_s':200}}
+-        self.assertEqual(queue_alerts(data,3),[('open','open_for_3min_check_eligibility')])
+-        self.assertEqual(queue_alerts(data | {k:{'status':'claimed'} for k in 'abc'},3),[])
++        data = {'open': {'status': 'open', 'age_s': 200}}
++        self.assertEqual(queue_alerts(data, [{'state': 'unknown'}], 1000), [])
++        idle = {'state': 'idle', 'sampled_at': 1000, 'ready': ['different-ticket']}
++        self.assertEqual(queue_alerts(data, [idle], 1000), [])
++        idle['ready'] = ['open']
++        self.assertEqual(queue_alerts(data, [idle], 1000),
++                         [('open', 'open_for_3min_check_eligibility')])
