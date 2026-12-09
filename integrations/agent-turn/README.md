@@ -38,6 +38,17 @@ See the hook instructions for [Codex](https://developers.openai.com/docs/hooks),
 
 Review phase dependencies before you start many agents or increase the number of workers in a phase. In Codex, select `agent-turn:phase-dependency-review`. In Claude Code, use `/agent-turn:phase-dependency-review`. See the [phase dependency review skill](skills/phase-dependency-review/SKILL.md).
 
+## Update or recover the Codex plugin
+
+Let active turns finish before you update the plugin. Close each Codex session that uses the plugin. This applies to marketplace updates and updates with `setup.sh --codex-plugin`. Codex can remove the previous plugin directory during an update. A turn that still uses that directory can report `No such file or directory (os error 2)` when it runs a hook.
+
+If a hook reports a missing file after an update, check the result of the interrupted turn before you repeat its work. For a claimed tix, read its signed status and turn updates first.
+
+1. Close each Codex session that uses the plugin.
+2. For a local marketplace, check that the checkout has the intended revision. If the installed files are missing, run `codex plugin remove agent-turn@tixology`. Run `codex plugin add agent-turn@tixology` to install the selected plugin. With an attested release checkout, you can use the [combined installer](../../README.md#install-and-initialize-the-cli).
+3. Start a new Codex session in the worker directory. Open `/hooks`. Review each new or changed hook. Trust it there if you approve.
+4. Run `bash setup.sh --check-codex-hooks` in the worker directory. The check reads the current installed hooks. Start a new session for the next turn.
+
 ## Give a scoped role its next Tix commands
 
 When launching a reviewer, approval reviewer, coordinator, integrator, or
@@ -141,7 +152,7 @@ dependency to test the preview on local Git commits.
 
 ## Configure a worktree
 
-In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
+In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation, follow the [plugin update procedure](#update-or-recover-the-codex-plugin).
 
 Plugin installation never enrolls a worktree. An operator can bind a worktree with `tix init --worktree --task TICKET_ID` before launching the agent. Use `--phase PHASE_ID` for a phase and reserve `--full` for an explicit full-access choice.
 

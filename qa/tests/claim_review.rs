@@ -23,6 +23,7 @@ fn setup() -> Project {
         (3, vec!["read", "approve"]),
         (4, vec!["read"]),
         (5, vec!["read", "approve"]),
+        (6, vec!["read", "claim"]),
     ] {
         project.check(
             1,
@@ -90,6 +91,14 @@ fn acquire(p: &Project, reviewer: u8, path: &str, input: Value, status: u16) -> 
         Some(input),
         status,
     )
+}
+
+fn hold_request(lease: &Value, operation: &str, owner: u8) -> Value {
+    json!({
+        "token":lease["token"],"claim_id":lease["claim_id"],"generation":lease["generation"],
+        "revision":lease["revision"],"operation_id":operation,"next_owner":pubkey(owner),
+        "evidence":"Paused for scoped coordinator action after independent review"
+    })
 }
 
 #[test]
@@ -252,6 +261,13 @@ fn reviews_are_independent_immutable_and_consumed_by_exact_completion() {
     let disposition = p.check(3, "POST", &second, Some(accepted.clone()), 200);
     assert_eq!(disposition["disposition"]["merge_commit"], MERGE);
     assert!(disposition["consumed_at"].is_null());
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/detached-review/hold"),
+        Some(hold_request(&lease, "accepted-hold-denied", 1)),
+        409,
+    );
     complete_turn(&p, &lease, 200);
     complete_turn(&p, &lease, 200);
     let consumed = p.check(2, "GET", &second, None, 200);
@@ -303,6 +319,13 @@ fn deferred_review_allows_same_head_with_a_new_turn() {
     deferred["review_generation"] = acquisition["review_generation"].clone();
     let original = p.check(3, "POST", &first, Some(deferred.clone()), 200);
     assert_eq!(original["disposition"]["decision"], "deferred");
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/detached-review/hold"),
+        Some(hold_request(&lease, "deferred-hold-denied", 1)),
+        409,
+    );
     let replay = readiness(&p, &lease, "first", OLD_HEAD, 200);
     assert_eq!(replay["turn_id"], "first");
 
@@ -380,4 +403,103 @@ fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
     let old = p.check(2, "GET", &old_path, None, 200);
     assert!(old["disposition"].is_null());
     assert!(old["consumed_at"].is_null());
+}
+
+#[test]
+fn current_legacy_changes_requested_can_handoff_to_coordinator_without_consuming_review() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "detached-hold", OLD_HEAD, 200);
+    let path = review_path("detached-hold");
+    let route = format!("{TASK}/detached-review/hold");
+    let hold = hold_request(&lease, "legacy-hold", 1);
+    p.check(2, "POST", &route, Some(hold.clone()), 409);
+    let acquired = acquire(
+        &p,
+        3,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "short", 4),
+        200,
+    );
+    p.check(2, "POST", &route, Some(hold.clone()), 409);
+    let mut change = review(&lease, OLD_HEAD, "changes_requested");
+    change["review_generation"] = acquired["review_generation"].clone();
+    let recorded = p.check(3, "POST", &path, Some(change.clone()), 200);
+    p.check(2, "POST", &route, Some(hold.clone()), 409);
+    std::thread::sleep(std::time::Duration::from_secs(5));
+
+    p.check(4, "POST", &route, Some(hold.clone()), 403);
+    p.check(6, "POST", &route, Some(hold.clone()), 409);
+    let mut wrong_revision = hold.clone();
+    wrong_revision["revision"] = json!(999);
+    p.check(2, "POST", &route, Some(wrong_revision), 409);
+    let mut bypass = hold.clone();
+    bypass.as_object_mut().unwrap().remove("next_owner");
+    bypass["artifact_head"] = json!(HEAD);
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/detached-review/submit"),
+        Some(bypass),
+        409,
+    );
+    let mut unqualified = hold.clone();
+    unqualified["next_owner"] = json!(pubkey(4));
+    p.check(2, "POST", &route, Some(unqualified), 409);
+    let mut wrong_generation = hold.clone();
+    wrong_generation["generation"] = json!("1".repeat(64));
+    p.check(2, "POST", &route, Some(wrong_generation), 409);
+
+    let receipt = p.check(2, "POST", &route, Some(hold.clone()), 200);
+    assert_eq!(receipt["released"], true);
+    assert_eq!(receipt["generation"], lease["generation"]);
+    assert_eq!(receipt["next_owner"], pubkey(1));
+    let bridge = &receipt["legacy_review"];
+    assert_eq!(bridge["turn_id"], "detached-hold");
+    assert_eq!(bridge["review_generation"], acquired["review_generation"]);
+    assert_eq!(bridge["reviewer"], pubkey(3));
+    assert_eq!(bridge["artifact_head"], OLD_HEAD);
+    assert_eq!(p.check(2, "POST", &route, Some(hold), 200), receipt);
+    acquire(
+        &p,
+        5,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "late", 60),
+        409,
+    );
+
+    let mut accept = change;
+    accept["decision"] = json!("accepted");
+    accept["merge_commit"] = json!(MERGE);
+    p.check(3, "POST", &path, Some(accept), 409);
+    let retained = p.check(1, "GET", &path, None, 200);
+    assert_eq!(retained["current"], false);
+    assert_eq!(retained["consumed_at"], Value::Null);
+    assert_eq!(retained["disposition"], recorded["disposition"]);
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/detached-review/resume"),
+        Some(
+            json!({"operation_id":"resume-by-coordinator","handoff_operation_id":"legacy-hold",
+            "evidence":"Coordinator assigned actual rework"}),
+        ),
+        200,
+    );
+    let successor = claim(&p, 2, "claim");
+    assert_ne!(successor["generation"], lease["generation"]);
+    let detached = json!({
+        "token":successor["token"],"claim_id":successor["claim_id"],"generation":successor["generation"],
+        "revision":successor["revision"],"operation_id":"successor-submit","artifact_head":OLD_HEAD,
+        "evidence":"This formerly rejected artifact has not changed",
+    });
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/detached-review/submit"),
+        Some(detached),
+        409,
+    );
+    readiness(&p, &successor, "same-rejected-head", OLD_HEAD, 409);
+    readiness(&p, &successor, "actual-rework", HEAD, 200);
 }
