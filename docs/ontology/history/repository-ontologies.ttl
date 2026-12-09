@@ -51,8 +51,8 @@ tx:preserveApprovedPhaseGates a tx:Decision ;
     tx:recordedIn tx:continuousOntologyReviewChange ;
     tx:workItem "workflow-handoffs-1" .
 
-tx:aggregateRepositoryOntologyModulesChange a tx:Change ;
-    rdfs:label "Reconcile 33 pull requests and divide both repository ontologies by subject" ;
+tx:aggregateRepositoryOntologyModulesChange a tx:PullRequest ;
+    rdfs:label "feat(ontology): split repository graphs and reconcile 33 merged PRs" ;
     rdfs:comment "Both ontologies incorporate the reviewed changes from the 33 pull requests in this batch, the earlier repository history and the separately verified qualifications. The roots retain the existing graph identities. Each topic module retains the stable subject identifiers and their links to other topics.",
         "Both shipped agent-turn manifests advance together from 0.13.7 to 0.13.8. Fresh installation and the normal installed upgrade verified both versions. All nine installed ontology-preview tests passed in 11.129 seconds.",
         "The repository instructions require cleanup of temporary work after the last active user finishes, including after failed or interrupted runs. Before removal, check for uncommitted work and active or scheduled users. Keep requested deliveries and required evidence, record retained paths and owners, and verify removal of merged PR worktrees with Git.",
@@ -104,7 +104,10 @@ tx:aggregateRepositoryOntologyModulesChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/pull/168>,
         <https://github.com/Epiphytic/tixology/pull/169>,
         <https://github.com/Epiphytic/tixology/pull/170>,
-        <https://github.com/Epiphytic/tixology/pull/171> .
+        <https://github.com/Epiphytic/tixology/pull/171> ;
+    tx:number 172 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/172> .
 
 tx:resolveLocalRepositoryOntologyModules a tx:Decision ;
     rdfs:label "Resolve topic modules through the repository roots" ;
