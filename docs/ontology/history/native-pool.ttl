@@ -273,6 +273,33 @@ tx:nativePoolFiveBuilderEnrollmentChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
     tx:workItem "native-pool-five-builder-enrollment" .
 
+tx:activateReviewedWorkerPluginChange a tx:PullRequest ;
+    rdfs:label "feat(pool): activate reviewed worker plugins under their enrolled signers" ;
+    rdfs:comment "The native pool gained a per-slot installer and restore procedure for signer-bound worker plugins. The fixture exercised normal launches and same-generation recovery on three- and five-builder rosters, including interrupted installation, wrong broker, an unsettled handoff, retained provider work and two workers sharing a Codex home.",
+        "Thirty fixture cases passed against the published 0.13.7 package from PR 165, including synthetic credentials and the real Codex executor. The same thirty cases passed against the published 0.13.8 package from PR 172. A separate slot fixture selected 0.13.7, restored the worker, then selected 0.13.8. For each release the real Codex app-server listed six enabled, trusted hooks from the selected alias. Both worker and operator restore preserved the original protected files. All eleven cases passed on each of three operator source layouts, in 9.442, 9.895 and 11.268 seconds.",
+        "Canary preparation exposed a settled binding for a ticket masking a new active claim on the same ticket. A deterministic regression verified that the later claim blocks the change until its own signed settlement. The corrected twelve-case suite passed on each of the three operator layouts, including the real Codex executor." ;
+    tx:affects tx:enrolledWorkerSignerCheck,
+        tx:nativePoolPhasedPluginCutover,
+        tx:supervisedWorkerLoop ;
+    tx:evidence commit:f4cbce18bb441174980713384775cd99ad7b914c,
+        commit:1196526e705e0b33478c5815a09cd543889f4c00,
+        commit:4aed9108ad4ede5d840e82195221340f36554a51,
+        commit:5fc8d3200718d8938e942b946839820b61c4b617,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py> ;
+    tx:follows tx:phasedWorkerSignerIsolationChange ;
+    tx:number 173 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/173> .
+
+tx:selectWorkerPluginPerProcess a tx:Decision ;
+    rdfs:label "Select the reviewed plugin for one worker process in its enrolled home" ;
+    rdfs:comment "Separate the per-slot package selection from the identity selector and runtime configuration so that a worker retains its signing context and a second worker sharing its Codex home can use the previous release." ;
+    tx:affects tx:nativePoolPhasedPluginCutover ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py> ;
+    tx:recordedIn tx:activateReviewedWorkerPluginChange .
+
 tx:phasedWorkerSignerIsolationChange a tx:PullRequest ;
     rdfs:label "fix(agent-turn): preserve phased worker credential isolation" ;
     rdfs:comment "A local coordinator independently exercised two synthetic slot profiles through the real Codex app-server. In each case the matching signer reached ready and a mismatched signer was blocked before ready.",

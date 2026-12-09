@@ -1,0 +1,44 @@
+--- a/scripts/codex_preflight.py
++++ b/scripts/codex_preflight.py
+@@ -2,6 +2,7 @@
+
+ from collections import Counter
+ import json
++import re
+ from pathlib import Path
+ import subprocess
+ import threading
+@@ -122,12 +123,32 @@
+         [entry] = response["data"]
+         if Path(entry["cwd"]).resolve() != cwd or entry["errors"]:
+             raise ValueError
++        metadata = plugin / "native-pool-hook-trust.json"
++        plugin_id = "agent-turn@tixology"
++        if metadata.exists():
++            alias = plugin.parents[2].name
++            if (not re.fullmatch(r"tixology-cutover-[0-9a-f]{40}", alias)
++                    or plugin.parent.name != "agent-turn" or plugin.parents[1].name != "cache"
++                    or plugin.name != json.loads((plugin / "plugin.json").read_bytes())["version"]
++                    or metadata.is_symlink()):
++                raise ValueError
++            plugin_id = f"agent-turn@{alias}"
+         hooks = [hook for hook in entry["hooks"]
+-                 if hook["source"] == "plugin" and hook.get("pluginId") == "agent-turn@tixology"]
++                 if hook["source"] == "plugin" and hook.get("pluginId") == plugin_id]
++        if metadata.exists():
++            if any((hook.get("pluginId") or "").startswith("agent-turn@") and hook.get("pluginId") != plugin_id
++                   for hook in entry["hooks"]):
++                raise ValueError
++            reviewed = json.loads(metadata.read_bytes())
++            actual = {hook["key"]: hook["currentHash"].split("/")[0] for hook in hooks}
++            if len(hooks) != 6 or len(actual) != 6 or actual != reviewed:
++                raise ValueError
+         if any(hook["enabled"] is not True or hook["trustStatus"] != "trusted" for hook in hooks):
+             raise ValueError
+         [source] = {Path(hook["sourcePath"]).resolve() for hook in hooks}
+         manifest = (plugin / "hooks/hooks.json").read_bytes()
++        if metadata.exists() and source != plugin / "hooks/hooks.json":
++            raise ValueError
+         if (source.name != "hooks.json" or source.parent.name != "hooks"
+                 or source.read_bytes() != manifest
+                 or (source.parent.parent / "plugin.json").read_bytes() != (plugin / "plugin.json").read_bytes()):
