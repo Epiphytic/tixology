@@ -5864,7 +5864,9 @@ ev: b:integrations\/agent-turn\/scripts\/role_guidance.py, b:crates\/cli\/src\/m
 
 :history :includes :installedDetachedRecoveryUpgradeQualification.
 
-:installedDetachedRecoveryUpgradeQualification a :Change;
+:installedDetachedRecoveryUpgradeQualification a pr:;
+no: 136; :url <pull/136>; s: 'open';
+ev: <pull/136/files>;
 l: 'Qualify detached recovery after installing and upgrading the plugin';
 f: :slot1DetachedReceiptHeldQualification;
 on: :rejectedDetachedReviewRecovery, :ordinaryDetachedWorkerHandoff, rg:;
