@@ -646,6 +646,41 @@ exec "$@" --debug request GET "$route"
                 observed_at=observed_at, state="incomplete" if summary["remaining"] else "complete")
 
 
+def latest_milestone(readiness, assignments):
+    """Return the timestamp and digest at the end of one signed chain."""
+    sequence = readiness.get("sequence")
+    stamp = readiness.get("recorded_at")
+    if type(sequence) is not int or type(stamp) is not int:
+        return None
+    matches = [
+        (item, marker, fields[1:])
+        for item, marker, fields in assignments
+        if fields[:1] == [readiness["turn_id"]]
+    ]
+    if any(type(item.get("sequence")) is not int for item, _, _ in matches):
+        return None
+    matches.sort(key=lambda match: match[0]["sequence"])
+    milestones, digests = set(), set()
+    for item, marker, fields in matches:
+        if not milestones:
+            if marker != "MILESTONE" or len(fields) != 2:
+                return None
+        else:
+            if marker != "MILESTONE-NEXT" or len(fields) != 3 or fields[0] != str(sequence):
+                return None
+            fields = fields[1:]
+        milestone, digest = fields
+        next_sequence, next_stamp = item["sequence"], item.get("recorded_at")
+        if (next_sequence <= sequence or type(next_stamp) is not int or next_stamp < stamp
+                or not TICKET.fullmatch(milestone) or not KEY.fullmatch(digest)
+                or milestone in milestones or digest in digests):
+            return None
+        milestones.add(milestone)
+        digests.add(digest)
+        sequence, stamp = next_sequence, next_stamp
+    return (stamp, digest) if milestones else None
+
+
 def waiting_for_review(read, binding, since, *, authority=None, activity=None, now=None):
     """Check the exact current structured readiness and the legacy signed marker."""
     cursor = 0
@@ -663,8 +698,8 @@ def waiting_for_review(read, binding, since, *, authority=None, activity=None, n
                     and authority != binding["signer"] and item.get("kind") == "comment"):
                 for line in (item.get("comment") or "").splitlines():
                     fields = line.split()
-                    if fields[:2] == ["HOURLY", "MILESTONE"]:
-                        assignments.append((item, fields[2:]))
+                    if len(fields) >= 2 and fields[0] == "HOURLY" and fields[1] in {"MILESTONE", "MILESTONE-NEXT"}:
+                        assignments.append((item, fields[1], fields[2:]))
             if item.get("owner") != binding["signer"]:
                 continue
             if ((item.get("review_ready") or {}).get("generation") == binding["generation"]
@@ -699,21 +734,15 @@ def waiting_for_review(read, binding, since, *, authority=None, activity=None, n
         return disposition.get("decision") != "changes_requested"
     if legacy or not activity or now is None:
         return True
-    matches = [(item, fields) for item, fields in assignments if fields[:1] == [readiness_id]]
-    if len(matches) != 1:
+    milestone = latest_milestone(readiness, assignments)
+    if milestone is None:
         return True
-    item, fields = matches[0]
-    if len(fields) != 3 or not TICKET.fullmatch(fields[1]) or not KEY.fullmatch(fields[2]):
-        return True
-    sequence, stamp = item.get("sequence"), item.get("recorded_at")
-    ready_sequence, ready_stamp = readiness.get("sequence"), readiness.get("recorded_at")
+    stamp, digest = milestone
     started, finished = activity.get("test_started_at"), activity.get("command_at")
     return not (
-        all(type(value) is int for value in (sequence, stamp, ready_sequence, ready_stamp))
-        and sequence > ready_sequence and stamp >= ready_stamp
-        and type(started) in (int, float) and type(finished) in (int, float)
+        type(started) in (int, float) and type(finished) in (int, float)
         and max(stamp + 1, since, now - COMMAND_WINDOW) <= started <= finished <= now
-        and activity.get("test_sha256") == fields[2]
+        and activity.get("test_sha256") == digest
     )
 
 

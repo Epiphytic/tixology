@@ -279,8 +279,37 @@ class StrictOccupancyTests(unittest.TestCase):
             "comment": f"HOURLY MILESTONE {readiness['turn_id']} workflow-inventory {digest}",
         }
         test = {"test_sha256": digest, "test_started_at": NOW - 30, "command_at": NOW - 2}
+        successor = dict(assignment, sequence=3, recorded_at=NOW - 20,
+                         comment=f"HOURLY MILESTONE-NEXT {readiness['turn_id']} 2 qualify {'f' * 64}")
+        next_test = dict(test, test_sha256="f" * 64, test_started_at=NOW - 10)
+        third = dict(successor, sequence=4, recorded_at=NOW - 15,
+                     comment=f"HOURLY MILESTONE-NEXT {readiness['turn_id']} 3 release {'b' * 64}")
         cases = [
             ("assigned", [assignment], test, None, False),
+            ("successor", [assignment, successor], next_test, None, False),
+            ("superseded", [assignment, successor], test, None, True),
+            ("third", [assignment, successor, third], dict(next_test, test_sha256="b" * 64), None, False),
+            ("fork", [assignment, successor, dict(third, comment=third["comment"].replace(" 3 ", " 2 "))],
+             next_test, None, True),
+            ("missing predecessor", [assignment, third], next_test, None, True),
+            ("missing root", [successor], next_test, None, True),
+            ("reversed timestamp", [assignment, dict(successor, recorded_at=NOW - 41)], next_test, None, True),
+            ("malformed predecessor", [assignment, dict(successor, comment=successor["comment"].replace(" 2 ", " 02 "))],
+             next_test, None, True),
+            ("duplicate sequence", [assignment, dict(successor, sequence=2)], next_test, None, True),
+            ("duplicate successor", [assignment, successor, successor], next_test, None, True),
+            ("bare assignment with successor", [assignment, dict(assignment, sequence=4), successor],
+             next_test, None, True),
+            ("reused digest", [assignment, successor, dict(third, comment=third["comment"].replace("b" * 64, digest))],
+             dict(test, test_started_at=NOW - 10), None, True),
+            ("reused milestone", [assignment, successor, dict(third, comment=third["comment"].replace("release", "qualify"))],
+             dict(next_test, test_sha256="b" * 64), None, True),
+            ("wrong successor signer", [assignment, dict(successor, owner=OWNER)], next_test, None, True),
+            ("wrong successor ticket", [assignment, dict(successor, task_id="other")], next_test, None, True),
+            ("pre-assignment successor test", [assignment, successor],
+             dict(next_test, test_started_at=NOW - 21), None, True),
+            ("stale successor test", [assignment, successor], dict(next_test, command_at=NOW - 3000), None, True),
+            ("future successor test", [assignment, successor], dict(next_test, command_at=NOW + 1), None, True),
             ("waiting", [], test, None, True),
             ("ambiguous", [assignment, dict(assignment, sequence=3)], test, None, True),
             ("poll only", [assignment], {}, None, True),
@@ -301,13 +330,45 @@ class StrictOccupancyTests(unittest.TestCase):
             with self.subTest(label=label):
                 def read(*args):
                     if args == ("comments", "build", "--after", "0"):
+                        if label == "successor":
+                            return {"updates": [readiness, assignment], "next_cursor": 2}
                         return {"updates": [readiness, *assignments], "next_cursor": None}
+                    if label == "successor" and args == ("comments", "build", "--after", "2"):
+                        return {"updates": [successor], "next_cursor": None}
                     self.assertEqual(args, ("request", "GET", "/tasks/build/review-readiness/" + readiness["turn_id"]))
                     return {**readiness, "generation": GEN, "current": True, "disposition": disposition}
 
                 self.assertEqual(native.waiting_for_review(
                     read, BINDING, NOW - 60, authority=authority, activity=evidence, now=NOW,
                 ), waiting)
+
+        for change in ({"current": False}, {"generation": "9" * 64}, {"claim_id": "other"}, {"owner": authority}):
+            with self.subTest(receipt_change=change):
+                def read(*args):
+                    if args[0] == "comments":
+                        return {"updates": [readiness, assignment, successor], "next_cursor": None}
+                    return {**readiness, "generation": GEN, "current": True, "disposition": None, **change}
+
+                with self.assertRaises(ValueError):
+                    native.waiting_for_review(read, BINDING, NOW - 60, authority=authority,
+                                              activity=next_test, now=NOW)
+
+    def test_installer_upgrade_preserves_milestone_authority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            installer = Path(native.__file__).with_name("install.py")
+            command = [sys.executable, "-B", installer, target]
+            subprocess.run(command, check=True, capture_output=True)
+            config = target / "supervision-config.json"
+            config.write_text(json.dumps({"milestone_assignment_author": "d" * 64, "builder_capacity": 3}))
+            approved = config.read_bytes()
+            installed = target / "native_pool.py"
+            previous = b"# Previous verifier revision\n"
+            installed.write_bytes(previous)
+            backup = Path(subprocess.check_output(command, text=True).strip())
+            self.assertEqual(config.read_bytes(), approved)
+            self.assertEqual((backup / installed.name).read_bytes(), previous)
+            self.assertEqual(installed.read_bytes(), Path(native.__file__).read_bytes())
 
     def test_upgraded_watchdog_rejects_legacy_success(self):
         with tempfile.TemporaryDirectory() as directory:

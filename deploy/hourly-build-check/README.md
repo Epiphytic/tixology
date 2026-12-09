@@ -142,12 +142,25 @@ milestone. For `TEST_SHA256`, calculate the SHA-256 digest of the UTF-8
 output of Python `shlex.join(argv)` with no trailing newline. Use the
 argument list of the test command for `argv` without a shell wrapper.
 
-The observer requires one assignment for that readiness. The test must
-start after the assignment and within the activity window. It must pass
-in the slot's primary checkout or a checkout registered by the administrator
-for that exact slot, signer and claim generation, and show test output. The observer
-checks the live process and signed lease again before it counts the
-worker. The readiness receipt remains pending.
+Use one `HOURLY MILESTONE` line for that readiness. To assign the next
+milestone under the same readiness, add this line in a signed comment
+on the same ticket:
+
+```text
+HOURLY MILESTONE-NEXT READINESS_ID PRIOR_SIGNED_SEQUENCE MILESTONE_ID TEST_SHA256
+```
+
+Use the signed comment sequence of the previous assignment for
+`PRIOR_SIGNED_SEQUENCE`. Use a new milestone ID. Use a new test command
+digest. The observer requires one sequence of assignments with no missing
+predecessors or branches. Only evidence for the last assignment can qualify.
+
+Start the test after the last assignment and within the activity window.
+Run the test in the slot's primary checkout or in a checkout that the
+administrator registered for that exact slot, signer, and claim generation.
+The test must pass and show test output. The observer checks the live process
+and signed lease again before it counts the worker. The readiness receipt
+remains pending.
 
 When the check stays unresolved, it retries after 5, 15, 30, or 60 minutes
 at the next existing cron check. Only one hourly check can run at a time.

@@ -5570,7 +5570,9 @@ ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hour
 
 :hourlyEnrolledBuildActivityChange a pr:;
 l: 'fix(ops): verify hourly build evidence from enrolled checkouts';
-no: 128; :url <pull/128>; s: 'open'; ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e; ev: <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
+no: 128; :url <pull/128>; s: 'merged';
+m: c:21be4e9532f7003182280b0e42253ec00fe4b413; at: '2026-12-09T09:34:14Z'^^dt:;
+ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e, <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
 n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52f50c0c9645bd6ed047dbbe0737029f6c346a25f8674. PR 128 targets PR 116. The fixture supplies a local operator registration and a simulated signed status response.';
 i: 'hourly-verify-enrolled-build-activity';
 f: :hourlyBuildSupervisionChange;
@@ -5631,6 +5633,35 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-
   c:54a7b414258bb1ada72f7a43b62ebcfa500d062e,
   <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/README.md>,
   qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py, st:, ht:.
+
+:history :includes :hourlySuccessiveMilestonesChange.
+
+:hourlySuccessiveMilestonesChange a :Change;
+l: 'Verify successive signed milestone assignments during a pending review';
+i: 'hourly-verifier-successive-milestones';
+f: :hourlyDistinctMilestoneWorkChange, :hourlyEnrolledBuildActivityChange;
+on: :hourlyDistinctMilestoneWork, :hourlyBuildSupervision, rg:;
+n: 'The first hourly check contract permitted one signed assignment for pending readiness. This change adds a successor record with the signed sequence of the previous assignment. It keeps the first assignment format and rejects two first assignments for the same readiness.';
+n: 'Coordinator turn 1417 records signed evidence for the W2a readiness at turn 1211 and the later assignments. These assignments use prose. They supply no HOURLY MILESTONE-NEXT records.';
+n: 'The history graph records the verified merge of PR 128 into the PR 116 branch. PR 116 remains open at the base revision of this change.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. The baseline failed the successor, superseded command, third assignment and reused digest cases. After the change, all 23 tests passed. The installer fixture checks replacement and backup of the previous verifier bytes. The coordinator authority file has the same bytes after the upgrade.';
+v: 'Run python3 -B qa/hourly_build_supervision.py and python3 -B qa/hourly_watchdog.py. The 22 supervision tests and the four watchdog tests passed. In qa/hourly_queue_summary.py, 21 tests passed. The signed service test needs native fixture binaries and did not run.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology. The repository graph test passed.';
+n: 'The installed report at Unix time 1796811824 gave an unresolved result with zero of three productive slots. W2a still had a signed claim. The live check had no authorized successor and test evidence pair for this candidate.';
+ev: c:21be4e9532f7003182280b0e42253ec00fe4b413,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-successive-milestones>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1413>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1416>,
+  b:deploy\/hourly-build-check\/native_pool.py, b:deploy\/hourly-build-check\/install.py,
+  qa:hourly_strict_occupancy.py, st:, ht:, ot:.
+
+:useCurrentSignedHourlyMilestone a d:;
+l: 'Use only the last signed assignment in a single chain';
+in: :hourlySuccessiveMilestonesChange;
+on: :hourlyDistinctMilestoneWork, :hourlyBuildSupervision;
+n: 'Connect each successor to the signed sequence of the preceding assignment. Keep one chain for the current readiness. Keep the live claim, host and test evidence checks. The latest assignment supplies the test digest. Earlier digests cannot supply evidence after a successor.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1413>,
+  b:deploy\/hourly-build-check\/native_pool.py, qa:hourly_strict_occupancy.py.
 
 :history :includes :hourlyVerifierWatchdogUpgradeChange.
 
