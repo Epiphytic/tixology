@@ -1665,7 +1665,18 @@ i: <AGENTS.md>, h:README.md, h:hooks\/hooks.json, recoveryFollowup:integrations\
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
-:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview.
+:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview,
+  :managedCodexHookPreflight, :acceptedTurnOutboxSelectorRecovery;
+t: qa:codex_startup_receipt.py.
+
+:acceptedTurnOutboxSelectorRecovery a k:;
+u: :hostTurnHooks;
+l: 'Read accepted turn outboxes after a broker selector change';
+c: 'The status command can read a retained named-profile outbox through an identity pointer for the same signer. The saved outbox binding must match the project, tix and claim in the retained binding file. The command checks the signing session for the bound signer, origin and project. Signed intake must show the same project, tix and claim. Signed task status must show the claimed tix with the same signer and generation before and after these reads.';
+c: 'Each outbox row must be an accepted informational Stop. The command checks the saved payload and the signed receipt for the tix, claim, signer, turn ID and comment. It reads each necessary receipt page. A missing or different receipt makes the status command fail. An empty outbox, a pending or rejected delivery, a state change, a completion request or an armed handoff also prevents recovery. The command keeps the saved selector and payloads.';
+i: h:scripts\/turn-update.py, h:scripts\/worker_loop.py;
+t: qa:agent_turn.py;
+r:seeAlso :signingSession, :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :acceptedTurnOutboxSelectorRecoveryChange.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;
@@ -1719,7 +1730,7 @@ c: 'Bound manual and supervised launches assemble the effective assignment, read
 i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
 c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
-t: qa:agent_turn.py, ac:;
+t: qa:agent_turn.py, qa:codex_startup_receipt.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
@@ -1765,13 +1776,26 @@ c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an 
 c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
 c: 'After clean direct CLI completion, the supervisor reads the authorized effective revision. The signed completion must match the original generation and signer, and the effective revision must be at least the original claim revision. Unaccepted informational updates retain their outcome in a private completed-claim archive. A pending or rejected state change or a different completion generation keeps the binding for recovery.';
 c: 'A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.';
+c: 'If both processes stop after Stop, the exit record can still show running. A fresh supervisor can use the original claim generation and release it after a new clean turn and acknowledgement.';
 r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
-  h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
+  h:scripts\/agent-launch.py, h:scripts\/turn-update.py, h:scripts\/codex_preflight.py,
   h:README.md\#run-a-headless-worker;
-t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh.
+t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh,
+  qa:codex_startup_receipt.py.
 
-:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff, :managedCodexHookPreflight,
+  :acceptedTurnOutboxSelectorRecovery, :interruptedWorkerSupervisionRecoveryChange.
+
+:managedCodexHookPreflight a k:;
+u: :supervisedWorkerLoop;
+l: 'Check trusted hooks before a managed Codex turn';
+c: 'The supervisor asks Codex app-server for hook status before a claim attempt and before starting a bound turn. This check uses the worker options. The response must apply to the worker directory and have no discovery errors. Each agent-turn@tixology entry must be enabled and trusted. The entries must refer to the same hooks/hooks.json file. The bytes of that file and its plugin.json must match the corresponding launcher files. The handler count for each event must agree with the hook manifest.';
+c: 'A failed first check stops the supervisor before it claims. A failed bound check keeps the private binding and stops the launch. The operator uses Codex /hooks to make trust decisions. The startup hook still records the required marker for each launch.';
+i: h:scripts\/codex_preflight.py, h:scripts\/agent-launch.py, h:hooks\/hooks.json, h:plugin.json;
+t: qa:agent_turn.py, qa:codex_startup_receipt.py;
+r:seeAlso :hostTurnHooks, :boundHostIntake, :managedCodexSignerPreflight,
+  :codexHookUpgradeReview, :b2CodexStartupReceiptChange.
 
 :ordinaryDetachedWorkerHandoff a k:;
 u: :agentWorkflows;
@@ -1780,13 +1804,23 @@ c: 'For a supported ordinary claim, the supervised launcher requires detached-re
 c: 'The supervisor requires a clean host exit, acknowledged informational Stop, and durable enqueue and acknowledged delivery of final activity before arming the stored release. A final file write that fails transiently gets one retry of the deferred batch. Failed final enqueue or abnormal collector termination leaves the handoff unarmed. Durably recorded and delivered coverage gaps account for unavailable observation. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer replays the exact armed operation through the CLI so successful acknowledgement also retires the old local lease custody. A matching signed receipt readback can authorize another exact replay. If release conflicts, the exact receipt is absent, and fresh signed task and role status exclude the original generation and effect, the launcher quarantines the original local evidence and stops that invocation. Ambiguous failures remain armed. If the restarted CLI lacks the transport capability, the launcher preserves the armed operation, sends no release and stops before dispatch.';
 c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
 c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
-c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
+c: 'A private shared checkpoint directory lets the launcher make a Git bundle for the selected commit. The worktree must be clean. A linked worktree can use a read-only common Git directory. The default size limit is 256 MiB. A configured limit must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository. It adds the bundle location and SHA-256 to the signed evidence. Keep the directory available to the authorized reviewer and integrator.';
+c: 'Before release, the supervisor compares earlier retained bindings with the current binding if the claim ID is the same. Each field must match. A difference stops release and keeps the retained journal. After service acknowledgement, the supervisor moves earlier acknowledged journals for the same claim to private archives.';
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :linkedWorktreeHandoffCheckpoint, :acceptedTurnOutboxSelectorRecovery, :interruptedWorkerSupervisionRecoveryChange,
   <https://github.com/Epiphytic/tixology/pull/89/files>.
+
+:linkedWorktreeHandoffCheckpoint a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Create a handoff checkpoint from a linked worktree';
+c: 'The helper creates the temporary ref in a private bare repository in the checkpoint directory. That repository reads the source Git objects through a Git alternate. The helper removes the temporary repository after the bundle operation. It verifies the bundle in a separate empty repository.';
+i: h:scripts\/detached_handoff.py;
+t: qa:agent_turn.py;
+r:seeAlso :linkedWorktreeHandoffCheckpointChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;

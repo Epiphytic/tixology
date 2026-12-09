@@ -29,6 +29,12 @@ from turn_binding import identifier, read_binding
 DELIVERY_LOCK_EVENTS = ("contended", "recovered", "exhausted")
 
 
+class OutboxBindingMismatch(ValueError):
+    def __init__(self, stored):
+        super().__init__("outbox belongs to a different claim or profile")
+        self.stored = stored
+
+
 def host_turn(event):
     if event.get("hook_event_name") == "Stop":
         if "turn_id" in event:
@@ -90,7 +96,90 @@ def bind_outbox(database, binding, selection):
         if entry is None:
             database.execute("INSERT INTO binding VALUES (?)", (identity,))
         elif entry[0] != identity:
-            raise ValueError("outbox belongs to a different claim or profile")
+            raise OutboxBindingMismatch(entry[0])
+
+
+def reconcile_status(database, path, binding, selection, mismatch):
+    """Verify an old named-profile journal without transferring its write authority."""
+    old_selection, old_binding = json.loads(mismatch.stored)
+    if (selection[0] != "pointer" or old_binding != binding
+            or not isinstance(old_selection, list) or len(old_selection) != 2
+            or old_selection[0] != "profile" or not isinstance(old_selection[1], str)
+            or not old_selection[1].strip()):
+        raise mismatch
+    bound = read_binding(path, activity=True)
+    if (any(bound.get(key) != value for key, value in binding.items())
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", bound["ticket"])
+            or not bound.get("origin") or not bound.get("generation")
+            or bound.get("signer") != selection[3]
+            or any(os.environ.get("TIXOLOGY_" + key.upper(), bound[key]) != bound[key]
+                   for key in ("origin", "project"))):
+        raise mismatch
+
+    deadline = recovery_deadline()
+    command = [tix_binary(), "--origin", bound["origin"], "--project", bound["project"]]
+
+    def verify(*args):
+        result = subprocess.run([*command, *args], stdin=subprocess.DEVNULL, text=True,
+                                capture_output=True, **recovery_options(deadline))
+        if result.returncode:
+            raise ValueError("could not verify the retained outbox with the selected signer")
+        return result.stdout
+
+    def verify_generation():
+        current = json.loads(verify("status", bound["ticket"]))
+        fields = ("id", "status", "claimant", "generation")
+        if tuple(current.get(field) for field in fields) != (
+                bound["ticket"], "claimed", bound["signer"], bound["generation"]):
+            raise mismatch
+
+    # Use a single snapshot for the frozen payloads and their delivery markers.
+    with database:
+        database.execute("BEGIN")
+        rows = database.execute("SELECT turn_id, state, delivery, payload FROM updates ORDER BY rowid").fetchall()
+        if (not rows or database.execute("SELECT 1 FROM completion_request").fetchone()
+                or database.execute("SELECT 1 FROM handoff WHERE armed != 0").fetchone()):
+            raise ValueError("retained outbox has no informational evidence or has a release intent")
+        expected = {}
+        for turn_id, state, delivery, encoded in rows:
+            payload = json.loads(encoded)
+            comment = identifier(payload, "comment")
+            if (state is not None or delivery != "accepted"
+                    or payload != {**binding, "turn_id": turn_id, "comment": comment}):
+                raise ValueError("retained outbox has an ineligible turn update")
+            expected[turn_id] = comment
+
+        verify("session", "check")
+        if verify("pubkey").strip() != bound["signer"]:
+            raise mismatch
+        verify_generation()
+        intake = json.loads(verify("request", "GET", f"/tasks/{bound['ticket']}/intake"))
+        if (intake.get("project"), intake.get("ticket"), intake.get("claim_id")) != (
+                bound["project"], bound["ticket"], bound["claim"]):
+            raise mismatch
+
+        after = 0
+        while expected:
+            page = json.loads(verify("comments", bound["ticket"], "--after", str(after)))
+            for receipt in page["updates"]:
+                turn_id = receipt.get("turn_id")
+                if (turn_id in expected and receipt.get("kind") == "turn_update"
+                        and receipt.get("task_id") == bound["ticket"]
+                        and receipt.get("owner") == bound["signer"]
+                        and receipt.get("claim_id") == bound["claim"]
+                        and receipt["state"] is None and "review_ready" not in receipt
+                        and receipt.get("comment") == expected[turn_id]):
+                    del expected[turn_id]
+            if not expected:
+                break
+            cursor = page["next_cursor"]
+            if type(cursor) is not int or cursor <= after or cursor != page["cursor"]:
+                raise ValueError("signed receipts do not match every retained turn update")
+            after = cursor
+        # Intake identifies the live claim ID. Status checks on both sides
+        # rule out combining an intake from one lease with another generation.
+        verify_generation()
+    return [dict(turn_id=turn_id, state=state, delivery=delivery) for turn_id, state, delivery, _ in rows]
 
 
 def request_completion(database, comment):
@@ -403,7 +492,13 @@ def run(mode, comment, evidence=None):
         return read_review_status(binding, comment)
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
-        bind_outbox(database, binding, selection)
+        try:
+            bind_outbox(database, binding, selection)
+        except OutboxBindingMismatch as mismatch:
+            if mode != "status":
+                raise
+            print(json.dumps(reconcile_status(database, path, binding, selection, mismatch)))
+            return 0
         if mode == "comments":
             event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))

@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import hashlib
 import fcntl
 import json
 import os
@@ -86,6 +87,9 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, signal, sys, time\n"
+            "if sys.argv[1:2] == ['--origin']:\n"
+            "    assert sys.argv[2:5] == ['https://example.invalid', '--project', 'p']\n"
+            "    del sys.argv[1:5]\n"
             "if sys.argv[1:2] == ['activity-watch-files']:\n"
             "    print(json.dumps({'ready': True}), flush=True)\n"
             "    emitted = False\n"
@@ -110,7 +114,7 @@ class AgentTurn(unittest.TestCase):
             "    if os.environ.get('TEST_STOCK_HANDOFF_CLI'): sys.exit(2)\n"
             "    print(json.dumps({'protocols': ['detached-review-v1']})); sys.exit(0)\n"
             "if sys.argv[1:] == ['pubkey']:\n"
-            "    print('a' * 64)\n"
+            "    print(os.environ.get('TEST_BROKER_KEY', 'a' * 64))\n"
             "    sys.exit(0)\n"
             "if '/actions' in ' '.join(sys.argv) and 'POST' in sys.argv:\n"
             "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
@@ -221,6 +225,20 @@ class AgentTurn(unittest.TestCase):
             "        print('fixture sensitive provider error', file=sys.stderr)\n"
             "        sys.exit(int(os.environ['TEST_COMMENTS_FAILURE']))\n"
             "    after = int(sys.argv[sys.argv.index('--after') + 1])\n"
+            "    if os.environ.get('TEST_SIGNED_STOP_RECEIPTS'):\n"
+            "        rows = []\n"
+            "        for seq, line in enumerate(Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines(), 1):\n"
+            "            _, row = json.loads(line)\n"
+            "            if row['ticket'] == sys.argv[2] and seq > after:\n"
+            "                rows.append(dict(sequence=seq, kind='turn_update', task_id=row['ticket'],\n"
+            "                    claim_id=row['claim'], owner='a' * 64, turn_id=row['turn_id'],\n"
+            "                    comment=os.environ.get('TEST_RECEIPT_COMMENT', row['comment']), state=row.get('state')))\n"
+            "                if os.environ.get('TEST_RECEIPT_FIELD') and seq == 2:\n"
+            "                    rows[-1][os.environ['TEST_RECEIPT_FIELD']] = 'different'\n"
+            "        page = rows[:1]\n"
+            "        cursor = page[-1]['sequence'] if page else after\n"
+            "        print(json.dumps(dict(updates=page, cursor=cursor, next_cursor=cursor if len(rows) > 1 else None)))\n"
+            "        sys.exit(0)\n"
             "    rows = [] if after >= 5 else [dict(sequence=5,kind='comment',comment='UNTRUSTED')]\n"
             "    print(json.dumps(dict(updates=rows,cursor=5,next_cursor=None)))\n"
             "    sys.exit(0)\n"
@@ -297,7 +315,9 @@ class AgentTurn(unittest.TestCase):
             if option.startswith("TIXOLOGY_TRACE_"):
                 self.env.pop(option)
         for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
-                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS"):
+                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS",
+                       "TIXOLOGY_IDENTITY_FILE", "TIXOLOGY_ORIGIN", "TIXOLOGY_PROJECT",
+                       "TIXOLOGY_HANDOFF_CHECKPOINTS"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",
@@ -810,6 +830,17 @@ elif action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
+if death == "host-and-supervisor":
+    marker = Path(os.environ["TIXOLOGY_TURN_BINDING"]).with_suffix(".json.exit.json")
+    receipt = json.loads(marker.read_text())
+    assert receipt["state"] == "running"
+    assert receipt["pid"] == os.getpid()
+    assert receipt["supervisor_pid"] == os.getppid()
+    os.kill(receipt["supervisor_pid"], signal.SIGKILL)
+    import time
+    while os.getppid() == receipt["supervisor_pid"]:
+        time.sleep(0.01)
+    os.kill(os.getpid(), signal.SIGKILL)
 if death == "after-stop":
     os.kill(os.getpid(), signal.SIGKILL)
 """)
@@ -1003,31 +1034,72 @@ if death == "after-stop":
         from detached_handoff import checkpoint
 
         work = self.directory / "artifact"
+        shared = self.directory / "shared:objects"
         archive = self.directory / "archive"
         target = self.directory / "reviewer"
-        for directory in (work, target):
+        for directory in (shared, target):
             directory.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
         archive.mkdir(mode=0o700)
-        (work / "tracked").write_text("exact reviewed change")
+        identity = ["git", "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+                    "-c", "user.email=fixture@example.invalid"]
+        subprocess.run([*identity, "commit", "--allow-empty", "-qm", "base"], cwd=shared, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=shared, text=True).strip()
+        subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(work)],
+                       cwd=shared, check=True)
+        contents = hashlib.shake_256(b"exact reviewed change").digest(4096)
+        (work / "tracked").write_bytes(contents)
         subprocess.run(["git", "add", "tracked"], cwd=work, check=True)
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                        "commit", "-qm", "checkpoint"], cwd=work, check=True)
+        subprocess.run([*identity, "commit", "-qm", "checkpoint"], cwd=work, check=True)
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
-        locator = checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
-        bundle = archive / "t" / ("a" * 64) / f"{head}.bundle"
+        binding = {"ticket": "t", "generation": "a" * 64}
+        generation = archive / "t" / binding["generation"]
+        shared_refs = shared / ".git/refs"
+        original_mode = shared_refs.stat().st_mode & 0o777
+        shared_refs.chmod(0o555)
+        try:
+            if os.geteuid() != 0:
+                denied = subprocess.run(["git", "update-ref", "refs/tixology/fixture", head],
+                                        cwd=work, capture_output=True)
+                self.assertNotEqual(denied.returncode, 0)
+            with self.assertRaisesRegex(ValueError, "within its limit"):
+                checkpoint(archive, work, binding, head, limit=1024)
+            self.assertEqual(list(generation.iterdir()), [])
+            locator = checkpoint(archive, work, binding, head)
+        finally:
+            shared_refs.chmod(original_mode)
+        bundle = generation / f"{head}.bundle"
+        self.assertEqual(list(generation.iterdir()), [bundle])
+        self.assertFalse((shared_refs / "tixology").exists())
+        self.assertEqual(bundle.stat().st_mode & 0o777, 0o600)
         self.assertIn(str(bundle), locator)
+        self.assertIn(hashlib.sha256(bundle.read_bytes()).hexdigest(), locator)
+        refs = subprocess.check_output(["git", "bundle", "list-heads", str(bundle)], text=True)
+        self.assertEqual([line.split()[0] for line in refs.splitlines()], [head])
         subprocess.run(["git", "bundle", "unbundle", str(bundle)], cwd=target, check=True, capture_output=True)
-        self.assertEqual(subprocess.check_output(["git", "cat-file", "-t", head], cwd=target, text=True).strip(), "commit")
-        self.assertEqual(checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head), locator)
+        self.assertEqual(subprocess.check_output(["git", "show", f"{head}:tracked"], cwd=target), contents)
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=target,
+                                                 text=True).strip(), base)
+        self.assertEqual(checkpoint(archive, work, binding, head), locator)
         content = bundle.read_bytes()
         bundle.write_bytes(content[:-12])
         with self.assertRaisesRegex(ValueError, "could not create or verify"):
-            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+            checkpoint(archive, work, binding, head)
         bundle.write_bytes(content)
+        unsafe = generation / "unsafe"
+        bundle.rename(unsafe)
+        bundle.symlink_to(unsafe)
+        with self.assertRaisesRegex(ValueError, "bundle is unsafe"):
+            checkpoint(archive, work, binding, head)
+        bundle.unlink()
+        unsafe.rename(bundle)
+        bundle.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "bundle is unsafe"):
+            checkpoint(archive, work, binding, head)
+        bundle.chmod(0o600)
         (work / "uncommitted").write_text("excluded private work")
         with self.assertRaisesRegex(ValueError, "clean"):
-            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+            checkpoint(archive, work, binding, head)
 
     def detached_handoff(self, mode="review"):
         self.env.update(TEST_DETACHED_HANDOFF=mode, TEST_ACTIONS_LOG=str(self.directory / "actions.jsonl"),
@@ -1156,6 +1228,122 @@ if death == "after-stop":
         self.assertEqual(first_stop["claim"], release["claim"])
         self.assertNotEqual(first_stop["turn_id"], second_stop["turn_id"])
         self.assertEqual(release["generation"], "b" * 64)
+
+    def test_worker_loop_recovers_stale_running_marker_after_supervisor_and_host_death(self):
+        self.detached_handoff()
+        first, directory = self.worker_loop(complete=True, activity=True, death="host-and-supervisor")
+        self.assertNotEqual(first.returncode, 0)
+        [binding] = directory.glob("claim-*/binding.json")
+        marker = json.loads(binding.with_suffix(".json.exit.json").read_text())
+        self.assertEqual(marker["state"], "running", first.stderr)
+        self.assertNotIn("exit_status", marker)
+        [(_, original_stop)] = self.deliveries()
+
+        self.env["TEST_RESUME_FIRST"] = "1"
+        resumed, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertFalse(list(directory.glob("claim-*/binding.json")))
+
+        del self.env["TEST_RESUME_FIRST"]
+        successor, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(successor.returncode, 0, successor.stderr)
+        _, recovered_stop, release, successor_stop = [p for _, p in self.deliveries()]
+        self.assertEqual(release["action"], "submit")
+        self.assertEqual(release["generation"], marker["binding"]["generation"])
+        self.assertEqual(release["claim"], original_stop["claim"])
+        self.assertEqual(release["claim"], recovered_stop["claim"])
+        self.assertNotEqual(original_stop["turn_id"], recovered_stop["turn_id"])
+        self.assertNotEqual(successor_stop["ticket"], release["ticket"])
+        self.assertEqual(successor_stop["state"], "completed")
+
+    def select_identity_pointer(self):
+        pointer = self.directory / "approved-identity.json"
+        pointer.write_text(json.dumps({"profile": "broker", "public_key": "a" * 64}))
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env.update(TIXOLOGY_IDENTITY_FILE=str(pointer), TEST_SIGNED_STOP_RECEIPTS="1")
+        return pointer
+
+    def test_worker_loop_reconciles_retained_profile_outbox_after_pointer_restart(self):
+        self.detached_handoff("hold")
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        original = next(directory.glob("claim-*/binding.json.sqlite3"))
+        before = original.read_bytes()
+        self.select_identity_pointer()
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        archive = original.parent.with_name(original.parent.name.replace("claim-", "acknowledged-", 1))
+        self.assertEqual((archive / original.name).read_bytes(), before)
+        first_stop, second_stop, release = self.deliveries()
+        self.assertEqual([first_stop[0], second_stop[0], release[0]], ["fixture", "broker", "broker"])
+        self.assertEqual(release[1]["action"], "hold")
+
+    def test_worker_loop_refuses_changed_retained_binding_after_pointer_restart(self):
+        self.detached_handoff("hold")
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        previous = next(directory.glob("claim-*/binding.json"))
+        previous.write_text(json.dumps({**json.loads(previous.read_text()), "generation": "f" * 64}))
+        self.select_identity_pointer()
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("retained binding changed for the current claim", second.stderr)
+        self.assertTrue(previous.is_file())
+        self.assertFalse(any(message.get("protocol") for _, message in self.deliveries()))
+
+    def test_supervisor_status_reconciles_only_exact_accepted_profile_rows(self):
+        binding = dict(project="p", ticket="t", claim="c", origin="https://example.invalid",
+                       signer="a" * 64, generation="b" * 64)
+        self.binding.write_text(json.dumps(binding))
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.invoke(dict(self.codex, turn_id="second")).returncode, 0)
+        self.env.update(TEST_SESSION_ACTIVE="1", TIXOLOGY_SESSION_CAPABILITY="fake")
+        pointer = self.select_identity_pointer()
+        journal = self.binding.with_suffix(".json.sqlite3")
+        before = journal.read_bytes()
+        status = self.invoke(mode="status")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout), [
+            dict(turn_id="codex:codex-turn-1", state=None, delivery="accepted"),
+            dict(turn_id="codex:second", state=None, delivery="accepted"),
+        ])
+        for overrides in (
+            {"TEST_SESSION_ACTIVE": "0"},
+            {"TEST_BROKER_KEY": "f" * 64},
+            {"TEST_HANDOFF_STALE_GENERATION": "1"},
+            {"TEST_INTAKE_WRONG_CLAIM": "1"},
+            {"TEST_RECEIPT_COMMENT": "changed content"},
+            {"TIXOLOGY_ORIGIN": "https://other.invalid"},
+            {"TIXOLOGY_PROJECT": "other"},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertNotEqual(self.invoke(mode="status", **overrides).returncode, 0)
+        for field in ("kind", "task_id", "claim_id", "owner", "turn_id", "state"):
+            with self.subTest(receipt_field=field):
+                self.assertNotEqual(self.invoke(mode="status", TEST_RECEIPT_FIELD=field).returncode, 0)
+        for field, value in (("claim", "other"), ("ticket", "other"), ("project", "other"),
+                             ("generation", "f" * 64), ("signer", "f" * 64)):
+            with self.subTest(field=field):
+                self.binding.write_text(json.dumps({**binding, field: value}))
+                self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+        self.binding.write_text(json.dumps(binding))
+        pointer.write_text(json.dumps({"profile": "broker", "public_key": "f" * 64}))
+        self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+        pointer.write_text(json.dumps({"profile": "broker", "public_key": "a" * 64}))
+        self.assertNotEqual(self.invoke(mode="retry").returncode, 0)
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertEqual(len(self.deliveries()), 2)
+        for sql in ("UPDATE updates SET delivery='pending'", "UPDATE updates SET delivery='rejected'",
+                    "UPDATE updates SET state='completed'", "INSERT INTO completion_request VALUES ('pending')"):
+            with self.subTest(sql=sql):
+                journal.write_bytes(before)
+                with closing(sqlite3.connect(journal)) as database, database:
+                    database.execute(sql)
+                mutated = journal.read_bytes()
+                self.assertNotEqual(self.invoke(mode="status").returncode, 0)
+                self.assertEqual(journal.read_bytes(), mutated)
 
     def test_worker_loop_never_releases_after_action_flush_rejection(self):
         self.detached_handoff()
@@ -1348,10 +1536,17 @@ print("host started")
 
     def codex_worker_fixture(
         self, options, probe_exit=None, bound_probe_exit=None, malformed=False,
-        collide=False, hang=False, prompt="Fixture prompt",
+        collide=False, hang=False, prompt="Fixture prompt", hook_failure=None,
     ):
         codex = self.directory / "codex"
         log = self.directory / "codex-probe.json"
+        manifest = PLUGIN / "hooks/hooks.json"
+        if hook_failure == "stale-plugin":
+            stale = self.directory / "agent-turn-stale"
+            (stale / "hooks").mkdir(parents=True)
+            (stale / "plugin.json").write_text(json.dumps({"name": "agent-turn", "version": "0.12.0"}))
+            (stale / "hooks/hooks.json").write_bytes(manifest.read_bytes())
+            manifest = stale / "hooks/hooks.json"
         codex.write_text(
             f"#!{sys.executable}\n"
             "import json, os, pathlib, subprocess, sys, time\n"
@@ -1371,6 +1566,18 @@ print("host started")
             "            if exit_code is None:\n"
             "                exit_code = subprocess.run(request['params']['command']).returncode\n"
             "            result = {'exitCode': exit_code}\n"
+            "        elif request['method'] == 'hooks/list':\n"
+            f"            manifest = pathlib.Path({str(manifest)!r})\n"
+            "            events = json.loads(manifest.read_text())['hooks']\n"
+            f"            failure = {hook_failure!r}\n"
+            "            if failure == 'bound-missing' and not os.environ.get('TIXOLOGY_TURN_BINDING'):\n"
+            "                failure = None\n"
+            "            hooks = [dict(source='plugin', pluginId='agent-turn@tixology', enabled=True,\n"
+            "                          eventName=event, sourcePath=str(manifest),\n"
+            "                          trustStatus='modified' if failure == 'modified' else 'trusted')\n"
+            "                     for event, groups in events.items() for group in groups for _ in group['hooks']]\n"
+            "            if failure in ('missing', 'bound-missing'): hooks = []\n"
+            "            result = {'data': [dict(cwd=os.getcwd(), errors=[], hooks=hooks)]}\n"
             "        else: result = {}\n"
             "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
             "    sys.exit(0)\n"
@@ -1396,6 +1603,31 @@ print("host started")
         self.assertEqual(list(state.iterdir()), [])
         [(_, command)] = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(command, [str(self.directory / "tix"), "session", "check"])
+
+    def test_codex_hook_preflight_blocks_missing_or_modified_hooks_before_claim(self):
+        for failure in ("missing", "modified"):
+            with self.subTest(failure=failure):
+                result, state, _ = self.codex_worker_fixture(
+                    ["--ephemeral"], hook_failure=failure,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("Codex worker hooks are unavailable", result.stderr)
+                self.assertEqual(list(state.iterdir()), [])
+
+    def test_codex_hook_preflight_retains_binding_if_hooks_disappear(self):
+        result, state, _ = self.codex_worker_fixture(
+            ["--ephemeral"], hook_failure="bound-missing",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Codex worker hooks are unavailable", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertEqual(len(list(state.glob("claim-*/binding.json"))), 1)
+
+    def test_codex_hook_preflight_blocks_trusted_stale_plugin_with_same_manifest(self):
+        result, state, _ = self.codex_worker_fixture(["--ephemeral"], hook_failure="stale-plugin")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Codex worker hooks are unavailable", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
 
     def test_codex_signing_probe_propagates_explicit_host_profile_and_config(self):
         result, state, log = self.codex_worker_fixture(

@@ -147,16 +147,26 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
                     raise ValueError("detached handoff revision changed")
                 earlier = []
                 for retained in directory.glob("claim-*/binding.json"):
-                    if retained != binding and read_binding(retained, activity=True) == bound:
-                        older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
-                        older = read_result([sys.executable, hook, "status"], env=older_env)
-                        if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
-                            raise ValueError("detached handoff requires acknowledged prior turn delivery")
-                        earlier.append(retained)
+                    if retained == binding:
+                        continue
+                    previous = read_binding(retained, activity=True)
+                    if previous["claim"] != bound["claim"]:
+                        continue
+                    if previous != bound:
+                        raise ValueError("retained binding changed for the current claim")
+                    older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
+                    older = read_result([sys.executable, hook, "status"], env=older_env)
+                    if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
+                        raise ValueError("detached handoff requires acknowledged prior turn delivery")
+                    name = retained.parent.name.replace("claim-", "acknowledged-", 1)
+                    archive = retained.parent.with_name(name)
+                    if archive.exists():
+                        raise ValueError("acknowledged claim archive already exists")
+                    earlier.append((retained.parent, archive))
                 arm(binding, handoff)
                 settle_bound(binary, binding, bound, handoff, turn_env)
-                for retained in earlier:
-                    clean(retained)
+                for retained, archive in earlier:
+                    retained.rename(archive)
             else:
                 preserve_updates = confirm_completion(binary, bound, revision, updates, turn_env)
                 if preserve_updates:
