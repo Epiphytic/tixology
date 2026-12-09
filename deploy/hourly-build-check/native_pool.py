@@ -203,15 +203,22 @@ def work_command(command):
         args = words[1:]
         while len(args) >= 2 and args[0] in {"-C", "-c", "--git-dir", "--work-tree"}:
             args = args[2:]
-        return bool(args and args[0] in {"add", "apply", "checkout", "cherry-pick", "commit", "diff",
-                                        "fetch", "merge", "rebase", "restore", "show", "switch"})
-    if exe in {"python", "python3", "uv", "node"}:
-        return len(words) > 1 and not any(
-            re.search(r"(?:heartbeat|observe|operator|progress|supervision|review.status|turn.update|/tix\b)", word, re.I)
-            for word in words[1:]
-        )
-    return exe in {"cargo", "rustc", "pytest", "make", "npm", "pnpm", "bun", "go", "terraform",
-                   "rg", "sed", "diff", "patch", "apply_patch", "just", "cmake", "ninja"}
+        return bool(args and args[0] in {"add", "apply", "checkout", "cherry-pick", "commit",
+                                        "fetch", "merge", "rebase", "restore", "switch"})
+    if exe in {"python", "python3", "node"}:
+        args = words[1:]
+        if args[:1] == ["-B"]:
+            args = args[1:]
+        if args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
+            return True
+        if not args or not args[0].endswith((".py", ".js", ".mjs")):
+            return False
+        return not re.search(r"activity|heartbeat|lease|observe|operator|progress|supervision|review.status|turn.update",
+                             Path(args[0]).name, re.I)
+    if exe == "cargo":
+        return len(words) > 1 and words[1] in {"build", "check", "clippy", "fmt", "test", "bench", "run"}
+    return exe in {"rustc", "pytest", "make", "npm", "pnpm", "bun", "go", "terraform",
+                   "diff", "patch", "apply_patch", "just", "cmake", "ninja"}
 
 
 def signed_command_activity(events, binding, run_id):
@@ -241,7 +248,8 @@ def transcript_activity(path):
                 continue
             item = payload["item"]
             if (item["type"] == "CommandExecution" and item["status"] in {"completed", "failed"}
-                    and type(item.get("exit_code")) is int and work_command(item.get("command"))):
+                    and type(item.get("exit_code")) is int and 0 <= item["exit_code"] < 126
+                    and work_command(item.get("command"))):
                 stamp = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
                 latest = max(latest or 0, stamp)
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError):

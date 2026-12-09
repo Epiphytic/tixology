@@ -171,7 +171,7 @@ def main():
     try:
         pool = Pool(args.state, NATIVE, CODEX)
         if not args.check:
-            write_json(args.state / "observed.json", pool.observe())
+            write_json(args.state / "observed-manual.json", pool.observe())
             return 0
         coordinator = Coordinator(args.state, pool)
         remaining = iter(range(4))

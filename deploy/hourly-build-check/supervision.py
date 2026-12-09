@@ -207,16 +207,18 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
             result["operator_exit"] = operator(dict(result, lock_fd=lock.fileno()))
         except (subprocess.SubprocessError, OSError) as error:
             result["operator_error"] = type(error).__name__
+        pending = initial["issues"]
         while True:
             after = observe()
             write_json(state / "observed-post.json", after)
-            final = reconcile(initial["issues"], after, assess(after))
+            final = reconcile(pending, after, assess(after))
+            pending = final["issues"]
+            if final["state"] == "unresolved":
+                retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
+            result.update(final, sampled_at=after["sampled_at"], operation="observed", retry_after=retry)
+            write_json(durable, result)
             if final["state"] in HEALTHY or not wait():
                 break
-        if final["state"] == "unresolved":
-            retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
-        result.update(final, sampled_at=after["sampled_at"], operation="observed", retry_after=retry)
-        write_json(durable, result)
         if finish:
             finish(result)
         return result

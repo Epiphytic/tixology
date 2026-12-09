@@ -5,15 +5,21 @@ from pathlib import Path
 import subprocess
 import json
 import os
+import shlex
+import signal
 import sys
 import time
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from hourly_build_fixture import sign, signed_read
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/hourly-build-check"))
 
 import native_pool as native
 import supervision as hourly
+import observe as deployment
 
 NOW = 20_000
 SCOPE = ("https://fixture.invalid", "fixture")
@@ -106,7 +112,9 @@ class EvidenceTests(unittest.TestCase):
             self.assertIsNone(native.signed_command_activity([{**events[0], **change}], BINDING, "run"))
         for cmd, expected in [("tix heartbeat build", False), ("sleep 30; tix status build", False),
                               ("/bin/bash -lc 'cargo test --locked'", True), ("git status --short", False),
-                              ("python3 /tmp/build-test.py", True)]:
+                              ("python3 /tmp/build-test.py", True),
+                              ("python3 -c 'import os; os.utime(\"log\")'", False),
+                              ("sed -n 1,10p lease.json", False), ("rg heartbeat worker.err", False)]:
             self.assertEqual(native.work_command(cmd), expected)
 
     def test_process_list_finds_exact_child(self):
@@ -145,7 +153,8 @@ class EvidenceTests(unittest.TestCase):
                             payload=dict(type="item_completed", item=item))
             rows = [event("cargo test", "completed", 2),
                     event("tix heartbeat build", "completed", 3),
-                    event("cargo test", "declined", 4, None)]
+                    event("cargo test", "declined", 4, None),
+                    event("cargo test", "failed", 5, 127)]
             trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
             self.assertEqual(native.transcript_activity(trace), NOW + 2)
 
@@ -281,6 +290,129 @@ class OperatorTests(unittest.TestCase):
                     successor.terminate()
                     successor.wait(timeout=5)
                     successor.stdout.close()
+
+    def test_normal_coordinator_entry_point_with_scoped_fixture(self):
+        for noop in (True, False):
+            with self.subTest(noop=noop), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                state = root / "state"
+                state.mkdir()
+                (state / "instructions.txt").write_text(f"Read {state} for fixture evidence.")
+                slot = root / "native-pool/slot-1"
+                (slot / "work").mkdir(parents=True)
+                dead = subprocess.Popen(["/bin/sleep", "60"])
+                dead.terminate()
+                dead.wait(timeout=5)
+                (slot / "supervisor.pid").write_text(str(dead.pid))
+                old_binding = slot / "loop/claim-build/binding.json"
+                old_binding.parent.mkdir(parents=True)
+                old = {**BINDING, "origin": native.DEV[0], "project": native.DEV[1]}
+                new = {**old, "ticket": "next", "generation": "d" * 64, "claim": "e" * 64}
+                old_binding.write_text(json.dumps(old))
+                old_binding.with_suffix(".json.exit.json").write_text(json.dumps(
+                    dict(state="review_required", pid=dead.pid, supervisor_pid=dead.pid, binding=old),
+                ))
+                statuses = {
+                    binding["ticket"]: dict(id=binding["ticket"], path="/task/fixture/" + binding["ticket"] + "/",
+                                            claimant=OWNER, status="claimed" if binding == old else "open",
+                                            generation=binding["generation"], expires_at=int(time.time()) + 900)
+                    for binding in (old, new)
+                }
+                signed_path = root / "signed.json"
+                sign(signed_path, dict(status=statuses, successor=new,
+                                       ready=[dict(id="next", path="/task/fixture/next/", status="ready")]))
+                fixture = Path(__file__).with_name("hourly_build_fixture.py").resolve()
+                codex = root / "codex-fixture"
+                codex.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, "-B", str(fixture)]) + ' "$@"\n')
+                codex.chmod(0o700)
+                actual_info = native.process_info
+
+                class Guardian:
+                    def selected(self, selected_slot, number):
+                        if selected_slot != slot or number != 1:
+                            raise ValueError("fixture scope differs")
+                        return {"public_key": OWNER}
+
+                    def scoped_selector(self, _identity):
+                        return ["--profile", "fixture"]
+
+                    def signed_release(self, _binding, _read):
+                        return None
+
+                    def signed_command(self, identity, *args):
+                        if identity["public_key"] != OWNER:
+                            raise ValueError("fixture signer differs")
+                        data = signed_read(signed_path)
+                        if args[:1] == ("status",):
+                            return data["status"][args[1]]
+                        if args == ("ready",):
+                            return data["ready"]
+                        if args == ("request", "GET", "/tasks/build/revision/effective"):
+                            return {"completion": data["completion"]}
+                        raise ValueError("unexpected fixture signed read")
+
+                pool = object.__new__(native.Pool)
+                pool.state, pool.root, pool.guardian = state, slot.parent, Guardian()
+                pool.executable = actual_info(os.getpid())["executable"]
+                pool.check_signer = lambda identity: self.assertEqual(identity["public_key"], OWNER)
+                process_file = root / "broker.json"
+                receipt_path = slot / "loop/claim-next/binding.json.exit.json"
+
+                def info(pid):
+                    current_process = actual_info(pid)
+                    if current_process and pid == hourly.read_json(process_file):
+                        return {**current_process, "executable": "/fixture/tix"}
+                    return current_process
+
+                def observation():
+                    receipt = hourly.read_json(receipt_path, {})
+                    pid = receipt.get("pid")
+                    pool_hosts = {}
+                    if pid:
+                        pool_hosts[str(receipt_path.with_name("binding.json"))] = [info(pid)]
+                    previous = hourly.read_json(state / "observed-post.json", {"slots": [{}]})["slots"][0]
+                    pending = hourly.read_json(state / "latest-check.json", {}).get("issues", [])
+                    row, settled = pool.observe_slot(1, pool_hosts, previous,
+                                                   [item["binding"] for item in pending if "binding" in item])
+                    return {**snapshot(row, now=time.time()), "settled": settled}
+
+                with patch.object(native, "process_info", info), patch.object(deployment, "CODEX", str(codex)), \
+                     patch.dict(os.environ, HOURLY_FIXTURE_ROOT=str(root), HOURLY_FIXTURE_NOOP=str(int(noop))), \
+                     patch.object(deployment, "trace_summary"):
+                    coordinator = deployment.Coordinator(state, pool)
+                    try:
+                        result = hourly.cycle(state, observation, coordinator, finish=coordinator.finish)
+                        self.assertEqual(hourly.read_json(state / "observed.json")["slots"][0]["host_state"], "dead")
+                        self.assertEqual(result["state"], "unresolved" if noop else "productive")
+                        self.assertEqual(result["operator_exit"], 0)
+                        self.assertEqual((root / "operator-calls").read_text().splitlines(), ["coordinator"])
+                        self.assertIn("unresolved" if noop else "productive", (state / "latest.md").read_text())
+                        if noop:
+                            self.assertFalse(process_file.exists())
+                            self.assertEqual(hourly.read_json(state / "observed-post.json")["slots"][0]["host_state"], "dead")
+                        else:
+                            self.assertEqual(hourly.read_json(root / "work-result.json"), {"value": 42})
+                            self.assertEqual(hourly.read_json(state / "observed-post.json")["slots"][0]["host_state"], "live")
+                    finally:
+                        pid = hourly.read_json(process_file)
+                        if pid:
+                            try:
+                                os.killpg(pid, signal.SIGTERM)
+                            except ProcessLookupError:
+                                pass
+
+    def test_post_observation_cannot_forget_newly_detected_dead_claim(self):
+        idle = current(binding=None, host=None, host_state="idle", command_at=None)
+        dead = current(host_state="dead", command_at=None)
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            views = iter([snapshot(idle), snapshot(dead, now=NOW + 1), snapshot(idle, now=NOW + 2)])
+            def wait():
+                latest = hourly.read_json(state / "latest-check.json")
+                self.assertEqual(latest["issues"][0]["reason"], "claimed_without_host")
+                return latest["sampled_at"] == NOW + 1
+            result = hourly.cycle(state, lambda: next(views), lambda _: 0, lambda: NOW, wait=wait)
+            self.assertEqual(result["state"], "unresolved")
 
     def test_exact_receipt_settles_issue_but_other_generation_does_not(self):
         dead = current(host_state="dead", command_at=None)
