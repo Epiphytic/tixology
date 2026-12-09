@@ -6,6 +6,8 @@ The observer checks both process identities. If a process has exited or its iden
 
 The launcher checks the user ID, start time, session, and process group for each live registered process. If a registered member passes these checks, the launcher sends a stop signal to the group. The signal also stops review workloads in that group. If the signing session has exited, the launcher can verify the group through its registered reviewer. If the group remains but no registered member passes the checks, the launcher gives a restart error. If the group does not exit within 10 seconds, the launcher gives a restart error. The launcher starts the replacement after the group exits. It then waits for the replacement signing session and reviewer to appear in a new registration. An exit or timeout before registration gives a restart error. The restart lock permits one launcher at a time. The listener lock permits one upgraded reviewer at a time.
 
+On macOS, a group probe can return `EPERM` while the system waits to collect the exit status of the last process in the group. The launcher treats an unknown group state as a group that is still present. If the launcher sent the stop signal, it continues the exit checks within the same 10-second limit. If the exit state stays unknown, the launcher gives a restart error. If no registered member passes the checks and the group state is unknown, the launcher gives a restart error immediately. If this error occurs while the system collects the exit status, try the restart again after the group exits.
+
 ## Local review intake
 
 The reviewer reads signed task status before it reads comments. It checks the task ID, path, claim state, claimant, and generation. A retained binding outside the pool without a route or a structured review record can return `HTTP 404` with `{"error":"node not found"}`. The reviewer records `pool_task_unavailable` and continues with other candidates. Other failures remain visible. The reviewer checks status again after it finds a possible submission.
@@ -27,9 +29,9 @@ python3 deploy/native-pool/preflight-reviewer-registration.py "$pool"
 python3 qa/test_native_pool_reviewer_restart.py
 ```
 
-The first command installs, restores, and reinstalls the source files on a private copy. It checks the signed intake with simulated responses. It also checks exact artifact review with local Git fixtures. If your Git configuration signs commits, set `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` for the first command.
+The first command installs, restores, and reinstalls the source files on a private copy. It checks the signed intake with simulated responses. It also checks exact artifact review with local Git fixtures. It runs the restart tests with the installed helper and launcher before it restores the source files. If your Git configuration signs commits, set `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` for the first command.
 
-The second command starts and stops disposable process groups. If the test sandbox prohibits `ps`, set `REVIEWER_FIXTURE_NO_PS=1` for this command. This mode uses fixture user IDs and start times. Process groups, the listener lock, signals, and exit checks use the operating system.
+The second command starts and stops disposable process groups with the repository helper. If the test sandbox prohibits `ps`, set `REVIEWER_FIXTURE_NO_PS=1` for both commands. This mode uses fixture user IDs and start times. Process groups, the listener lock, and signals use the operating system. On macOS, the restart test uses a group with an exit status that the operating system has yet to collect. The installed launcher test supplies a persistent `EPERM` result and checks that the launcher does not start a replacement.
 
 To qualify an observer sweep patch on the same baseline, add `--observer-patch /absolute/path/to/observer-sweep.patch` to the first command. Use the reviewed patch for the observer version you plan to install.
 

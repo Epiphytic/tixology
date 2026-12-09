@@ -6182,3 +6182,31 @@ n: 'Check the recorded process identities before the restart command sends SIGTE
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
   <blob/main/integrations/native-pool/reviewer_registration.py>,
   qa:test_native_pool_reviewer_restart.py.
+
+:history :includes :nativePoolReviewerRestartExitProbeChange.
+
+:nativePoolReviewerRestartExitProbeChange a :Change;
+l: 'Confirm process group exit during an implementation reviewer restart';
+i: 'pool-reviewer-restart-exit-probe';
+in: :nativePoolImplementationReviewerRegistrationChange;
+f: :nativePoolImplementationReviewerRegistrationChange;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration, rg:;
+n: 'A macOS restart test at aef70233 stopped after SIGTERM when the group probe returned EPERM. A subsequent run passed. On macOS 26.6, a disposable group probe returned EPERM in all 20 runs after its only process exited and before the parent collected the exit status. It returned ESRCH in all 20 runs after the parent collected the exit status. The published XNU source for the same kernel family excludes zombie processes from the group signal check.';
+n: 'Signed coordinator comment 1624 records the independent Claude plan review of aef70233. The review required the command to handle EPERM as a group still present and to keep the existing restart errors. It also required tests on the installed copy with a controlled clock and exact signal checks.';
+v: 'Before the change, the Darwin exit test and the test without a verified registered member failed with PermissionError. Run python3 -B qa/test_native_pool_reviewer_restart.py on macOS. Run python3 -B deploy/native-pool/preflight-reviewer-registration.py POOL to test the installed launcher, restore the source files, and install the upgrade again on a private copy. Set REVIEWER_FIXTURE_NO_PS=1 if the test sandbox prevents access to ps. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs.';
+v: 'The installed launcher test uses a controlled clock and a persistent EPERM result. It checks for one SIGTERM and three signal-zero probes. At the time limit the command gives the existing restart error before it starts a replacement.';
+ev: c:aef70233aceabfb21c0e411382b0fcfef0f6e8bb, <pull/149>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-reviewer-restart-exit-probe/turns?after=1623>,
+  <https://github.com/apple-oss-distributions/xnu/blob/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/bsd/kern/kern_sig.c#L1676-L1722>,
+  <blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py,
+  st:, ht:, ot:.
+
+:confirmReviewerProcessGroupExit a d:;
+l: 'Check for ESRCH after a successful SIGTERM call';
+in: :nativePoolReviewerRestartExitProbeChange;
+:supersedes :stopVerifiedReviewerProcessGroup;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'If a group probe returns EPERM, continue as if the group is still present. If a group can still be present and no registered process passes the identity checks, stop with the existing refusal error. After a successful SIGTERM call to a verified group, use the existing wait limit to check for ESRCH. If the command cannot confirm exit within the limit, stop with the existing timeout error before it starts a replacement.';
+ev: <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py.

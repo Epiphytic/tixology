@@ -1,4 +1,5 @@
 """Register the scoped reviewer and its signing session."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -51,10 +52,15 @@ def verified_member(member, group):
 
 
 def group_exists(group):
+    """Return whether the group could still exist."""
     try:
         os.killpg(group, 0)
     except ProcessLookupError:
         return False
+    except PermissionError as error:
+        if error.errno != errno.EPERM:
+            raise
+        # Darwin can return EPERM while exited group members await reaping.
     return True
 
 
@@ -81,9 +87,10 @@ def stop_registered(path, timeout=10):
         return
     deadline = time.monotonic() + timeout
     while group_exists(group):
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise RuntimeError("registered reviewer process group did not exit")
-        time.sleep(0.1)
+        time.sleep(min(0.1, remaining))
 
 
 def await_registration(path, process, timeout=30):

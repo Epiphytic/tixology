@@ -45,7 +45,8 @@ def main():
         env = dict(os.environ, NATIVE_POOL_REGISTRATION_FIXTURE=str(stage),
                    NATIVE_POOL_IMPLEMENTATION=str(stage / "review/implementation.py"),
                    NATIVE_POOL_ORIGINAL_IMPLEMENTATION=str(original / "implementation.py"))
-        for test in ("test_native_pool_reviewer_registration.py", "test_native_pool_review_artifact.py"):
+        for test in ("test_native_pool_reviewer_registration.py", "test_native_pool_review_artifact.py",
+                     "test_native_pool_reviewer_restart.py"):
             subprocess.run([sys.executable, "-B", str(QA / test)], env=env, check=True)
         subprocess.run([*install, str(root / "installed"), "--restore", str(previous)], check=True)
         restored = {path.relative_to(stage): path.read_bytes()
