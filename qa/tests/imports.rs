@@ -935,3 +935,99 @@ fn staged_rediscovery_binds_the_complete_transfer_identity() {
         p.check(2, "GET", &missing, None, 404),
     );
 }
+
+#[test]
+fn staged_quotas_reserve_project_and_principal_capacity() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let begin = |actor, index, status| {
+        p.check(
+            actor,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination": "/spec/quota/", "source": format!("fixture-{actor}-{index}"),
+                "expected_version": 0, "manifest": "54495852444631310000000000000000",
+            })),
+            status,
+        )
+    };
+    for actor in 2..=6 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("quota-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":"/spec/quota/",
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    let mut first = None;
+    for actor in 2..=5 {
+        for index in 0..4 {
+            let row = begin(actor, index, 200);
+            if (actor, index) == (2, 0) {
+                first = Some(row);
+            }
+        }
+        begin(actor, 4, 429);
+    }
+    let first = first.unwrap();
+    assert_eq!(begin(2, 0, 200)["id"], first["id"]);
+    begin(6, 0, 429);
+    let aborted = format!("{STAGE}/{}/abort", first["id"].as_str().unwrap());
+    p.check(2, "POST", &aborted, None, 200);
+    begin(6, 0, 200);
+}
+
+#[test]
+fn staged_quotas_charge_declared_bytes_before_parts_arrive() {
+    use sha2::{Digest, Sha256};
+
+    const STAGE: &str = "/imports/rdf-stage";
+    // Eight reservations fit in 256 MiB. Nine exceed that quota even though
+    // the fixture sends no parts and has fewer than sixteen active uploads.
+    let mut manifest = b"TIXRDF11".to_vec();
+    manifest.extend(0u32.to_be_bytes());
+    manifest.extend(670u32.to_be_bytes());
+    let mut descriptor = Vec::new();
+    descriptor.extend((48 * 1024u32).to_be_bytes());
+    descriptor.extend(1u32.to_be_bytes());
+    descriptor.extend(Sha256::digest(vec![0; 48 * 1024]));
+    manifest.extend(descriptor.repeat(670));
+    let encoded = manifest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let p = Project::new();
+    p.bootstrap();
+    for actor in 2..=4 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("bytes-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":"/spec/quota/",
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    for index in 0..9 {
+        p.check(
+            2 + index / 4,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination":"/spec/quota/", "source":format!("bytes-{index}"),
+                "expected_version":0, "manifest":encoded,
+            })),
+            if index < 8 { 200 } else { 429 },
+        );
+    }
+}

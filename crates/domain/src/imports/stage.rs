@@ -17,11 +17,13 @@ const PROTOCOL: &str = "rdf-stage-v1";
 const READ_ROUTE: &str = "/imports/rdf-stage/read";
 const MAX_PARTS: usize = 64;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESERVED_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RESERVED_PROJECT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_STATEMENTS: usize = 8192;
 const MAX_LINKS: usize = 2048;
 const TTL: i64 = 7 * 24 * 60 * 60;
-const MAX_OPEN_PER_OWNER: i64 = 2;
-const MAX_OPEN_PER_PROJECT: i64 = 8;
+const MAX_OPEN_PER_OWNER: i64 = 4;
+const MAX_OPEN_PER_PROJECT: i64 = 16;
 const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
 const STAGE_GC_BATCH: usize = 16;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
@@ -101,10 +103,15 @@ fn manifest(text: &str) -> Result<ManifestV1, Failure> {
         .chunks_exact(2)
         .map(|pair| Ok(nibble(pair[0])? * 16 + nibble(pair[1])?))
         .collect::<Result<Vec<u8>, Failure>>()?;
-    let parsed = ManifestV1::decode(&bytes).map_err(|_| invalid())?;
-    if parsed.parts().len() > MAX_PARTS
-        || transport_bytes(&parsed) > MAX_BYTES
-        || parsed
+    ManifestV1::decode(&bytes).map_err(|_| invalid())
+}
+
+fn check_publication_limits(manifest: &ManifestV1) -> Result<(), Failure> {
+    // The existing synchronous publisher stays bounded until incremental
+    // validation and commit fences are available.
+    if manifest.parts().len() > MAX_PARTS
+        || transport_bytes(manifest) > MAX_BYTES
+        || manifest
             .parts()
             .iter()
             .map(|part| part.statements as usize)
@@ -113,7 +120,7 @@ fn manifest(text: &str) -> Result<ManifestV1, Failure> {
     {
         return Err(Failure::new(413, "RDF publication exceeds staged limits"));
     }
-    Ok(parsed)
+    Ok(())
 }
 
 fn transport_bytes(manifest: &ManifestV1) -> usize {
@@ -254,6 +261,22 @@ impl Operation<'_> {
             crate::validate_id(operation)?;
         }
         let parsed = manifest(&input.manifest)?;
+        // The exact part lengths are enforced on arrival. Reserve the wire
+        // bytes, each part row and the metadata stored for this transfer.
+        let reserved = transport_bytes(&parsed)
+            + 128 * parsed.parts().len()
+            + input.destination.len()
+            + input.source.len()
+            + input.manifest.len()
+            + self.req.principal.len()
+            + input.operation.as_ref().map_or(0, String::len)
+            + 512;
+        if reserved > MAX_RESERVED_UPLOAD_BYTES {
+            return Err(Failure::new(
+                413,
+                "RDF upload exceeds staging reservation limit",
+            ));
+        }
         let policy = input.policy.unwrap_or(Policy::ConflictOnChange);
         let updated_at = input.updated_at.as_deref().map(parse_time).transpose()?;
         let binding = json!([
@@ -364,14 +387,10 @@ impl Operation<'_> {
         let quotas = self
             .query(
                 "SELECT count(*) AS receipts,
-                count(*) FILTER (WHERE version IS NULL) AS open,
-                count(*) FILTER (WHERE version IS NULL AND owner = ?1) AS owned
-             FROM rdf_stages live WHERE expires_at>?2 AND (
-                automatic=0 OR version IS NOT NULL OR expected_version=coalesce((
-                    SELECT version FROM import_graphs current
-                    WHERE current.destination=live.destination AND current.source=live.source
-                ),0)
-             )",
+                   count(*) FILTER (WHERE version IS NULL AND expires_at>?2) AS open,
+                   count(*) FILTER (WHERE version IS NULL AND expires_at>?2 AND owner=?1) AS owned,
+                   coalesce(sum(bytes) FILTER (WHERE version IS NULL),0) AS reserved
+                 FROM rdf_stages",
                 &[json!(self.req.principal), json!(self.req.now)],
             )?
             .pop()
@@ -382,6 +401,8 @@ impl Operation<'_> {
                 .as_i64()
                 .unwrap_or(MAX_RECEIPTS_PER_PROJECT)
                 >= MAX_RECEIPTS_PER_PROJECT
+            || quotas["reserved"].as_u64().ok_or_else(Failure::internal)?
+                > (MAX_RESERVED_PROJECT_BYTES - reserved) as u64
         {
             return Err(Failure::new(429, "RDF staging quota exhausted"));
         }
@@ -400,7 +421,7 @@ impl Operation<'_> {
                 json!(input.destination), json!(input.source), json!(input.expected_version),
                 json!(input.manifest), json!(serde_json::to_string(&policy)
                     .map_err(|_|Failure::internal())?), json!(updated_at),
-                json!(transport_bytes(&parsed)), json!(expires), json!(input.mode), json!(input.operation),
+                json!(reserved), json!(expires), json!(input.mode), json!(input.operation),
             ],
         )?.pop().ok_or_else(Failure::internal)?;
         self.advance_rdf_backfill()?;
@@ -525,6 +546,7 @@ impl Operation<'_> {
         }
 
         let expected = manifest(&stage.manifest)?;
+        check_publication_limits(&expected)?;
         let revision = self.find_stage_index(id)?;
         let uploads = self.query(
             "SELECT part,turtle,1 AS indexed FROM rdf_index_parts JOIN rdf_part_content USING(digest)

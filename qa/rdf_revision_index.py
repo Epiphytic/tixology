@@ -113,10 +113,9 @@ def exercise(origin, signer):
     assert read("one", 1, 31)["turtle"].encode() == boundary[31]
     assert read("one", 2, status=404)["error"]
     assert read("two", 1)["turtle"].encode() == shared
-    post(ROUTE, {
-        "destination": DESTINATION, "source": "one", "expected_version": 2,
-        "manifest": manifest(boundary + [shared]),
-    }, status=413)
+    oversized = begin("one", 2, boundary + [shared])
+    post(f"{ROUTE}/{oversized}/commit", {}, status=413)
+    post(f"{ROUTE}/{oversized}/abort", {})
     distinct = pack(
         f'<urn:subject:{i:05d}> <urn:payload> "{"x" * 209}" .\n'.encode()
         for i in range(8192)
@@ -192,7 +191,7 @@ def check_upgrade(open_old, open_current, state, signer):
         "WHERE source='legacy' GROUP BY ready"
     )
     with sqlite3.connect(db_path) as db:
-        assert schema_version(db) == 47
+        assert schema_version(db) == 48
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'").fetchone()
         assert db.execute(progress).fetchone() == (0, 256)
     with open_current(state) as origin:
