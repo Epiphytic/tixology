@@ -1840,15 +1840,20 @@ t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
 
+<urn:tixology:repo:phasedCoordinatorGuidance> <http://www.w3.org/2000/01/rdf-schema#comment> "For the native build pool, use the phase setup command in the configured reviewer directory. Supply the public key of the registered monitor that the coordinator specifies. The command installs the tix reviewer listener and adds the monitor to the reviewer configuration." .
+<urn:tixology:repo:phasedCoordinatorGuidance> <urn:tixology:repo:implementedBy> <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py> .
+<urn:tixology:repo:phasedCoordinatorGuidance> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py> .
+
 :nativePoolTixProposalRecheck a k:;
 u: :reviewedProposals;
 l: 'Repeat checks for pending native pool tix proposals';
-c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The native pool phase setup command applies the reviewer listener patch and adds the registered monitor public key to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The command keeps the other entries. Repeated setup keeps one copy of the same entry.';
+c: 'Before it writes files, the command reads the repository-proposer file in the configured reviewer directory. The file must contain a 64-digit lowercase hexadecimal public key. A missing, unreadable or invalid file stops setup. A patch failure leaves the installed listener and reviewer configuration in their previous state.';
 c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
 c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
-i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
-t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
-r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
+i: <deploy/native-pool/setup-phase.py>, <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange, :configuredNativePoolReviewerSetupChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1959,6 +1964,8 @@ t: qa:agent_turn.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
+t: qa:run.py, qa:bound_claim_next.py;
+r:seeAlso :boundClaimCanonicalTempChange;
 u: :agentWorkflows;
 l: 'Give each role actionable first input';
 c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';

@@ -163,7 +163,12 @@ if __name__ == "__main__":
                 client_env = {**os.environ, "XDG_CONFIG_HOME": str(state / "client-config"),
                               "XDG_STATE_HOME": str(state / "client-state")}
                 exercise_approval_terminal(cli, url, client_env)
-                exercise_bound_claim_next(url, state, cli)
+                # Exercise the symlinked temporary roots used by hosts such as macOS.
+                bound_client = state / "bound-client"
+                bound_client.mkdir()
+                linked_client = state / "linked-bound-client"
+                linked_client.symlink_to(bound_client, target_is_directory=True)
+                exercise_bound_claim_next(url, linked_client, cli)
                 subprocess.run(
                     ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
                     env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
