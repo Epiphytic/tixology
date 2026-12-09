@@ -7,7 +7,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import ModuleType
 import unittest
+from unittest.mock import Mock, patch
+
+import bel_offline_supervisor as fixture
 
 UPSTREAM = os.environ.get("BEL_UPSTREAM_RUNNERS")
 LAUNCH = """
@@ -26,6 +30,35 @@ config = {
 }
 raise SystemExit(fixture.serve(config, fixture.WORK))
 """
+
+
+class RunnerExitProofTest(unittest.TestCase):
+    def test_only_a_successful_child_exit_supplies_runner_exit_proof(self):
+        for returncode in (0, 1, -15):
+            with self.subTest(returncode=returncode), tempfile.TemporaryDirectory() as directory:
+                gate = Path(directory)
+                bootstrap = {"worker": "fixture"}
+                worker = ModuleType("worker")
+                worker.request = request = Mock()
+                with (
+                    patch.object(fixture.subprocess, "run") as run,
+                    patch.dict(sys.modules, {"worker": worker}),
+                ):
+                    def run_child(argv, **kwargs):
+                        self.assertEqual(request.call_args_list[-1].args, (bootstrap, "heartbeat", {"ready": True}))
+                        self.assertFalse((gate / "cleanup.complete").exists())
+                        self.assertEqual(argv[2], "runner")
+                        self.assertEqual(json.loads(kwargs["input"]), bootstrap)
+                        return subprocess.CompletedProcess(argv, returncode)
+
+                    run.side_effect = run_child
+                    fixture.workload(gate, bootstrap, "/fixture/runtime")
+                proof = {"cleanup_complete": True}
+                if returncode == 0:
+                    proof["runner_exited"] = True
+                self.assertEqual(request.call_args_list[-1].args, (bootstrap, "heartbeat", proof))
+                self.assertEqual(request.call_count, 4)
+                self.assertEqual((gate / "runner.exit").read_text(), f"{returncode}\n")
 
 
 @unittest.skipUnless(UPSTREAM, "Set BEL_UPSTREAM_RUNNERS to the upstream scripts/runners path")
@@ -83,8 +116,10 @@ class OfflineSupervisorTest(unittest.TestCase):
         wait_for(gate / "post.entered")
         self.assertTrue(has_lease(admission))
         self.assertFalse((gate / "cleanup.complete").exists())
+        self.assertFalse((gate / "runner.exit").exists())
         (gate / "post.release").touch()
         wait_for(gate / "cleanup.complete")
+        self.assertEqual((gate / "runner.exit").read_text(), "0\n")
         wait_for(admission, lambda path: not has_lease(path))
         self.assertFalse((gate / "interrupted").exists())
 

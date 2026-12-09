@@ -6,6 +6,7 @@ import os
 import platform
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -99,6 +100,7 @@ class LocalTransport:
         process = subprocess.Popen(
             [sys.executable, __file__, "workload", str(gate), "--runtime", self.runtime],
             stdin=subprocess.PIPE,
+            start_new_session=True,
         )
         self.workers[name] = {
             "pid": process.pid,
@@ -113,7 +115,6 @@ class LocalTransport:
         return name
 
     def status(self, name):
-
         record = self.workers[name]
         process = self.processes.get(name)
         if process is None:
@@ -131,7 +132,7 @@ class LocalTransport:
             process = self.processes.get(name)
             if process is None:
                 raise ValueError("Fixture will not stop a process from another invocation")
-            process.terminate()
+            os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=5)
         gate = Path(record["gate"])
         if not (gate / "cleanup.complete").exists():
@@ -175,23 +176,35 @@ def hold(gate, phase, bootstrap):
     (gate / f"{phase}.complete").touch(exist_ok=False)
 
 
-def workload(gate):
+def workload(gate, bootstrap, runtime):
     from worker import request
 
-    bootstrap = json.load(sys.stdin)
     pid = os.getpid()
     birth = process_birth(pid) or "local-test-process"
     request(bootstrap, "agent", {"agent": {"pid": pid, "birth": birth}})
     request(bootstrap, "bootstrap")
     request(bootstrap, "heartbeat", {"ready": True})
+    result = subprocess.run(
+        [sys.executable, __file__, "runner", str(gate), "--runtime", str(runtime)],
+        input=json.dumps(bootstrap), text=True, check=False,
+    )
+    (gate / "runner.exit").write_text(f"{result.returncode}\n")
+    proof = {"cleanup_complete": True}
+    if result.returncode == 0:
+        proof["runner_exited"] = True
+    request(bootstrap, "heartbeat", proof)
+    (gate / "cleanup.complete").touch(exist_ok=False)
+
+
+def runner(gate, bootstrap):
+    from worker import request
+
     result = request(bootstrap, "start", {"job": gate.name})
     if not result["acquired"]:
         raise ValueError("Fixture job did not acquire admission")
     hold(gate, "active", bootstrap)
     request(bootstrap, "completed")
     hold(gate, "post", bootstrap)
-    request(bootstrap, "heartbeat", {"cleanup_complete": True})
-    (gate / "cleanup.complete").touch(exist_ok=False)
 
 
 def offline_config(enable_restart):
@@ -280,17 +293,22 @@ def main():
     installer.add_argument("--upstream", required=True, type=Path)
     installer.add_argument("--enable-restart", action="store_true")
     commands.add_parser("serve")
-    workload_args = commands.add_parser("workload")
-    workload_args.add_argument("gate", type=Path)
-    workload_args.add_argument("--runtime", type=Path, required=True)
+    for name in ("workload", "runner"):
+        command = commands.add_parser(name)
+        command.add_argument("gate", type=Path)
+        command.add_argument("--runtime", type=Path, required=True)
     args = parser.parse_args()
     if args.action == "install":
         install_offline(args.upstream, args.enable_restart)
         return 0
 
-    if args.action == "workload":
+    if args.action in ("workload", "runner"):
         sys.path.insert(0, str(args.runtime))
-        workload(args.gate)
+        bootstrap = json.load(sys.stdin)
+        if args.action == "workload":
+            workload(args.gate, bootstrap, args.runtime)
+        else:
+            runner(args.gate, bootstrap)
         return 0
     sys.path.insert(0, str(RUNTIME))
     return serve(read(STATE / "supervisor.json"))

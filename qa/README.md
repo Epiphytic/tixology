@@ -520,12 +520,16 @@ Release the active phase with `touch "$work/job1/active.release"`.
 Wait for `job1/post.entered`.
 Read the admission record again.
 The lease must stay active during the post phase.
+Verify that `job1/runner.exit` and `job1/cleanup.complete` are absent.
 
 For the separate post-phase test, run the update after `post.entered` in a fresh virtual machine.
 For the repeated update test, run a second update before releasing the held phase.
 For the candidate, the supervisor must keep its invocation ID while the post phase is held.
 Release the post phase with `touch "$work/job1/post.release"`.
 Wait for `job1/cleanup.complete`.
+Read `job1/runner.exit`.
+A value of `0` records a successful exit of the child runner process.
+The worker sends the `runner_exited` heartbeat field only after it observes that exit and completes cleanup.
 Use the snapshot command with the first update timestamp to count subsequent supervisor starts.
 Verify that the lease is released and that there is one start.
 Offer a second workload with a new name.

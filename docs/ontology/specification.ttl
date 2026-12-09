@@ -475,10 +475,12 @@ r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence,
 :belOfflineSupervisorFixture a k:;
 u: :belPackageRestartFixture;
 l: 'Run a local workload with the Bel supervisor';
-c: 'The offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease, report job completion and report cleanup. The worker has independent active and post-job phases. The local test checks that the lease stays active through the post-job phase and is released after cleanup.';
+c: 'The offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease and to send job completion and cleanup records.';
+c: 'A child runner waits at separate gates during the active and post-job phases. The worker records the exit status in runner.exit when it collects the child process. The worker sends runner_exited=true only for exit status 0. It writes cleanup.complete after the broker accepts the cleanup heartbeat.';
+c: 'The local test checks that the admission lease stays active through the post-job phase. The request test checks that the worker sends no runner exit confirmation while it waits for the child or after an unsuccessful child exit.';
 i: qa:bel_offline_supervisor.py, <qa/README.md#offline-supervisor-and-held-workload>;
 t: qa:test_bel_offline_supervisor.py;
-r:seeAlso :belHeldJobFixture, :belSupervisorUpdateDrainVerificationChange.
+r:seeAlso :belHeldJobFixture, :belSupervisorUpdateDrainVerificationChange, <https://github.com/Epiphytic/.github/pull/17>.
 
 :belHeldJobFixture a k:;
 u: :belPackageRestartFixture;
