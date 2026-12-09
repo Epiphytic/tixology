@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Page, resync};
+use super::{CLOCK_TOLERANCE, Page, resync};
 use crate::{Failure, Operation};
 
 const MAX_PAGE: i64 = 20;
@@ -16,11 +16,11 @@ impl Operation<'_> {
                     "invalid latest command execution query",
                 ));
             }
-            (self.command_execution_rows(id, None, 1)?, 1)
+            (self.command_execution_rows(id, None, 1, true)?, 1)
         } else {
             let page = Page::parse(&self.req.route, MAX_PAGE, false)?;
             (
-                self.command_execution_rows(id, page.after, page.limit + 1)?,
+                self.command_execution_rows(id, page.after, page.limit + 1, false)?,
                 page.limit as usize,
             )
         };
@@ -76,6 +76,7 @@ impl Operation<'_> {
         id: &str,
         after: Option<&str>,
         limit: i64,
+        latest: bool,
     ) -> Result<Vec<Value>, Failure> {
         let selection = format!(
             "SELECT a.run_id, a.event_id, a.cursor, a.payload,
@@ -84,8 +85,17 @@ impl Operation<'_> {
               WHERE a.task_id = ?1 AND a.expires_at > ?2 AND {COMMAND_KIND}"
         );
         let Some(cursor) = after else {
+            // Use the original receipt time for latest. History retains all stored rows.
+            // Round the safe millisecond value up to seconds to avoid overflow.
+            let clock_filter = if latest {
+                format!("AND a.received_at >= ({COMPLETED_AT} + 999) / 1000 - {CLOCK_TOLERANCE}")
+            } else {
+                String::new()
+            };
             return self.query(
-                &format!("{selection} ORDER BY {COMPLETED_AT} DESC, a.sequence DESC LIMIT ?3"),
+                &format!(
+                    "{selection} {clock_filter} ORDER BY {COMPLETED_AT} DESC, a.sequence DESC LIMIT ?3"
+                ),
                 &[json!(id), json!(self.req.now), json!(limit)],
             );
         };

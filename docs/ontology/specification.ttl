@@ -1622,7 +1622,9 @@ c: 'The server stores each distinct execution under its event ID and registered 
 c: 'Use GET /tasks/{id}/command-executions to read pages. Set limit to a number from 1 through 20. The default is 20. Use GET /tasks/{id}/command-executions/latest to read at most one execution. Both routes require current tix read access. The graph field contains the JSON-LD context and named graph urn:tixology:command-executions:{project}:{tix}. Each execution has type CommandExecution. Each execution IRI adds its run ID and event ID to the graph IRI. History sorts by decreasing completion time. For equal completion times, the most recently stored execution comes first.';
 c: 'Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.';
 i: d:actions.rs, d:actions\/input.rs, d:actions\/command_executions.rs, d:lib.rs, m:0047_command_execution_index.sql;
-t: q:command_executions.rs, qa:rdf_revision_index.py;
+c: 'For a new command event, the completion time may be at most (server receipt time in whole seconds + 300) times 1,000 milliseconds. The boundary is inclusive. Exact replay returns the original receipt, including for an older stored event, while conflicting replay fails.';
+c: 'The latest endpoint excludes historical executions whose completion time exceeded that limit at their original receipt. History pages retain the original records and order. The latest graph can therefore differ from the first history entry or be empty if every retained entry exceeds the limit.';
+t: q:command_executions.rs, qa:rdf_revision_index.py, qa:command_history_upgrade.py;
 r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange, <https://github.com/Epiphytic/tixology/pull/112>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
