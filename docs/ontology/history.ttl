@@ -2677,7 +2677,8 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-recon
 
 :configuredNativePoolReviewerSetupChange a pr:;
 l: 'Enroll the designated monitor during configured reviewer setup';
-no: 137; :url <pull/137>; s: 'open';
+no: 137; :url <pull/137>; s: 'merged';
+m: c:a2582182ad9a642e028adfcc0958f5ba3a19b622; at: '2026-12-09T13:31:24Z'^^dt:;
 i: 'reviewer-retry-deferred-intake';
 f: :nativePoolTixProposalRecheckChange;
 on: :nativePoolTixProposalRecheck, :phasedCoordinatorGuidance, rg:;
@@ -5710,7 +5711,8 @@ ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c
 
 :codexHookTrustErrorEvidenceChange a pr:;
 l: 'test(plugin): identify native hook trust errors across upgrades';
-no: 121; :url <pull/121>; s: 'open'; ev: <pull/121/files>, c:4fd7ff84ee8e8bdd8556875709f6e5f042495224;
+no: 121; :url <pull/121>; s: 'merged';
+m: c:e956c16ce39bc8dbdf77ca3f85fd6da0fb58180c; at: '2026-12-09T14:01:23Z'^^dt:; ev: <pull/121/files>, c:4fd7ff84ee8e8bdd8556875709f6e5f042495224;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
 i: 'codex-plugin-cache-upgrade-continuity';
@@ -5811,7 +5813,8 @@ ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
 
 :isolatedHostTelemetryChange a pr:;
 l: 'test(telemetry): qualify synthetic host delivery and redaction';
-no: 118; :url <pull/118>; s: 'open'; ev: <pull/118/files>;
+no: 118; :url <pull/118>; s: 'merged';
+m: c:660d33f760af8836869d8fa983f822902feed86a; at: '2026-12-09T14:12:34Z'^^dt:; ev: <pull/118/files>;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z. It also records the merge of PR 124 into this branch as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f;
 i: 'phase-p-host-delivery-contract';
@@ -5994,7 +5997,8 @@ ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df83
 :history :includes :boundClaimCanonicalTempChange.
 
 :boundClaimCanonicalTempChange a pr:;
-no: 148; :url <pull/148>; s: 'open';
+no: 148; :url <pull/148>; s: 'merged';
+m: c:4a2aeca1dc3c62b91f5f641040a0789a695add2c; at: '2026-12-09T13:49:04Z'^^dt:;
 l: 'test(qa): run bound claim checks under symlinked temporary roots';
 on: :workflowRoleStartupIntake, rg:;
 i: 'qa-bound-claim-canonical-temp';
@@ -6186,3 +6190,57 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :belSupervisorUpdateDrainVerificationChange.
+
+:belSupervisorUpdateDrainVerificationChange a pr:;
+no: 152; :url <pull/152>; s: 'open';
+v: 'Signed 1642 records 15 Bel fixtures passing against upstream 2aeaf930 after adding the post-cleanup runner_exited heartbeat. Signed 1644 separately records a real pristine Noble ARM64 failure on the previous operator while the job held its post phase. The package upgrade restarted the supervisor and interrupted post before cleanup. Qualification of the protected guest and ordinary fleet rollout remains pending.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1640>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1643>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1607>;
+ev: <pull/152/files>, c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c;
+v: 'Independent host verification passed all twelve policy and rerun record tests and the locked repository ontology test. The signed Ubuntu baseline result is separate from the local tests and the live fleet.';
+l: 'test(ops): qualify Bel package restarts during active jobs';
+i: 'bel-supervisor-update-drain-verification';
+f: :runnerFleetRecoveryAuthorityChange;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery, rg:;
+n: 'On December 9, 2026, job 148307604785 passed its SQLite and Workerd handoff tests before an automatic package update restarted bel-ci-supervisor.service at 13:13:58 UTC. GitHub recorded four skipped cleanup steps and a failed job. Job 148325371060 is the second attempt on the same Git revision with the Bel runner labels.';
+n: 'Add a check for the exact job records. Add a separate procedure and package restart fixture for the supervisor restart policy. Run unattended-upgrade against a signed local APT origin in a disposable Ubuntu virtual machine. Compare the systemd invocation IDs of the Bel supervisor and a control service. Require a qualification marker for this boot and a fixture unit drop-in. The installer owner supplies the upstream change. Its virtual machine acceptance tests are pending at this reconciliation.';
+n: 'Use the upstream installer and supervisor with local registration and worker transport adapters for the offline procedure. The worker holds its active and post-job phases separately. The optional GitHub test workflow holds its main action and post action separately. That test requires an isolated test GitHub App installation, test repository, runner group and Linux worker transport. The GitHub test is pending.';
+n: 'This change also records the GitHub merge commits and times for PR 112, PR 113, PR 116 and PR 129.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_handoff_rerun.py. Seven tests with synthetic job records passed. With the GitHub REST records for the two jobs, the check accepted the original failure evidence and reported the queued retry as pending.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_package_restart.py. Five tests with synthetic service records passed.';
+v: 'The signed baseline run used the native fixture at afc4650348d35c4fbdc591d586d743e47fe0064a and the upstream scripts at d2286b91f86be965b73f4bf72527351bb968ecc7. The isolated Ubuntu 24.04 ARM64 guest used needrestart 3.6-7ubuntu4.6. unattended-upgrade installed version 2 of the local test package. Both service invocation IDs changed. The supervisor restart interrupted the active workload before cleanup. A later attempt completed its post-job phase and cleanup. Candidate acceptance in the guest remains pending.';
+v: 'Run the offline supervisor test against the upstream scripts at d2286b91f86be965b73f4bf72527351bb968ecc7. The local test acquired admission, held the same lease through the post phase, and released it after the worker reported cleanup. This run used the local adapters on macOS.';
+v: 'Run python3 -m unittest discover -s qa -p test_bel_workload.py. One test with two local Node processes passed. It checks that each action phase waits for its release and writes its completion marker after release.';
+v: 'Set BEL_UPSTREAM_RUNNERS to the upstream scripts/runners directory. Run python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py. This test checks the local worker and upstream broker through the post-job phase. It checks that the worker sends runner_exited=true only for an observed successful child exit with completed cleanup. The virtual machine test separately checks the installer, unattended-upgrade, systemd and restart policy.';
+ev: c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c, c:4650a31b14ce7dc18b8867f766d15581e5dbd51b,
+  qa:bel_handoff_rerun.py, qa:test_bel_handoff_rerun.py, qa:bel_package_restart.py, qa:test_bel_package_restart.py, qa:test_bel_workload.py,
+  qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py, <blob/main/qa/README.md#offline-supervisor-and-held-workload>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+  <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>,
+  <blob/main/qa/README.md#bel-supervisor-restart-policy>,
+  <actions/runs/48305185804/job/148307604785>, <actions/runs/48305185804/job/148325371060>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1584>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1597>,
+  c:afc4650348d35c4fbdc591d586d743e47fe0064a,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1626>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>,
+  st:, ht:, ot:.
+
+:checkBelRetryAndRestartIndependently a d:;
+l: 'Use separate tests for the retry and the restart policy';
+in: :belSupervisorUpdateDrainVerificationChange;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery;
+n: 'Check the GitHub retry for successful cleanup. Test the installer and restart policy in a disposable Linux guest. Compare package, service and job records for the baseline and the installer change.';
+ev: <blob/main/qa/README.md#bel-handoff-retry>, <blob/main/qa/README.md#bel-supervisor-restart-policy>.
+
+:observeBelFixtureRunnerExit a d:;
+l: 'Observe the child runner exit before the worker reports it';
+in: :belSupervisorUpdateDrainVerificationChange;
+on: :belOfflineSupervisorFixture, :belPackageRestartFixture;
+n: 'Use a separate child process for the active and post-job phases. The worker collects the child process and records its exit status. It sends runner_exited=true only for exit status 0. The cleanup.complete marker records that the broker accepted the cleanup heartbeat.';
+ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
+  <https://github.com/Epiphytic/.github/commit/2aeaf930657e515769c5c6742a39d38488e1c528>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>.
