@@ -1,0 +1,58 @@
+diff --git a/review/project-routing-listener.py b/review/project-routing-listener.py
+index dc56ccbf..4a3cc2da 100644
+--- a/review/project-routing-listener.py
++++ b/review/project-routing-listener.py
+@@ -205,10 +205,16 @@ def current_release(scope, owner):
+     return current
+
+
+-def enroll_released(slot, scope, owner, issuer, parent_id):
++def enroll_released(slot, scope, owner, issuer, parent_id, enrolled):
+     current = current_release(scope, owner)
+     if current is None:
+         return
++    directory = DATA / "generations" / scope["generation"]
++    record = directory / "detached-submission.json"
++    expected = dict(ticket=scope["ticket"], path=scope["path"], generation=scope["generation"],
++                    claim=scope["claim"], owner=owner, dynamic=True)
++    if enrolled is not None and (enrolled != expected or read(directory / "route.json") != expected):
++        return
+     operation = current["handoff_operation_id"]
+     route = f"/tasks/{scope['ticket']}/detached-review/receipts/{operation}"
+     receipt = claimant_receipt(slot, owner, route)
+@@ -223,8 +229,20 @@ def enroll_released(slot, scope, owner, issuer, parent_id):
+         latest = current_release(scope, owner)
+         return latest is not None and all(latest[key] == current[key] for key in RELEASE_FIELDS)
+
+-    provision(scope, scope, owner, issuer, parent_id,
+-              authorized=still_authorized, release=current)
++    if receipt.get("evidence") != current.get("evidence"):
++        return
++    if enrolled is None:
++        provision(scope, scope, owner, issuer, parent_id,
++                  authorized=still_authorized, release=current)
++    active = DATA / "active" / (scope["ticket"] + ".json")
++    if (active.exists() and read(active) == expected and read(directory / "route.json") == expected
++            and still_authorized()):
++        value = {"scope": scope, "receipt": receipt, "slot": slot.name}
++        if record.exists():
++            if read(record) != value:
++                raise RuntimeError("verified detached release differs from retained record")
++        else:
++            write(record, value)
+
+
+ def ensure_identity(directory,operation,path):
+@@ -408,10 +426,10 @@ def scan(issuer,parent_id):
+                 if (scope["ticket"], scope["path"], owner, scope["claim"], scope["generation"]) not in pending:
+                     continue
+                 enrolled = project.task(scope["ticket"])
+-                if enrolled:
++                if (DATA / "generations" / scope["generation"] / "detached-submission.json").exists():
+                     continue
+                 try:
+-                    enroll_released(slot, scope, owner, issuer, parent_id)
++                    enroll_released(slot, scope, owner, issuer, parent_id, enrolled)
+                 except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
+                     event("native_route_error",slot=slot.name,stage="detached-enroll",error=type(error).__name__)
+         except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
