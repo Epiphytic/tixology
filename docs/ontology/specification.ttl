@@ -463,6 +463,7 @@ t: qa:test_bel_handoff_rerun.py, <https://github.com/Epiphytic/tixology/actions/
 r:seeAlso :belSupervisorUpdateDrainVerificationChange.
 
 :belPackageRestartFixture a k:;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/152/files>;
 u: :privateRunnerFleetRecovery;
 l: 'Observe a package restart in a disposable Ubuntu guest';
 c: 'The fixture prepares an installed Bel supervisor and a control service on Ubuntu 24.04 with systemd. It installs a test package with a shared library. The two services load the library. A local APT upgrade replaces the library and runs the installed needrestart hook. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.';

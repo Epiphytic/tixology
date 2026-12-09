@@ -6070,8 +6070,11 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :belSupervisorUpdateDrainVerificationChange.
 
-:belSupervisorUpdateDrainVerificationChange a :Change;
-l: 'Record evidence for the Bel handoff retry';
+:belSupervisorUpdateDrainVerificationChange a pr:;
+no: 152; :url <pull/152>; s: 'open';
+ev: <pull/152/files>, c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c;
+v: 'Independent host verification passed all twelve policy and rerun record tests plus locked ontology. The disposable Linux guest exercise and live fleet qualification remain open.';
+l: 'test(ops): qualify Bel package restarts during active jobs';
 i: 'bel-supervisor-update-drain-verification';
 f: :runnerFleetRecoveryAuthorityChange;
 on: :belHandoffRetryEvidence, :belPackageRestartFixture, :privateRunnerFleetRecovery, rg:;
