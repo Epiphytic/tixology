@@ -51,18 +51,18 @@ def pack(lines):
 
 
 def signed_post(origin, signer, route, payload, status=200, samples=None, *,
-                secret=SECRET, discard_receipt=False):
+                secret=SECRET, discard_receipt=False, authorization=None, project=PROJECT):
     accepted_statuses = (status,) if isinstance(status, int) else status
     addr = urlsplit(origin)
     body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
     headers = {
-        "Authorization": authorize(signer, origin, "POST", PROJECT + route, body, secret),
+        "Authorization": authorization or authorize(signer, origin, "POST", project + route, body, secret),
         "Content-Type": "application/json" if isinstance(payload, dict) else "application/octet-stream",
     }
     conn = HTTPConnection(addr.hostname, addr.port, timeout=30)
     try:
         started = monotonic()
-        conn.request("POST", PROJECT + route, body, headers)
+        conn.request("POST", project + route, body, headers)
         response = conn.getresponse()
         if discard_receipt:
             assert response.status in accepted_statuses
@@ -76,8 +76,28 @@ def signed_post(origin, signer, route, payload, status=200, samples=None, *,
         conn.close()
 
 
+def validate(post, commit_route, *, error=None, samples=None):
+    advance = commit_route.removesuffix("/commit") + "/advance"
+    for _ in range(512):
+        started = monotonic()
+        reply = post(advance, {}, status=(200, error) if error else 200)
+        if samples is not None:
+            samples.append((monotonic() - started) * 1000)
+        if error and "error" in reply:
+            return reply
+        if reply["validated"]:
+            assert error is None, reply
+            return reply
+    raise AssertionError("staged RDF validation did not finish")
+
+
+def validate_signed(origin, signer, commit_route):
+    return validate(lambda route, payload, **kw: signed_post(origin, signer, route, payload, **kw),
+                    commit_route)
+
+
 def exercise(origin, signer):
-    spans = {"part": [], "commit": []}
+    spans = {"part": [], "validation": [], "commit": []}
 
     def post(route, payload, status=200, metric=None):
         return signed_post(origin, signer, route, payload, status, spans.get(metric))
@@ -94,6 +114,7 @@ def exercise(origin, signer):
             post(f"{ROUTE}/{upload_id}/parts/{number}", part, metric="part")
         if parts:
             post(f"{ROUTE}/{upload_id}/parts/0", parts[0])
+        validate(post, f"{ROUTE}/{upload_id}/commit", samples=spans["validation"])
         if lose_receipt:
             signed_post(origin, signer, f"{ROUTE}/{upload_id}/commit", {}, discard_receipt=True)
         result = post(f"{ROUTE}/{upload_id}/commit", {}, metric="commit")
@@ -135,6 +156,7 @@ def exercise(origin, signer):
     restarted = begin("reuse", 0, distinct[:1])
     assert restarted != abandoned
     post(f"{ROUTE}/{restarted}/parts/0", distinct[0])
+    validate(post, f"{ROUTE}/{restarted}/commit")
     assert post(f"{ROUTE}/{restarted}/commit", {})["version"] == 1
     assert read("distinct", 1)["turtle"].encode() == distinct[0]
     print(json.dumps({
@@ -181,6 +203,7 @@ def check_upgrade(open_old, open_current, state, signer):
 
     with open_current(state) as origin:
         assert signed_post(origin, signer, "/exports/turtle", export) == before
+        validate_signed(origin, signer, f"{ROUTE}/{stage}/commit")
         assert signed_post(origin, signer, f"{ROUTE}/{stage}/commit", {})["version"] == 1
         assert signed_post(origin, signer, ROUTE + "/read", {
             **binding, "source": "old-stage", "version": 1, "part": 0,
@@ -330,6 +353,7 @@ def check_full_head_history(open_current, state, signer):
         })["id"]
         signed_post(origin, signer, f"{ROUTE}/{upload_id}/parts/0", part)
         route = f"{ROUTE}/{upload_id}/commit"
+        validate_signed(origin, signer, route)
         receipt = signed_post(origin, signer, route, {}, samples=stage_times)
         assert receipt["version"] == version + 1
         assert signed_post(origin, signer, route, {}) == receipt
@@ -488,6 +512,7 @@ def check_revision_cap(open_current, state, signer, legacy_only=False):
             origin, signer, f"{ROUTE}/{upload_id}/parts/{len(parts)-1}", fallback,
         )
         assert replayed_part["missing"] == []
+        validate_signed(origin, signer, f"{ROUTE}/{upload_id}/commit")
         signed_post(origin, signer, f"{ROUTE}/{upload_id}/commit", {}, discard_receipt=True)
         receipt = signed_post(origin, signer, f"{ROUTE}/{upload_id}/commit", {})
         assert receipt["version"] == 1

@@ -171,15 +171,19 @@ fn large_import_authenticates_capability_read_and_refuses_unsupported_server() {
 }
 
 fn prelude(listener: &TcpListener, version: u64) -> Value {
+    prelude_with_validation(listener, version, false)
+}
+
+fn prelude_with_validation(listener: &TcpListener, version: u64, validation: bool) -> Value {
     let (socket, _) = receive(listener, "GET", URL);
-    respond(
-        socket,
-        "200 OK",
-        json!({
-            "protocol":"rdf-stage-v1", "max_parts":64, "max_part_bytes":49152,
-            "max_bytes":1048576, "max_statements":8192,
-        }),
-    );
+    let mut capability = json!({
+        "protocol":"rdf-stage-v1", "max_parts":64, "max_part_bytes":49152,
+        "max_bytes":1048576, "max_statements":8192,
+    });
+    if validation {
+        capability["publication"] = json!({"validation":"generation-v1"});
+    }
+    respond(socket, "200 OK", capability);
     let (socket, lookup) = receive(listener, "POST", &format!("{URL}/version"));
     assert_eq!(
         serde_json::from_slice::<Value>(&lookup).unwrap(),
@@ -437,6 +441,73 @@ fn superseded_commit_is_rejected_on_begin_and_part_status() {
                 stderr.contains("superseded") && stderr.contains("--operation"),
                 "{stderr}"
             );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
+
+#[test]
+fn staged_publication_drives_validation_before_commit() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let input = source();
+    let id = "a".repeat(64);
+
+    thread::scope(|scope| {
+        let child = scope.spawn(|| import(&listener, &input, true));
+        prelude_with_validation(&listener, 4, true);
+        let (socket, _) = receive(&listener, "POST", URL);
+        // A previous invocation sent all parts. Resume from server progress.
+        respond(socket, "200 OK", stage(&id, 4, &[]));
+        for validated in [false, true] {
+            let (socket, body) = receive(&listener, "POST", &format!("{URL}/{id}/advance"));
+            assert!(body.is_empty());
+            let mut progress = stage(&id, 4, &[]);
+            progress["validated"] = json!(validated);
+            respond(socket, "200 OK", progress);
+        }
+        let (socket, body) = receive(&listener, "POST", &format!("{URL}/{id}/commit"));
+        assert!(body.is_empty());
+        let result = json!({"created":0,"updated":1,"skipped":0});
+        respond(
+            socket,
+            "200 OK",
+            json!({"id":id,"state":"committed","version":5,"missing":[],"result":result}),
+        );
+        let output = child.join().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+    });
+}
+
+#[test]
+fn staged_publication_refuses_invalid_validation_progress() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let input = source();
+    let id = "a".repeat(64);
+
+    for progress in [
+        stage(&id, 4, &[]),
+        json!({"id":id,"state":"staged","version":5,"missing":[],"validated":true}),
+        json!({"id":id,"state":"staged","version":4,"missing":[0],"validated":true}),
+    ] {
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &input, true));
+            prelude_with_validation(&listener, 4, true);
+            let (socket, _) = receive(&listener, "POST", URL);
+            respond(socket, "200 OK", stage(&id, 4, &[]));
+            let (socket, _) = receive(&listener, "POST", &format!("{URL}/{id}/advance"));
+            respond(socket, "200 OK", progress);
+            let output = child.join().unwrap();
+            assert_eq!(output.status.code(), Some(3), "{:?}", output);
+            assert!(String::from_utf8_lossy(&output.stderr).contains("Retry with the same"));
             assert_eq!(
                 listener.accept().unwrap_err().kind(),
                 std::io::ErrorKind::WouldBlock

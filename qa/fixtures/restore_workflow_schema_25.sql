@@ -1,3 +1,41 @@
+-- Remove staged RDF validation before restoring the older publication schema.
+DROP TRIGGER IF EXISTS rdf_validation_grant_added;
+DROP TRIGGER IF EXISTS rdf_validation_grant_changed;
+DROP TRIGGER IF EXISTS rdf_validation_grant_removed;
+DROP TRIGGER IF EXISTS rdf_validation_key_revoked;
+DROP TRIGGER IF EXISTS rdf_validation_pool_added;
+DROP TRIGGER IF EXISTS rdf_validation_pool_changed;
+DROP TRIGGER IF EXISTS rdf_validation_projection_added;
+DROP TRIGGER IF EXISTS rdf_validation_projection_changed;
+DROP TRIGGER IF EXISTS rdf_validation_node_added;
+DROP TRIGGER IF EXISTS rdf_validation_node_moved;
+DROP TRIGGER IF EXISTS rdf_validation_node_removed;
+DROP TRIGGER IF EXISTS rdf_validation_source_added;
+DROP TRIGGER IF EXISTS rdf_validation_source_changed;
+DROP TRIGGER IF EXISTS rdf_validation_source_removed;
+DROP TABLE IF EXISTS rdf_validation_named;
+DROP TABLE IF EXISTS rdf_validation_blank;
+DROP TRIGGER IF EXISTS rdf_publication_payload_collect;
+DROP TABLE IF EXISTS rdf_transfer_payload_parts;
+DROP TABLE IF EXISTS rdf_stage_validation;
+DROP TABLE IF EXISTS rdf_validation_generation;
+-- Remove the schema 53 and 54 notification and admission objects.
+DROP VIEW IF EXISTS workflow_handoff_notification_packages;
+DROP TRIGGER IF EXISTS workflow_handoff_notifications_no_replace;
+DROP TRIGGER IF EXISTS workflow_handoff_notifications_no_update;
+DROP TRIGGER IF EXISTS workflow_handoff_notifications_no_delete;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_dispatch_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_review_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_rework_enrollments_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_integration_authorizations_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_single_parent_integration_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_changed_head_receipts_notify;
+DROP TRIGGER IF EXISTS workflow_changed_head_rework_enrollments_notify;
+DROP TRIGGER IF EXISTS workflow_attempt_closeout_receipts_notify;
+DROP TABLE IF EXISTS workflow_handoff_notifications;
+DROP TABLE IF EXISTS workflow_lifecycle_staged_admissions;
 -- Remove the schema 47 command-history index before replaying migrations.
 DROP INDEX task_actions_command_history;
 -- Test fixture for projects with no managed role attempts.

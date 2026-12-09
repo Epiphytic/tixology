@@ -170,11 +170,13 @@ impl Operation<'_> {
                 )?
             } else {
                 self.query(
-                    "SELECT p.parts,data.part IS NOT NULL AS present,
-                            hex(substr(CAST(data.turtle AS BLOB),1,?5)) AS chunk
+                    "SELECT p.parts,coalesce(data.part,prepared.part) IS NOT NULL AS present,
+                            hex(substr(CAST(coalesce(data.turtle,prepared.turtle) AS BLOB),1,?5)) AS chunk
                      FROM rdf_publications p LEFT JOIN rdf_publication_parts data
                      ON data.destination=p.destination AND data.source=p.source
                         AND data.version=p.version AND data.part=?4
+                     LEFT JOIN rdf_transfer_payload_parts prepared ON prepared.stage_id=p.payload_stage
+                        AND prepared.part=?4
                      WHERE p.destination=?1 AND p.source=?2 AND p.version=?3",
                     &[args[0].clone(),args[1].clone(),args[2].clone(),args[3].clone(),json!(MAX_PART_BYTES+1)],
                 )?

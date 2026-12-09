@@ -271,6 +271,28 @@ impl Operation<'_> {
         action: u8,
         audit_mutation: bool,
     ) -> Result<bool, Failure> {
+        self.check_permission_with_deadline(tree, path, action, audit_mutation, None)
+    }
+
+    pub(super) fn check_rdf_validation_permission(
+        &self,
+        tree: &str,
+        path: &str,
+        action: u8,
+        audit_mutation: bool,
+        deadline: &mut i64,
+    ) -> Result<bool, Failure> {
+        self.check_permission_with_deadline(tree, path, action, audit_mutation, Some(deadline))
+    }
+
+    fn check_permission_with_deadline(
+        &self,
+        tree: &str,
+        path: &str,
+        action: u8,
+        audit_mutation: bool,
+        deadline: Option<&mut i64>,
+    ) -> Result<bool, Failure> {
         if let Some(grant) = applicable_grant(
             self.db,
             self.req.now,
@@ -286,13 +308,51 @@ impl Operation<'_> {
                     &grant,
                 )?;
             }
+            if let Some(deadline) = deadline {
+                self.cap_permission_deadline(&grant, deadline)?;
+            }
             return Ok(true);
         }
         if action != READ {
             return Ok(false);
         }
         let reads = self.pool_reads(Some(tree), Some(path))?;
-        Ok(!reads.is_empty())
+        let Some(grant) = reads.first() else {
+            return Ok(false);
+        };
+        if let Some(deadline) = deadline {
+            self.cap_permission_deadline(&grant.id, deadline)?;
+        }
+        Ok(true)
+    }
+
+    fn cap_permission_deadline(&self, grant_id: &str, deadline: &mut i64) -> Result<(), Failure> {
+        // The grant was authorized in this transaction. Follow the same
+        // bounded lineage, including projected deployment parents.
+        let row = self
+            .query(
+                "WITH RECURSIVE lineage(parent_id, expires_at, depth) AS (
+                 SELECT coalesce(g.parent_id, p.parent_id), g.expires_at, 1
+                 FROM grants g LEFT JOIN projected_grant_parents p ON p.grant_id = g.id
+                 WHERE g.id = ?1
+                 UNION ALL
+                 SELECT coalesce(g.parent_id, p.parent_id), g.expires_at, l.depth + 1
+                 FROM lineage l JOIN grants g ON g.id = l.parent_id
+                 LEFT JOIN projected_grant_parents p ON p.grant_id = g.id
+                 WHERE l.depth < 32
+             )
+             SELECT min(expires_at) AS expiry FROM lineage
+             HAVING count(*) FILTER (WHERE parent_id IS NULL) = 1",
+                &[json!(grant_id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let expiry: Option<i64> =
+            serde_json::from_value(row["expiry"].clone()).map_err(|_| Failure::internal())?;
+        if let Some(expiry) = expiry {
+            *deadline = (*deadline).min(expiry);
+        }
+        Ok(())
     }
 
     pub(super) fn permitted_for(
@@ -795,3 +855,6 @@ pub(super) fn action_mask(actions: &[String]) -> Result<u8, Failure> {
     }
     Ok(mask)
 }
+
+#[cfg(test)]
+mod rdf_validation_tests;

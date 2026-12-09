@@ -22,7 +22,30 @@ fn packed(content: &str) -> (String, Vec<Vec<u8>>) {
     )
 }
 
-fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u16) {
+fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u16) -> Value {
+    raw_expires(host, principal, route, body, expected, None)
+}
+
+fn raw_expires(
+    host: &mut Host,
+    principal: &str,
+    route: &str,
+    body: Vec<u8>,
+    expected: u16,
+    expiry: Option<i64>,
+) -> Value {
+    let reply = raw_reply(host, principal, route, body, expiry);
+    assert_eq!(reply.status, expected, "{:?}", reply.body);
+    reply.body
+}
+
+fn raw_reply(
+    host: &mut Host,
+    principal: &str,
+    route: &str,
+    body: Vec<u8>,
+    expiry: Option<i64>,
+) -> Reply {
     let req = Request {
         method: "POST".into(),
         route: route.into(),
@@ -30,28 +53,68 @@ fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u
         principal: principal.into(),
         operator: host.operator.clone(),
         event_id: format!("{:064x}", host.event),
-        valid_until: 20,
+        valid_until: host.now + 60,
         now: host.now,
     };
     host.event += 1;
     let tx = host.conn.transaction().unwrap();
-    match tixology_domain::dispatch_federated_project(
-        &Sql(&tx, None),
-        &req,
-        "alpha",
-        req.now * 1_000_000,
-        None,
-        None,
-    ) {
+    let db = Sql(&tx, None);
+    let reply = if expiry.is_some() {
+        tixology_domain::dispatch_authenticated_project(
+            &db,
+            &req,
+            "alpha",
+            req.now * 1_000_000,
+            None,
+            None,
+            "jwt_dpop",
+            expiry,
+        )
+    } else {
+        tixology_domain::dispatch_federated_project(
+            &db,
+            &req,
+            "alpha",
+            req.now * 1_000_000,
+            None,
+            None,
+        )
+    };
+    match reply {
         Ok(reply) => {
-            assert_eq!(reply.status, expected, "{:?}", reply.body);
             tx.commit().unwrap();
+            reply
         }
         Err(error) => {
-            assert_eq!(error.status, expected, "{:?}", error.body);
             tx.rollback().unwrap();
+            Reply {
+                status: error.status,
+                body: error.body,
+            }
         }
     }
+}
+
+fn validate(host: &mut Host, principal: &str, route: &str) {
+    let advance = format!("{route}/advance");
+    for _ in 0..512 {
+        let progress = host.invoke(principal, "POST", &advance, Value::Null, 200);
+        assert_eq!(progress["missing"], json!([]));
+        if progress["validated"].as_bool().expect("validation state") {
+            return;
+        }
+    }
+    panic!("validation did not finish for {route}");
+}
+
+fn validation_failure(host: &mut Host, route: &str, expected: u16) {
+    // A fresh attempt initializes the persisted cursor before it reads any part.
+    let advance = format!("{route}/advance");
+    assert_eq!(
+        host.invoke(ROOT, "POST", &advance, Value::Null, 200)["validated"],
+        false
+    );
+    host.invoke(ROOT, "POST", &advance, Value::Null, expected);
 }
 
 #[test]
@@ -116,6 +179,7 @@ fn staged_rdf_atomic_publish_recovers_and_scopes_immutable_read() {
         parts[0].clone(),
         200,
     );
+    validate(&mut host, ROOT, &route);
     let committed = host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     assert_eq!(committed["version"], 1);
     assert_eq!(committed["result"]["created"], 1);
@@ -157,6 +221,557 @@ fn upload(host: &mut Host, principal: &str, start: Value, parts: Vec<Vec<u8>>) -
 }
 
 #[test]
+fn staged_rdf_progress_survives_a_request_replay_window() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "slow-validation";
+    let statements: Vec<_> = (0..4096)
+        .map(|i| format!("<urn:s:{i}> <urn:p> <urn:o> .\n"))
+        .collect();
+    let (manifest, parts) = packed(&statements.concat());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&statements.into_iter().rev().collect::<String>());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":1,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    for elapsed in 1..=512 {
+        host.now += 1;
+        let response = raw(&mut host, ROOT, &format!("{route}/advance"), vec![], 200);
+        if response["validated"] == true {
+            assert!(elapsed > 60);
+            let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+            assert_eq!(receipt["version"], 1);
+            assert_eq!(receipt["result"]["skipped"], 1);
+            return;
+        }
+    }
+    panic!("fresh authentication did not preserve validation progress across replay windows");
+}
+
+#[test]
+fn staged_rdf_expired_credential_cannot_reuse_a_validation_receipt() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:s> <urn:p> <urn:o> .\n");
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"expires","expected_version":0,"manifest":manifest}),
+        parts,
+    );
+    let advance = format!("{route}/advance");
+    let commit = format!("{route}/commit");
+    for _ in 0..4 {
+        if raw_expires(&mut host, ROOT, &advance, vec![], 200, Some(15))["validated"] == true {
+            break;
+        }
+    }
+    let deadline: i64 = host
+        .conn
+        .query_row(
+            "SELECT json_extract(progress,'$.deadline') FROM rdf_stage_validation",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(deadline, 15);
+    host.now = 15;
+    raw_expires(&mut host, ROOT, &commit, vec![], 401, Some(15));
+    raw_expires(&mut host, ROOT, &commit, vec![], 409, Some(35));
+    for _ in 0..4 {
+        if raw_expires(&mut host, ROOT, &advance, vec![], 200, Some(35))["validated"] == true {
+            break;
+        }
+    }
+    let receipt = raw_expires(&mut host, ROOT, &commit, vec![], 200, Some(35));
+    assert_eq!(receipt["version"], 1);
+}
+
+#[test]
+fn staged_rdf_equivalent_blank_components_can_span_validation_slices() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-multiset";
+    let graph: Vec<_> = (0..130)
+        .map(|i| format!("_:b{i} <urn:p> \"{}-{}\" .\n", i % 5, "x".repeat(230)))
+        .collect();
+    assert!(2 * graph.iter().map(String::len).sum::<usize>() > 48 * 1024);
+    let (manifest, parts) = packed(&graph.concat());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&graph.into_iter().rev().collect::<String>());
+    let start =
+        json!({"destination":DEST,"source":source,"expected_version":1,"manifest":manifest});
+    let route = upload(&mut host, ROOT, start, parts);
+    validate(&mut host, ROOT, &route);
+    let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+    let publications: i64 = host
+        .conn
+        .query_row(
+            "SELECT count(*) FROM rdf_publications WHERE source=?1",
+            [source],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(publications, 1);
+}
+
+fn rdf_list(items: usize, last: &str) -> Vec<String> {
+    let mut graph = vec!["<urn:list> <urn:items> _:item0 .\n".to_owned()];
+    for item in 0..items {
+        let is_last = item + 1 == items;
+        let value = if is_last { last } else { "item" };
+        graph.push(format!(
+            "_:item{item} <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"{value}\" .\n"
+        ));
+        let rest = if is_last {
+            "<http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>".to_owned()
+        } else {
+            format!("_:item{}", item + 1)
+        };
+        graph.push(format!(
+            "_:item{item} <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> {rest} .\n"
+        ));
+    }
+    assert_eq!(graph.len(), 2 * items + 1);
+    graph
+}
+
+fn publish_revisions(previous: String, next: String, policy: &str) -> Value {
+    let mut host = Host::new();
+    host.bootstrap();
+    let upload_graph = |host: &mut Host, graph: String, version| {
+        let (manifest, parts) = packed(&graph);
+        let route = upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":"large-list","expected_version":version,
+                "manifest":manifest,"policy":policy,
+            }),
+            parts,
+        );
+        validate(host, ROOT, &route);
+        raw(host, ROOT, &format!("{route}/commit"), vec![], 200)
+    };
+    assert_eq!(upload_graph(&mut host, previous, 0)["version"], 1);
+    upload_graph(&mut host, next, 1)
+}
+
+#[test]
+fn staged_rdf_large_list_accepts_a_changed_literal() {
+    let receipt = publish_revisions(
+        rdf_list(150, "old").concat(),
+        rdf_list(150, "new").concat(),
+        "trust_import",
+    );
+    assert_eq!(receipt["version"], 2);
+}
+
+#[test]
+fn staged_rdf_large_list_matches_after_reordering() {
+    let graph = rdf_list(150, "same");
+    let receipt = publish_revisions(
+        graph.concat(),
+        graph.into_iter().rev().collect(),
+        "conflict_on_change",
+    );
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+}
+
+#[test]
+fn staged_rdf_reordered_list_matches_at_the_blank_node_limit() {
+    let mut graph = rdf_list(256, "same");
+    // Give every item a unique literal so this fixture checks the node limit.
+    for item in 0..255 {
+        graph[2 * item + 1] = graph[2 * item + 1].replace("\"item\"", &format!("\"item-{item}\""));
+    }
+    let receipt = publish_revisions(
+        graph.concat(),
+        graph.into_iter().rev().collect(),
+        "conflict_on_change",
+    );
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+}
+
+#[test]
+fn staged_rdf_large_list_with_disjoint_blank_totals_can_change() {
+    let previous = rdf_list(150, "same").concat();
+    let next = previous.clone() + "_:extra <urn:p> \"extra\" .\n";
+    let receipt = publish_revisions(previous, next, "trust_import");
+    assert_eq!(receipt["version"], 2);
+}
+
+#[test]
+fn staged_rdf_relabelled_129_statement_component_is_equivalent() {
+    let mut graph = vec!["_:first <urn:p> _:second .\n".to_owned()];
+    graph.extend((0..128).map(|i| format!("_:second <urn:q> \"value-{i}\" .\n")));
+    assert_eq!(graph.len(), 129);
+    let receipt = publish_revisions(
+        graph.concat(),
+        graph.into_iter().rev().collect(),
+        "conflict_on_change",
+    );
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+}
+
+#[test]
+fn staged_rdf_replaces_legacy_head_with_a_long_named_statement() {
+    replace_legacy_long_statement("<urn:subject>");
+}
+
+#[test]
+fn staged_rdf_replaces_legacy_head_with_a_long_blank_statement() {
+    replace_legacy_long_statement("_:subject");
+}
+
+fn replace_legacy_long_statement(subject: &str) {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "legacy-long-statement";
+    let graph = |literal: &str| {
+        format!("<urn:first> <urn:p> \"before\" .\n{subject} <urn:p> \"{literal}\" .\n")
+    };
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":DEST,"source":source,"format":"turtle",
+            "content":graph(&"é".repeat(30_000)), "policy":"trust_import",
+        }),
+        200,
+    );
+    let (manifest, parts) = packed(&graph("short replacement"));
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":source,"expected_version":1,
+            "manifest":manifest,"policy":"trust_import",
+        }),
+        parts,
+    );
+    validate_with_control_limit(&mut host, &route);
+    let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+    assert_eq!(receipt["version"], 2);
+}
+
+#[test]
+fn staged_rdf_large_component_keeps_assertions_out_of_the_control_row() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-control-volume";
+    let mut graph = vec!["_:first <urn:p> _:second .\n".to_owned()];
+    graph.extend((0..2048).map(|i| format!("_:second <urn:q> \"value-{i}\" .\n")));
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,"manifest":manifest,
+            }),
+            parts,
+        )
+    };
+    let first = upload_graph(&mut host, graph.concat(), 0);
+    validate(&mut host, ROOT, &first);
+    raw(&mut host, ROOT, &format!("{first}/commit"), vec![], 200);
+
+    let route = upload_graph(&mut host, graph.into_iter().rev().collect(), 1);
+    validate_with_control_limit(&mut host, &route);
+    let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+    assert_eq!(receipt["version"], 1);
+    assert_eq!(receipt["result"]["skipped"], 1);
+}
+
+fn validate_with_control_limit(host: &mut Host, route: &str) {
+    for _ in 0..512 {
+        let reply = raw(host, ROOT, &format!("{route}/advance"), vec![], 200);
+        let bytes: i64 = host
+            .conn
+            .query_row(
+                "SELECT length(CAST(progress AS BLOB)) FROM rdf_stage_validation WHERE stage_id=?1",
+                [route.rsplit('/').next().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(bytes <= 48 * 1024, "control row grew to {bytes} bytes");
+        if reply["validated"] == true {
+            return;
+        }
+    }
+    panic!("validation did not finish for {route}");
+}
+
+#[test]
+fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "late-blank-change";
+    let mut lines = Vec::new();
+    for index in 0..8159 {
+        let subject = if index % 256 == 0 {
+            format!("_:small{index}")
+        } else {
+            format!("<urn:s:{index:04}>")
+        };
+        lines.push(format!("{subject} <urn:p> <urn:o> .\n"));
+    }
+    let large = "x".repeat(41_000);
+    for index in 0..33 {
+        lines.push(format!("_:large{index} <urn:p> \"{large}{index:02}\" .\n"));
+    }
+    assert_eq!(lines.len(), 8192);
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        assert_eq!(parts.len(), 64);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,
+                "manifest":manifest,"policy":"trust_import",
+            }),
+            parts,
+        )
+    };
+    let original = upload_graph(&mut host, lines.concat(), 0);
+    validate(&mut host, ROOT, &original);
+    raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200);
+
+    let last = lines.last_mut().unwrap();
+    *last = last.replacen('x', "y", 1);
+    let candidate = upload_graph(&mut host, lines.concat(), 1);
+    for count in 1..=512 {
+        let reply = raw(
+            &mut host,
+            ROOT,
+            &format!("{candidate}/advance"),
+            vec![],
+            200,
+        );
+        if reply["validated"] == true {
+            eprintln!("64-part late blank change completed in {count} advances");
+            assert!(count <= 480, "validation required {count} advances");
+            assert_eq!(
+                raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
+                2
+            );
+            return;
+        }
+    }
+    panic!("validation exceeded the CLI's 512 advances");
+}
+
+#[test]
+fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "byte-heavy-blank";
+    let mut lines = Vec::new();
+    let big = "x".repeat(25_000);
+    for part in 0..64 {
+        lines.push(format!("_:p{part} <urn:big> \"{big}\" .\n"));
+        for index in 0..127 {
+            lines.push(format!("<urn:s:{part:02}:{index:03}> <urn:p> <urn:o> .\n"));
+        }
+    }
+    assert_eq!(lines.len(), 8192);
+    let upload_graph = |host: &mut Host, document: String, version| {
+        let (manifest, parts) = packed(&document);
+        assert_eq!(parts.len(), 64);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,
+                "manifest":manifest,"policy":"trust_import",
+            }),
+            parts,
+        )
+    };
+    let original = upload_graph(&mut host, lines.concat(), 0);
+    validate(&mut host, ROOT, &original);
+    raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200);
+
+    let last = &mut lines[63 * 128];
+    *last = last.replacen('x', "y", 1);
+    let candidate = upload_graph(&mut host, lines.concat(), 1);
+    let advance = format!("{candidate}/advance");
+    for count in 1..=512 {
+        let reply = raw(&mut host, ROOT, &advance, vec![], 200);
+        if reply["validated"] == true {
+            eprintln!("64-part byte-heavy blank update completed in {count} advances");
+            // Leave 64 advances for component matching in the CLI's 512.
+            assert!(count <= 448, "validation required {count} advances");
+            assert_eq!(
+                raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
+                2
+            );
+            return;
+        }
+    }
+    panic!("validation exceeded the CLI's 512 advances");
+}
+
+#[test]
+fn staged_rdf_blank_search_resumes_its_frontier_across_work_slices() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-cycle";
+    let graph: Vec<_> = (0..96)
+        .map(|i| format!("_:b{i} <urn:next> _:b{} .\n", (i + 1) % 96))
+        .collect();
+    let (manifest, parts) = packed(&graph.concat());
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":source,"expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    validate(&mut host, ROOT, &route);
+    raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+
+    let (manifest, parts) = packed(&graph.into_iter().rev().collect::<String>());
+    let route = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":source,"expected_version":1,"manifest":manifest,
+        }),
+        parts,
+    );
+    let mut previous_steps = 0;
+    let mut resumed = false;
+    for _ in 0..512 {
+        let response = raw(&mut host, ROOT, &format!("{route}/advance"), vec![], 200);
+        let steps: i64 = host
+            .conn
+            .query_row(
+                "SELECT coalesce(json_extract(progress,'$.blank.steps'),0)
+               FROM rdf_stage_validation WHERE stage_id=?1",
+                [route.rsplit('/').next().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if steps > previous_steps {
+            assert!(steps - previous_steps <= 1024);
+            resumed |= steps > 1024;
+        }
+        previous_steps = steps;
+        if response["validated"] == true {
+            assert!(resumed, "cycle did not cross a search-work boundary");
+            let receipt = raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 200);
+            assert_eq!(receipt["version"], 1);
+            assert_eq!(receipt["result"]["skipped"], 1);
+            return;
+        }
+    }
+    panic!("blank comparison never reached ready");
+}
+
+#[test]
+fn staged_rdf_blank_search_exhausts_the_graph_budget_without_changing_the_head() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let source = "blank-budget";
+    let predicate = format!("urn:{}", "p".repeat(9000));
+    // The rook and Shrikhande graphs have identical local degrees.
+    // Only the rook graph has a clique of four.
+    let graph = |adjacent: fn(usize, usize) -> bool| {
+        let mut document = String::new();
+        for a in 0..16 {
+            for b in 0..16 {
+                if a != b && adjacent(a, b) {
+                    document.push_str(&format!("_:b{a} <{predicate}> _:b{b} .\n"));
+                }
+            }
+        }
+        document
+    };
+    let rook = graph(|a, b| a / 4 == b / 4 || a % 4 == b % 4);
+    let shrikhande = graph(|a, b| {
+        matches!(
+            ((b / 4 + 4 - a / 4) % 4, (b % 4 + 4 - a % 4) % 4),
+            (1, 0) | (3, 0) | (0, 1) | (0, 3) | (1, 1) | (3, 3)
+        )
+    });
+    let upload_graph = |host: &mut Host, document: &str, version| {
+        let (manifest, parts) = packed(document);
+        upload(
+            host,
+            ROOT,
+            json!({
+                "destination":DEST,"source":source,"expected_version":version,
+                "manifest":manifest,"policy":"trust_import",
+            }),
+            parts,
+        )
+    };
+    let original = upload_graph(&mut host, &rook, 0);
+    validate(&mut host, ROOT, &original);
+    assert_eq!(
+        raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200)["version"],
+        1
+    );
+
+    let route = upload_graph(&mut host, &shrikhande, 1);
+    let advance = format!("{route}/advance");
+    let mut previous_steps = 0;
+    for _ in 0..512 {
+        let reply = raw_reply(&mut host, ROOT, &advance, vec![], None);
+        let steps: i64 = host
+            .conn
+            .query_row(
+                "SELECT coalesce(json_extract(progress,'$.blank.steps'),0)
+               FROM rdf_stage_validation WHERE stage_id=?1",
+                [route.rsplit('/').next().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!((previous_steps..=65_536).contains(&steps));
+        assert!(steps - previous_steps <= 1024);
+        previous_steps = steps;
+        if reply.status == 413 {
+            assert_eq!(steps, 65_536, "search rejected after {steps} steps");
+            assert_eq!(reply.body["error"], "RDF graph exceeds processing limits");
+            raw(&mut host, ROOT, &advance, vec![], 413);
+            raw(&mut host, ROOT, &format!("{route}/commit"), vec![], 409);
+            let active = host.invoke(
+                ROOT,
+                "POST",
+                &format!("{BASE}/version"),
+                json!({"destination":DEST,"source":source}),
+                200,
+            );
+            assert_eq!(active["version"], 1);
+            return;
+        }
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert_eq!(reply.body["validated"], false);
+    }
+    panic!("blank search did not exhaust the graph budget");
+}
+
+#[test]
 fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
     let mut host = Host::new();
     host.bootstrap();
@@ -188,6 +803,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage(DEST, "current", 1, &first),
         parts.clone(),
     );
+    validate(&mut host, ROOT, &replay);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{replay}/commit"), Value::Null, 200)["result"]["skipped"],
         1
@@ -204,6 +820,8 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage(DEST, "current", 1, &other),
         other_parts.clone(),
     );
+    validate(&mut host, CHILD, &child);
+    validate(&mut host, ROOT, &root);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{root}/commit"), Value::Null, 200)["version"],
         2
@@ -218,6 +836,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage("/history/", "immutable", 0, &first),
         parts,
     );
+    validate(&mut host, ROOT, &history);
     host.invoke(ROOT, "POST", &format!("{history}/commit"), Value::Null, 200);
     let change = upload(
         &mut host,
@@ -225,6 +844,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage("/history/", "immutable", 1, &other),
         other_parts,
     );
+    validate(&mut host, ROOT, &change);
     host.invoke(ROOT, "POST", &format!("{change}/commit"), Value::Null, 409);
     let exported = host.invoke(
         ROOT,
@@ -255,6 +875,7 @@ fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
         json!({"destination":DEST,"source":"active","expected_version":0,"manifest":first}),
         parts,
     );
+    validate(&mut host, ROOT, &route);
     host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     let claim = host.invoke(
         ROOT,
@@ -277,6 +898,7 @@ fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
        "expected_version":1,"manifest":second,"policy":"trust_import"}),
         parts,
     );
+    validate(&mut host, ROOT, &successor);
     host.invoke(
         ROOT,
         "POST",
@@ -373,7 +995,7 @@ fn staged_rdf_rejects_noncanonical_manifest_even_if_upload_hashes_match() {
         "manifest":manifest}),
         vec![noncanonical.to_vec()],
     );
-    host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 400);
+    validation_failure(&mut host, &route, 400);
     host.invoke(ROOT, "POST", &format!("{route}/abort"), Value::Null, 200);
     host.invoke(ROOT, "GET", &route, Value::Null, 404);
 }
@@ -391,6 +1013,7 @@ fn staged_rdf_collects_expired_unpinned_versions_but_retains_history_and_pins() 
             "expected_version":version,"manifest":manifest,"policy":"trust_import"}),
             parts,
         );
+        validate(host, ROOT, &route);
         host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     };
     let first = "<urn:first> <urn:p> <urn:o> .";
@@ -469,6 +1092,7 @@ fn staged_rdf_filters_local_terms_on_paged_reads_and_fences_subject_scope() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
+    validate(&mut host, ROOT, &draft);
     host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 200);
     let selector = json!({"destination":DEST,"source":"mixed","version":1,"part":0});
     let public = host.invoke(
@@ -490,7 +1114,7 @@ fn staged_rdf_filters_local_terms_on_paged_reads_and_fences_subject_scope() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
-    host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 403);
+    validation_failure(&mut host, &draft, 403);
     assert_eq!(
         host.invoke(
             ROOT,
@@ -567,6 +1191,7 @@ fn staged_rdf_can_be_replaced_by_an_ordinary_ontology_edit() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
+    validate(&mut host, ROOT, &initial);
     host.invoke(ROOT, "POST", &format!("{initial}/commit"), Value::Null, 200);
     let proposal=host.invoke(CHILD,"POST","/proposals",json!({"kind":"ontology_edit","edits":[{
         "destination":DEST,"source":"edited","expected_version":1,"content":"<urn:edited> <urn:p> <urn:o> ."
@@ -617,6 +1242,7 @@ fn staged_rdf_automatic_replay_respects_the_current_graph_head() {
         "manifest":manifest,"policy":"trust_import"})
     };
     let first = upload(&mut host, ROOT, begin(0), parts.clone());
+    validate(&mut host, ROOT, &first);
     let committed = host.invoke(ROOT, "POST", &format!("{first}/commit"), Value::Null, 200);
     assert_eq!(committed["version"], 1);
     assert_eq!(host.invoke(ROOT, "POST", BASE, begin(0), 200), committed);
@@ -624,6 +1250,7 @@ fn staged_rdf_automatic_replay_respects_the_current_graph_head() {
     replace_legacy(&mut host, "restore", "intervening");
     let resumed = upload(&mut host, ROOT, begin(2), parts);
     assert_ne!(resumed, first);
+    validate(&mut host, ROOT, &resumed);
     let restored = host.invoke(ROOT, "POST", &format!("{resumed}/commit"), Value::Null, 200);
     assert_eq!(restored["version"], 3);
     assert_eq!(restored["active"], true);
@@ -663,6 +1290,7 @@ fn staged_rdf_automatic_retry_reclaims_stale_partial_stage() {
     assert_eq!(host.invoke(ROOT, "GET", &first, Value::Null, 200), before);
     let next = upload(&mut host, ROOT, begin(1), parts);
     assert_ne!(next, first);
+    validate(&mut host, ROOT, &next);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{next}/commit"), Value::Null, 200)["version"],
         2
@@ -748,6 +1376,7 @@ fn staged_rdf_explicit_operation_cannot_report_obsolete_publication_as_current()
     };
     let stage = upload(&mut host, ROOT, begin(0, &manifest), parts);
     host.invoke(ROOT, "POST", BASE, begin(0, &other), 409);
+    validate(&mut host, ROOT, &stage);
     let result = host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 200);
     assert_eq!(result["active"], true);
     replace_legacy(&mut host, "explicit", "intervening");

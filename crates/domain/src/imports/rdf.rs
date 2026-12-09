@@ -15,9 +15,9 @@ use super::{Counts, Import, Outcome, conflict, decide};
 
 const MAX_TRIPLES: usize = 2_048;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
-const MAX_BLANK_NODES: usize = 256;
-const MAX_LOCAL_REFERENCES: usize = 256;
-const MAX_ISOMORPHISM_STEPS: usize = 65_536;
+pub(super) const MAX_BLANK_NODES: usize = 256;
+pub(super) const MAX_LOCAL_REFERENCES: usize = 256;
+pub(super) const MAX_ISOMORPHISM_STEPS: usize = 65_536;
 
 #[derive(Deserialize)]
 struct StoredGraph {
@@ -132,19 +132,38 @@ impl Operation<'_> {
             match (candidate_index, stored.assertion_index.as_deref()) {
                 (Some(candidate), Some(active)) => {
                     self.indexed_named_assertions_equal(candidate, active)?
-                        && equivalent_blank_components(incoming, &current)?
+                        && equivalent_blank_components(incoming, &current, MAX_ISOMORPHISM_STEPS)?
                 }
                 _ => equivalent(incoming, &current)?,
             }
         } else {
             false
         };
+        self.apply_validated_rdf(
+            input,
+            same,
+            stored.map(|stored| stored.updated_at),
+            if staged {
+                None
+            } else {
+                Some(serialize(incoming.iter()))
+            },
+        )
+    }
+
+    pub(super) fn apply_validated_rdf(
+        &self,
+        input: Import,
+        same: bool,
+        stored: Option<Option<i64>>,
+        document: Option<String>,
+    ) -> Result<Value, Failure> {
         let outcome = decide(
             input.policy,
             same,
             stored.is_some(),
             input.updated_at,
-            stored.as_ref().and_then(|stored| stored.updated_at),
+            stored.flatten(),
         )
         .map_err(|reason| conflict(&input.source, reason))?;
         // A history binding is an immutable record. Append a new source to
@@ -165,13 +184,9 @@ impl Operation<'_> {
                 &[
                     json!(input.destination),
                     json!(input.source),
-                    json!(if staged {
-                        String::new()
-                    } else {
-                        serialize(incoming.iter())
-                    }),
+                    json!(document.as_deref().unwrap_or_default()),
                     json!(input.updated_at),
-                    json!(u8::from(staged)),
+                    json!(u8::from(document.is_none())),
                 ],
             )?;
         }
@@ -295,7 +310,7 @@ impl Operation<'_> {
             serde_json::from_value(row).map_err(|_| Failure::internal())?;
         if staged {
             let rows = self.query(
-                "SELECT publication.parts, coalesce(content.turtle,legacy.turtle) AS turtle
+                "SELECT publication.parts, coalesce(content.turtle,legacy.turtle,prepared.turtle) AS turtle
                  FROM rdf_publications publication
                  LEFT JOIN rdf_index_revisions revision ON revision.destination=publication.destination
                      AND revision.source=publication.source AND revision.version=publication.version AND revision.transport_ready=1
@@ -304,8 +319,10 @@ impl Operation<'_> {
                  LEFT JOIN rdf_publication_parts legacy ON legacy.destination=publication.destination
                      AND legacy.source=publication.source AND legacy.version=publication.version
                      AND revision.id IS NULL
+                 LEFT JOIN rdf_transfer_payload_parts prepared ON prepared.stage_id=publication.payload_stage
+                     AND revision.id IS NULL
                  WHERE publication.destination=?1 AND publication.source=?2 AND publication.version=?3
-                 ORDER BY coalesce(part.part,legacy.part)",
+                 ORDER BY coalesce(part.part,legacy.part,prepared.part)",
                 &[json!(destination), json!(source), json!(stored.version)],
             )?;
             let count = rows
@@ -415,7 +432,7 @@ impl Operation<'_> {
     }
 }
 
-fn iris(triple: TripleRef<'_>) -> impl Iterator<Item = (&str, bool)> {
+pub(super) fn iris(triple: TripleRef<'_>) -> impl Iterator<Item = (&str, bool)> {
     let subject = match triple.subject {
         NamedOrBlankNodeRef::NamedNode(iri) => Some((iri.as_str(), true)),
         NamedOrBlankNodeRef::BlankNode(_) => None,
@@ -434,7 +451,7 @@ fn iris(triple: TripleRef<'_>) -> impl Iterator<Item = (&str, bool)> {
     .flatten()
 }
 
-fn rdf_limit() -> Failure {
+pub(super) fn rdf_limit() -> Failure {
     Failure::new(413, "RDF graph exceeds processing limits")
 }
 
@@ -476,7 +493,7 @@ fn serialize<'a>(triples: impl IntoIterator<Item = &'a Triple>) -> String {
     lines.concat()
 }
 
-fn blank_nodes(triple: TripleRef<'_>) -> impl Iterator<Item = BlankNodeRef<'_>> {
+pub(super) fn blank_nodes(triple: TripleRef<'_>) -> impl Iterator<Item = BlankNodeRef<'_>> {
     let subject = match triple.subject {
         NamedOrBlankNodeRef::BlankNode(node) => Some(node),
         NamedOrBlankNodeRef::NamedNode(_) => None,
@@ -488,7 +505,7 @@ fn blank_nodes(triple: TripleRef<'_>) -> impl Iterator<Item = BlankNodeRef<'_>> 
     [subject, object].into_iter().flatten()
 }
 
-fn relabel<'a>(
+pub(super) fn relabel<'a>(
     triple: TripleRef<'a>,
     map: impl Fn(BlankNodeRef<'a>) -> Option<BlankNodeRef<'a>>,
 ) -> Option<TripleRef<'a>> {
@@ -561,7 +578,7 @@ fn equivalent(left: &HashSet<Triple>, right: &HashSet<Triple>) -> Result<bool, F
     {
         return Ok(false);
     }
-    equivalent_blank_components(left, right)
+    equivalent_blank_components(left, right, MAX_ISOMORPHISM_STEPS)
 }
 
 struct BlankComponent<'a> {
@@ -611,9 +628,10 @@ fn signatures<'a>(incidence: &Incidence<'a>) -> HashMap<BlankNodeRef<'a>, Signat
         .collect()
 }
 
-fn equivalent_blank_components(
+pub(super) fn equivalent_blank_components(
     left: &HashSet<Triple>,
     right: &HashSet<Triple>,
+    mut budget: usize,
 ) -> Result<bool, Failure> {
     if left.len() != right.len() {
         return Ok(false);
@@ -648,7 +666,6 @@ fn equivalent_blank_components(
     {
         return Ok(false);
     }
-    let mut budget = MAX_ISOMORPHISM_STEPS;
     // Isomorphic components are interchangeable. Remove one matching
     // component at a time so any extra copy still changes the graph.
     for ((_, left_components), (_, mut right_components)) in
@@ -760,7 +777,7 @@ fn connected_order<'a, 'b>(assignments: Vec<Assignment<'a, 'b>>) -> Vec<Assignme
     ordered
 }
 
-fn triple_bytes(triple: TripleRef<'_>) -> usize {
+pub(super) fn triple_bytes(triple: TripleRef<'_>) -> usize {
     let subject = match triple.subject {
         NamedOrBlankNodeRef::NamedNode(node) => node.as_str().len(),
         NamedOrBlankNodeRef::BlankNode(node) => node.as_str().len(),
