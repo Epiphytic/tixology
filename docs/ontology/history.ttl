@@ -5667,6 +5667,61 @@ ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=958>,
   st:, ht:, ot:.
 
+:history :includes :nativePoolExpiredReassignedCheckoutChange.
+
+:nativePoolExpiredReassignedCheckoutChange a pr:;
+v: 'Signed 1516 records retained-host exit and signed replacement completion on native SQLite and workerd. Integrating actual PR 116 main b0167909 produced the same qualified cumulative tree 2a7134ced90ec2d3b756a56ca2d0acce64e339d2 as the prospective merge.';
+ev: <pull/116>, c:b016790948d66c718f14f4ac36191eedfad690ea, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1515>;
+v: 'Fresh installation and upgrade through the ordinary hourly installer initially lost the retained-host reader. Integrating it into the installed source then exposed a regression in the registered-checkout descriptor fixture. After correction the retained-host and fresh/reinstall/rollback cases passed. The hourly suite ran 71 cases with one host-dependent skip.';
+n: 'Install retained-host observation from the version-controlled hourly native_pool.py. This replaces the earlier private observer patch. The enrollment check traverses the trusted descriptor chain before associating a retained checkout with an active claim.';
+ev: <https://github.com/Epiphytic/tixology/blob/f48fbc4f09055516b53ac48e013b890c13327d94/integrations/native-pool/retained-checkout-observer.patch>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1506>, b:deploy\/hourly-build-check\/install.py;
+no: 145; :url <pull/145>; s: 'open';
+v: 'All eight expiry and reassignment cases passed on native SQLite in 11.267 seconds and local workerd in 16.292 seconds. The retained checkout attribution fixture also passed. Live rollout and verification remain pending.';
+ev: <pull/145/files>, c:ac78f9781f0c5d58bbd0f33e546083f0839fc1cf, c:f48fbc4f09055516b53ac48e013b890c13327d94;
+v: 'Signed worker submission 1499 identifies f48fbc4f as the source for the expiry, reassignment and retained-host fixtures. Sequences 1489 and 1491 document the live observation that motivated the retained-host check. Submission records fixture qualification; deployment of those patches requires separate evidence.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1498>;
+l: 'fix(pool): recover checkouts after claim expiry and reassignment';
+i: 'pool-expired-reassigned-checkout-recovery';
+f: :nativePoolSupervisorTimeoutIncidentChange, :nativeBoundHostReceiptIdentityChange;
+on: :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost, :observeNativeBoundHostLiveness,
+  :supervisedWorkerLoop, rg:;
+n: 'The native guardian stopped after the lease expired and a different signer claimed the tix. The rollover check refused the successor tix because rollover required a completion or release receipt.';
+n: 'The patch adds checks for the expiry and reassignment case to both gates. It keeps the prior commit and claim records available for inspection.';
+n: 'Signed sequences 1489 and 1491 record the hourly observer result for a retained display checkout. The observer reported claimed_without_host while the original display claim had a live enrolled host.';
+v: 'Run the isolated guardian and rollover fixture against the original runtime. Both cases must fail. Apply the patch to a disposable runtime. Run the same fixture again.';
+v: 'The signed expiry fixture uses the ordinary claim-next command on native SQLite and local Workerd. It checks the exact successor claim and new tix work. The rollover fixture also checks replay after the checkout change.';
+v: 'Run the retained checkout fixture with the patched guardian and hourly observer. The fixture supplies process observations, enrollment and signed status. It runs a Python test after creating new files in the retained checkout. The observer reads the captured test result from the fixture transcript.';
+n: 'Signed update 1509 requested separate tests for guardian start and retained host exit. The exit test failed when the guardian used the canonical worktree after both retained processes stopped. The same claim generation was active in the enrolled checkout.';
+v: 'Run the live, restart and exited steps of the retained checkout fixture in new Python processes. The fixture checks the same generation and compares the saved binding, receipt, transcript and checkout bytes. After exit, the observer reports a dead host with no work activity. The retained checkout assignment prevents recovery in the canonical checkout and prevents a new claim wait.';
+n: 'Signed update 1512 records a second rollover failure. The replacement claimant completed the prior tix after the guardian saved its checkpoint and the original signer claimed the successor tix. The rollover stopped before the Git switch. The signed native SQLite and local Workerd fixtures reproduced this stop.';
+v: 'Run the signed replacement completion case on native SQLite and local Workerd. It completes the prior tix under the recorded replacement generation and reads its completion record. It stops the first rollover after the Git switch. It runs rollover again with the same successor claim. It checks the original and successor bindings and the retained Git ref.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1488>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1507>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1509>,
+  <blob/d90be6134c39701e18cef13a5bd4e59b86fdfc75/deploy/hourly-build-check/native_pool.py>,
+  <pull/145/files>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1481>,
+  b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  b:deploy\/hourly-build-check\/native_pool.py,
+  qa:test_native_pool_expired_reassignment.py, qa:test_native_pool_retained_checkout.py, st:, ht:, ot:.
+
+:useReassignmentEvidenceForNativeCheckoutRecovery a d:;
+l: 'Use separate evidence for expiry and reassignment';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :recoverExpiredReassignedNativeCheckout, :ordinaryDetachedWorkerHandoff;
+n: 'The original signed expiry and current signed reassignment authorize this recovery. The recovery check uses a local record of those events. The original checkout commit remains available for inspection.';
+ev: b:integrations\/native-pool\/expired_reassignment.py, b:integrations\/native-pool\/expired-reassignment.patch,
+  qa:test_native_pool_expired_reassignment.py.
+
+:useEnrolledCheckoutEvidenceForNativeHostObservation a d:;
+l: 'Use verified enrollment and process evidence for retained hosts';
+in: :nativePoolExpiredReassignedCheckoutChange;
+on: :observeRetainedNativeCheckoutHost, :supervisedWorkerLoop;
+n: 'The hourly observer and guardian use the same retained host check. The check matches signed claim status and enrolled checkout with the existing host receipt and live processes.';
+ev: b:deploy\/hourly-build-check\/native_pool.py,
+  b:integrations\/native-pool\/expired-reassignment.patch, qa:test_native_pool_retained_checkout.py.
+
 :history :includes :optionalBeadsSyncChange.
 
 :optionalBeadsSyncChange a pr:;
