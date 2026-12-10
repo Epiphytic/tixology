@@ -607,3 +607,41 @@ fn signed_neighborhood_rechecks_scope_on_pages_and_validates_hash_without_payloa
     host.invoke(ROOT, "POST", "/grants/page-read/revoke", json!({}), 200);
     assert_eq!(host.invoke(CHILD, "POST", ROUTE, input, 409), restart);
 }
+
+#[test]
+fn signed_rdf_neighborhood_keeps_blank_nodes_local_to_their_source_revisions() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (source, label) in [("left", "first"), ("right", "second")] {
+        import(
+            &mut host,
+            source,
+            &format!(
+                "<{ROOT_ENTITY}> <{RELATION}> _:b0 .\n\
+                      _:b0 <urn:fixture:label> \"{label}\" .\n\
+                      _:b0 <{RELATION}> <{ROOT_ENTITY}> ."
+            ),
+        );
+    }
+    let result = query(&mut host, 2);
+    let entities = result["entities"].as_array().unwrap();
+    assert_eq!(entities.len(), 3);
+    assert_eq!(entities[0]["iri"], ROOT_ENTITY);
+    assert_eq!(entities[1]["blank"], "b0");
+    assert_eq!(entities[2]["blank"], "b1");
+    let labels = entities[1..]
+        .iter()
+        .map(|entity| {
+            entity["statements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|statement| statement["predicate"] == "urn:fixture:label")
+                .unwrap()["object"]["value"]
+                .as_str()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["first", "second"]);
+    assert_eq!(result["sha256"], query(&mut host, 2)["sha256"]);
+}

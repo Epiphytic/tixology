@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 use oxrdf::{NamedNodeRef, Term};
 use oxttl::NTriplesParser;
@@ -110,7 +113,7 @@ fn walk(
     }
     let limit = || Failure::new(429, "visible RDF neighborhood exceeds its work limit");
     let mut seen = BTreeSet::from([root.clone()]);
-    let mut frontier = BTreeSet::from([root]);
+    let mut frontier = BTreeSet::from([(false, root)]);
     let mut result = Vec::new();
     let mut assertions_seen = 0;
     let mut bytes_seen = 0;
@@ -119,7 +122,7 @@ fn walk(
             break;
         }
         let mut next = BTreeSet::new();
-        for key in frontier {
+        for (_, key) in frontier {
             let Adjacent {
                 neighbors,
                 mut assertions,
@@ -137,7 +140,7 @@ fn walk(
                         if seen.len() > MAX_ENTITIES {
                             return Err(limit());
                         }
-                        next.insert(neighbor);
+                        next.insert((neighbor.starts_with("_:"), neighbor));
                     }
                 }
             }
@@ -331,7 +334,7 @@ impl Operation<'_> {
             sources: &sources,
             ranges: json!(json!(&ranges).to_string()),
         };
-        let entities = walk(query.root.clone(), query.depth, |key, expand| {
+        let mut entities = walk(query.root.clone(), query.depth, |key, expand| {
             reader.lookup(key, expand)
         })
         .map_err(|error| {
@@ -341,6 +344,7 @@ impl Operation<'_> {
                 error
             }
         })?;
+        canonicalize_blanks(&mut entities)?;
         let sha256 = digest(&entities);
         if session
             .as_ref()
@@ -503,11 +507,15 @@ impl Neighborhood<'_, '_> {
     fn visible_partitions(
         &self,
         term: &str,
+        owner: Option<usize>,
         direction: i64,
         maximum: usize,
     ) -> Result<Vec<Partition>, Failure> {
         let mut partitions = Vec::new();
         for (source, revision) in self.sources.iter().enumerate() {
+            if owner.is_some_and(|owner| owner != source) {
+                continue;
+            }
             let mut after = 0;
             loop {
                 let rows = self.operation.query(
@@ -538,9 +546,7 @@ impl Neighborhood<'_, '_> {
     }
 
     fn lookup(&self, key: &str, expand: bool) -> Result<Adjacent, Failure> {
-        let term = NamedNodeRef::new(key)
-            .map_err(|_| Failure::internal())?
-            .to_string();
+        let (term, owner) = storage_term(key)?;
         let mut lines = BTreeSet::new();
         let mut neighbors = BTreeSet::new();
         let mut bytes = 0;
@@ -548,6 +554,7 @@ impl Neighborhood<'_, '_> {
         for direction in 0..=i64::from(self.query.direction != Direction::Outgoing) {
             let partitions = self.visible_partitions(
                 &term,
+                owner,
                 direction,
                 MAX_ENTITY_PARTITIONS + 1 - visited_partitions,
             )?;
@@ -570,13 +577,22 @@ impl Neighborhood<'_, '_> {
                     if expand
                         && expands_direction
                         && self.query.predicates.binary_search(&row.predicate).is_ok()
-                        && let Some(iri) = target
-                            .strip_prefix('<')
-                            .and_then(|value| value.strip_suffix('>'))
                     {
-                        neighbors.insert(iri.to_owned());
+                        if let Some(iri) = target
+                            .strip_prefix('<')
+                            .and_then(|iri| iri.strip_suffix('>'))
+                        {
+                            neighbors.insert(iri.to_owned());
+                        } else if target.starts_with("_:") {
+                            neighbors.insert(scope_blank(target, source));
+                        }
                     }
-                    let line = format!("{} <{}> {} .", row.subject, row.predicate, row.object);
+                    let line = format!(
+                        "{} <{}> {} .",
+                        scope_blank(&row.subject, source),
+                        row.predicate,
+                        scope_blank(&row.object, source)
+                    );
                     if !lines.contains(&line) {
                         bytes += line.len();
                         if lines.len() == MAX_ASSERTIONS || bytes > MAX_ASSERTION_BYTES {
@@ -598,10 +614,8 @@ impl Neighborhood<'_, '_> {
         for iri in neighbors {
             // References without a known local subject remain in their
             // assertion. Nothing dereferences a remote URL.
-            let term = NamedNodeRef::new(&iri)
-                .map_err(|_| Failure::internal())?
-                .to_string();
-            if !self.visible_partitions(&term, 0, 1)?.is_empty() {
+            let (term, owner) = storage_term(&iri)?;
+            if !self.visible_partitions(&term, owner, 0, 1)?.is_empty() {
                 local_neighbors.push(iri);
                 if local_neighbors.len() > MAX_ENTITIES {
                     return Err(Failure::new(
@@ -672,6 +686,61 @@ impl Neighborhood<'_, '_> {
     }
 }
 
+fn scope_blank(term: &str, source: usize) -> String {
+    term.strip_prefix("_:").map_or_else(
+        || term.to_owned(),
+        |label| format!("_:s{source:04}_{label}"),
+    )
+}
+
+fn storage_term(key: &str) -> Result<(String, Option<usize>), Failure> {
+    if let Some(scoped) = key.strip_prefix("_:s") {
+        let (source, label) = scoped.split_once('_').ok_or_else(Failure::internal)?;
+        let source = source.parse::<usize>().map_err(|_| Failure::internal())?;
+        return Ok((format!("_:{label}"), Some(source)));
+    }
+    let iri = NamedNodeRef::new(key)
+        .map_err(|_| Failure::internal())?
+        .to_string();
+    Ok((iri, None))
+}
+
+fn canonicalize_blanks(entities: &mut [Entity]) -> Result<(), Failure> {
+    let mut labels = BTreeMap::new();
+    fn label_for<'a>(labels: &'a mut BTreeMap<String, String>, scoped: &str) -> &'a str {
+        let next = labels.len();
+        labels
+            .entry(scoped.to_owned())
+            .or_insert_with(|| format!("b{next}"))
+    }
+    for entity in entities {
+        if let Some(scoped) = entity.key.strip_prefix("_:") {
+            entity.key = format!("_:{}", label_for(&mut labels, scoped));
+        }
+        for line in &mut entity.assertions {
+            // A named-only line is already in RDF term order. Only lines
+            // with possible blank references need a parse and re-encode.
+            if !line.contains("_:") {
+                continue;
+            }
+            let statement = NTriplesParser::new()
+                .for_slice(line.as_bytes())
+                .next()
+                .ok_or_else(Failure::internal)?
+                .map_err(|_| Failure::internal())?;
+            *line = tixology::rdf::encode_v1_statement(&statement, |output, blank| {
+                write!(output, "_:{}", label_for(&mut labels, blank.as_str())).unwrap();
+                Ok::<_, Failure>(())
+            })?;
+            if line.ends_with('\n') {
+                line.pop();
+            }
+        }
+        entity.assertions.sort_unstable();
+    }
+    Ok(())
+}
+
 fn entity_json(entity: Entity) -> Result<Value, Failure> {
     let statements = entity.assertions.iter().map(|line| {
         let triple = NTriplesParser::new()
@@ -685,7 +754,11 @@ fn entity_json(entity: Entity) -> Result<Value, Failure> {
         };
         Ok(json!({"subject":triple.subject.to_string(), "predicate":triple.predicate.as_str(), "object":object}))
     }).collect::<Result<Vec<Value>, Failure>>()?;
-    Ok(json!({"iri":entity.key,"depth":entity.depth,"statements":statements}))
+    Ok(if let Some(blank) = entity.key.strip_prefix("_:") {
+        json!({"blank":blank,"depth":entity.depth,"statements":statements})
+    } else {
+        json!({"iri":entity.key,"depth":entity.depth,"statements":statements})
+    })
 }
 
 #[cfg(test)]

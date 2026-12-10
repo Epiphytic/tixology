@@ -876,10 +876,7 @@ mod scheduler_tests {
             .execute_batch("DROP INDEX task_detached_release_receipts_by_claim")
             .unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(
-            schema_version(&connection).unwrap(),
-            MIGRATIONS.len() as u32
-        );
+        assert_eq!(schema_version(&connection).unwrap(), MIGRATIONS.len() as u32);
         let index: String = connection.query_row(
             "SELECT sql FROM sqlite_schema WHERE name = 'task_detached_release_receipts_by_claim'",
             [], |row| row.get(0),
