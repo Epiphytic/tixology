@@ -172,9 +172,19 @@ DATA_HEADER = (
 
 
 def save_payload(path, payload):
-    content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    encoding = {"ensure_ascii": False, "sort_keys": True, "separators": (",", ":")}
+    content = json.dumps(payload, **encoding)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
-        raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
+        intake = payload.get("intake") if isinstance(payload, dict) else None
+        if (isinstance(intake, dict) and intake.get("format") == "rdf-neighborhood-v1"
+                and isinstance(intake.get("selection"), dict) and "neighborhood" in intake):
+            deferred = {
+                "format": intake["format"], "status": 413, "selection": intake["selection"],
+                "error": "Linked page exceeds the startup snapshot limit. Read it on demand.",
+            }
+            content = json.dumps({**payload, "intake": deferred}, **encoding)
+        if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+            raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(content)
@@ -279,6 +289,11 @@ def worker_content(path, binding):
     if intake.get("format") == "rdf-neighborhood-v1":
         if "status" in intake:
             lines.append(f"Linked project intake status: `jq '.intake.status' {context}`.")
+            if intake.get("status") == 413 and intake.get("selection"):
+                lines.append(
+                    f"Read the linked specification on demand: `jq '.intake.selection | .page_size = 1' "
+                    f"{context} | tix request POST /tasks/{ticket}/intake/linked --json -`."
+                )
         else:
             lines.append(f"Linked specification entities: `jq '.intake.neighborhood.entities' {context}`.")
             if intake["neighborhood"].get("cursor"):

@@ -158,6 +158,24 @@ class CodexFirstPrompt(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "linked intake"):
                 claimed_context("/missing-cli", claim, binding, {})
 
+    def test_large_linked_page_keeps_the_work_assignment_launchable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / "context.json"
+            save_payload(context, {
+                "task": {"id": "probe"}, "revision": 2,
+                "context": {"rules": [{"id": "pinned-rule"}]},
+                "intake": {"format": "rdf-neighborhood-v1", "selection": {"root": "urn:fixture:root"},
+                           "neighborhood": {"entities": [{"description": "x" * 200_000}],
+                                            "cursor": "original-cursor"}},
+            })
+            payload = json.loads(context.read_text())
+            self.assertEqual(payload["context"]["rules"], [{"id": "pinned-rule"}])
+            self.assertEqual(payload["intake"]["selection"]["root"], "urn:fixture:root")
+            self.assertNotIn("neighborhood", payload["intake"])
+            text = worker_content(context, {"ticket": "probe", "project": "fixture"})
+            self.assertIn(".intake.selection | .page_size = 1", text)
+            self.assertNotIn("original-cursor", text)
+
     def test_worker_without_repo_or_decision_grant_does_not_offer_empty_selectors(self):
         with tempfile.TemporaryDirectory() as directory:
             context = Path(directory) / "context.json"

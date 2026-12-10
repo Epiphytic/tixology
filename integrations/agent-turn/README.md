@@ -364,8 +364,9 @@ signed intake route. Further pages keep the same source revisions while
 rechecking the lease and read grants. A cursor expires at its original
 deadline even after a heartbeat. A new query uses the latest authorized
 revisions. The supervisor provides the first page and continuation command
-in the private startup snapshot. When the linked view is temporarily
-unavailable, the claim and pinned assignment are still available.
+in the private startup snapshot. An oversized first page is available on
+demand from its query. When the linked view is temporarily unavailable,
+the claim and pinned assignment are still available.
 
 The negotiated live view uses the index without exporting entire source
 bindings. First-assignment archival initialization retains the legacy
