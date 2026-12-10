@@ -2347,11 +2347,11 @@ tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
         tx:ordinaryDetachedWorkerHandoff,
         tx:repositoryOntologies ;
     tx:evidence commit:7d08dff3a5f375f6ee10851327de83ad3189d9aa,
-        commit:ca5d28c7b75a3c7143dff55ea40f7d1861052112,
+        commit:a539d2b390d1c2c6a8ac7f98193b66de9be3ca23,
         commit:de2a037ad20932e39d43482d401ec027ca1e552c,
         commit:5323ffe37fdda4fa293a230aabc2c7bf11a3586c,
-        <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/tests/fixtures/detached-release-schema-50.sql>,
-        <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/tests/fixtures/detached-release-schema-51.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/a539d2b390d1c2c6a8ac7f98193b66de9be3ca23/crates/native/tests/fixtures/detached-release-schema-50.sql>,
+        <https://github.com/Epiphytic/tixology/blob/a539d2b390d1c2c6a8ac7f98193b66de9be3ca23/crates/native/tests/fixtures/detached-release-schema-51.sql> ;
     tx:follows tx:dashboardScopedCommandActionResponseLossChange,
         tx:poolRolloverReplacedReviewReceiptChange,
         tx:slot5AttendedOriginalSignerRecoveryChange ;
@@ -2360,7 +2360,7 @@ tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
         "The log 238-full-make-check.log has SHA-256 c829b0c7aad7fd8343924317a275fbbee2162cae590cbb6dc80ebc61cfadb02e. The SQLite migration test passed. The CLI test failed because the actual list had both protocols and the expected list had only detached-review-v1.",
         "The log 238-cli-capabilities-focused.log has SHA-256 d52defef24cfd3d58cc6c68829845eba207a2799cfc8855535d43509aa5b17f0. It records two passing CLI tests after the expected list changed.",
         "The CLI lint rerun passed. The signed SQLite transport fixture recorded two events, two selected requests and one blocked attempt before the exact replay." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/src/store.rs#L775>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a539d2b390d1c2c6a8ac7f98193b66de9be3ca23/crates/native/src/store.rs#L775>,
         <https://github.com/Epiphytic/tixology/pull/238/files> .
 
 tx:poolRolloverReplacedReviewReceiptChange a tx:PullRequest ;
