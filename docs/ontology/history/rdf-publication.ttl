@@ -1183,10 +1183,12 @@ tx:rdfMirrorStatusReadOnlyChange a tx:PullRequest ;
         tx:jwt,
         tx:rdfMirrorOperations ;
     tx:evidence commit:488b6ba63c4d9ccf803e703968d31fd07490fa30,
+        commit:85ccd5d2ce9359f530fd7bfee6f9a1f5840c5e6e,
         commit:d5b8169ee96d1ef0aca73913dab9eafd1f799b2a,
         <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
     tx:follows tx:rdfMirrorOperationsChange ;
-    tx:verification "On native SQLite before the classifier change, the regression test received HTTP 401 instead of HTTP 200 for the exact publishing actor's Bearer request. The same test passed on disposable native SQLite and local workerd after the change. Both hosts returned HTTP 200 with the expected scope and publishing actor. Both returned HTTP 403 for a different actor and for a scope outside the actor's authority.",
+    tx:verification "The GitHub merge record identifies head 85ccd5d2ce9359f530fd7bfee6f9a1f5840c5e6e. The head and the merge commit have the same Git tree.",
+        "On native SQLite before the classifier change, the regression test received HTTP 401 instead of HTTP 200 for the exact publishing actor's Bearer request. The same test passed on disposable native SQLite and local workerd after the change. Both hosts returned HTTP 200 with the expected scope and publishing actor. Both returned HTTP 403 for a different actor and for a scope outside the actor's authority.",
         "Both hosts returned HTTP 401 for read-only Bearer requests to POST /imports/rdf-mirror/retry and POST /imports/rdf-mirror/bind. Both also returned HTTP 401 for POST requests to /imports/rdf-mirror/status/retry, /imports/rdf-mirror/status-retry, /imports/rdf-mirror/status/ and /imports/rdf-mirror/status?unexpected=1.",
         "The Bearer regression qualification applies to disposable local hosts. A dev deployment and live Durable Object route propagation are outside its scope." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
