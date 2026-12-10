@@ -2997,7 +2997,7 @@ tx:workflowStagedBuilderRoleLedgerChange a tx:Change ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
     tx:follows tx:workflowLifecycleBuilderClaimPreviewChange,
         tx:workflowLifecycleEnrollmentChange ;
-    tx:verification "Run qa/workflow_staged_builder_claim.py --claim on disposable SQLite and local workerd hosts with the schema 57 predecessors. Check lease expiry and re-claim, start with current lease evidence, exact authorized replay, stale state and lease denial, and rollback after a forced notification failure. Compare preserved earlier staged pins and role leases across the upgrade." ;
+    tx:verification "Run qa/workflow_staged_builder_claim.py --claim on disposable SQLite and local workerd hosts with the schema 57 predecessors. Check lease expiry and re-claim, start with current lease evidence, exact authorized replay, stale state and lease denial, and rollback after a forced notification failure. Compare preserved earlier staged pins and role leases across the upgrade. Inject a blocked prerequisite in a disposable store and check the absent lease hint and refused claim. Check the active lease event ID and generation in the start step. Attempt a direct pin state change after start and verify the trigger refuses it." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
     tx:workItem "workflow-handoffs-2a" .
