@@ -258,12 +258,15 @@ impl Store {
         let read_only = request.is_read_only();
         let neighborhood_metadata_write =
             request.method == "POST" && request.route == "/imports/rdf-neighborhood";
-        let behavior =
-            if read_only && !neighborhood_metadata_write && self.cold_root.is_none() && evidence.is_none() {
-                TransactionBehavior::Deferred
-            } else {
-                TransactionBehavior::Immediate
-            };
+        let behavior = if read_only
+            && !neighborhood_metadata_write
+            && self.cold_root.is_none()
+            && evidence.is_none()
+        {
+            TransactionBehavior::Deferred
+        } else {
+            TransactionBehavior::Immediate
+        };
         let mut transaction = connection.transaction_with_behavior(behavior)?;
         let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
             Ok(Projection::Pending) => {
