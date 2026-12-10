@@ -3094,3 +3094,6 @@ mod phase_acceptance;
 
 #[path = "authority/rdf_stage.rs"]
 mod rdf_stage;
+#[path = "authority/rdf_neighborhood.rs"]
+
+mod rdf_neighborhood;
