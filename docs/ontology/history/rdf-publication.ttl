@@ -1015,14 +1015,15 @@ tx:rdfMirrorCaptureChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/194> ;
     rdfs:label "feat(ontology): capture scoped RDF mirror baselines and revision queues" ;
     rdfs:comment "Add the M1 RDF mirror binding and its durable queue. Store the baseline, accepted changes, deletions and opaque withdrawals in the project database. Register schema 61 after the staged working-role ledger in schema 60. M2 covers background publication separately.",
-        "The signed review requested changes to author artifact dbe801c2483a89cc307e8c8fd920b429a0d43879 after both hosts reproduced visibility failures. The first correction stopped capture at the last sequence. Native replacement artifact fa4094aef9dfe796fb51000c72a97b829706c30f queues an opaque withdrawal instead when the binding remains authorized. Inline RDF proposal approval still advances the source version." ;
+        "The signed review requested changes after both hosts reproduced visibility failures. The first correction stopped capture at the last sequence. The Slot 5 replacement queues one opaque withdrawal when the binding remains authorized and the latest captured entry is a graph snapshot. Inline RDF proposal approval still advances the source version." ;
     tx:affects tx:explicitRdfSourceVersionPublication,
         tx:immutableRdfRevisionIndex,
         tx:migrations,
         tx:rdfImports,
         tx:rdfMirrorCapture ;
-    tx:evidence commit:68b65438a024fe2359fcb9c5c44e629320dc04c5,
-        commit:8cc3eb11d07beda5c429ae2eddba5d56ecbd7f59,
+    tx:evidence commit:d59424c3fc1999ed834a710adbe57eb38bec0b74,
+        commit:d9ac9a436539dce44a4fb55adc44240acd4244d0,
+        commit:dc9c14051e79f48d772c0d7980b3a01cf0ca6f86,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2160>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2171>,
         <https://github.com/Epiphytic/tixology/blob/c4a7f382ea1c1a2018f99abc07227384921fb2a0/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#optional-github-ontology-mirror>,
@@ -1035,11 +1036,11 @@ tx:rdfMirrorCaptureChange a tx:PullRequest ;
         tx:rdfRevisionIndexRestartFixtureChange,
         tx:workflowStagedWorkingRolesPreviewChange ;
     tx:verification "The signed runs for the initial interruption implementation on native SQLite and local workerd passed the baseline race, scope, rollback, restart, staged retention, multi-source approval, source deletion and recreation, and coverage quota checks. Both runs passed the visibility loss cases, the equivalent inline proposal test with no binding, and the upgrade from the actual schema 60 host to schema 61. The upgrade preserved the Turtle export and the RDF neighborhood response.",
-        "The paired profile ran before the rebase on revision 0b60d18db8b5ac9f9fb929dc745d454b2a8c1ea3. The rebase preserved the same mirror implementation, migration and profile fixture. Each run used 40 writes of 24,576 Turtle bytes per mode. Each host retained 41 snapshots totaling 1,007,616 Turtle bytes. Native SQLite p50/p95 milliseconds were 40.28/83.48 with mirroring disabled, 40.05/56.46 while active and 41.33/63.66 while stalled. Local workerd p50/p95 were 26.40/30.10, 25.27/27.06 and 22.60/25.94 for those modes.",
+        "The paired profile measured the interruption implementation. The retargeted interruption revision preserves its mirror implementation, migration and profile fixture. Each run used 40 writes of 24,576 Turtle bytes per mode. Each host retained 41 snapshots totaling 1,007,616 Turtle bytes. Native SQLite p50/p95 milliseconds were 40.28/83.48 with mirroring disabled, 40.05/56.46 while active and 41.33/63.66 while stalled. Local workerd p50/p95 were 26.40/30.10, 25.27/27.06 and 22.60/25.94 for those modes.",
         "The staged D1 archive checks on native SQLite and local workerd accepted 4,096 distinct assertions plus a duplicate and returned HTTP 413 for 4,097 distinct assertions. The schema 25 rewind suite passed 11 tests.",
-        "The initial RDF authority run passed 61 tests and exposed HTTP 500 on ordinary imports in two schema 58 fixtures. The follow-up detects whether the mirror schema exists before querying its tables. All 63 RDF authority tests then passed on 0b60d18db8b5ac9f9fb929dc745d454b2a8c1ea3, including both fixtures.",
+        "The initial RDF authority run passed 61 tests and exposed HTTP 500 on ordinary imports in two schema 58 fixtures. The follow-up detects whether the mirror schema exists before querying its tables. All 63 RDF authority tests then passed on the interruption revision with the schema check, including both fixtures.",
         "Before the documentation-only rebase onto PR 195, the retarget onto merged PR 192 passed the signed mirror cases and the real schema 60 upgrade on native SQLite and local workerd. Both hosts also passed the three external-reference API tests and the RDF ownership regression. The rebase onto PR 195 preserved the complete non-ontology diff.",
-        "Signed turn 2172 records the replacement artifact passing five cases on each host, including both withdrawal cases, mixed approval and the exact schema 60 upgrade. The withdrawal expectations failed on the interruption implementation. Active p50/p95 for the replacement profile were 101.58/251.27 ms on SQLite and 30.18/50.11 ms on local workerd, using 40 writes of 24,576 Turtle bytes per mode. Both hosts retained 41 revisions totaling 1,007,616 Turtle bytes." ;
+        "Signed turn 2172 records five passing cases on each host for the Slot 5 replacement. The cases cover the baseline and queue checks, both withdrawal paths, mixed approval, equivalent inline approval without a binding and the exact schema 60 upgrade from PR 191. Both withdrawal cases failed on the interruption implementation. The composed revision keeps the exact mirror module, migration and test fixture from the signed replacement. Active p50/p95 for the replacement profile were 101.58/251.27 ms on SQLite and 30.18/50.11 ms on local workerd, using 40 writes of 24,576 Turtle bytes per mode. Both hosts retained 41 revisions totaling 1,007,616 Turtle bytes." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
@@ -1070,11 +1071,11 @@ tx:scopeMirrorAuthorityByIssuingRoot a tx:Decision ;
 
 tx:stopMirrorCaptureOnSourceVisibilityLoss a tx:Decision ;
     rdfs:label "Stop mirror capture at the last sequence when a captured source loses visibility" ;
-    rdfs:comment "Use the last queued event for the source to decide whether to stop capture. Keep the last sequence if the event captured a graph and a replacement or deletion fails the publishing identity's read check. Record one delete event at the next sequence for an authorized withdrawal within the storage quota. Check current visibility again on queue inspection." ;
+    rdfs:comment "Use the last queued event for the source to decide whether to stop capture. Keep the last sequence if that event captured a graph and a replacement or deletion fails the publishing identity's read check. Check current visibility again on queue inspection." ;
     tx:affects tx:rdfMirrorCapture ;
-    tx:evidence commit:abd090424bb4770331c9350ffb7d7bf1d67410c0,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
+    tx:evidence commit:59c4d1bd6d8621bc8ad5e1c2da40f05b647bdf41,
+        <https://github.com/Epiphytic/tixology/blob/59c4d1bd6d8621bc8ad5e1c2da40f05b647bdf41/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/59c4d1bd6d8621bc8ad5e1c2da40f05b647bdf41/qa/rdf_mirror_capture.py> ;
     tx:follows tx:scopeMirrorAuthorityByIssuingRoot ;
     tx:recordedIn tx:rdfMirrorCaptureChange .
 
@@ -1089,9 +1090,10 @@ tx:recordEndedMirrorCoverage a tx:Decision ;
 
 tx:withdrawUnreadableCapturedMirrorSource a tx:Decision ;
     rdfs:label "Queue an opaque withdrawal for an unreadable captured source" ;
-    rdfs:comment "While a binding remains authorized, an unreadable update or deletion queues the last captured destination, source and version with zero bytes and no publication pin. A further unreadable change adds no second marker. Group a withdrawal with the other effects of the same approval. Binding authority loss and quota interruption continue to fence capture." ;
+    rdfs:comment "While a binding remains active and authorized, an unreadable update or deletion can withdraw its latest captured graph snapshot. The marker gives the captured destination, source and version with zero Turtle bytes and no publication pin. A source with no queued snapshot, a latest deletion or a latest withdrawal adds no withdrawal marker. Group a withdrawal with the other captured effects of the same approval. Loss of binding scope authority or a quota excess still interrupts capture." ;
     tx:affects tx:rdfMirrorCapture ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/194/files>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dc9c14051e79f48d772c0d7980b3a01cf0ca6f86/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dc9c14051e79f48d772c0d7980b3a01cf0ca6f86/qa/rdf_mirror_capture.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2171> ;
     tx:recordedIn tx:rdfMirrorCaptureChange ;
     tx:supersedes tx:stopMirrorCaptureOnSourceVisibilityLoss .
