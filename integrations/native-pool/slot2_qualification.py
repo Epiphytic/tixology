@@ -25,6 +25,7 @@ from slot_capacity import SAMPLE_MAX_AGE, latest_loop_binding
 ORIGIN = "https://tix.dev.epiphytic.org"
 PROJECT = "tixology"
 MARKER = "coordinator-reservation.json"
+EXACT_STATE = "exact-start"
 KEY = re.compile(r"[a-f0-9]{64}")
 ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 TASK_PATH = re.compile(r"/task/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+")
@@ -46,6 +47,10 @@ def unique_fields(pairs):
 
 def private_json(path):
     return json.loads(checked_bytes(path, private=True), object_pairs_hook=unique_fields)
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def directory(value):
@@ -81,7 +86,42 @@ def git_directory(work):
     return directory(metadata), directory(git_common_directory(work))
 
 
-def workspace(guardian, slot, historical, destination, identities):
+def clean_enrollment(guardian, state, owner):
+    base = state / "tixology"
+    if absent((base,)):
+        return True
+    credentials = directory(base / "credentials")
+    if set(base.iterdir()) != {credentials}:
+        return False
+    entries = set(credentials.iterdir())
+    inventories = [path for path in entries if path.suffix == ".json"]
+    if len(inventories) != 1 or not KEY.fullmatch(inventories[0].stem):
+        return False
+    inventory_path = inventories[0]
+    lock = inventory_path.with_suffix(".lock")
+    if entries - {inventory_path, lock}:
+        return False
+    if lock in entries:
+        with checked_file(lock, private=True):
+            pass
+    inventory = private_json(inventory_path)
+    if inventory["leases"] != {} or len(inventory["workers"]) != 1:
+        return False
+    worker, = inventory["workers"].values()
+    if (worker["origin"], worker["project"], worker["public_key"]) != (ORIGIN, PROJECT, owner):
+        return False
+    allowed = getattr(guardian, "destination_broker_pid", None)
+    for raw in worker["processes"]:
+        if not re.fullmatch(r"[1-9][0-9]*", raw) or int(raw) <= 1:
+            return False
+        pid = int(raw)
+        if pid != allowed and (guardian.expiry.process_birth(pid) is not None
+                               or not guardian.process_group_clear(pid)):
+            return False
+    return True
+
+
+def workspace(guardian, slot, historical, destination, identities, *, resuming=False, enrolled=False):
     work = directory(destination / "work")
     state = directory(guardian.runtime(identities[1])[1]["XDG_STATE_HOME"])
     original_env = guardian.runtime(identities[0])[1]
@@ -94,14 +134,18 @@ def workspace(guardian, slot, historical, destination, identities):
             or not absent(destination / name for name in (
                 "active.json", "loop", "supervisor.pid", "supervisor.next.pid", "launch.lock",
                 MARKER, ADMISSION, RESERVATION,
-            )) or not absent((state / "tixology",))):
+            )) or (not resuming and not absent((destination / EXACT_STATE,)))
+            or ((not resuming or enrolled) and not (
+                clean_enrollment(guardian, state, identities[1]["public_key"]) if enrolled
+                else absent((state / "tixology",))))):
         raise ValueError("destination overlaps retained state or has earlier activity")
     destination_git = git_directory(work)
     retained_git = [entry for base in (historical, slot)
                     for entry in git_directory(directory(base / "work"))]
     if (any(not entry.is_relative_to(work) or entry == work for entry in destination_git)
             or any(not disjoint(entry, old) for entry in destination_git for old in retained_git)
-            or not absent((destination_git[0] / "tixology-activity-worktree",))):
+            or ((not resuming or enrolled) and
+                not absent((destination_git[0] / "tixology-activity-worktree",)))):
         raise ValueError("destination must have independent Git metadata")
     return work, state, destination_git, original_state, retained_git
 
@@ -124,7 +168,7 @@ def ready_ticket(signed, ticket, task_path, owner):
                 if (target is not None or (row["id"], path) != (ticket, task_path)
                         or row.get("assignee") not in (None, owner)):
                     raise ValueError("ready row does not match the exact task and actor")
-                target = (ticket, task_path, row.get("assignee"))
+                target = (ticket, task_path, row.get("assignee"), row.get("version"))
         if len(page) < 100:
             return target
         args = ("--after", page[-1]["path"])
@@ -243,8 +287,8 @@ def checkpoint_receipt(binding, state, signed_get):
     return receipt, view
 
 
-def qualification(guardian, destination_number, ticket, task_path, turn_sequence, historical_generation,
-                  *, clock=time.monotonic):
+def observe(guardian, destination_number, ticket, task_path, turn_sequence, historical_generation,
+            *, clock=time.monotonic, target_required=True, resuming=False, enrolled=False):
     reason = "invalid_target"
     try:
         if (not ID.fullmatch(ticket) or not TASK_PATH.fullmatch(task_path)
@@ -285,13 +329,13 @@ def qualification(guardian, destination_number, ticket, task_path, turn_sequence
             return guardian.signed_status(isolated, task)
 
         reason = "ready_unverified"
-        ready = ready_ticket(signed, ticket, task_path, owner)
-        if ready is None:
+        ready = ready_ticket(signed, ticket, task_path, owner) if target_required else None
+        if target_required and ready is None:
             return blocked("no_eligible_ticket")
         reason = "status_unverified"
-        target = status(ticket)
-        if (target["id"], target["path"], target["status"]) != (ticket, task_path, "open") or any(
-                target.get(key) is not None for key in ("claimant", "generation", "expires_at")):
+        target = status(ticket) if target_required else None
+        if target_required and ((target["id"], target["path"], target["status"]) != (ticket, task_path, "open")
+                or any(target.get(key) is not None for key in ("claimant", "generation", "expires_at"))):
             return blocked(reason)
 
         reason = "coordinator_turn_unverified"
@@ -302,7 +346,13 @@ def qualification(guardian, destination_number, ticket, task_path, turn_sequence
         turn = coordinator_turn(signed, ticket, turn_sequence, coordinator)
 
         reason = "workspace_unverified"
-        paths = workspace(guardian, slot, work.parent, destination, identities)
+        def workspace_snapshot():
+            work_path, state, metadata, original_state, retained_git = workspace(
+                guardian, slot, work.parent, destination, identities, resuming=resuming, enrolled=enrolled)
+            paths = (slot, work.parent, destination, work_path, state, original_state, *metadata, *retained_git)
+            return [(str(path), info.st_dev, info.st_ino) for path in paths for info in (path.stat(),)]
+
+        paths = workspace_snapshot()
         reason = "historical_binding_unverified"
         old_path, old = binding_at(loop, owner)
         if old["generation"] != historical_generation or old["ticket"] == ticket:
@@ -334,7 +384,8 @@ def qualification(guardian, destination_number, ticket, task_path, turn_sequence
         checkpoint = receipt()
         retained_status = old_status()
         reason = "readback_unverified"
-        if (ready_ticket(signed, ticket, task_path, owner) != ready or status(ticket) != target
+        if ((target_required and (ready_ticket(signed, ticket, task_path, owner) != ready
+                                 or status(ticket) != target))
                 or coordinator_turn(signed, ticket, turn_sequence, coordinator) != turn
                 or receipt() != checkpoint or old_status() != retained_status
                 or checked_bytes(marker, private=True) != marker_bytes
@@ -342,7 +393,7 @@ def qualification(guardian, destination_number, ticket, task_path, turn_sequence
                 or ordinary_slots(guardian) != roster
                 or (guardian.selected(slot, 2), guardian.selected(destination, destination_number)) != identities
                 or any(guardian.signed_command(identity, "pubkey") != owner for identity in identities)
-                or workspace(guardian, slot, work.parent, destination, identities) != paths
+                or workspace_snapshot() != paths
                 or binding_at(loop, owner) != (old_path, old)
                 or binding_at(slot / "loop", owner) != (idle_path, idle)
                 or outbox(old_path, old, require_pending=True) != pending
@@ -352,7 +403,29 @@ def qualification(guardian, destination_number, ticket, task_path, turn_sequence
             return blocked(reason)
     except READ_ERRORS:
         return blocked(reason)
-    return blocked("exact_start_unsupported")
+    fence = digest({
+        "reservation": sha256(marker_bytes).hexdigest(), "roster": roster, "paths": paths,
+        "coordinator": coordinator, "dry_turn": turn,
+        "historical": [str(old_path), old, processes, pending, retained_status],
+        "checkpoint": [str(idle_path), idle, settled_journal, checkpoint],
+    })
+    return {"mode": "dry", "status": "qualified", "fence": fence, "ready": ready, "target": target,
+            "owner": owner, "coordinator": coordinator}
+
+
+def dry_proof(*args, **kwargs):
+    result = observe(*args, **kwargs, enrolled=True)
+    if result["status"] != "qualified":
+        return result
+    version = result["ready"][3]
+    if type(version) is not int or not 1 <= version <= 9_007_199_254_740_991:
+        return blocked("ready_version_unverified")
+    return {**result, "version": version, "digest": digest(result)}
+
+
+def qualification(*args, **kwargs):
+    result = observe(*args, **kwargs)
+    return blocked("exact_start_unsupported") if result["status"] == "qualified" else result
 
 
 def installed_guardian():
@@ -386,14 +459,18 @@ def main():
     parser.add_argument("task_path")
     parser.add_argument("coordinator_sequence", type=int)
     parser.add_argument("historical_generation")
+    parser.add_argument("--proof", action="store_true")
     args = parser.parse_args()
     try:
         guardian = installed_guardian()
     except READ_ERRORS:
         result = blocked("guardian_unavailable")
     else:
-        result = qualification(guardian, args.destination_slot, args.ticket, args.task_path,
-                               args.coordinator_sequence, args.historical_generation)
+        check = dry_proof if args.proof else qualification
+        result = check(guardian, args.destination_slot, args.ticket, args.task_path,
+                       args.coordinator_sequence, args.historical_generation)
+        if args.proof and result["status"] == "qualified":
+            result = {key: result[key] for key in ("mode", "status", "digest", "version")}
     print(json.dumps(result))
 
 
