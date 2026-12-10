@@ -39,7 +39,9 @@ pub(super) struct Validation {
     legacy_statement: String,
     compared_key: i64,
     next_blank: usize,
-    references: [BTreeSet<String>; 2],
+    pub(super) references: [BTreeSet<String>; 2],
+    #[serde(default)]
+    checksummed_transport: bool,
     #[serde(default)]
     blank: BlankProgress,
     previous_part_bytes: usize,
@@ -121,7 +123,8 @@ impl Operation<'_> {
         let mut progress: Validation =
             serde_json::from_str(row["progress"].as_str().ok_or_else(Failure::internal)?)
                 .map_err(|_| Failure::internal())?;
-        if progress.generation != self.validation_generation()?
+        if !progress.checksummed_transport
+            || progress.generation != self.validation_generation()?
             || self.req.now >= progress.deadline
             || progress.evidence != self.validation_evidence()?
             || (matches!(progress.phase, Phase::Ready) && !progress.prepared)
@@ -171,6 +174,7 @@ impl Operation<'_> {
                 compared_key: 0,
                 next_blank: 0,
                 references: Default::default(),
+                checksummed_transport: true,
                 blank: BlankProgress::default(),
                 previous_part_bytes: 0,
                 links: BTreeSet::new(),
@@ -219,6 +223,7 @@ impl Operation<'_> {
                 } else {
                     let content = self.validation_incoming_part(stage, progress.cursor)?;
                     let descriptor = &expected.parts()[progress.cursor];
+                    verify_rdf_transport_part(&stage.source, content.as_bytes(), descriptor)?;
                     self.validate_rdf_slice(stage, &mut progress, 0, &content, head.is_some())?;
                     progress.previous_part_bytes =
                         if descriptor.statements as usize == MAX_PART_STATEMENTS {
@@ -297,7 +302,11 @@ impl Operation<'_> {
                     progress.prepared = true;
                     progress.phase = Phase::Ready;
                 } else {
-                    self.archive_rdf_part(stage, progress.cursor)?;
+                    self.archive_rdf_part(
+                        stage,
+                        progress.cursor,
+                        &expected.parts()[progress.cursor],
+                    )?;
                     progress.cursor += 1;
                 }
             }
@@ -360,11 +369,9 @@ impl Operation<'_> {
         };
         let part = row["part"].as_u64().ok_or_else(Failure::internal)? as usize;
         let turtle = row["turtle"].as_str().ok_or_else(Failure::internal)?;
-        let statements = expected
-            .parts()
-            .get(part)
-            .ok_or_else(Failure::internal)?
-            .statements as usize;
+        let descriptor = expected.parts().get(part).ok_or_else(Failure::internal)?;
+        verify_rdf_transport_part(&stage.source, turtle.as_bytes(), descriptor)?;
+        let statements = descriptor.statements as usize;
         let index = self.find_stage_index(&stage.id)?;
         if !self.rdf_index_has_capacity(index.is_none(), turtle.len(), statements)? {
             if stage.mode == Mode::Proposal {
@@ -382,13 +389,29 @@ impl Operation<'_> {
         self.delete_legacy_rdf_part(stage, part)
     }
 
-    fn archive_rdf_part(&self, stage: &Stage, part: usize) -> Result<(), Failure> {
+    fn archive_rdf_part(
+        &self,
+        stage: &Stage,
+        part: usize,
+        descriptor: &PartV1,
+    ) -> Result<(), Failure> {
         let turtle = self.validation_incoming_part(stage, part)?;
+        verify_rdf_transport_part(&stage.source, turtle.as_bytes(), descriptor)?;
         self.query(
             "INSERT INTO rdf_transfer_payload_parts(stage_id,part,turtle) VALUES(?1,?2,?3)
              ON CONFLICT(stage_id,part) DO NOTHING",
             &[json!(stage.id), json!(part), json!(turtle)],
         )?;
+        let archived = self.query(
+            "SELECT 1 FROM rdf_transfer_payload_parts WHERE stage_id=?1 AND part=?2 AND turtle=?3",
+            &[json!(stage.id), json!(part), json!(turtle)],
+        )?;
+        if archived.is_empty() {
+            return Err(conflict(
+                &stage.source,
+                "stored RDF part does not match manifest",
+            ));
+        }
         self.delete_legacy_rdf_part(stage, part)
     }
 

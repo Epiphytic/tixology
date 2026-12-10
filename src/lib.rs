@@ -117,6 +117,8 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                     | "/search"
                     | "/history/query"
                     | "/imports/rdf-stage/read"
+                    | "/imports/rdf-stage/checksum"
+                    | "/imports/rdf-stage/checksum/part"
                     | "/imports/rdf-stage/version"
             ))
 }
