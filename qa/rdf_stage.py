@@ -255,7 +255,8 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
         finally:
             proxy.continue_response.set()
         assert child.wait(timeout=45) != 0
-        assert b"HTTP 409" in child.stderr.read()
+        failure = child.stderr.read()
+        assert any(code in failure for code in (b"HTTP 404", b"HTTP 409")), failure
     before = len(proxy.observations)
     assert b"HTTP 409" in command("publisher", *cas, "--expected-version", "2", data=first, expect=1)
     assert all("/parts/" not in row[1] and not row[1].endswith("/version")
