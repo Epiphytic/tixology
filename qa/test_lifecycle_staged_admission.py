@@ -189,7 +189,7 @@ class StagedLifecycleAdmission(unittest.TestCase):
                             self.assertEqual(stored_schema_version(state), version)
                         with self.host(run, host, state, preview, runtime_only) as origin:
                             self.exercise(origin, signer, preview, qualification, previous, runtime_only)
-                        self.assertEqual(stored_schema_version(state), 57)
+                        self.assertEqual(stored_schema_version(state), 58)
                         with closing(sqlite3.connect(project_db(state))) as db:
                             digests = {entry[3] for entry in ADMISSION_FIXTURES}
                             staged = digests if preview and not runtime_only else set()
@@ -319,7 +319,7 @@ class StagedLifecycleAdmission(unittest.TestCase):
                 "workflow": workflow, "digest": digest, "expected_generation": 0,
                 "idempotency_key": f"activate-{family}-{version}",
             }, expected=400)
-            if digest != PACKAGES["predetermined-tree"][0] or not preview or runtime_only:
+            if family == "suggestion-pool" or not preview or runtime_only:
                 refused = send("POST", CANDIDATE + "/accept", {"workflow_digest": digest}, expected=400)
                 self.assertEqual(refused, {"error": "unknown workflow package digest"})
                 self.assertIsNone(send("GET", CANDIDATE + "/workflow")["workflow"])
