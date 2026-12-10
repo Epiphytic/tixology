@@ -838,6 +838,30 @@ fn run_chrome(input: &str) {
     assert!(node.wait().unwrap().success());
 }
 
+#[test]
+#[ignore = "CLI process for the standalone loopback fixture"]
+fn dashboard_standalone_fixture_cli() {
+    use clap::Parser;
+
+    let args = env::args().skip_while(|arg| arg != "--").skip(1);
+    if env::var_os("TIX_TEST_WORKER_STORE").is_none() {
+        return;
+    }
+    let options = Options::try_parse_from(std::iter::once("tix".into()).chain(args)).unwrap();
+    let url = url::Url::parse(options.origin.as_deref().unwrap()).unwrap();
+    assert_eq!(url.scheme(), "http");
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert!(url.port().is_some());
+    let code = match crate::run(options, false, false) {
+        Ok(()) => 0,
+        Err((code, error)) => {
+            eprintln!("{error}");
+            code
+        }
+    };
+    std::process::exit(code.into());
+}
+
 fn dashboard_profile_fixture(total: usize, executable: Option<&Path>) -> Fixture {
     let fixture = Fixture::with_server(total - 3, 100, false, executable);
     let tasks = ["phase", "inside", "before"]

@@ -41,7 +41,9 @@ const browser = await findBrowser();
 const profile = await mkdtemp(path.join(os.tmpdir(), "tix-dashboard-fixture-"));
 const chrome = spawn(browser, [
     "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
-    "--disable-background-networking", "--disable-default-apps", "--disable-extensions",
+    "--use-mock-keychain", "--password-store=basic", "--disable-breakpad",
+    "--disable-background-networking", "--disable-component-update", "--no-proxy-server",
+    "--disable-default-apps", "--disable-extensions",
     "--no-first-run", "--no-default-browser-check", "about:blank",
 ], { stdio: "ignore" });
 const exited = once(chrome, "exit");
@@ -103,7 +105,9 @@ try {
 
     const actions = { call, click, commands, evaluate, fixture, has, measure, read };
     if (input.startsWith("{")) {
-        await checkQualifiedCommands(actions, JSON.parse(input));
+        const qualification = JSON.parse(input);
+        if (qualification.standalone) await checkStandaloneCommands(actions, qualification);
+        else await checkQualifiedCommands(actions, qualification);
     } else {
         await checkDashboardFixture(actions, input);
     }
@@ -112,6 +116,61 @@ try {
     chrome.kill();
     await Promise.race([exited, delay(5000, undefined, { ref: false })]);
     await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
+
+async function checkStandaloneCommands({ call, click, evaluate, measure, read }, { launch, standalone }) {
+    const { ticket, sibling, path, entries } = standalone;
+    const api = route => evaluate(`fetch(${JSON.stringify("api/" + route)}).then(async response => {
+        if (!response.ok) throw new Error("Dashboard API request failed.");
+        return response.json();
+    })`);
+    const projectEntry = entry => [entry.command, entry.exit_code, entry.completed_at_ms];
+    const outcome = entry => [entry[0], `Exit code ${entry[1]}`];
+    const shown = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}),
+        row => [row.querySelector("pre")?.textContent, row.querySelector("strong")?.textContent])`);
+    const msPhase = await measure(
+        () => call("Page.navigate", { url: launch }),
+        'document.querySelectorAll(".task-row .latest-command pre").length === 1',
+    );
+    assert.equal(await evaluate('location.search === "" && document.cookie === ""'), true);
+    const phase = await api("phase");
+    assert.equal(phase.root, ticket);
+    assert.equal(phase.root_path, path);
+    assert.deepEqual(phase.counts, { total: 1, open: 0, claimed: 0, completed: 1 });
+    assert.deepEqual(phase.nodes.map(node => [node.id, node.status]), [[ticket, "completed"]]);
+    const [node] = phase.nodes;
+    assert.equal(node.latest_command_unavailable, false);
+    assert.ok(JSON.stringify(projectEntry(node.latest_command)) === JSON.stringify(entries[0]),
+        "Latest command differs from the receipt.");
+    assert.ok(JSON.stringify(await shown(".latest-command")) === JSON.stringify([outcome(entries[0])]),
+        "Latest command display differs from the receipt.");
+
+    const msTask = await measure(
+        () => click(node.title),
+        'document.querySelectorAll(".command-history li pre").length > 0',
+    );
+    const detail = await api("task/" + ticket);
+    assert.deepEqual([detail.task.id, detail.task.path, detail.task.status], [ticket, path, "completed"]);
+    const history = detail.command_history;
+    assert.equal(history.state, "ready");
+    assert.equal(history.next_cursor, null);
+    assert.ok(JSON.stringify(history.entries.map(projectEntry)) === JSON.stringify(entries),
+        "Ordered command history differs from the receipt.");
+    assert.ok(JSON.stringify(await shown(".command-history li")) === JSON.stringify(entries.map(outcome)),
+        "Ordered command display differs from the receipt.");
+    const marker = "sk-fixture-command-qualification-000000";
+    assert.equal(JSON.stringify([phase, detail]).includes(marker), false);
+    assert.equal(await evaluate(`document.body.innerText.includes(${JSON.stringify(marker)})`), false);
+    const siblingStatus = await evaluate(
+        `fetch(${JSON.stringify("api/task/" + sibling)}).then(response => response.status)`,
+    );
+    assert.equal(siblingStatus, 404);
+    await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await read('document.documentElement.scrollWidth <= 390');
+    console.log(JSON.stringify({
+        rendered_commands: entries.length, sibling_http_status: siblingStatus,
+        phase_ms: Math.round(msPhase), detail_ms: Math.round(msTask),
+    }));
 }
 
 async function checkQualifiedCommands({ call, click, commands, evaluate, has, measure, read }, input) {

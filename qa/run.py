@@ -61,6 +61,7 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
         else:
             server.terminate()
         server.wait(timeout=10)
+        server.stdout.close()
 
 
 @contextmanager
