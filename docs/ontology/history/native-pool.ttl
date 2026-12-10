@@ -2384,7 +2384,9 @@ tx:history tx:includes tx:nativePoolOverlappingBoundHostReceiptsChange .
 
 tx:nativePoolOverlappingBoundHostReceiptsChange a tx:PullRequest ;
     tx:number 176 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:33d6681b606d3180794830b20a44d2958a73b4dc ;
+    tx:mergedAt "2026-12-10T00:36:48Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/176> ;
     rdfs:label "fix(pool): give each signed binding one receipt owner" ;
     rdfs:comment "The DEV incident showed overlapping reports for one binding. The original signed claim still belonged to its original signer and generation.",
