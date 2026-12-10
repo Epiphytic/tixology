@@ -15,7 +15,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 import run
 from run import ROOT
 
@@ -189,7 +189,7 @@ class StagedLifecycleAdmission(unittest.TestCase):
                             self.assertEqual(stored_schema_version(state), version)
                         with self.host(run, host, state, preview, runtime_only) as origin:
                             self.exercise(origin, signer, preview, qualification, previous, runtime_only)
-                        self.assertEqual(stored_schema_version(state), 58)
+                        self.assertEqual(stored_schema_version(state), latest_schema_version())
                         with closing(sqlite3.connect(project_db(state))) as db:
                             digests = {entry[3] for entry in ADMISSION_FIXTURES}
                             staged = digests if preview and not runtime_only else set()
