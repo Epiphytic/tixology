@@ -844,7 +844,9 @@ tx:history tx:includes tx:explicitRdfSourceVersionPublicationChange .
 
 tx:explicitRdfSourceVersionPublicationChange a tx:PullRequest ;
     tx:number 181 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:a47903da201da2c5de27ac1cf20685a268aaee93 ;
+    tx:mergedAt "2026-12-10T00:57:15Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/181> ;
     rdfs:label "feat(cli): pin the expected version of staged RDF imports" ;
     rdfs:comment "Carry the caller's source revision through the staged import so the signed begin and commit can fence against concurrent publication. A lost successful reply can recover its original receipt by replaying the same operation and version.",
