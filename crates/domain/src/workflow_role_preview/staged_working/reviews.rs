@@ -375,7 +375,10 @@ impl Operation<'_> {
         self.record_working(&binding, &event, false)
     }
 
-    fn working_rejection_available(&self, task: &str) -> Result<bool, Failure> {
+    pub(super) fn working_rejection_available(&self, task: &str) -> Result<bool, Failure> {
+        if !self.working_rework_schema()? {
+            return Ok(false);
+        }
         let count = self
             .query(
                 "SELECT COUNT(*) AS total FROM workflow_working_role_events

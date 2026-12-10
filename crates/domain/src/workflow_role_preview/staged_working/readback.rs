@@ -30,14 +30,27 @@ impl Operation<'_> {
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
             Some("ontology-in-review") => ("approve-ontology", "attempts/1/reviews"),
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
+            Some("rework-enrollment") if self.working_rework_schema()? => {
+                ("enroll-rework", "attempts/1/enroll")
+            }
             _ => return Ok(()),
         };
+        let rejection = match stage.strip_prefix(NS) {
+            Some("ontology-in-review") => "request-ontology-changes",
+            Some("technical-in-review") => "request-technical-changes",
+            _ => "",
+        };
+        let rejection =
+            (!rejection.is_empty() && self.working_rework_schema()?).then_some(rejection);
         if self.work_state(&node.id)?.is_none_or(|work| {
             work.effective_revision != revision || work.pending_revision.is_some()
         }) || !self.workflow_phase_ready(&node.id)?
         {
             for step in steps.as_array_mut().ok_or_else(Failure::internal)? {
-                if step["transition"] == format!("{NS}{}-transition", entry.0) {
+                if step["transition"] == format!("{NS}{}-transition", entry.0)
+                    || rejection
+                        .is_some_and(|name| step["transition"] == format!("{NS}{name}-transition"))
+                {
                     step["unavailable"] = json!("prerequisite_or_revision_blocked");
                 }
             }
@@ -76,7 +89,19 @@ impl Operation<'_> {
             else {
                 continue;
             };
-            if name == "dispatch-artifact" {
+            if name == "enroll-rework" {
+                let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
+                    step["unavailable"] = json!("replacement_enrollment_required");
+                    continue;
+                };
+                step["grant_id"] = scope["grant_id"].clone();
+                step["expected_binding_generation"] = scope["generation"].clone();
+                step["rejected_attempt"] = scope["round"].clone();
+                step["rejection_event_id"] = scope["event_id"].clone();
+                step["artifact_event_id"] = scope["artifact_event_id"].clone();
+                step["rejecting_role"] = scope["role"].clone();
+                step["findings"] = scope["findings"].clone();
+            } else if name == "dispatch-artifact" {
                 if let Some(witness) = self.dispatch_step_witness(node, &binding)? {
                     step["artifact_event_id"] = witness["event_id"].clone();
                     step["artifact_sha256"] = witness["sha256"].clone();
@@ -91,7 +116,14 @@ impl Operation<'_> {
                     | "claim-technical-review"
                     | "approve-ontology"
                     | "approve-technical"
-            ) {
+            ) || rejection == Some(name.as_str())
+            {
+                if rejection == Some(name.as_str())
+                    && !self.working_rejection_available(&node.id)?
+                {
+                    step["unavailable"] = json!("rework_round_limit");
+                    continue;
+                }
                 let role = step["role"].as_str().ok_or_else(Failure::internal)?;
                 if let Some(witness) = self.working_review_step_witness(
                     node,
@@ -158,6 +190,32 @@ impl Operation<'_> {
             step["unavailable"] = Value::Null;
         }
         Ok(())
+    }
+
+    fn working_replacement_step_witness(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(scope) = self.current_working_replacement(binding)? else {
+            return Ok(None);
+        };
+        if scope["builder"] != self.req.principal
+            || scope["recorded_at"]
+                .as_i64()
+                .is_none_or(|at| at > self.now_micros)
+        {
+            return Ok(None);
+        }
+        let grant_id = scope["grant_id"].as_str().ok_or_else(Failure::internal)?;
+        match self
+            .enrollment_grant(binding, node, grant_id)
+            .and_then(|grant| self.authorize_working_replacement(node, binding, &scope, &grant))
+        {
+            Ok(()) => Ok(Some(scope)),
+            Err(error) if matches!(error.status, 403 | 409) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     fn working_builder_grant(

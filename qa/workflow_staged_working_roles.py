@@ -70,6 +70,14 @@ def replace_rejected_round(send, context):
     review = context["review"]
     start = context["start"]
     start_raw = context["start_raw"]
+    patch = context["patch"]
+    rejection_step = next(step for step in send("GET", workflow, actor=actor)["steps"]
+                          if step["transition"] == review["transition"])
+    assert rejection_step["unavailable"] is None and rejection_step["route"] == (
+        attempt + "/reviews").removeprefix(PROJECT), rejection_step
+    assert rejection_step["expected_sequence"] == review["expected_sequence"]
+    assert rejection_step["artifact_event_id"] == review["review"]["artifact_event_id"]
+    assert rejection_step["lease_event_id"] == review["lease_event_id"]
     raw = send("POST", attempt + "/reviews", review, actor=actor, raw=True)
     assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
     rejection = json.loads(raw)
@@ -77,6 +85,11 @@ def replace_rejected_round(send, context):
     assert rejection["to_state"] == state["workflow"]["state"] == BUILD + "rework-enrollment"
     assert [event["sequence"] for event in state["receipts"]] == list(range(1, sequence + 2))
     assert state["receipts"][-1]["event_id"] == rejection["event_id"]
+    def enrollment_step(actor):
+        return next(step for step in send("GET", workflow, actor=actor)["steps"]
+                    if step["transition"] == BUILD + "enroll-rework-transition")
+
+    assert "route" not in enrollment_step(3)
     basis = {**rejection, "attempt": 1}
     grant_body = grant_request(name, revision, basis, digest=DIGEST)
     send("POST", PROJECT + "/tasks/provision", grant_body, actor=2, status=403)
@@ -90,6 +103,14 @@ def replace_rejected_round(send, context):
     reenroll = {**enrollment_request(revision, basis, replacement_grant), "workflow_digest": DIGEST,
                 "expected_sequence": sequence + 2, "expected_binding_generation": 1}
     route = attempt + "/enroll"
+    assert "route" not in enrollment_step(2)
+    step = enrollment_step(3)
+    assert step["unavailable"] is None and step["route"] == route.removeprefix(PROJECT), step
+    for field in ("expected_sequence", "expected_binding_generation", "rejected_attempt", "rejection_event_id"):
+        assert step[field] == reenroll[field]
+    assert step["grant_id"] == replacement_grant
+    assert step["artifact_event_id"] == review["review"]["artifact_event_id"]
+    assert step["findings"] == review["review"]["findings"]
     send("POST", route, {**reenroll, "enrollment_grant_id": grant}, actor=3, status=409)
     send("POST", route, {**reenroll, "expected_sequence": sequence + 1}, actor=3, status=409)
     send("POST", route, {**reenroll, "expected_binding_generation": 0}, actor=3, status=409)
@@ -117,6 +138,20 @@ def replace_rejected_round(send, context):
     assert send("POST", attempt + "/start", new_start, actor=3, raw=True) == started_again
     state = send("GET", workflow)
     assert state["workflow"]["state"] == BUILD + "in-progress"
+    previous_route = attempt + "/artifact/" + patch["sha256"]
+    previous_artifact = send("GET", previous_route, actor=3, raw=True)
+    assert json.loads(previous_artifact)["event_id"] == review["review"]["artifact_event_id"]
+    fresh_patch = artifact(2)
+    submit = {**commit_body(DIGEST, revision, replacement_grant, fresh, fresh_patch, "replacement-submit"),
+              "expected_state": BUILD + "in-progress", "expected_sequence": sequence + 5,
+              "lease_event_id": fresh["event_id"], "start_event_id": json.loads(started_again)["event_id"]}
+    for repeated in ({**fresh_patch, "head": patch["head"]}, {**patch, "head": fresh_patch["head"]}):
+        send("POST", attempt + "/events", {**submit, "artifact": repeated}, actor=3, status=409)
+    submitted = send("POST", attempt + "/events", submit, actor=3, raw=True)
+    assert send("POST", attempt + "/events", submit, actor=3, raw=True) == submitted
+    assert send("GET", previous_route, actor=3, raw=True) == previous_artifact
+    state = send("GET", workflow)
+    assert state["workflow"]["state"] == BUILD + "committed"
     return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
 
 
@@ -330,7 +365,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                      actor=actor, status=409)
                 context = {
                     "name": name, "workflow": workflow, "revision": revision, "grant": grant, "lease": lease,
-                    "sequence": sequence, "actor": actor, "review": review, "start": start, "start_raw": start_raw,
+                    "sequence": sequence, "actor": actor, "review": review, "start": start,
+                    "start_raw": start_raw, "patch": patch,
                 }
                 return context if pause_rework else replace_rejected_round(send, context)
             send("POST", attempt + "/reviews", {**review, "lease_event_id": "another-lease"}, actor=actor, status=409)

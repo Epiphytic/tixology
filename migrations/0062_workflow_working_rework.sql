@@ -183,6 +183,13 @@ WITH enrollments AS (
 SELECT task_id, digest, work_revision, actor, grant_id, event_id, recorded_at
 FROM ranked WHERE precedence = 1;
 
+CREATE TRIGGER workflow_working_replacement_artifact_guard BEFORE INSERT ON workflow_working_artifacts
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_artifacts prior
+    WHERE prior.task_id = NEW.task_id AND (prior.head = NEW.head OR prior.sha256 = NEW.sha256)
+)
+BEGIN SELECT RAISE(ABORT, 'working rework requires a fresh head and patch SHA-256'); END;
+
 DROP VIEW workflow_working_role_transitions;
 CREATE VIEW workflow_working_role_transitions AS
 WITH edges(transition, from_state, to_state, role, lease_rule, artifact_rule) AS (

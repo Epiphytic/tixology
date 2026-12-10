@@ -600,6 +600,23 @@ impl Operation<'_> {
         if start["event_id"] != input.start_event_id {
             return Err(stale());
         }
+        if self.working_rework_schema()?
+            && !self
+                .query(
+                    "SELECT 1 FROM workflow_working_artifacts
+                 WHERE task_id = ?1 AND (head = ?2 OR sha256 = ?3) LIMIT 1",
+                    &[
+                        json!(binding.task),
+                        json!(input.artifact.head),
+                        json!(input.artifact.sha256),
+                    ],
+                )?
+                .is_empty()
+        {
+            return Err(conflict(
+                "workflow rework requires a fresh head and patch SHA-256",
+            ));
+        }
         let to = format!("{NS}committed");
         let event = WorkingEvent {
             name: "submit",

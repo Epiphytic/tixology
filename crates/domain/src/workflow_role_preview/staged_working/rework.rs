@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use tixology_workflow::{Evidence, Facts};
 
 use crate::{
-    Failure, Operation, forest::StoredNode, validate_id,
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    Failure, Operation, authority::Grant, forest::StoredNode, validate_id,
+    workflow_enrollment::EnrollmentBinding, workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
 use super::{BUILDER, NS, WorkingEvent, stale};
@@ -73,22 +73,11 @@ impl Operation<'_> {
             return Ok(input.receipt(prior));
         }
 
-        let scope = self.query(
-            "SELECT scope.generation, scope.grant_id, scope.issuer, scope.builder, scope.recorded_at,
-                    rejection.event_id, rejection.sequence
-             FROM workflow_working_rework_rounds rejection
-             JOIN workflow_working_rework_bindings scope ON scope.task_id = rejection.task_id
-               AND scope.round = rejection.round AND scope.rejection_event_id = rejection.event_id
-               AND scope.artifact_event_id = rejection.artifact_event_id AND scope.origin_role = rejection.role
-               AND scope.digest = rejection.digest AND scope.work_revision = rejection.work_revision
-             WHERE rejection.task_id = ?1 AND rejection.digest = ?2 AND rejection.work_revision = ?3
-               AND rejection.round = ?4 AND rejection.recorded_at <= ?5
-               AND rejection.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = ?1)
-             ORDER BY scope.generation DESC LIMIT 1",
-            &[json!(node.id), json!(binding.digest), json!(binding.revision),
-              json!(input.rejected_attempt), json!(self.now_micros)],
-        )?.pop().ok_or_else(stale)?;
+        let scope = self
+            .current_working_replacement(&binding)?
+            .ok_or_else(stale)?;
         if scope["generation"] != input.expected_binding_generation
+            || scope["round"] != input.rejected_attempt
             || scope["grant_id"] != grant.id
             || scope["recorded_at"]
                 .as_i64()
@@ -101,14 +90,7 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
-        if scope["issuer"] != grant.issuer || scope["builder"] != self.req.principal {
-            return Err(Failure::forbidden());
-        }
-        let (pin, phase) = self.enrollment_review(&binding, node, &self.req.principal)?;
-        if pin["state"] != REWORK_STATE || phase["digest"] != binding.digest {
-            return Err(stale());
-        }
-        self.enrollment_lineage(&phase, &grant)?;
+        self.authorize_working_replacement(node, &binding, &scope, &grant)?;
         let to = format!("{NS}ready");
         let event = WorkingEvent {
             name: "enroll-rework",
@@ -141,6 +123,47 @@ impl Operation<'_> {
               json!(input.enrollment_grant_id), json!(self.req.event_id), json!(self.now_micros)],
         )?;
         Ok(input.receipt(self.record_working(&binding, &event, false)?))
+    }
+
+    pub(super) fn current_working_replacement(
+        &self,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        Ok(self.query(
+            "SELECT scope.generation, scope.grant_id, scope.issuer, scope.builder, scope.recorded_at,
+                    rejection.event_id, rejection.sequence, rejection.round,
+                    rejection.artifact_event_id, rejection.role, review.findings
+             FROM workflow_working_rework_rounds rejection
+             JOIN workflow_working_reviews review ON review.task_id = rejection.task_id
+               AND review.event_id = rejection.event_id
+             JOIN workflow_working_rework_bindings scope ON scope.task_id = rejection.task_id
+               AND scope.round = rejection.round AND scope.rejection_event_id = rejection.event_id
+               AND scope.artifact_event_id = rejection.artifact_event_id AND scope.origin_role = rejection.role
+               AND scope.digest = rejection.digest AND scope.work_revision = rejection.work_revision
+             WHERE rejection.task_id = ?1 AND rejection.digest = ?2 AND rejection.work_revision = ?3
+               AND rejection.recorded_at <= ?4
+               AND rejection.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = ?1)
+             ORDER BY scope.generation DESC LIMIT 1",
+            &[json!(binding.task), json!(binding.digest), json!(binding.revision), json!(self.now_micros)],
+        )?.pop())
+    }
+
+    pub(super) fn authorize_working_replacement(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        scope: &Value,
+        grant: &Grant,
+    ) -> Result<(), Failure> {
+        if scope["issuer"] != grant.issuer || scope["builder"] != self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        let (pin, phase) = self.enrollment_review(binding, node, &self.req.principal)?;
+        if pin["state"] != REWORK_STATE || phase["digest"] != binding.digest {
+            return Err(stale());
+        }
+        self.enrollment_lineage(&phase, grant)?;
+        Ok(())
     }
 
     pub(super) fn working_rework_schema(&self) -> Result<bool, Failure> {

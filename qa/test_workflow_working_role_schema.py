@@ -427,6 +427,31 @@ class WorkingRoleSchema(unittest.TestCase):
         self.event(10, "claim-build", "ready", "claimed", "replacement-claim",
                    actor="replacement", generation=2, recorded_at=16)
         self.assertEqual(self.state(), BUILD + "claimed")
+        self.event(11, "start-build", "claimed", "in-progress", "replacement-start",
+                   actor="replacement", generation=2, recorded_at=17)
+
+        def submit_replacement_artifact(head, sha256):
+            self.db.execute(
+                "INSERT INTO workflow_working_artifacts VALUES "
+                "('new', 'replacement-artifact', 'replacement-start', 1, 'replacement', "
+                "?, ?, ?, 5, 'patch', 18)",
+                ("a" * 40, head, sha256),
+            )
+
+        for head, sha256 in (("b" * 40, "d" * 64), ("d" * 40, "c" * 64)):
+            with self.subTest(head=head, sha256=sha256):
+                self.db.execute("SAVEPOINT repeated_artifact")
+                try:
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "fresh head and patch"):
+                        submit_replacement_artifact(head, sha256)
+                finally:
+                    self.db.execute("ROLLBACK TO repeated_artifact")
+                    self.db.execute("RELEASE repeated_artifact")
+        submit_replacement_artifact("d" * 40, "d" * 64)
+        self.event(12, "submit", "in-progress", "committed", "replacement-artifact",
+                   actor="replacement", generation=2, artifact_event_id="replacement-artifact",
+                   recorded_at=18)
+        self.assertEqual(self.state(), BUILD + "committed")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_claim_lease_checks_direct_reviewer_separation(self):
