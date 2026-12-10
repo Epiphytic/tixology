@@ -6,13 +6,46 @@
 tx:history tx:includes tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualificationChange,
+        tx:dashboardScopedCommandActionResponseLossChange,
         tx:dashboardStandaloneReaderQualificationChange .
+
+tx:dashboardScopedCommandActionResponseLossChange a tx:Change ;
+    rdfs:label "Test recovery after loss of a committed command action response" ;
+    rdfs:comment "The product revision is e2cdc7cacb7238951882a060898890dcda978275. Its base is the PR 232 merge 983aac37c3907fcb54fcfd7ff4b4913abf88e682. This entry also records the edits to both repository ontology graphs.",
+        "The local proof uses signed loopback requests and synthetic redacted command observations. Dev post-commit response loss and managed B2 qualification remain pending." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:dashboardScopedCommandActionResponseLoss,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47,
+        commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
+        commit:e2cdc7cacb7238951882a060898890dcda978275,
+        <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/qa/test_action_response_loss.py> ;
+    tx:follows tx:dashboardCommandHistoryQualificationChange,
+        tx:dashboardStandaloneReaderQualificationChange ;
+    tx:verification "The local b2-dashboard-postcommit-body-product-test-receipt.json has SHA-256 ce7419561f76c9204148606d94870e5f28021856d4025581b1b6491cea0deb03. The local dashboard-b2-postcommit-body.jsonl has SHA-256 91b9d470b99595f4fa8f943d484db6c2cd7f3ae636d08dd0d35363ec4e76224f.",
+        "The receipt records the runs with the test changes on the PR 231 merge. The seven recorded source file hashes and three lockfile hashes match the product revision.",
+        "With the fault disabled, the SQLite and local workerd tests failed at the expected pending-batch assertion because the outbox accepted the response. With the fault enabled, each witness used signed requests to read two committed events and their command projections while the batch stayed pending. On each host, the CLI blocked one retry before the witness opened the latch. Exact replay returned the original receipt and cursors. The test checked the response body digest. The action and command histories had no duplicate events.",
+        "The CLI suite passed 193 tests with 20 ignored. The Python command activity suite passed 11 tests. The compiled fault marker was present in the CLI test executable and absent from both standard binaries." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/qa/test_action_response_loss.py>,
+        <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/qa/test_command_activity.py> ;
+    tx:workItem "dashboard-command-history-qualification" .
+
+tx:discardOnlyTheSelectedCommandActionResponse a tx:Decision ;
+    rdfs:label "Discard one selected command action response in the CLI test executable" ;
+    rdfs:comment "Discard the body after a successful read and receipt check. Block the selected retry until an independent witness confirms the committed events and their projections. Use the existing outbox for exact replay." ;
+    tx:affects tx:dashboardScopedCommandActionResponseLoss ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e2cdc7cacb7238951882a060898890dcda978275/qa/test_action_response_loss.py> ;
+    tx:recordedIn tx:dashboardScopedCommandActionResponseLossChange .
 
 tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): qualify the standalone scoped Dev reader" ;
     rdfs:comment "PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is 1a665d40db0bf6954083353109d99e8c7914ad99. This entry also records the edits to both repository ontology graphs.",
         "The loopback test uses the real CLI dashboard command and a disposable native SQLite service. The test executable uses a temporary key store in place of the OS credential store. The test checks the public lifecycle record and the two nondelegable read grants for the standalone reader.",
-        "The standalone Dev run remains pending. It requires separately authorized grants and an isolated native credential store. The managed detached handoff and a real post-commit disconnect on Dev also remain pending." ;
+        "The separate standalone Dev run checked the scoped browser views and reader revocation. Dev post-commit response loss and managed B2 qualification remain pending." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardCommandHistoryDisplay,
         tx:dashboardLiveQualification,
@@ -35,7 +68,8 @@ tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
         "Line 130 of dashboard-standalone-fixture.jsonl records 35 passing tests in 4.554 seconds. The run used pending changes on base 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d. The SHA-256 of the log is af3406da3883e1916be8d3560448ddb0d03b873066d739412ac433e0161d3729.",
         "Chrome on loopback matched the latest command and the ordered history to the receipt. It matched redacted command text, exit codes and completion times in the API. It matched command text and exit codes in the display. It showed five commands for the first tix and one for the second. The phase and detail times were 108 and 171 ms for the first tix and 110 and 134 ms for the second. Both dashboard roots returned HTTP 404 for the sibling tix. The test rejected an altered exit code.",
         "The separate dashboard-226-exact-qa.jsonl run built the CLI and SQLite host from candidate fd08e6e0908acf4210bb69fba766d30c2de5a5aa. All 35 dashboard tests passed. Standalone Chrome on signed loopback reproduced five and one redacted records and sibling HTTP 404 from both readers. The existing browser fixture also passed on those binaries.",
-        "The loopback test denied a signed read outside both granted paths. It revoked both reader grants and denied signed reads of both fixture tix while the reader key remained available. After the dashboard processes stopped, credentials gc removed the reader lifecycle entry and its key from the temporary store." ;
+        "The loopback test denied a signed read outside both granted paths. It revoked both reader grants and denied signed reads of both fixture tix while the reader key remained available. After the dashboard processes stopped, credentials gc removed the reader lifecycle entry and its key from the temporary store.",
+        "The separate local receipt 226-dev-standalone-browser-confirmed.json has SHA-256 7ab2de1635abf039d8e33aa9f4df68ba17d7c9f99a07baad5ca8cb507d056f1e. The Dev browser views showed five commands and one command. Each view returned HTTP 404 for its sibling tix. The receipt records both parent grant revocations, HTTP 404 for a signed read of each fixture tix after revocation, and removal of the guest environment." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/crates/cli/src/dashboard/native_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py> ;
