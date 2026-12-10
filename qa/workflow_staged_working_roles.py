@@ -1,11 +1,14 @@
 """Verify signed staged working-role qualification on disposable SQLite and workerd."""
 
 import argparse
+from contextlib import closing, contextmanager
 import json
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep, time_ns
 
+from rdf_revision_index import project_db
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
@@ -39,7 +42,23 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, hints=False, keys=False, prepare=None):
+@contextmanager
+def reject_artifact_notification(host_state):
+    with closing(sqlite3.connect(project_db(host_state))) as conn:
+        conn.executescript(
+            "CREATE TRIGGER reject_working_submit_notification BEFORE INSERT ON workflow_handoff_notifications "
+            "WHEN NEW.transition LIKE '%#submit-transition' "
+            "BEGIN SELECT RAISE(ABORT, 'working submit notification write failed'); END;"
+        )
+    try:
+        yield
+    finally:
+        with closing(sqlite3.connect(project_db(host_state))) as conn:
+            conn.executescript("DROP TRIGGER reject_working_submit_notification;")
+
+
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
+                                    expire=False, hints=False, keys=False, rollback_state=None, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -146,6 +165,14 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     send("POST", attempt + "/events", {**submit, "start_event_id": "another-start"}, actor=3, status=409)
     send("POST", attempt + "/events", {**submit, "expected_sequence": start_sequence + 2}, actor=3, status=409)
     send("POST", attempt + "/events", submit, actor=2, status=403)
+    if rollback_state is not None:
+        before = send("GET", workflow, actor=3)
+        with reject_artifact_notification(rollback_state):
+            send("POST", attempt + "/events", submit, actor=3, status=500)
+            assert send("GET", workflow, actor=3) == before
+            send("GET", attempt + "/artifact/" + patch["sha256"], actor=3, status=404)
+        with closing(sqlite3.connect(project_db(rollback_state))) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM workflow_working_artifacts").fetchone() == (0,)
     committed_raw = send("POST", attempt + "/events", submit, actor=3, raw=True)
     committed = json.loads(committed_raw)
     assert send("GET", workflow)["workflow"]["state"] == BUILD + "committed"
@@ -218,13 +245,15 @@ def main():
     parser.add_argument("--expire", action="store_true")
     parser.add_argument("--hints", action="store_true")
     parser.add_argument("--keys", action="store_true")
+    parser.add_argument("--rollback", action="store_true")
     args = parser.parse_args()
     if args.expire and (args.reclaim or args.renew or args.reviews):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
-    def exercise(send):
-        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys)
+    def exercise(send, state):
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
+                                                   rollback_state=state if args.rollback else None)
         return stage_working_package(send)
     signer = build_signer()
     results = []
@@ -232,11 +261,11 @@ def main():
         root = Path(temp)
         if args.host in ("native", "both"):
             with native(root / "sqlite", executable=args.native_bin, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer)))
+                results.append(exercise(request(origin, signer), root / "sqlite"))
             print("SQLite signed 0.5 staging and pin fence passed")
         if args.host in ("workerd", "both"):
             with worker(root / "workerd", config=args.worker_config, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer)))
+                results.append(exercise(request(origin, signer), root / "workerd"))
             print("workerd signed 0.5 staging and pin fence passed")
     if len(results) == 2:
         assert results[0] == results[1]
