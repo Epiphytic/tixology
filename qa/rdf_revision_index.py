@@ -208,7 +208,6 @@ def check_upgrade(open_old, open_current, state, signer):
         assert signed_post(origin, signer, ROUTE + "/read", {
             **binding, "source": "old-stage", "version": 1, "part": 0,
         })["turtle"].encode() == part
-        advance(origin, "old-stage-index")
         advance(origin, "first-legacy-batch")
         assert signed_post(origin, signer, "/exports/turtle", export) == before
     progress = (

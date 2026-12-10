@@ -904,3 +904,19 @@ tx:keepStagedRdfRetryIdentity a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
     tx:recordedIn tx:stagedRdfCliRecoveryChange .
+
+tx:history tx:includes tx:rdfRevisionIndexRestartFixtureChange .
+
+tx:rdfRevisionIndexRestartFixtureChange a tx:Change ;
+    rdfs:label "Restore the partial backfill restart check in the RDF revision index fixture" ;
+    rdfs:comment "Remove the extra staged upload from the upgrade fixture. One staged upload advances the legacy source by one batch before the fixture stops the host.",
+        "This change corrects the verification fixture. The immutable revision index contract and its verification links still apply." ;
+    tx:affects tx:immutableRdfRevisionIndex ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d8f9b7956b4ab35002228b499741f00ef99c2960/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-c17e1de225c327f686da583186b76d8c1ae649d85cad35df68a03d1974eaff12> ;
+    tx:follows tx:immutableRdfRevisionIndexChange,
+        tx:stagedRdfValidationChange ;
+    tx:verification "The previous SQLite upgrade fixture found all 300 assertions before restart. With the correction, SQLite and local workerd both passed the upgrade from schema 44 to schema 57. Both hosts stopped at 256 assertions and reached 300 after restart. The explicit index rebuild also restored all 300 assertions and preserved the ordered part digests." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py> ;
+    tx:workItem "tixology-50l" .
