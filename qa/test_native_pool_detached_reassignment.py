@@ -1,6 +1,7 @@
 """Exercise the detached successor recovery fences with fixed observations."""
 from contextlib import closing
 from hashlib import sha256
+import importlib.util
 from pathlib import Path
 import json
 import os
@@ -130,6 +131,9 @@ class Recovery(unittest.TestCase):
     def test_review_recovery_refuses_loop_created_after_reservations(self):
         self.exercise_isolated_recovery(4, loop_conflict=True)
 
+    def test_review_recovery_refuses_distinct_live_claim_after_reservations(self):
+        self.exercise_isolated_recovery(4, late_claim=True)
+
     def test_five_builder_roster(self):
         self.exercise_isolated_recovery(6)
 
@@ -169,7 +173,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(lock.read_bytes(), b"fixture lock")
 
     def exercise_isolated_recovery(self, destination_number, *, held=False, lose_receipt=False,
-                                   loop_conflict=False):
+                                   loop_conflict=False, late_claim=False):
         guardian = Mock()
         guardian.builder_numbers = None
         if destination_number == 6:
@@ -207,7 +211,39 @@ class Recovery(unittest.TestCase):
         guardian.runtime.return_value = ("tix", {})
         guardian.expiry.activity_database.return_value = self.database
         guardian.expiry.settled.return_value = True
-        guardian.signed_status.return_value = self.status
+        live_binding = old_slot / "loop" / "distinct-claim" / "binding.json"
+        live_ticket = "distinct-slot-occupant"
+        live_generation = "3" * 64
+        claim_visible = False
+        if late_claim:
+            live_binding.parent.mkdir(parents=True)
+            live_binding.write_text(json.dumps(dict(
+                ticket=live_ticket, claim="4" * 64, generation=live_generation,
+                signer=self.old["owner"], origin=recovery.ORIGIN, project="tixology",
+            )))
+            guardian.common.binding_snapshot.side_effect = lambda path: json.loads(path.read_text())
+            guardian.common.unsettled.return_value = False
+            # This binding has no detached handoff journal.
+            release = SimpleNamespace(operation_matches=Mock(side_effect=AssertionError),
+                                      signed_release=Mock(side_effect=AssertionError))
+            spec = importlib.util.spec_from_file_location(
+                "expired_reassignment", ROOT / "integrations/native-pool/expired_reassignment.py",
+            )
+            expiry = importlib.util.module_from_spec(spec)
+            with unittest.mock.patch.dict(sys.modules, detached_release=release):
+                spec.loader.exec_module(expiry)
+            guardian.expiry.settled.side_effect = expiry.settled
+
+        def signed_status(_, ticket):
+            if ticket == self.ticket:
+                return self.status
+            self.assertEqual(ticket, live_ticket)
+            if claim_visible or (destination / recovery.RESERVATION).exists():
+                return dict(id=live_ticket, status="claimed", claimant=self.old["owner"],
+                            generation=live_generation, expires_at=40)
+            return dict(id=live_ticket, status="open")
+
+        guardian.signed_status.side_effect = signed_status
 
         retired_view_overrides = {}
 
@@ -314,7 +350,9 @@ with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop,
         bundle = old_slot / "prior.bundle"
         subprocess.run(["git", "-C", str(old_slot / "work"), "bundle", "create", str(bundle), "HEAD"],
                        check=True)
-        preserved = (ledger, self.database, identity, bundle)
+        preserved = (ledger, old_slot / "active.json", self.database, identity, bundle)
+        if late_claim:
+            preserved += (live_binding,)
         before = [path.read_bytes() for path in preserved]
         if destination_number == 6:
             for number in (4, 5):
@@ -420,6 +458,18 @@ with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop,
             guardian.start_idle.assert_not_called()
             self.assertFalse((old_slot / recovery.RESERVATION).exists())
             self.assertFalse((destination / recovery.RESERVATION).exists())
+        if late_claim:
+            claim_visible = True
+            for check in (True, False):
+                options.check = check
+                with self.assertRaisesRegex(ValueError, "original turn journals are unsettled"):
+                    recovery.recover(guardian, options, 11)
+                self.assertFalse((old_slot / recovery.RESERVATION).exists())
+                self.assertFalse((destination / recovery.RESERVATION).exists())
+                self.assertEqual([path.read_bytes() for path in preserved], before)
+                guardian.start_idle.assert_not_called()
+            options.check = True
+            claim_visible = False
         recovery.recover(guardian, options, 11)
         guardian.start_idle.assert_not_called()
         self.assertFalse(os.path.lexists(loop))
@@ -452,16 +502,20 @@ with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop,
                 return launch_once(marker, evidence, after_reservation)
 
             with unittest.mock.patch.object(recovery, "launch_once", side_effect=reserve):
-                with self.assertRaises(FileExistsError):
+                with self.assertRaisesRegex(ValueError, "reserved slot evidence changed"):
                     recovery.recover(guardian, options, 11)
             self.assertEqual((loop / "sentinel").read_text(), "late conflict")
+        elif late_claim:
+            with self.assertRaisesRegex(ValueError, "retained journals or activity changed"):
+                recovery.recover(guardian, options, 11)
+            self.assertFalse(os.path.lexists(loop))
         elif lose_receipt:
             with self.assertRaisesRegex(ValueError, "signed release evidence changed"):
                 recovery.recover(guardian, options, 11)
             self.assertFalse(os.path.lexists(loop))
         else:
             self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
-        if lose_receipt or loop_conflict:
+        if lose_receipt or loop_conflict or late_claim:
             guardian.start_idle.assert_not_called()
             self.assertEqual((old_slot / recovery.RESERVATION).read_bytes(),
                              (destination / recovery.RESERVATION).read_bytes())
@@ -469,7 +523,7 @@ with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop,
         with self.assertRaisesRegex(ValueError, "recovery fences"):
             recovery.recover(guardian, options, 11)
         self.assertEqual([path.read_bytes() for path in preserved], before)
-        if lose_receipt or loop_conflict:
+        if lose_receipt or loop_conflict or late_claim:
             return
         launch_identity = {"public_key": self.old["owner"], "state": str(state)}
         self.assertEqual(stat.S_IMODE(loop.stat().st_mode), 0o700)
@@ -556,7 +610,7 @@ class SignedRelease(unittest.TestCase):
     def test_exact_held_receipt_is_readable_only_by_successor(self):
         self.exercise_release(hold=True)
 
-    def exercise_release(self, *, hold):
+    def signed_host(self):
         mode = os.environ.get("DETACHED_RECOVERY_TEST_HOST")
         if not mode:
             self.skipTest("select a disposable signed host")
@@ -564,16 +618,16 @@ class SignedRelease(unittest.TestCase):
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         cli = Path(os.environ["DETACHED_RECOVERY_TEST_CLI"]).resolve(strict=True)
+        env = {name: value for name, value in os.environ.items() if not name.startswith("TIXOLOGY_")}
+        env.update(HOME=str(root), XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
         if mode == "native":
-            host = native(root / "server", executable=os.environ["DETACHED_RECOVERY_TEST_NATIVE"])
+            host = native(root / "server", executable=os.environ["DETACHED_RECOVERY_TEST_NATIVE"], environment=env)
         elif mode == "workerd":
             host = worker(root / "server", config=os.environ.get("DETACHED_RECOVERY_TEST_WORKER_CONFIG"))
         else:
             self.fail("use native or workerd")
         origin = self.enterContext(host)
-        env = {name: value for name, value in os.environ.items() if not name.startswith("TIXOLOGY_")}
-        env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT="tixology",
-                   XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
+        env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT="tixology")
 
         def call(actor, *args, body=None, cwd=root, check=True, isolated_state=None):
             return subprocess.run(
@@ -588,6 +642,86 @@ class SignedRelease(unittest.TestCase):
             args = ("--json", "-") if body is not None else ()
             return json.loads(call(actor, "request", method, route, *args, body=body).stdout)
 
+        return root, cli, origin, env, call, request
+
+    def test_four_historical_activity_rows_have_one_effect(self):
+        root, cli, origin, env, call, request = self.signed_host()
+        from qa.agent_activity import Outbox, send_action
+
+        signer = call(1, "pubkey").stdout.strip()
+        request(1, "POST", "/bootstrap", {"recipient": signer})
+        for ticket in ("historical", "slot-occupant"):
+            request(1, "POST", "/nodes", {
+                "id": ticket, "path": f"/task/recovery/{ticket}/", "title": ticket,
+            })
+        route = "/tasks/historical"
+        status_route = "/tasks/slot-occupant/status"
+        actions = f"{route}/actions"
+        old = request(1, "POST", f"{route}/claim", {"lease_seconds": 300})
+        observed_at = int(time.time())
+        scope = (origin, signer, "tixology")
+        box = Outbox(root / "outbox", "b" * 32)
+        run = box.begin(*scope, "historical", old["generation"], "codex", now=observed_at)
+
+        def send(path, body):
+            with unittest.mock.patch.dict(os.environ, TIXOLOGY_TURN_WORKSPACE=str(root)):
+                return send_action(str(cli), origin, scope[2], {**env, "TIXOLOGY_SECRET_KEY": f"{1:064x}"},
+                                   time.monotonic() + 10, path, body)
+
+        self.assertTrue(box.flush(*scope, send, run=run))
+        with box.database() as db:
+            db.execute("UPDATE sqlite_sequence SET seq=5893 WHERE name='queue'")
+        for command in ("rev_parse", "status", "rev_parse"):
+            self.assertTrue(box.record(run, [("git_command", {
+                "operation": command, "outcome": "success", "elapsed_ms": 1,
+            })], observed_at))
+        box.end(run, "success", now=observed_at)
+        with box.database() as db:
+            rows = db.execute("SELECT sequence, body FROM queue WHERE sequence >= 5894 ORDER BY sequence").fetchall()
+            registration, = db.execute("SELECT body FROM queue WHERE kind='registration'").fetchone()
+        self.assertEqual([sequence for sequence, _ in rows], [5894, 5895, 5896, 5897])
+        bodies = [json.loads(body) for _, body in rows]
+
+        def lose_response(path, body):
+            self.assertEqual((path, body), (actions, bodies[0]))
+            self.assertEqual(send(path, body), ("accepted", None))
+            return "pending", "transport_unavailable"
+
+        self.assertFalse(box.flush(*scope, lose_response, run=run))
+        page_route = f"{actions}?run_id={run}&limit=100"
+        committed = request(1, "GET", page_route)
+        later = request(1, "POST", f"{route}/force", {"lease_seconds": 300})
+        occupant = request(1, "POST", "/tasks/slot-occupant/claim", {"lease_seconds": 300})
+        self.assertEqual(len({claim["generation"] for claim in (old, later, occupant)}), 3)
+        later_status = request(1, "GET", f"{route}/status")
+        live_status = request(1, "GET", status_route)
+        self.assertEqual((live_status["status"], live_status["generation"]),
+                         ("claimed", occupant["generation"]))
+
+        self.assertTrue(box.flush(*scope, send, run=run))
+        self.assertEqual(box.deliveries(run)[-4:],
+                         [("git_command", "accepted", None),
+                          *[(kind, "undelivered", "action_stale_claim")
+                            for kind in ("git_command", "git_command", "run_end")]])
+        changed_binding = {**json.loads(registration), "generation": later["generation"]}
+        self.assertEqual(send(f"{actions}/runs", changed_binding),
+                         ("undelivered", "action_registration_conflict"))
+        for body in bodies[1:]:
+            self.assertEqual(send(actions, body), ("undelivered", "action_stale_claim"))
+        before = box.path.read_bytes()
+        self.assertTrue(box.flush(*scope, Mock(side_effect=AssertionError("terminal row replay"))))
+        self.assertEqual(box.path.read_bytes(), before)
+        self.assertEqual(request(1, "GET", f"{route}/status"), later_status)
+        self.assertEqual(request(1, "GET", status_route), live_status)
+        page = request(1, "GET", page_route)
+        self.assertEqual(page, committed)
+        self.assertIs(page["has_more"], False)
+        self.assertEqual([event["event_id"] for event in page["actions"][1:]],
+                         [bodies[0]["events"][0]["event_id"]])
+        self.assertTrue(all(event["binding"]["generation"] == old["generation"] for event in page["actions"]))
+
+    def exercise_release(self, *, hold):
+        root, _, _, _, call, request = self.signed_host()
         signers = {actor: call(actor, "pubkey").stdout.strip() for actor in (1, 2, 3)}
         request(1, "POST", "/bootstrap", {"recipient": signers[1]})
         for ticket, priority in (("predecessor", 10), ("ordinary", 0)):

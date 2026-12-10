@@ -453,16 +453,18 @@ def recover(guardian, options, now):
         return retained_terminal_activity(expiry.activity_database, old, original_environment, scope,
                                           original_read, now)
 
+    def stale_row_preserved():
+        database = expiry.activity_database(old["worktree"], original_environment)
+        return database and preserved_activity(database, old["owner"], *legacy_activity)
+
     if not journals_settled():
         raise ValueError("original turn journals are unsettled")
     if held:
         proof = terminal_proof()
         if not proof or sorted(row["sha256"] for row in proof) != sorted(approved_rows):
             raise ValueError("original activity differs from the approved terminal rows")
-    else:
-        database = expiry.activity_database(old["worktree"], original_environment)
-        if not database or not preserved_activity(database, old["owner"], *legacy_activity):
-            raise ValueError("original activity differs from the approved stale row")
+    elif not stale_row_preserved():
+        raise ValueError("original activity differs from the approved stale row")
 
     def require_release():
         if (read(receipt_route) != receipt or read(route) != view or status(old["ticket"]) != current
@@ -493,14 +495,13 @@ def recover(guardian, options, now):
         isolated["detached_launch_token"] = token
 
     def launch():
-        if held:
-            if not journals_settled() or terminal_proof() != proof:
-                raise ValueError("retained journals or activity changed before launch")
-            require_release()
-            if (json.loads(ledger.read_text()) != old or not local_fences(reserved=True)
-                    or any(path.is_symlink() or json.loads(path.read_text()) != evidence
-                           for path in (marker, destination_marker))):
-                raise ValueError("reserved slot evidence changed before launch")
+        if not journals_settled() or not (terminal_proof() == proof if held else stale_row_preserved()):
+            raise ValueError("retained journals or activity changed before launch")
+        require_release()
+        if (json.loads(ledger.read_text()) != old or not local_fences(reserved=True)
+                or any(path.is_symlink() or json.loads(path.read_text()) != evidence
+                       for path in (marker, destination_marker))):
+            raise ValueError("reserved slot evidence changed before launch")
         (destination / "loop").mkdir(mode=0o700)
         return guardian.start_idle(destination, options.destination_slot, isolated)
 
