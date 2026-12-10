@@ -18,9 +18,9 @@ pub(super) struct IntegrationTarget {
     host: String,
     owner: String,
     repository: String,
-    repository_id: String,
+    pub(crate) repository_id: String,
     #[serde(rename = "ref")]
-    target_ref: String,
+    pub(crate) target_ref: String,
 }
 
 #[cfg(feature = "workflow-role-preview")]
@@ -82,7 +82,7 @@ fn target_branch(value: &str) -> bool {
 
 #[cfg(feature = "workflow-role-preview")]
 impl IntegrationTarget {
-    fn validate(&self) -> Result<(), Failure> {
+    pub(crate) fn validate(&self) -> Result<(), Failure> {
         if self.provider == "github"
             && self.host == "github.com"
             && owner_slug(&self.owner)

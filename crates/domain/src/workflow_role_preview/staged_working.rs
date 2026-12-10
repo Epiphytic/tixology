@@ -13,6 +13,7 @@ use super::build_dispatch::BuildStart;
 
 mod builder_hold;
 mod expiry;
+mod integration;
 mod readback;
 mod renewals;
 mod resume;

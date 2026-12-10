@@ -325,6 +325,21 @@ impl Operation<'_> {
         Ok(())
     }
 
+    pub(super) fn working_integration_authority_used(&self, grant: &str) -> Result<bool, Failure> {
+        if self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflow_working_integration_authority'",
+            &[],
+        )?.is_empty() {
+            return Ok(false);
+        }
+        Ok(!self
+            .query(
+                "SELECT 1 FROM workflow_working_integration_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty())
+    }
+
     pub(super) fn designate_phase_authority(&self) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -339,6 +354,11 @@ impl Operation<'_> {
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
         self.reject_authorization_designated_grant(&grant)?;
         self.reject_coverage_designated_grant(&grant)?;
+        if self.working_integration_authority_used(&grant)? {
+            return Err(conflict(
+                "grant is already designated for a working integration role",
+            ));
+        }
         if live.tree != "task" || live.actions & APPROVE == 0 {
             return Err(Failure::bad_request(
                 "a workflow designation requires a task approve grant",

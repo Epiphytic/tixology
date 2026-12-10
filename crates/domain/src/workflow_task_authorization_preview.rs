@@ -256,6 +256,11 @@ impl Operation<'_> {
         for excluded in ["owner", "acceptance_actor"] {
             independent_of(&grant.recipient, &lineage, field(&context, excluded)?, None)?;
         }
+        if self.working_integration_authority_used(&input.grant)? {
+            return Err(conflict(
+                "grant is already designated for a working integration role",
+            ));
+        }
         if !self
             .query(
                 "SELECT 1 AS used FROM workflow_phase_authority WHERE grant_id = ?1

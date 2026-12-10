@@ -239,6 +239,12 @@ impl Operation<'_> {
                 "a review designation requires a task approve grant",
             ));
         }
+        if self.working_integration_authority_used(&grant)? {
+            return Err(Failure::new(
+                409,
+                "grant is already designated for an integration role",
+            ));
+        }
         if !self
             .query(
                 "SELECT 1 AS designated FROM workflow_integration_authority WHERE grant_id = ?1",
