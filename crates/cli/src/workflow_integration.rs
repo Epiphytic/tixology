@@ -390,6 +390,7 @@ struct Context {
     ontology_event_id: String,
     technical_event_id: String,
     authorization: Option<Authorization>,
+    invalidation: Option<observation::StagedWitness>,
 }
 
 #[derive(Deserialize)]
@@ -414,6 +415,11 @@ impl Context {
     fn validate_attempt(&self, attempt: i64) -> Result<IntegrationMethod> {
         let method = IntegrationMethod::for_digest(&self.workflow_digest)
             .ok_or("integration context does not match a supported preview digest")?;
+        self.validate_scope(attempt)?;
+        Ok(method)
+    }
+
+    fn validate_scope(&self, attempt: i64) -> Result<()> {
         if self.attempt != attempt
             || self.work_revision <= 0
             || self.base == self.head
@@ -434,7 +440,7 @@ impl Context {
         checked_oid(&self.base)?;
         checked_oid(&self.head)?;
         self.integration_target.validate()?;
-        Ok(method)
+        Ok(())
     }
 
     fn authorization(&self, event: &str, pr: &Decimal) -> Result<&Authorization> {

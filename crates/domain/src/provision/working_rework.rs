@@ -6,7 +6,8 @@ use crate::{
     Failure, Operation,
     forest::StoredNode,
     workflow_enrollment::EnrollmentBinding,
-    workflow_rework_preview::{ReworkBasis, ReworkBinding},
+    workflow_rework_preview::{ReworkBasis, ReworkBinding, ReworkKind},
+    workflow_role_preview::STAGED_INVALIDATING_ROLE,
 };
 
 const REWORK_STATE: &str = "https://tixology.dev/workflows/reviewed-build#rework-enrollment";
@@ -48,7 +49,6 @@ impl Operation<'_> {
         node: &StoredNode,
         builder: &str,
     ) -> Result<WorkingReworkIssuance<'a>, Failure> {
-        // The common validator only admits a review rejection for the working digest.
         let basis = input.basis()?;
         let (pin, phase) = self.enrollment_review(binding, node, builder)?;
         if pin["state"] != REWORK_STATE || phase["digest"] != binding.digest {
@@ -56,7 +56,7 @@ impl Operation<'_> {
         }
         let rejection = self
             .query(
-                "SELECT rejection.artifact_event_id, rejection.role, node.accepted_by
+                "SELECT rejection.artifact_event_id, rejection.role, rejection.actor, node.accepted_by
                    FROM workflow_working_rework_rounds rejection
                    JOIN nodes node ON node.id = rejection.task_id
                   WHERE rejection.task_id = ?1 AND rejection.round = ?2 AND rejection.event_id = ?3
@@ -75,6 +75,21 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(stale)?;
+        if (rejection["role"] == STAGED_INVALIDATING_ROLE)
+            != (basis.kind == ReworkKind::ChangedHead)
+        {
+            return Err(stale());
+        }
+        if basis.kind == ReworkKind::ChangedHead
+            && (rejection["actor"] == builder
+                || !self.query(
+                    "SELECT 1 FROM workflow_working_role_leases WHERE task_id = ?1 AND holder = ?2
+                       AND role = 'https://tixology.dev/workflows/reviewed-build#integrator'",
+                    &[json!(node.id), json!(builder)],
+                )?.is_empty())
+        {
+            return Err(Failure::forbidden());
+        }
         if rejection["accepted_by"] == builder {
             return Err(Failure::forbidden());
         }
@@ -167,11 +182,11 @@ impl Operation<'_> {
               WHERE binding.task_id = ?1 AND binding.round = ?2 AND binding.generation = ?3
                 AND binding.rejection_event_id = ?4 AND binding.digest = ?5
                 AND binding.work_revision = ?6 AND binding.issuer = ?7 AND binding.provision_key = ?8
-                AND binding.builder = ?9",
+                AND binding.builder = ?9 AND (binding.origin_role = ?10) = ?11",
             &[
                 json!(input.task), json!(basis.prior_attempt), json!(generation), json!(basis.event),
                 json!(input.digest), json!(input.revision), json!(self.req.principal), json!(key),
-                json!(builder),
+                json!(builder), json!(STAGED_INVALIDATING_ROLE), json!(i64::from(basis.kind == ReworkKind::ChangedHead)),
             ],
         )?.pop().ok_or_else(Failure::forbidden)?;
         let grants = response["grants"]

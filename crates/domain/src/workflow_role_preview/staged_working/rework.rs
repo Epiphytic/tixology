@@ -3,11 +3,16 @@ use serde_json::{Value, json};
 use tixology_workflow::{Evidence, Facts};
 
 use crate::{
-    Failure, Operation, authority::Grant, forest::StoredNode, validate_id,
-    workflow_enrollment::EnrollmentBinding, workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    Failure, Operation,
+    authority::Grant,
+    forest::StoredNode,
+    validate_id,
+    workflow_enrollment::EnrollmentBinding,
+    workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    workflow_rework_preview::{ReworkBasis, ReworkKind, present},
 };
 
-use super::{BUILDER, NS, WorkingEvent, stale};
+use super::{BUILDER, NS, STAGED_INVALIDATING_ROLE, WorkingEvent, stale};
 
 const REWORK_STATE: &str = "https://tixology.dev/workflows/reviewed-build#rework-enrollment";
 
@@ -19,8 +24,14 @@ struct WorkingEnrollment {
     expected_revision: i64,
     expected_sequence: u64,
     expected_binding_generation: i64,
-    rejected_attempt: i64,
-    rejection_event_id: String,
+    #[serde(default, deserialize_with = "present")]
+    rejected_attempt: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    rejection_event_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    invalidated_attempt: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    invalidation_event_id: Option<String>,
     enrollment_grant_id: String,
     idempotency_key: String,
 }
@@ -49,10 +60,18 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let input: WorkingEnrollment = self.parse()?;
         validate_id(&input.enrollment_grant_id)?;
-        validate_id(&input.rejection_event_id)?;
+        let basis = ReworkBasis::resolve(
+            (input.rejected_attempt, input.rejection_event_id.as_deref()),
+            (
+                input.invalidated_attempt,
+                input.invalidation_event_id.as_deref(),
+            ),
+            &input.workflow_digest,
+        )?;
+        validate_id(basis.event)?;
         if attempt != 1
             || input.expected_state != REWORK_STATE
-            || !(1..=7).contains(&input.rejected_attempt)
+            || !(1..=7).contains(&basis.prior_attempt)
             || input.expected_binding_generation < 1
         {
             return Err(stale());
@@ -70,19 +89,21 @@ impl Operation<'_> {
         if let Some(prior) =
             self.working_receipt(&node.id, &input.idempotency_key, false, "enroll-rework")?
         {
-            return Ok(input.receipt(prior));
+            return Ok(input.receipt(prior, basis));
         }
 
         let scope = self
             .current_working_replacement(&binding)?
             .ok_or_else(stale)?;
         if scope["generation"] != input.expected_binding_generation
-            || scope["round"] != input.rejected_attempt
+            || scope["round"] != basis.prior_attempt
             || scope["grant_id"] != grant.id
             || scope["recorded_at"]
                 .as_i64()
                 .is_none_or(|at| at > self.now_micros)
-            || scope["event_id"] != input.rejection_event_id
+            || scope["event_id"] != basis.event
+            || (scope["role"] == STAGED_INVALIDATING_ROLE)
+                != (basis.kind == ReworkKind::ChangedHead)
             || scope["sequence"]
                 .as_u64()
                 .and_then(|seq| seq.checked_add(1))
@@ -118,11 +139,11 @@ impl Operation<'_> {
             "INSERT INTO workflow_working_rework_enrollments
              (task_id, round, generation, digest, work_revision, builder, grant_id, event_id, recorded_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            &[json!(node.id), json!(input.rejected_attempt), json!(input.expected_binding_generation),
+            &[json!(node.id), json!(basis.prior_attempt), json!(input.expected_binding_generation),
               json!(binding.digest), json!(binding.revision), json!(self.req.principal),
               json!(input.enrollment_grant_id), json!(self.req.event_id), json!(self.now_micros)],
         )?;
-        Ok(input.receipt(self.record_working(&binding, &event, false)?))
+        Ok(input.receipt(self.record_working(&binding, &event, false)?, basis))
     }
 
     pub(super) fn current_working_replacement(
@@ -134,7 +155,7 @@ impl Operation<'_> {
                     rejection.event_id, rejection.sequence, rejection.round,
                     rejection.artifact_event_id, rejection.role, review.findings
              FROM workflow_working_rework_rounds rejection
-             JOIN workflow_working_reviews review ON review.task_id = rejection.task_id
+             LEFT JOIN workflow_working_reviews review ON review.task_id = rejection.task_id
                AND review.event_id = rejection.event_id
              JOIN workflow_working_rework_bindings scope ON scope.task_id = rejection.task_id
                AND scope.round = rejection.round AND scope.rejection_event_id = rejection.event_id
@@ -176,11 +197,19 @@ impl Operation<'_> {
 }
 
 impl WorkingEnrollment {
-    fn receipt(&self, mut receipt: Value) -> Value {
+    fn receipt(&self, mut receipt: Value, basis: ReworkBasis<'_>) -> Value {
         receipt["attempt"] = json!(1);
         receipt["role"] = json!(BUILDER);
-        receipt["rejected_attempt"] = json!(self.rejected_attempt);
-        receipt["rejection_event_id"] = json!(self.rejection_event_id);
+        match basis.kind {
+            ReworkKind::ReviewRejection => {
+                receipt["rejected_attempt"] = json!(basis.prior_attempt);
+                receipt["rejection_event_id"] = json!(basis.event);
+            }
+            ReworkKind::ChangedHead => {
+                receipt["invalidated_attempt"] = json!(basis.prior_attempt);
+                receipt["invalidation_event_id"] = json!(basis.event);
+            }
+        }
         receipt["binding_generation"] = json!(self.expected_binding_generation);
         receipt
     }

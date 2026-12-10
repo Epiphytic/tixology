@@ -18,7 +18,7 @@ use crate::{
 mod changed_head;
 mod closeout;
 
-pub(super) use changed_head::INVALIDATE_HEAD;
+pub(super) use changed_head::{INVALIDATE_HEAD, OpenPullObservation};
 pub(super) use closeout::CLOSEOUT;
 
 const INTEGRATOR: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
