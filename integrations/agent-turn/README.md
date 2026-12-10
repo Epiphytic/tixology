@@ -347,18 +347,32 @@ Deploy a service with the signed `GET /tasks/ID/intake` route before refreshing
 and using this plugin against that service. Older services return an error and
 leave the claim available for recovery.
 
-On a bound launch in Codex, Claude Code or Antigravity, the launcher reads
-every page of the current authorized ontology using the same signer as the
-claim. The host starts after the signed reads succeed and match its project,
-tix, live claim and effective revision. The host receives the effective
-assignment, all pages of authorized ontology, their source versions and the
-rules for the effective revision. A generic Codex worker starts with
-`tix claim-next --wait`. In a supervised launch, this command reads the
-assignment already bound by the supervisor. The startup hook gives selectors
-for the complete private snapshot and authorized repository specification,
-with separate labels for the current assignment and historical decisions.
-A worker starting manually without a claim uses the same command to wait in
-its enrolled worktree. Other bound Codex and Antigravity launches use their regular
+The supervisor requests linked project intake when the local CLI supports
+`tix claim-next --linked-intake`. The CLI checks the signed host capability
+before claiming and remembers the negotiated format in the private binding.
+Older CLI and host combinations use the existing paginated intake. Direct
+bound launches continue to accept that legacy envelope.
+
+Linked intake starts with one indexed neighborhood page scoped to the live
+claim. The assignment and acknowledged rules remain pinned to the work
+revision. The initial query reads current authorized source revisions from
+the project specification and linked repository modules. It tries a readable
+acknowledged reference first, otherwise the first indexed readable root.
+The default query follows reference edges outward for one hop. To continue,
+send the returned `selection` with the opaque `neighborhood.cursor` to the
+signed intake route. Further pages keep the same source revisions while
+rechecking the lease and read grants. A cursor expires at its original
+deadline even after a heartbeat. A new query uses the latest authorized
+revisions. The supervisor provides the first page and continuation command
+in the private startup snapshot. When the linked view is temporarily
+unavailable, the claim and pinned assignment are still available.
+
+The negotiated live view uses the index without exporting entire source
+bindings. First-assignment archival initialization retains the legacy
+snapshot for older readers. A generic Codex worker starts with
+`tix claim-next --wait`, which reads the current assignment for a supervised
+binding. A worker starting manually without a binding uses the same command
+to wait in its enrolled worktree. Other bound Codex and Antigravity launches use their regular
 startup hooks. Claude Code receives the data via its appended prompt file.
 The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
 secret catalogs and historical copies of the project ontology. The launcher

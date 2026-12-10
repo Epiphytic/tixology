@@ -589,7 +589,6 @@ pub(crate) fn dispatch(
             capabilities: _,
             linked_intake,
         } => {
-            let linked_intake = linked_intake && c.linked_intake_supported()?;
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
                 if turn_binding.is_some() || path == "-" || path.is_empty() {
                     return Err(input_error(
@@ -602,12 +601,14 @@ pub(crate) fn dispatch(
                 let principal = credentials
                     .working_principal(project)
                     .map_err(input_error)?;
+                let linked = (linked_intake || binding["intake_format"] == LINKED_INTAKE)
+                    && c.linked_intake_supported()?;
                 let claim = read_bound_claim(
                     &binding,
                     origin,
                     project,
                     &principal,
-                    linked_intake,
+                    linked,
                     |method, route| {
                         if method == Method::POST {
                             c.read_linked_intake(route)
@@ -624,6 +625,7 @@ pub(crate) fn dispatch(
                 print_json(&claim)?;
                 return Ok(None);
             }
+            let linked_intake = linked_intake && c.linked_intake_supported()?;
             let binding_owner = turn_binding
                 .as_ref()
                 .map(|_| credentials.working_principal(project))
@@ -661,6 +663,9 @@ pub(crate) fn dispatch(
                     binding["generation"] = json!(generation);
                     binding["origin"] = json!(origin);
                     binding["signer"] = json!(owner);
+                }
+                if claim["intake"]["format"] == LINKED_INTAKE {
+                    binding["intake_format"] = json!(LINKED_INTAKE);
                 }
                 write_reference(&path, &binding).map_err(committed_lease_error)?;
                 claim.as_object_mut().unwrap().remove("token");

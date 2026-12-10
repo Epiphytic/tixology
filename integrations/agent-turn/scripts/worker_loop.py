@@ -161,6 +161,9 @@ def claimed_context(binary, claim, binding, env):
     if (not isinstance(pinned, dict) or pinned.get("project") != project
             or type(revision) is not int or revision < 1 or pinned.get("revision") != revision
             or "next_cursor" not in pinned or pinned["next_cursor"] is not None
+            or not isinstance(pinned.get("rules"), list)
+            or claim.get("generation") != binding.get("generation")
+            or claim.get("context_route") != f"/tasks/{ticket}/context/linked"
             or claim.get("intake_route") != f"/tasks/{ticket}/intake/linked"):
         raise ValueError("linked intake has an incomplete or mismatched pinned assignment")
     if ("status" not in intake
@@ -173,7 +176,9 @@ def claimed_context(binary, claim, binding, env):
             and (intake.get("status") not in (404, 409, 422, 429, 503)
                  or not isinstance(intake.get("error"), str))):
         raise ValueError("invalid linked intake availability response")
-    return pinned, intake
+    exposed_context = {key: pinned[key] for key in ("revision", "rules", "detached_review_feedback")
+                       if key in pinned}
+    return exposed_context, intake
 
 
 def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None):

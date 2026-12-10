@@ -315,7 +315,7 @@ impl Operation<'_> {
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
         };
         let offset = context_offset(cursor, &cursor_for)?;
-        let feedback = if intake && cursor.is_none() {
+        let feedback = if (intake || !include_ontologies) && cursor.is_none() {
             self.detached_review_feedback(&task, token)?
         } else {
             None

@@ -189,6 +189,11 @@ def exercise(origin, directory, cli, upgrade=None):
     assert "decision_evidence" not in feedback
     assert decision["evidence"] not in context.read_text()
     assert selector in start_content(context)
+    if os.environ.get("TIXOLOGY_TEST_LINKED_INTAKE") == "1":
+        linked = json.loads(call(builder, ["claim-next", "--linked-intake"], binding=binding))
+        assert linked["intake"]["format"] == "rdf-neighborhood-v1"
+        assert linked["intake"]["status"] == 404
+        assert linked["context"]["detached_review_feedback"] == feedback
     send(predecessor, "GET", f"{route}/intake", ok=False)
     send(builder, "GET", f"{review}/receipts/decision-safe", ok=False)
 

@@ -136,19 +136,23 @@ class CodexFirstPrompt(unittest.TestCase):
                 "revision": 2, "context_route": "/tasks/probe/context/linked",
                 "intake_route": "/tasks/probe/intake/linked",
                 "context": {"project": "fixture", "revision": 2, "next_cursor": None,
-                            "rules": [{"id": "pinned"}]},
+                            "rules": [{"id": "pinned"}],
+                            "secrets": [{"label": "INTERNAL-CATALOG"}],
+                            "detached_review_feedback": {"status": "recorded", "builder_feedback": "Retest"}},
                 "intake": {"format": "rdf-neighborhood-v1", "project": "fixture",
                            "ticket": "probe", "claim_id": "current", "generation": "generation",
                            "revision": 2, "selection": {"root": "urn:fixture:root"},
                            "neighborhood": {"entities": [], "cursor": "opaque"}},
             }
             pinned, intake = claimed_context("/missing-cli", claim, binding, {})
+            self.assertNotIn("secrets", pinned)
             save_payload(context, {"task": claim["task"], "revision": 2,
                                    "context": pinned, "intake": intake})
             text = worker_content(context, binding)
             self.assertIn(".intake.neighborhood.entities", text)
             self.assertIn("request POST /tasks/probe/intake/linked --json -", text)
             self.assertIn("Pinned assignment and rules", text)
+            self.assertIn("jq '.context.detached_review_feedback'", text)
             self.assertNotIn(".project_ontologies[]", text)
             claim["intake"]["claim_id"] = "different"
             with self.assertRaisesRegex(ValueError, "linked intake"):

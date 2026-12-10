@@ -210,11 +210,11 @@ def handoff_guidance(snapshot):
     )
 
 
-def feedback_guidance(intake):
-    feedback = intake.get("detached_review_feedback")
+def feedback_guidance(section, *, name="intake"):
+    feedback = section.get("detached_review_feedback")
     if not feedback:
         return ""
-    command = 'jq \'.intake.detached_review_feedback\' "$TIXOLOGY_CLAIM_CONTEXT"'
+    command = f'jq \'.{name}.detached_review_feedback\' "$TIXOLOGY_CLAIM_CONTEXT"'
     if feedback.get("status") == "not_recorded":
         return (f"Read the reviewed artifact and decision identity with `{command}`. "
                 "Ask the coordinator for the requested changes before starting rework.\n")
@@ -235,7 +235,10 @@ def start_content(path):
             "Read a staged ontology on demand. The reader selects the version from "
             "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
-    return DATA_HEADER + handoff_guidance(snapshot) + feedback_guidance(snapshot.get("intake", {})) + read_guidance + content
+    feedback = feedback_guidance(snapshot.get("intake", {}))
+    if not feedback:
+        feedback = feedback_guidance(snapshot.get("context", {}), name="context")
+    return DATA_HEADER + handoff_guidance(snapshot) + feedback + read_guidance + content
 
 
 def brief_value(value):
@@ -286,7 +289,7 @@ def worker_content(path, binding):
                 )
         if handoff := handoff_guidance(snapshot):
             lines.append(handoff.rstrip())
-        if feedback := feedback_guidance(intake):
+        if feedback := feedback_guidance(snapshot["context"], name="context"):
             lines.append(feedback.rstrip())
         return "\n".join(lines)
 
