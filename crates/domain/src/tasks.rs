@@ -132,6 +132,55 @@ struct ClaimRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DirectClaimRequest {
+    lease_seconds: i64,
+    #[serde(default)]
+    linked_intake: bool,
+    #[serde(default, deserialize_with = "deserialize_exact_claim")]
+    exact: Option<ExactClaim>,
+}
+
+fn deserialize_exact_claim<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ExactClaim>, D::Error> {
+    ExactClaim::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExactClaim {
+    operation_id: String,
+    path: String,
+    signer: String,
+    grant: String,
+    version: i64,
+    previous_generation: PreviousGeneration,
+}
+
+// The field is required even when the task has no prior acquisition.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PreviousGeneration {
+    Known(String),
+    Absent(()),
+}
+
+impl PreviousGeneration {
+    fn as_deref(&self) -> Option<&str> {
+        match self {
+            Self::Known(generation) => Some(generation),
+            Self::Absent(()) => None,
+        }
+    }
+}
+
+struct ExactAcquisition {
+    input: ExactClaim,
+    digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HeartbeatRequest {
     token: String,
     lease_seconds: i64,
@@ -458,7 +507,7 @@ impl Operation<'_> {
             return Ok(Value::Null);
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-        let mut reply = self.claim(id, deadline, false, input.linked_intake)?;
+        let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
         self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         Ok(reply)
     }
@@ -509,13 +558,48 @@ impl Operation<'_> {
     }
 
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
-        let input: ClaimRequest = self.parse()?;
-        let mut reply = self.claim(
-            id,
-            self.lease_deadline(input.lease_seconds)?,
-            false,
-            input.linked_intake,
-        )?;
+        let input: DirectClaimRequest = self.parse()?;
+        let deadline = self.lease_deadline(input.lease_seconds)?;
+        if let Some(exact) = input.exact {
+            if input.linked_intake {
+                return Err(Failure::bad_request(
+                    "exact claim does not support linked_intake",
+                ));
+            }
+            let previous = exact.previous_generation.as_deref();
+            if !valid_sha256(&exact.operation_id)
+                || previous.is_some_and(|generation| !valid_sha256(generation))
+                || !(1..=MAX_SAFE_INTEGER).contains(&exact.version)
+            {
+                return Err(Failure::bad_request("invalid exact claim checkpoint"));
+            }
+            validate_principal(&exact.signer)?;
+            validate_id(&exact.grant)?;
+            if exact.signer != self.req.principal {
+                return Err(Failure::forbidden());
+            }
+            let fingerprint = json!([
+                id,
+                input.lease_seconds,
+                exact.path,
+                exact.signer,
+                exact.grant,
+                exact.version,
+                previous
+            ]);
+            let digest = format!("{:x}", Sha256::digest(fingerprint.to_string()));
+            return self.claim(
+                id,
+                deadline,
+                false,
+                false,
+                Some(ExactAcquisition {
+                    input: exact,
+                    digest,
+                }),
+            );
+        }
+        let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
         if reply["task"]["path"].is_string() {
             self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         }
@@ -529,13 +613,24 @@ impl Operation<'_> {
             self.lease_deadline(input.lease_seconds)?,
             true,
             input.linked_intake,
+            None,
         )?;
         self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         Ok(reply)
     }
 
-    fn claim(&self, id: &str, deadline: i64, force: bool, linked: bool) -> Result<Value, Failure> {
+    fn claim(
+        &self,
+        id: &str,
+        deadline: i64,
+        force: bool,
+        linked: bool,
+        exact: Option<ExactAcquisition>,
+    ) -> Result<Value, Failure> {
         let node = self.claimable_node(id)?;
+        if exact.is_some() && !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
         if self.detached_review_blocks_claim(id)? {
             return Err(not_ready());
         }
@@ -594,6 +689,14 @@ impl Operation<'_> {
             return Err(not_ready());
         }
         let (grant, lineage) = self.claim_authority(&node.path)?;
+        if let Some(exact) = &exact {
+            if let Some(reply) = self.check_exact_acquisition(&node, &grant, exact)? {
+                return Ok(reply);
+            }
+            if previous.is_some() {
+                return Err(not_ready());
+            }
+        }
         let lease = self
             .query(
                 "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at, generation, claim_grant_id, claim_lineage)
@@ -622,8 +725,9 @@ impl Operation<'_> {
         self.query(
             "INSERT INTO task_claim_acquisitions
              (generation, task_id, owner, previous_owner, previous_assignee, assignee,
-              claim_grant_id, claim_lineage, acquired_at, acquired_revision, forced)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              claim_grant_id, claim_lineage, acquired_at, acquired_revision, forced,
+              exact_operation_id, exact_request_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             &[
                 lease["generation"].clone(),
                 json!(id),
@@ -636,12 +740,85 @@ impl Operation<'_> {
                 json!(self.now_micros),
                 json!(acquired_revision),
                 json!(u8::from(force)),
+                json!(exact.as_ref().map(|exact| &exact.input.operation_id)),
+                json!(exact.as_ref().map(|exact| &exact.digest)),
             ],
         )?;
 
         self.audit_mutation("claim", &node.path, &grant)?;
+        if exact.is_some() {
+            return Ok(exact_lease_response(&node, &lease, acquired_revision));
+        }
         let task = self.task_response(id, &node, &state, "leased")?;
         Ok(lease_response(task, &lease))
+    }
+
+    fn check_exact_acquisition(
+        &self,
+        node: &StoredNode,
+        grant: &str,
+        exact: &ExactAcquisition,
+    ) -> Result<Option<Value>, Failure> {
+        if node.path != exact.input.path
+            || node.version != exact.input.version
+            || grant != exact.input.grant
+        {
+            return Err(not_ready());
+        }
+        let grant_row = self.live_grant(grant)?.ok_or_else(not_ready)?;
+        if grant_row.actions & (READ | CLAIM) != (READ | CLAIM) {
+            return Err(not_ready());
+        }
+        let task = self
+            .query(
+                "SELECT n.task_open, w.pending_revision,
+                        (SELECT generation FROM task_claim_acquisitions
+                         WHERE task_id = n.id ORDER BY rowid DESC LIMIT 1) AS last_generation
+                 FROM nodes n LEFT JOIN task_work_state w ON w.task_id = n.id WHERE n.id = ?1",
+                &[json!(node.id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        if task["task_open"] != 1 || !task["pending_revision"].is_null() {
+            return Err(not_ready());
+        }
+        let operation = self
+            .query(
+                "SELECT generation, exact_request_digest FROM task_claim_acquisitions
+                 WHERE owner = ?1 AND exact_operation_id = ?2",
+                &[json!(self.req.principal), json!(exact.input.operation_id)],
+            )?
+            .pop();
+        if let Some(operation) = operation {
+            if operation["exact_request_digest"] != exact.digest
+                || operation["generation"] != task["last_generation"]
+            {
+                return Err(not_ready());
+            }
+            let lease = self
+                .query(
+                    "SELECT l.token, l.expires_at, l.generation, l.claim_grant_id, a.acquired_revision
+                     FROM task_leases l JOIN task_claim_acquisitions a ON a.generation = l.generation
+                     JOIN task_work_state w ON w.task_id = l.task_id
+                     WHERE l.task_id = ?1 AND l.generation = ?2 AND l.owner = ?3
+                       AND l.claim_grant_id = ?4 AND l.expires_at > ?5
+                       AND w.effective_revision = a.acquired_revision",
+                    &[
+                        json!(node.id), operation["generation"].clone(), json!(self.req.principal),
+                        json!(grant), json!(self.req.now),
+                    ],
+                )?
+                .pop()
+                .ok_or_else(not_ready)?;
+            let revision = lease["acquired_revision"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            return Ok(Some(exact_lease_response(node, &lease, revision)));
+        }
+        if task["last_generation"].as_str() != exact.input.previous_generation.as_deref() {
+            return Err(not_ready());
+        }
+        Ok(None)
     }
 
     pub(super) fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
@@ -1156,6 +1333,12 @@ fn with_state(mut node: Value, assignee: Value, status: &str) -> Value {
 fn lease_response(task: Value, lease: &Value) -> Value {
     let claim = lease["token"].as_str().map(claim_id);
     json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"], "claim_id": claim, "generation":lease["generation"], "claim_grant_id":lease["claim_grant_id"]})
+}
+
+fn exact_lease_response(node: &StoredNode, lease: &Value, revision: i64) -> Value {
+    let mut response = lease_response(json!({"id": node.id, "path": node.path}), lease);
+    response["revision"] = json!(revision);
+    response
 }
 
 pub(super) fn claim_id(token: &str) -> String {
