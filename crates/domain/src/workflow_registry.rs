@@ -12,6 +12,13 @@ pub(super) const PHASE_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
 pub(super) const LIFECYCLE_PHASE_DIGEST: &str =
     "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13";
+pub(super) const LIFECYCLE_CLAIM_DIGEST: &str =
+    "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
+
+pub(super) fn staged_lifecycle_digest(digest: &str) -> bool {
+    matches!(digest, LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST)
+}
+
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 

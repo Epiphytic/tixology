@@ -28,20 +28,20 @@ const PUBLIC_DISPATCH: &str =
 
 #[derive(serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct BuildStart {
-    workflow_digest: String,
-    expected_revision: i64,
-    expected_state: String,
-    enrollment_grant_id: String,
-    lease_generation: i64,
-    lease_event_id: String,
-    idempotency_key: String,
+pub(super) struct BuildStart {
+    pub(super) workflow_digest: String,
+    pub(super) expected_revision: i64,
+    pub(super) expected_state: String,
+    pub(super) enrollment_grant_id: String,
+    pub(super) lease_generation: i64,
+    pub(super) lease_event_id: String,
+    pub(super) idempotency_key: String,
     #[serde(
         default,
         deserialize_with = "present_sequence",
         skip_serializing_if = "Option::is_none"
     )]
-    expected_sequence: Option<i64>,
+    pub(super) expected_sequence: Option<i64>,
 }
 
 fn present_sequence<'de, D: serde::Deserializer<'de>>(
@@ -178,6 +178,9 @@ impl Operation<'_> {
             return Err(Failure::bad_request(
                 "invalid workflow build start sequence",
             ));
+        }
+        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
+            return self.start_staged_builder(&node, attempt, &input);
         }
         if !build_dispatch_preview_digest(&input.workflow_digest) {
             return Err(stale());

@@ -272,7 +272,7 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
     rdfs:label "Staged admission for reviewed lifecycle preview packages" ;
     rdfs:comment "A project administrator can read the receipt with a signed GET to /projects/{project}/workflow/packages/{digest}/staged-admission. A missing receipt returns HTTP 404. A default build refuses the staged admission request and does not have the receipt route.",
         "Migration 0054 adds an append-only receipt table. The server stores the package and the staged admission receipt in one transaction. The receipt gives status staged, the workflow IRI, version, digest, actor, event_id, recorded_at and staged_qualification. A repeat with the same binding returns the first receipt.",
-        "Staged admission leaves general activation unavailable. For the predetermined-tree 0.3.0-preview package only, a matching build qualification, exact staged source and authorized explicit task acceptance allow a scoped preview pin. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.",
+        "Staged admission leaves general activation unavailable. For the predetermined-tree 0.3.0-preview and 0.4.0-preview packages, a matching build qualification, exact staged source and authorized explicit task acceptance allow a scoped preview pin. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.",
         "The staged_qualification object gives harness_revision, harness_sha256, engine_revision and engine_version. The QA driver hashes a versioned, sorted manifest of harness source inputs at the tested revision and verifies the checked-out files. The server compares the supplied identities with its configured build values and crate version. These checks establish equality to that configuration. Independent build provenance requires separate evidence. A missing build binding prevents staged admission.",
         "With workflow-role-preview, a project administrator can send a signed POST to /projects/{project}/workflow/packages with digest, turtle and staged_qualification. The request signature must identify the exact request bytes. The server checks the package digest and exact reviewed Turtle bytes against its admission catalog." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/144/files>,
@@ -281,6 +281,7 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
         tx:workflowLifecycleEnrollment,
         tx:workflowLifecycleFirstPhaseEvent,
         tx:workflowLifecycleStagedAdmissionChange,
+        tx:workflowStagedBuilderRoleLedger,
         tx:workflowPluginQualification,
         tx:workflowProjectActivation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
@@ -386,7 +387,7 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
     rdfs:comment "A preview host can store a staged admission receipt for each package. Managed activation requires separate qualification. See the staged lifecycle admission capability for the host checks.",
         "Build the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.",
         "The Turtle files declare boundary fixtures on their transitions. The tests use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.",
-        "The preview packages require separate managed host adapters. A build-qualified host can execute phase review and worktree enrollment for the predetermined-tree 0.3.0-preview package and write their notifications. The suggestion-pool lifecycle and predetermined-tree 0.4.0-preview stay staged only. Lease disposition, checkpoint storage and subsequent lifecycle transitions require other adapters.",
+        "The preview packages require separate managed host adapters. A build-qualified host can execute phase review and worktree enrollment for the predetermined-tree 0.3.0-preview package and write their notifications. The suggestion-pool lifecycle stays staged only. The qualified predetermined-tree 0.4.0-preview host also supports staged builder claim, pre-start expiry during re-claim and evidenced build start. Lease disposition, checkpoint storage and subsequent lifecycle transitions require other adapters.",
         "The selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.",
         "The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.",
         "The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment." ;
@@ -1205,13 +1206,30 @@ tx:workflowLifecycleBuilderClaimPreview a tx:Capability ;
     rdfs:label "Stage the predetermined-tree builder claim preview package" ;
     rdfs:comment "The predetermined-tree 0.4.0-preview package declares an automatic expire-builder-claim event. At the lease expiry boundary the selector can move supplied claimed state to ready under the hold-controller role. An active lease, stale revision or stale sequence prevents this selection.",
         "A build-qualified preview host stages the recognized source with a signed request. Its canonical package digest is 2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63 and the exact reviewed Turtle SHA-256 is a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641.",
-        "The staged receipt preserves the version and digest on replay. Host activation and task pinning for this digest remain unavailable. Existing task pins for 0.3.0-preview retain their original digest and state." ;
+        "The staged receipt preserves the version and digest on replay. An authorized acceptance can pin this digest on a build-qualified preview host. Managed activation remains unavailable. Existing task pins for 0.3.0-preview retain their original digest and state." ;
     rdfs:seeAlso tx:workflowLifecycleBuilderClaimPreviewChange,
         tx:workflowLifecycleEnrollment,
-        tx:workflowLifecyclePreviewPackages ;
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowStagedBuilderRoleLedger ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> .
+
+tx:workflowStagedBuilderRoleLedger a tx:Capability ;
+    rdfs:label "Claim and start a qualified staged lifecycle build" ;
+    rdfs:comment "A build-qualified preview host uses the exact predetermined-tree 0.4.0-preview pin after phase review and worktree enrollment. The signed builder lease request checks the exact current work revision, enrollment grant, prior generation, sequence and phase readiness. Scoped readback shows the available lease route, expected generation and next sequence to the enrolled builder. A blocked phase prerequisite removes the builder lease hint and identifies the blocker in the transition readback. With an eligible active lease, readback includes the current lease generation and claim event ID for build start.",
+        "When the previous pre-start lease has expired, an eligible replacement request selects the automatic expiry event and then the new claim. The caller supplies the next event sequence and receives the resulting claim sequence and lease generation. Schema 58 records the lease, append-only events, pin transition and notification atomically.",
+        "The signed start request on /tasks/{id}/workflow/attempts/1/start checks the current actor, enrolled grant, active lease generation and claim event, expected work revision and next sequence. It moves the pin from claimed to in-progress and records the start receipt and notification atomically. The database pin guard continues to require a matching ledger event for further state changes after start. Authorized exact replay returns historical receipt bytes. A changed body under the same actor request key, a stale sequence or generation, or a fresh start after lease expiry fails.",
+        "The staged ledger leaves ordinary claim routing and earlier preview receipts intact. Later artifact, hold and review adapters require further qualification." ;
+    rdfs:seeAlso tx:workflowLifecycleBuilderClaimPreview,
+        tx:workflowLifecycleEnrollment,
+        tx:workflowStagedBuilderRoleLedgerChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_claim.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0058_workflow_staged_role_ledger.sql> ;
+    tx:partOf tx:workflowLifecycleStagedAdmission ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> .
