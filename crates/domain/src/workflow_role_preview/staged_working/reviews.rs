@@ -89,17 +89,27 @@ impl Stage {
     }
 }
 
+pub(super) struct ReviewWitness<'a> {
+    pub(super) enrollment: &'a str,
+    pub(super) artifact_event: &'a str,
+    pub(super) ontology_event: &'a Value,
+    pub(super) grant_id: &'a str,
+}
+
 impl Operation<'_> {
     pub(super) fn working_review_evidence(
         &self,
         binding: &EnrollmentBinding,
         node: &StoredNode,
         stage: Stage,
-        enrollment: &str,
-        artifact_event: &str,
-        ontology_event: &Value,
-        grant_id: &str,
+        witness: ReviewWitness<'_>,
     ) -> Result<(Value, Value), Failure> {
+        let ReviewWitness {
+            enrollment,
+            artifact_event,
+            ontology_event,
+            grant_id,
+        } = witness;
         let grant = self
             .scoped_preview_review_grants(&node.path, stage.technical(), Some(grant_id))?
             .pop()
@@ -179,10 +189,12 @@ impl Operation<'_> {
             &binding,
             node,
             stage,
-            &input.enrollment_event_id,
-            &input.artifact_event_id,
-            &json!(input.ontology_event_id),
-            &input.review_grant_id,
+            ReviewWitness {
+                enrollment: &input.enrollment_event_id,
+                artifact_event: &input.artifact_event_id,
+                ontology_event: &json!(input.ontology_event_id),
+                grant_id: &input.review_grant_id,
+            },
         )?;
         if let Some(prior) =
             self.working_receipt(&binding.task, &input.idempotency_key, true, name)?
@@ -273,10 +285,12 @@ impl Operation<'_> {
             &binding,
             node,
             stage,
-            &input.enrollment_event_id,
-            artifact_id,
-            &attestation["ontology_event_id"],
-            &input.review_grant_id,
+            ReviewWitness {
+                enrollment: &input.enrollment_event_id,
+                artifact_event: artifact_id,
+                ontology_event: &attestation["ontology_event_id"],
+                grant_id: &input.review_grant_id,
+            },
         )?;
         if ["base", "head", "sha256"]
             .into_iter()

@@ -8,7 +8,10 @@ use crate::{
     workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
-use super::{BUILDER, NS, reviews::Stage};
+use super::{
+    BUILDER, NS,
+    reviews::{ReviewWitness, Stage},
+};
 
 impl Operation<'_> {
     pub(crate) fn add_working_step_readback(
@@ -271,10 +274,12 @@ impl Operation<'_> {
                 binding,
                 node,
                 stage,
-                enrollment,
-                artifact_id,
-                &ontology,
-                &grant.id,
+                ReviewWitness {
+                    enrollment,
+                    artifact_event: artifact_id,
+                    ontology_event: &ontology,
+                    grant_id: &grant.id,
+                },
             ) {
                 Ok(_) => {
                     let mut hints = serde_json::Map::new();
