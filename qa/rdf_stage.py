@@ -37,6 +37,7 @@ class Relay(ThreadingHTTPServer):
         self.continue_response = threading.Event()
         self.upload_id = None
         self.observations = []
+        self.legacy_rdf = False
 
     def hold_next(self, kind):
         self.interrupt = kind
@@ -49,10 +50,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def forward(self):
+        if self.server.legacy_rdf and self.command == "GET" and self.path.endswith(ROUTE):
+            self.server.observations.append(("GET", self.path, 404, 0, 0, 0))
+            self.send_error(404)
+            return
         upstream = self.server.upstream
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         headers = {name: value for name, value in self.headers.items()
                    if name.lower() not in {"connection", "transfer-encoding"}}
+        if (self.command == "POST" and self.server.interrupt == "before-commit"
+                and COMMIT_ROUTE.search(self.path)):
+            self.server.interrupt = None
+            self.server.interrupted.set()
+            self.server.continue_response.wait(timeout=30)
         with closing(http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=30)) as request:
             started = time.monotonic()
             request.request(self.command, self.path, body=data or None, headers=headers)
@@ -170,6 +180,94 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     post("operator", "/nodes", {"id": "rdf-qa", "path": "/task/rdf-qa/", "title": "RDF QA"})
     command("publisher", "import", "turtle", SPECIFICATION, "specification", "-",
             data=FIXTURE.encode(), quiet=True)
+    cas = ("import", "turtle", SPECIFICATION, "pinned-version", "-",
+           "--policy", "trust_import")
+    first = FIXTURE.encode()
+    changed = b"<urn:new> <urn:p> <urn:o> .\n"
+    command("publisher", *cas, "--expected-version", "0", data=first, quiet=True)
+    assert export("builder", SPECIFICATION, "pinned-version") == first
+    before = len(proxy.observations)
+    stale = command("publisher", *cas, "--expected-version", "0", data=changed, expect=1)
+    assert b"HTTP 409" in stale, stale
+    attempt = proxy.observations[before:]
+    assert any(row[1].endswith(ROUTE) and row[2] == 409 for row in attempt)
+    assert all(not row[1].endswith("/version") and "/parts/" not in row[1]
+               and not row[1].endswith("/imports") for row in attempt)
+    assert export("builder", SPECIFICATION, "pinned-version") == first
+    def replay_pinned(args, source, payload, version):
+        proxy.hold_next("commit")
+        with subprocess.Popen(
+            [cli, *args], cwd=state, env=signers["publisher"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        ) as child:
+            try:
+                child.stdin.write(payload)
+                child.stdin.close()
+                assert proxy.interrupted.wait(timeout=45), (
+                    child.stderr.read(2048) if child.poll() is not None else "pending commit receipt"
+                )
+                assert export("builder", SPECIFICATION, source) == payload
+                receipt = command("publisher", "request", "GET", f"{ROUTE}/{proxy.upload_id}")
+                assert receipt["version"] == version
+            finally:
+                child.kill()
+                child.wait(timeout=8)
+                proxy.continue_response.set()
+        before = len(proxy.observations)
+        assert command("publisher", *args, data=payload) == receipt["result"]
+        assert all(not row[1].endswith("/version") and "/parts/" not in row[1]
+                   for row in proxy.observations[before:])
+        assert export("builder", SPECIFICATION, source) == payload
+
+    replay_pinned((*cas, "--expected-version", "1", "--operation", "lost-version-commit"),
+                  "pinned-version", changed, 2)
+    replay_pinned(("import", "turtle", SPECIFICATION, "automatic-pinned", "-",
+                   "--expected-version", "0"), "automatic-pinned", changed, 1)
+
+    before = len(proxy.observations)
+    proxy.legacy_rdf = True
+    try:
+        unsupported = command("publisher", *cas, "--expected-version", "2", data=first, expect=1)
+        assert b"upgrade the service" in unsupported
+    finally:
+        proxy.legacy_rdf = False
+    assert [(row[0], row[2]) for row in proxy.observations[before:]] == [("GET", 404)]
+    assert export("builder", SPECIFICATION, "pinned-version") == changed
+    before = len(proxy.observations)
+    for flags in (["--expected-version", "-1"], ["--expected-version", "9007199254740991"],
+                  ["--expected-version", "2", "--preflight"]):
+        command("publisher", *cas, *flags, data=first, expect=1)
+    command("publisher", "import", "beads", "/task/", "pinned-version", "-",
+            "--expected-version", "2", data=b"", expect=1)
+    command("publisher", "import", "turtle", "/task/", "pinned-version", "-",
+            "--expected-version", "2", data=first, expect=1)
+    assert len(proxy.observations) == before
+
+    # Publish a competing revision after the pinned client's parts and
+    # validation succeed, but before its commit reaches the service.
+    proxy.hold_next("before-commit")
+    competing = b"<urn:winner> <urn:p> <urn:o> .\n"
+    with subprocess.Popen(
+        [cli, *cas, "--expected-version", "2"], cwd=state, env=signers["publisher"],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    ) as child:
+        try:
+            child.stdin.write(first)
+            child.stdin.close()
+            assert proxy.interrupted.wait(timeout=45), (
+                child.stderr.read(2048) if child.poll() is not None else "paused before commit"
+            )
+            command("publisher", *cas, data=competing, quiet=True)
+        finally:
+            proxy.continue_response.set()
+        assert child.wait(timeout=45) != 0
+        failure = child.stderr.read()
+        assert any(code in failure for code in (b"HTTP 404", b"HTTP 409")), failure
+    before = len(proxy.observations)
+    assert b"HTTP 409" in command("publisher", *cas, "--expected-version", "2", data=first, expect=1)
+    assert all("/parts/" not in row[1] and not row[1].endswith("/version")
+               for row in proxy.observations[before:])
+    assert export("builder", SPECIFICATION, "pinned-version") == competing
     initial = export("builder", SPECIFICATION, "specification")
     assert b"until commit" in initial
     binding_path = state / "binding.json"

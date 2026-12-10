@@ -351,6 +351,9 @@ enum Command {
         /// Give a deliberate new multipart Turtle publication a distinct retry identity
         #[arg(long, conflicts_with = "preflight")]
         operation: Option<String>,
+        /// Publish Turtle under /spec/ or /history/ at this source version (0 means absent)
+        #[arg(long, value_name = "VERSION", value_parser = clap::value_parser!(i64).range(0..9_007_199_254_740_991), conflicts_with = "preflight")]
+        expected_version: Option<i64>,
     },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
@@ -934,6 +937,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
         base,
         preflight,
         operation,
+        expected_version,
     } = command
     else {
         return Ok(None);
@@ -953,6 +957,15 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
     }
     if operation.is_some() && format != "turtle" {
         return Err("--operation requires turtle input".into());
+    }
+
+    if expected_version.is_some() {
+        if format != "turtle" {
+            return Err("--expected-version requires turtle input".into());
+        }
+        if !destination.starts_with("/spec/") && !destination.starts_with("/history/") {
+            return Err("--expected-version requires a destination in /spec/ or /history/".into());
+        }
     }
 
     let mut metadata = json!({"destination": destination, "source": source});
@@ -976,6 +989,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
             }))));
         }
         if operation.is_none()
+            && expected_version.is_none()
             && let Some(content) = rdf_preflight::legacy_content(&raw, base.as_deref())?
         {
             envelope["content"] = content.as_ref().into();
@@ -993,7 +1007,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
             validate_id(operation)?;
             metadata["operation"] = operation.as_str().into();
         }
-        return rdf_import::StagedImport::new(metadata, packed)
+        return rdf_import::StagedImport::new(metadata, packed, *expected_version)
             .map(ImportPreparation::Stage)
             .map(Some);
     }
