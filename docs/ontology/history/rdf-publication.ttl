@@ -809,7 +809,9 @@ tx:history tx:includes tx:committedRdfSourceChecksumChange .
 
 tx:committedRdfSourceChecksumChange a tx:PullRequest ;
     tx:number 179 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:289de6be5c0858fc3350b6cf7a249dda1299ecad ;
+    tx:mergedAt "2026-12-10T00:48:17Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/179> ;
     rdfs:label "feat(api): expose verified committed RDF checksums" ;
     rdfs:comment "Store server-verified part commitments against the committed source version. Provide a payload-free signed lookup, a verified exact-version part read and bounded backfill for retained revisions.",
@@ -837,3 +839,22 @@ tx:attestStoredRdfTransportIdentity a tx:Decision ;
     tx:affects tx:committedRdfSourceChecksum ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_checksum.rs> ;
     tx:recordedIn tx:committedRdfSourceChecksumChange .
+
+tx:history tx:includes tx:explicitRdfSourceVersionPublicationChange .
+
+tx:explicitRdfSourceVersionPublicationChange a tx:Change ;
+    rdfs:label "Support explicit expected versions on staged RDF imports" ;
+    rdfs:comment "Carry the caller's source revision through the staged import so the signed begin and commit can fence against concurrent publication. A lost successful reply can recover its original receipt by replaying the same operation and version.",
+        "Even a small conditional upload uses the existing staged protocol. Without its capability, report the upgrade requirement and preserve the source." ;
+    tx:affects tx:explicitRdfSourceVersionPublication,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c4> ;
+    tx:follows tx:committedRdfSourceChecksumChange,
+        tx:resumableRdfPublicationChange ;
+    tx:verification "Run qa/rdf_stage.py on signed SQLite and local workerd fixtures. The installed CLI failed the new expected-version case. The candidate passed zero-version publication, stale rejection, lost reply replay, the competing commit case and the legacy capability read. Both hosts returned the same specification, scoped worker specification and history bytes.",
+        "Both broader signed runs transferred 74 successful parts with a largest raw part of 49,146 bytes. Median part requests were 44.1 ms on SQLite and 21.01 ms on workerd. The locked CLI binary tests passed 187 cases with 16 existing cases ignored." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> ;
+    tx:workItem "rdf-publication-c4" .
