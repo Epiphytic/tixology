@@ -2023,6 +2023,129 @@ mod scheduler_tests {
         assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    #[ignore = "requires the compile-time lifecycle qualification binding"]
+    fn staged_lifecycle_digest_pins_and_accepts_phase_once() {
+        let harness_revision = option_env!("TIXOLOGY_LIFECYCLE_HARNESS_REVISION").unwrap();
+        let harness_sha256 = option_env!("TIXOLOGY_LIFECYCLE_HARNESS_SHA256").unwrap();
+        let engine_revision = option_env!("TIXOLOGY_LIFECYCLE_ENGINE_REVISION").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().to_owned()).unwrap();
+        let operator = "a".repeat(64);
+        let reviewer = "b".repeat(64);
+        let mut id = 0;
+        let mut call = |method: &str, route: &str, principal: &str, body: Value| {
+            id += 1;
+            store
+                .request(
+                    "lifecycle-test",
+                    Request {
+                        method: method.into(),
+                        route: route.into(),
+                        principal: principal.into(),
+                        operator: operator.clone(),
+                        body: body.to_string().into_bytes(),
+                        event_id: format!("{id:064x}"),
+                        now: 100,
+                        valid_until: i64::MAX,
+                    },
+                    None,
+                )
+                .unwrap()
+        };
+        const DIGEST: &str = "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13";
+        const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+        for (route, body) in [
+            ("/bootstrap", json!({"recipient":operator})),
+            ("/phases", json!({"id":"release","path":"/task/release/"})),
+            (
+                "/nodes",
+                json!({"id":"lifecycle","path":"/task/release/lifecycle/","title":"Lifecycle"}),
+            ),
+            (
+                "/grants",
+                json!({"id":"reviewer","parent_id":"root-task","recipient":reviewer,
+                "branch":"/task/","actions":["read","approve"],"delegable":false}),
+            ),
+            ("/phases/authority", json!({"grant":"reviewer"})),
+        ] {
+            assert_eq!(call("POST", route, &operator, body).unwrap().status, 201);
+        }
+        call(
+            "POST",
+            "/phases/release/accept",
+            &operator,
+            json!({"tasks":[]}),
+        )
+        .unwrap();
+        call("POST", "/workflow/packages", &operator, json!({
+            "digest": DIGEST,
+            "turtle": include_str!("../../workflow/packages/predetermined-tree-lifecycle-preview.ttl"),
+            "staged_qualification": {
+                "harness_revision": harness_revision, "harness_sha256": harness_sha256,
+                "engine_revision": engine_revision, "engine_version": "0.1.0",
+            }
+        })).unwrap();
+        call(
+            "POST",
+            "/tasks/lifecycle/accept",
+            &operator,
+            json!({"workflow_digest":DIGEST}),
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "cannot pin staged lifecycle: {} {}",
+                error.status, error.body
+            )
+        });
+        let workflow = call("GET", "/tasks/lifecycle/workflow", &reviewer, Value::Null)
+            .unwrap()
+            .body;
+        let mut body = json!({
+            "workflow_digest":DIGEST, "transition":format!("{BUILD}accept-phase-transition"),
+            "expected_state":format!("{BUILD}design-scoped"), "expected_revision":workflow["work_revision"],
+            "expected_sequence":2, "idempotency_key":"phase-review",
+        });
+        let route = "/tasks/lifecycle/workflow/events";
+        let denied = call("POST", route, &reviewer, body.clone()).err().unwrap();
+        assert_eq!(denied.status, 409);
+        body["expected_sequence"] = json!(1);
+        let db = Connection::open(store.path("lifecycle-test")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_fixture_notification BEFORE INSERT ON workflow_handoff_notifications
+             BEGIN SELECT RAISE(ABORT, 'fixture notification write failed'); END;",
+        ).unwrap();
+        assert_eq!(
+            call("POST", route, &reviewer, body.clone())
+                .err()
+                .unwrap()
+                .status,
+            500
+        );
+        let after_failure = call("GET", "/tasks/lifecycle/workflow", &reviewer, Value::Null)
+            .unwrap()
+            .body;
+        assert_eq!(after_failure, workflow);
+        db.execute_batch("DROP TRIGGER reject_fixture_notification")
+            .unwrap();
+        let receipt = call("POST", route, &reviewer, body.clone()).unwrap().body;
+        assert_eq!(receipt["sequence"], 1);
+        assert_eq!(receipt["to_state"], format!("{BUILD}enrollment"));
+        assert_eq!(call("POST", route, &reviewer, body).unwrap().body, receipt);
+        for table in [
+            "workflow_transition_receipts",
+            "workflow_handoff_notifications",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1, "{table}");
+        }
+    }
+
     #[test]
     fn rdf_part_indexes_a_set_before_commit() {
         use tixology::rdf::packing::pack_v1;
