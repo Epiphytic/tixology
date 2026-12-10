@@ -19,7 +19,8 @@ impl Operation<'_> {
         steps: &mut Value,
     ) -> Result<(), Failure> {
         let entry = match stage.strip_prefix(NS) {
-            Some("ready" | "claimed") => ("claim-build", "leases"),
+            Some("ready") => ("claim-build", "leases"),
+            Some("claimed") => ("expire-builder-claim", "leases"),
             Some("in-progress") => ("submit", "attempts/1/events"),
             Some("committed") => ("dispatch-artifact", "attempts/1/dispatch"),
             Some("ontology-ready") => ("claim-ontology-review", "review-leases"),
@@ -102,7 +103,14 @@ impl Operation<'_> {
                     step["unavailable"] = json!("eligible_review_grant_or_lease_required");
                     continue;
                 }
-            } else if matches!(name.as_str(), "claim-build" | "start-build" | "submit") {
+            } else if matches!(
+                name.as_str(),
+                "claim-build" | "expire-builder-claim" | "start-build" | "submit"
+            ) {
+                let claim = matches!(name.as_str(), "claim-build" | "expire-builder-claim");
+                if name == "expire-builder-claim" {
+                    step["automatic"] = json!(true);
+                }
                 let Some(enrollment) = self.working_builder_grant(node, &binding)? else {
                     step["unavailable"] = json!("builder_enrollment_required");
                     continue;
@@ -112,7 +120,7 @@ impl Operation<'_> {
                 let active = lease
                     .as_ref()
                     .is_some_and(|lease| lease.effective_expires_at > now);
-                if (name == "claim-build") == active {
+                if claim == active {
                     step["unavailable"] = json!(if active {
                         "lease_active"
                     } else {
@@ -121,7 +129,7 @@ impl Operation<'_> {
                     continue;
                 }
                 step["grant_id"] = json!(enrollment);
-                if name == "claim-build" {
+                if claim {
                     step["expected_generation"] =
                         json!(lease.as_ref().map_or(0, |lease| lease.generation));
                 } else if let Some(lease) = lease {

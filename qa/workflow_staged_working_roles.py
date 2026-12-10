@@ -105,9 +105,16 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     claim_raw = send("POST", workflow + "/leases", claim, actor=3, raw=True)
     lease = json.loads(claim_raw)
     if reclaim:
+        if hints:
+            steps = send("GET", workflow, actor=3)["steps"]
+            expiry = next(step for step in steps if step["transition"] == BUILD + "expire-builder-claim-transition")
+            assert expiry["automatic"] is True and expiry["unavailable"] == "lease_active"
         sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
         send("POST", attempt + "/start", {**start_body(DIGEST, revision, grant, lease, "expired-start"),
              "expected_state": BUILD + "claimed", "expected_sequence": 4}, actor=3, status=409)
+        if hints:
+            expiry = check_route("expire-builder-claim", 3, workflow + "/leases", 4)
+            assert expiry["expected_generation"] == 1 and expiry["automatic"] is True
         lease = send("POST", workflow + "/leases", {**claim, "expected_state": BUILD + "claimed",
                      "expected_sequence": 4, "expected_generation": 1, "lease_seconds": 60,
                      "idempotency_key": "replacement-claim"}, actor=3)
@@ -249,7 +256,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
 
 def record_prior_state(send, state):
     earlier = retain_previous_pin(send)
-    claim_new_package(send, state, previous_pin=earlier)
+    claim_new_package(send, state, previous_pin=earlier, expected_schema=59)
     node = PROJECT + "/tasks/claim-admission-candidate/workflow"
     pin = send("GET", node, actor=3)
     assert pin["workflow"]["state"] == BUILD + "in-progress"
