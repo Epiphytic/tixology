@@ -10,38 +10,40 @@ tx:slotTwoReservedAdmissionQualificationChange a tx:PullRequest ;
     tx:state "draft" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/218> ;
     rdfs:label "feat(pool): qualify a reserved Slot 2 intake" ;
-    rdfs:comment "Draft PR 218 adds a read-only dry qualification at product revision 41e4125743a15746c069c85bbea4d010f016b1b4 on actual base 994f47ab62638f3594b0c6633494ad73ea15c3ce. This entry also records the review of the two repository ontology graphs.",
-        "The saved fresh signed eligibility read found zero permitted ready tix across five scopes. The Slot 2 coordinator reservation keeps ordinary dispatch stopped.",
+    rdfs:comment "Draft PR 218 adds a read-only check for the existing Slot 2 reservation. The reviewed product revision is 3b34962e048153b195fe2775bd6721b997c1dce0. The base is PR 217 merge 46a13bf92a0f61186b66a553d6de9de7fb206c76. This entry also records the review of the two repository ontology graphs.",
+        "The rework uses the installed guardian and enrolled Tix identities to read signed readiness, status, coordinator turns and detached release receipts. It checks the retained process state, the original pending journal and the independent destination. It repeats the signed and local reads before it returns.",
         "Signed custody comment 2088 records the coordinator as the exact successor for the fail-closed investigation. It keeps the W2a review gate separate and leaves Slot 2 reattachment pending an operations-verified checkpoint. The guardian ledger identifies dashboard generation 69109bc0. The active marker identifies W2a generation 21c98edc. Keep both records under their separate custody controls.",
         "Signed custody comment 1910 reserves the dashboard generation, its checkout and the undelivered RDF A3 row. Comment 1930 supplies the checkpoint for that investigation hold. The retained RDF A3 idle checkpoint has settled_wait=false. The earlier isolated launcher refers to a prior guardian process and has used its one-use authorization.",
-        "The disposable adapter starts an inert child once in a separate Git worktree and XDG state directory. It drops the response after it writes the signed fixture receipt. The operator verifies the receipt. The adapter refuses a second start. Live admission remains pending fresh signed Dev evidence for an eligible tix and a reviewed isolated launcher." ;
+        "Matching evidence gives exact_start_unsupported. The detached release receipt supplies evidence for the idle predecessor. The coordinator keeps custody of Slot 2. An authorized production launcher for the exact tix and proof of a new start remain pending." ;
     tx:affects tx:observeCoordinatorReservedNativeSlot,
         tx:qualifySlotTwoReservedAdmission,
         tx:repositoryOntologies ;
-    tx:evidence commit:41e4125743a15746c069c85bbea4d010f016b1b4,
-        commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
+    tx:evidence commit:3b34962e048153b195fe2775bd6721b997c1dce0,
+        commit:46a13bf92a0f61186b66a553d6de9de7fb206c76,
         <https://github.com/Epiphytic/tixology/pull/218>,
-        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/README.md#qualify-the-existing-slot-2-fence-offline>,
-        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/README.md#check-the-slot-2-reservation-in-dry-mode>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/slot2_qualification.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1909>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1929>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-fail-closed-after-dashboard-release-20261209/turns?after=2087> ;
     tx:follows tx:nativePoolCoordinatorReservationObservationChange,
         tx:nativePoolReviewedReassignmentLoopInitializationChange ;
-    tx:verification "Run python3 -B -m unittest discover -s qa -p test_native_pool_slot2_qualification.py in the product checkout. In the first local RED run, eight tests ran and the operator calls failed because slot2_qualification.py was absent. In the nine-test RED run, stale authorization in reconciliation gave authorization_unverified. The test expected response_unknown. The final local run passed all nine tests with the disposable adapter.",
+    tx:verification "The local run of python3 -B -m unittest discover -s qa -p test_native_pool_slot2_qualification.py passed all 19 tests. The tests use local Git repositories, SQLite journals and signed-read fixtures. Two matching runs give exact_start_unsupported and preserve the reservation and original journal. The tests also reject changed reads, wrong task or coordinator records, receipt mismatches and unsafe local state.",
         "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository ontology graphs." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-slot2-fail-closed-after-dashboard-release-20261209",
         "pool-slot2-detached-release-checkpoint-69109bc0" .
 
 tx:keepCoordinatorFenceDuringSlotTwoDryQualification a tx:Decision ;
     rdfs:label "Keep the Slot 2 coordinator reservation during qualification" ;
-    rdfs:comment "Keep the historical reservation, checkout and outbox in custody. Keep the dashboard and W2a generations in separate records. Bind the signed coordinator authorization to the exact ready tix and to both sample digests. Use the signed disposable start receipt to check readback after a lost response. Keep the attempt unresolved when the receipt cannot be verified." ;
+    rdfs:comment "Keep the historical reservation, checkout and outbox in custody. Keep the dashboard and W2a generations in separate records. Use the reserved enrollment to read the exact ready tix and the configured coordinator turn. Check the idle predecessor with its own detached release receipt and current detached view. Keep the slot blocked after the dry checks pass. Require a separate exact-tix launcher and signed proof of a new start for later admission." ;
     tx:affects tx:observeCoordinatorReservedNativeSlot,
         tx:qualifySlotTwoReservedAdmission ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py#L98>,
-        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py#L172>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/slot2_qualification.py#L219-L243>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/slot2_qualification.py#L336-L355>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/README.md#check-the-slot-2-reservation-in-dry-mode>,
+        <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/qa/test_native_pool_slot2_qualification.py#L174-L183>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1909>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-fail-closed-after-dashboard-release-20261209/turns?after=2087> ;
     tx:recordedIn tx:slotTwoReservedAdmissionQualificationChange .
