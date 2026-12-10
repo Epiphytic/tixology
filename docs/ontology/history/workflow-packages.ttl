@@ -2985,7 +2985,9 @@ tx:history tx:includes tx:workflowStagedBuilderRoleLedgerChange .
 
 tx:workflowStagedBuilderRoleLedgerChange a tx:PullRequest ;
     tx:number 185 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d50d05eec1d1d159451a9eac0e919631c9b254b0 ;
+    tx:mergedAt "2026-12-10T01:21:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/185> ;
     rdfs:label "feat(workflow): claim and start staged lifecycle builds" ;
     rdfs:comment "Add a task-scoped lease and event ledger for the build-qualified predetermined-tree 0.4.0-preview package. It can revisit the claim transition after the selector expires an earlier lease while preserving immutable phase and enrollment receipts.",
@@ -3005,3 +3007,28 @@ tx:workflowStagedBuilderRoleLedgerChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
     tx:workItem "workflow-handoffs-2a" .
+
+tx:history tx:includes tx:historicalWorkflowPinFixtureChange .
+
+tx:historicalWorkflowPinFixtureChange a tx:PullRequest ;
+    tx:number 186 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/186> ;
+    rdfs:label "Build the native workflow pin fixture with historical migrations" ;
+    rdfs:comment "On the PR 185 merge commit, the ordinary native pin migration test failed during the second upgrade. Migration 0058 tried to create workflow_staged_builder_leases, which remained in the test database after the rollback to schema 24.",
+        "The test creates a separate schema 23 SQLite database for the historical receipt check. It applies migration 0024 and inserts the receipt. The schema 24 trigger updates the pin. The test applies the remaining migrations and checks exact replay.",
+        "In the shared rollback fixture, remove the schema 58 guards from the transition receipt and pin tables first. Remove the staged role event table before the staged builder lease table. This lets the workerd fixture restore the older schema before it applies the newer migrations again." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowPinMigration,
+        tx:workflowRuntimePinning ;
+    tx:evidence commit:d50d05eec1d1d159451a9eac0e919631c9b254b0,
+        commit:7bb3a2192579a07e78de4ecb9bb94ffd919bb1a2,
+        <https://github.com/Epiphytic/tixology/pull/185> ;
+    tx:follows tx:legacyWorkflowUpgradeFixtureChange,
+        tx:workflowStagedBuilderRoleLedgerChange ;
+    tx:verification "The baseline native test reported 'table workflow_staged_builder_leases already exists'. The native test checks the restored receipt, pin generation and exact replay after upgrade. The local workerd tests use the shared rollback fixture." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
