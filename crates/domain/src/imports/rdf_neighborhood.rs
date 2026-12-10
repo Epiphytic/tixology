@@ -444,7 +444,11 @@ impl Operation<'_> {
             let initial: ReadRanges =
                 serde_json::from_str(&session.initial_ranges).map_err(|_| Failure::internal())?;
             let ranges = range_intersection(&initial, &current);
-            let sources = self.retained_neighborhood_sources(&session.source_revisions, &ranges)?;
+            let sources = self.retained_neighborhood_sources(
+                &session.source_revisions,
+                &ranges,
+                intake.is_some(),
+            )?;
             (
                 sources,
                 ranges,
@@ -582,17 +586,19 @@ impl Operation<'_> {
         &self,
         sources: &str,
         ranges: &ReadRanges,
+        intake: bool,
     ) -> Result<Vec<String>, Failure> {
         self.query(
             "SELECT revision.id FROM json_each(?1) AS snapshots
              JOIN rdf_index_revisions AS revision ON revision.id=snapshots.value
-             WHERE revision.ready=1 AND revision.adjacency_ready=1 AND revision.retired=0
+             WHERE revision.adjacency_ready=1
+               AND ((revision.ready=1 AND revision.retired=0) OR (?3=1 AND revision.retired=1))
                AND EXISTS (
                  SELECT 1 FROM json_each(?2) AS branch
                  WHERE revision.destination>=branch.value->>0 AND revision.destination<branch.value->>1
                )
              ORDER BY snapshots.key",
-            &[json!(sources), json!(json!(ranges).to_string())],
+            &[json!(sources), json!(json!(ranges).to_string()), json!(i64::from(intake))],
         )?.into_iter().map(|row| {
             row["id"].as_str().map(str::to_owned).ok_or_else(Failure::internal)
         }).collect()

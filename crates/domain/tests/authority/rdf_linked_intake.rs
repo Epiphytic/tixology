@@ -108,3 +108,109 @@ fn signed_linked_intake_negotiates_scoped_indexed_pages_without_changing_legacy_
     }
     assert!(cursor.is_null());
 }
+
+#[test]
+fn linked_intake_cursor_pins_old_inline_heads_until_its_original_expiry() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":"Linked RDF"}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/repository/",
+        "moving",
+        "<urn:fixture:intake> <urn:fixture:related> <urn:fixture:old> .\n\
+         <urn:fixture:old> <urn:fixture:label> \"old\" .",
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+    let input = json!({
+        "root":ROOT_IRI,"predicates":[RELATION],"direction":"outgoing","depth":1,"page_size":1,
+    });
+    let linked = host.invoke(ROOT, "POST", LINKED_INTAKE, input.clone(), 200);
+    let standalone = host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-neighborhood",
+        input.clone(),
+        200,
+    );
+    let old_revision: String = host
+        .conn
+        .query_row(
+            "SELECT id FROM rdf_index_revisions WHERE source='moving' AND version=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    publish(
+        &mut host,
+        "/spec/repository/",
+        "moving",
+        "<urn:fixture:intake> <urn:fixture:related> <urn:fixture:new> .\n\
+         <urn:fixture:new> <urn:fixture:label> \"new\" .",
+    );
+    let mut linked_continuation = input.clone();
+    linked_continuation["cursor"] = linked["neighborhood"]["cursor"].clone();
+    let old_page = host.invoke(
+        ROOT,
+        "POST",
+        LINKED_INTAKE,
+        linked_continuation.clone(),
+        200,
+    );
+    assert_eq!(
+        old_page["neighborhood"]["entities"][0]["iri"],
+        "urn:fixture:old"
+    );
+    let mut standalone_continuation = input.clone();
+    standalone_continuation["cursor"] = standalone["cursor"].clone();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-neighborhood",
+        standalone_continuation,
+        409,
+    );
+    let current = host.invoke(ROOT, "POST", LINKED_INTAKE, input, 200);
+    assert_eq!(
+        current["neighborhood"]["entities"][0]["statements"][0]["object"]["value"],
+        "urn:fixture:new"
+    );
+
+    host.conn
+        .execute(
+            "UPDATE rdf_neighborhood_sessions SET expires_at=?1
+         WHERE scope_key LIKE 'intake-v1:%' AND EXISTS (
+             SELECT 1 FROM json_each(source_revisions) WHERE value=?2
+         )",
+            rusqlite::params![host.now, old_revision],
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", LINKED_INTAKE, linked_continuation, 409);
+    publish(
+        &mut host,
+        "/spec/repository/",
+        "sweep",
+        "<urn:fixture:other> <urn:fixture:label> \"advance cleanup\" .",
+    );
+    let remains: bool = host
+        .conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM rdf_index_revisions WHERE id=?1)",
+            [old_revision],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!remains);
+}
