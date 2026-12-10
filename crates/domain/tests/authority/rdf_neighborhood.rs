@@ -101,3 +101,58 @@ fn signed_rdf_neighborhood_is_breadth_first_across_sources() {
     }
     assert_eq!(query(&mut host, 2)["sha256"], query(&mut host, 2)["sha256"]);
 }
+
+#[test]
+fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("linked-reader", "root-spec", CHILD, DESTINATION, &["read"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"hidden","path":"/task/hidden/","title":"Hidden"}),
+        201,
+    );
+    import(
+        &mut host,
+        "module-a",
+        "<urn:fixture:root> <urn:fixture:label> \"root\" .\n\
+         <urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n\
+         <urn:fixture:a> <urn:fixture:label> \"visible child\" .\n",
+    );
+    let input = json!({
+        "root": ROOT_ENTITY,
+        "predicates": [RELATION],
+        "direction": "outgoing",
+        "depth": 1,
+        "page_size": 16,
+    });
+    let visible = host.invoke(CHILD, "POST", ROUTE, input.clone(), 200);
+    assert_eq!(visible["entities"].as_array().unwrap().len(), 2);
+
+    import(
+        &mut host,
+        "module-private-ref",
+        "<urn:fixture:root> <urn:fixture:link> <urn:tixology:node:alpha:hidden> .\n",
+    );
+    let with_hidden = host.invoke(CHILD, "POST", ROUTE, input.clone(), 200);
+    assert_eq!(with_hidden["entities"], visible["entities"]);
+    assert_eq!(with_hidden["sha256"], visible["sha256"]);
+    assert_eq!(with_hidden["cursor"], visible["cursor"]);
+
+    let mut missing = input.clone();
+    missing["root"] = json!("urn:tixology:node:alpha:unknown");
+    let mut unreadable = input;
+    unreadable["root"] = json!("urn:tixology:node:alpha:hidden");
+    assert_eq!(
+        host.invoke(CHILD, "POST", ROUTE, missing, 404),
+        host.invoke(CHILD, "POST", ROUTE, unreadable, 404),
+    );
+}
