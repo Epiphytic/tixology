@@ -2351,8 +2351,11 @@ tx:nativePoolImplementationReviewerRegistrationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:nativePoolRetainedClaimEvidenceChange .
 
-tx:nativePoolRetainedClaimEvidenceChange a tx:Change ;
-    rdfs:label "Record retained native claim review evidence" ;
+tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
+    tx:number 177 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/177> ;
+    rdfs:label "docs(pool): reconcile retained claim and lease evidence" ;
     rdfs:comment "Signed expiry reads establish that the original reserved Slot 2 claim renewed. The host receipt reports its own last recorded renewal. Together those records leave the identity of the process that requested renewal undetermined.",
         "The Slot 1 evidence records the signed hold and preserved checkpoint for the exact coordination generation. It cites the existing detached review routing merge and keeps the original claim custody evidence distinct from the investigation." ;
     tx:affects tx:nativePoolRolloverReleaseReceipt,
