@@ -3404,7 +3404,9 @@ tx:history tx:includes tx:workflowStagedChangedHeadRecoveryChange .
 
 tx:workflowStagedChangedHeadRecoveryChange a tx:PullRequest ;
     tx:number 232 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682 ;
+    tx:mergedAt "2026-12-10T09:57:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/232> ;
     rdfs:label "feat(workflow): resume staged integration after an observed head change" ;
     rdfs:comment "The product revision is 531f932881d9b66043854b252d16941c1a1792e9. Its base is the PR 231 merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47. The earlier qualification ran with the PR 227 merge 16edecb73cc8ceeb21d42d9614a3e62c20f1991e as the schema 69 predecessor. PR 231 added an independent ordinary detached recovery route and used the same schema. This entry also records the edits to both repository ontology graphs.",

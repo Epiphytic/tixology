@@ -108,6 +108,7 @@ tx:hourlyProjectQueueEvidence a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>,
         <https://github.com/Epiphytic/tixology/pull/122/files>,
         tx:hourlyProjectQueueSummaryChange,
+        tx:hourlyRoleQueueEvidence,
         tx:queue,
         tx:readHourlyProjectQueueSummary ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
@@ -121,21 +122,41 @@ tx:hourlyProjectQueueEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_queue_summary.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> .
 
+tx:hourlyRoleQueueEvidence a tx:Capability ;
+    rdfs:label "Show verified pending role work in the hourly build check" ;
+    rdfs:comment "For each configured role, the observer checks the enrolled signer and reads the first pages of approvals and detached review with that identity. The page limits are 20 approvals and 50 detached reviews. Both reads must succeed. Each page must contain a list of objects and a cursor field. The cursor must be null or a nonempty string.",
+        "For each verified page, the observation and check result give role, queue, visible_count and has_more. The count covers only the first page. The summaries omit queue rows, row identifiers, cursor values and signer keys.",
+        "A visible row or a continuation in either page gives one role_queue_pending issue for that role. The issue keeps the check unresolved. A failed signer check or an invalid or failed page read gives role_unverified and discards both summaries for that role.",
+        "Fresh empty pages clear a prior role_queue_pending issue. A failed role observation replaces that issue with role_unverified. If the sample gives neither a page summary nor a failure for the role, the pending issue stays. The change in classification preserves the retry schedule. Role queue counts give no credit for productive builder slots.",
+        "Recovery guidance tells the operator to use only the enrolled role identity for current signed queue reads. The operator checks the applicable role work and reports the role, queue and counts. Include a tix or proposal identifier only when necessary to identify a blocker." ;
+    rdfs:seeAlso tx:hourlyProjectQueueEvidence,
+        tx:hourlyRecoveryReport,
+        tx:hourlyPendingRoleQueueEvidenceChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/observe.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/supervision.py> ;
+    tx:partOf tx:hourlyBuildSupervision ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_queue_summary.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_strict_occupancy.py> .
+
 tx:hourlyRecoveryReport a tx:Capability ;
     rdfs:label "Final evidence report for hourly recovery" ;
     rdfs:comment "After a recovery attempt, the hourly build check writes a Markdown report. The report file name includes a UTC timestamp and a recovery run ID. The report gives the result of the check of local host and signed tix data. It gives the time of the evidence sample.",
         "If the operator exits with status zero and supplies a final message, the report gives that message as text from the operator. The independent check supplies the verification result. The report omits failed operator output and raw standard error.",
         "If the post-recovery observation fails, the result is unresolved. The report gives the error class and uses counts and productive slot evidence from the last available sample.",
+        "The role queue section gives each verified role and queue, its visible count and whether there is a continuation. If the post-recovery observation fails, the report omits the role queue section.",
         "The hourly build check writes the report also if the operator stops with an error or supplies no output. The check replaces the latest.md link in one atomic operation after it writes the complete report. It keeps the earlier reports.",
         "The report gives the operator exit status or error class. It also gives the operator output status. It gives the counts of productive workers, configured slots, missing productive workers and visible ready tix. If the result is unresolved, it gives the unresolved conditions and the next retry time.",
         "The report gives the tix ID, signed claimant and claim generation for each productive slot. It gives the process ID, process start time, work operation and command time for that slot. The report gives this evidence also when the check is unresolved." ;
     rdfs:seeAlso tx:hourlyPublishFailedOperatorEvidenceChange,
+        tx:hourlyRoleQueueEvidence,
         tx:selectCompletedHourlyEvidenceReport ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/check.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_queue_summary.py> .
 
 tx:hourlyVerifierWatchdog a tx:Capability ;
     rdfs:label "Set the cron interval for the hourly build check" ;
@@ -799,6 +820,7 @@ tx:observeScopedBuildActivity a tx:Capability ;
 tx:hourlyBuildSupervision a tx:Capability ;
     rdfs:label "Hourly supervision of native build work" ;
     rdfs:comment "An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.",
+        "The check records verified pending role work separately from role verification failures. Either issue keeps the check unresolved. The builder productivity count uses only evidence from builder slots.",
         "The check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.",
         "The check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.",
         "The check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.",
@@ -811,6 +833,7 @@ tx:hourlyBuildSupervision a tx:Capability ;
         tx:hourlyHeldProviderAliasActivity,
         tx:hourlyProjectQueueEvidence,
         tx:hourlyRecoveryReport,
+        tx:hourlyRoleQueueEvidence,
         tx:hourlyVerifierWatchdog,
         tx:leaseRecovery,
         tx:lostTixInvestigation,
@@ -825,6 +848,7 @@ tx:hourlyBuildSupervision a tx:Capability ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_fixture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_queue_summary.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py>,
         <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/test_hourly_held_alias.py> .
 

@@ -3,6 +3,31 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:hourlyPendingRoleQueueEvidenceChange .
+
+tx:hourlyPendingRoleQueueEvidenceChange a tx:Change ;
+    tx:state "pending" ;
+    rdfs:label "Report pending work from verified hourly role queues" ;
+    rdfs:comment "The product commit is c3e15a8e641621822c1590796b4b41820eac4455. Its base is the PR 232 merge 983aac37c3907fcb54fcfd7ff4b4913abf88e682. This entry also records the updates to both repository ontology graphs.",
+        "The earlier verifier classified a nonempty signed role queue as role_unverified. The change gives one role_queue_pending issue when either verified page has a row or continuation. It keeps the check unresolved and preserves the builder shortfall and retry schedule.",
+        "Keep only the role, queue, first-page count and continuation flag. Require both signed reads before recording either summary. Keep role_unverified for signer and queue read failures. Drop the role summaries from the final report if the post-recovery observation fails." ;
+    tx:affects tx:hourlyBuildSupervision,
+        tx:hourlyProjectQueueEvidence,
+        tx:hourlyRecoveryReport,
+        tx:hourlyRoleQueueEvidence,
+        tx:repositoryOntologies ;
+    tx:evidence commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
+        commit:c3e15a8e641621822c1590796b4b41820eac4455,
+        <https://github.com/Epiphytic/tixology/compare/983aac37c3907fcb54fcfd7ff4b4913abf88e682...c3e15a8e641621822c1590796b4b41820eac4455> ;
+    tx:follows tx:hourlyProjectQueueSummaryChange,
+        tx:hourlyPublishFailedOperatorEvidenceChange ;
+    tx:verification "The live signed probe hourly-explicit-role-probe-0954.json has SHA-256 4a9b438c58a9d9834e9fffe3025fe6ee66506c507493032a6a17995525219f6b. All four enrolled signers verified. The operations and tix approval pages each had 20 visible proposals and a continuation. Their detached review pages had seven and one visible reviews, respectively, without continuations. Both pages for implementation and ontology were empty and had no continuation.",
+        "The retained hourly-role-evidence.jsonl log has SHA-256 0bfc90a56e76d8319478cb446f845f18821729a98c36c2491d43353b231488c3. Before the fix, four regression tests failed. The earlier verifier classified operations and tix as role_unverified and could report queue_complete for a continuation-only role fixture.",
+        "The log records 71 passing tests and one skipped optional signed-service test across hourly_build_supervision, hourly_queue_summary and hourly_strict_occupancy. The run excluded the scoped coordinator entry point and upgraded watchdog tests.",
+        "A disposable verifier installation replayed the saved signed pages through fixture readers. It replaced the earlier operations issue and reported operations and tix as role_queue_pending. The result stayed unresolved with zero productive builders, a shortfall of five and zero visible ready tix. The retry advanced from attempt 2 to attempt 3. The observation, result and report omitted the queue row identifiers, cursor values and signer keys." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_queue_summary.py>,
+        <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/qa/hourly_strict_occupancy.py> .
+
 tx:history tx:includes tx:slot5AttendedOriginalSignerRecoveryChange .
 
 tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
@@ -28,7 +53,8 @@ tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
         tx:nativePoolDetachedReassignmentFenceRecheckChange ;
     tx:verification "The retained implementation log slot5-attended-submit-recovery.jsonl has SHA-256 778234a077444830cedd1878a3e1e591b400df60cd3c1b1d727062bbe2b5832a. It records passing signed installed-plugin fixtures on disposable native SQLite and local workerd with a mocked keystore.",
         "On each local host, the fixture stopped the bound host and kept the claim. Submission with a different signer or changed attendance failed. The fixture lost the response after the service committed and blocked receipt readback. The local lease remained in the broker store. A fresh signing session replayed the exact operation, verified the signed receipt and retired the local lease. The review queue had one entry for the operation. Closeout before the signed review decision failed. The fixture recorded the review decision and closeout and then replayed the original submission receipt. The original binding, host receipt, authored diff and untracked file stayed the same. The task had no new turn updates.",
-        "The separate retained signed readback slot5-exact-custody-signed-readback-0857.json has SHA-256 17416ca775448902415920e9c736d58e15a5353b2660bfc859c1b7184fc354a6. It records live custody before the proposed recovery." ;
+        "The separate retained signed readback slot5-exact-custody-signed-readback-0857.json has SHA-256 17416ca775448902415920e9c736d58e15a5353b2660bfc859c1b7184fc354a6. It records live custody before the proposed recovery.",
+        "The Dev serving readback dev69-cloudflare-serving-readback.json has SHA-256 14207806800b4d99b3142a676659e6cefeecbbcfb0c8c9a0cb624f61deb43432. At https://tix.dev.epiphytic.org, deployment 2b7b487e-e663-4a2a-9cbe-81825b94bc82 sent 100 percent of traffic to version 144c2516-3ceb-4b1a-bcfe-371567fcd450. That version corresponds to merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47. The readback confirmed the previous detached view fields and vocabulary v1. The default preview route returned HTTP 404." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/tests/detached_claim_review.rs> ;
