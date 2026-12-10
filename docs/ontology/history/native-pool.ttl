@@ -5,6 +5,29 @@
 
 tx:history tx:includes tx:nativePoolSlot1Qa196RetainedCustodyEvidence .
 
+tx:history tx:includes tx:nativePoolLegacyClaimHelpFixtureChange .
+
+tx:nativePoolLegacyClaimHelpFixtureChange a tx:PullRequest ;
+    tx:number 211 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/211> ;
+    rdfs:label "test(pool): emulate the legacy claim capability probe" ;
+    rdfs:comment "Draft PR 211 updates the shared fake CLI in qa/agent_turn.py. The fake returns help for claim-next --help without listing linked intake. The help request consumes no fixture claim.",
+        "The three tests use a local fixture. The signed native hold receipt for Slot 1 is separate historical evidence in the PR 150 record." ;
+    tx:affects tx:ordinaryDetachedWorkerHandoff,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop,
+        tx:verification ;
+    tx:evidence commit:68695fd6e27da1409a8cd9b254e898605f515594,
+        commit:00730a344856d48ea4f228f7958fc8a5d240ac85,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L557> ;
+    tx:follows tx:slot1EvidenceOnlyExitQualification ;
+    tx:verification "Before the fixture change, claim-next --help entered the fake claim handler and failed its --wait assertion. The local run had one failure and two errors. The three tests stopped before they could check the expected hold or exit record.",
+        "With the fixture change, all three local tests passed. They check claim custody after an evidence-only exit, recovery of the same claim with exact hold replay, and acceptance of the exact hold after loss of the response." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1680>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1691>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1726> .
+
 tx:nativePoolSlot1Qa196RetainedCustodyEvidence a tx:PullRequest ;
     tx:number 208 ;
     tx:state "merged" ;
@@ -2416,7 +2439,9 @@ tx:history tx:includes tx:nativePoolTerminalActivityReattachmentChange .
 
 tx:nativePoolTerminalActivityReattachmentChange a tx:PullRequest ;
     tx:number 207 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e49b35865c1900e4852e99d45942cf6b11431759 ;
+    tx:mergedAt "2026-12-10T06:57:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/207> ;
     rdfs:label "fix(pool): preserve terminal activity during held reattachment" ;
     rdfs:comment "Draft PR 207 extends the isolated detached reassignment command. The first product commit 15dc4cd9a704650c5d0c67a7c4057042fd4699d4 has the PR 209 merge as its parent. The latest product content for the complete proof is at 2b8aece527c0aa492929222bdf5b7fdbd1dac2bb.",

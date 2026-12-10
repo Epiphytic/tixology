@@ -842,6 +842,7 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         tx:interruptedWorkerSupervisionRecoveryChange,
         tx:legacyChangesRequestedDetachedHoldChange,
         tx:linkedWorktreeHandoffCheckpoint,
+        tx:nativePoolLegacyClaimHelpFixtureChange,
         tx:nativePoolRolloverReleaseReceipt,
         tx:ordinaryWorkerHandoffReleaseChange,
         tx:queue,
@@ -865,6 +866,8 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0045_detached_claim_review.sql> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1680>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1691>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_capabilities.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
@@ -899,6 +902,7 @@ tx:supervisedWorkerLoop a tx:Capability ;
         tx:managedCodexHookPreflight,
         tx:managedCodexSignerPreflight,
         tx:nativePoolBuilderRoster,
+        tx:nativePoolLegacyClaimHelpFixtureChange,
         tx:nativePoolPhasedPluginCutover,
         tx:nativePoolRolloverReleaseReceipt,
         tx:nativePoolSupervisorTimeoutIncidentChange,
@@ -917,6 +921,8 @@ tx:supervisedWorkerLoop a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1691>,
+        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1726>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py#L1113>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py#L1146>,
