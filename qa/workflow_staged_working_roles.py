@@ -117,6 +117,18 @@ def replace_rejected_round(send, context):
     reenrolled = send("POST", route, reenroll, actor=3, raw=True)
     assert send("POST", route, reenroll, actor=3, raw=True) == reenrolled
     assert json.loads(reenrolled)["to_state"] == BUILD + "ready"
+    rework = {"rejected_attempt": 1, "rejection_event_id": rejection["event_id"],
+              "artifact_event_id": review["review"]["artifact_event_id"],
+              "rejecting_role": review["role"], "findings": review["review"]["findings"]}
+
+    def check_replacement_step(name):
+        transition = BUILD + f"{name}-transition"
+        step = next(step for step in send("GET", workflow, actor=3)["steps"]
+                    if step["transition"] == transition)
+        assert step.get("rework") == rework, step
+        assert all("rework" not in step for step in send("GET", workflow, actor=2)["steps"])
+
+    check_replacement_step("claim-build")
     replacement_claim = {
         "idempotency_key": "claim-replacement-round", "workflow_digest": DIGEST, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
@@ -127,6 +139,7 @@ def replace_rejected_round(send, context):
          actor=3, status=409)
     fresh = send("POST", workflow + "/leases", replacement_claim, actor=3)
     assert fresh["generation"] == lease["generation"] + 1
+    check_replacement_step("start-build")
     assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
     assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
     new_start = {**start_body(DIGEST, revision, replacement_grant, fresh, "start-replacement-round"),
@@ -136,6 +149,7 @@ def replace_rejected_round(send, context):
     started_again = send("POST", attempt + "/start", new_start, actor=3, raw=True)
     assert json.loads(started_again)["to_state"] == BUILD + "in-progress"
     assert send("POST", attempt + "/start", new_start, actor=3, raw=True) == started_again
+    check_replacement_step("submit")
     state = send("GET", workflow)
     assert state["workflow"]["state"] == BUILD + "in-progress"
     previous_route = attempt + "/artifact/" + patch["sha256"]

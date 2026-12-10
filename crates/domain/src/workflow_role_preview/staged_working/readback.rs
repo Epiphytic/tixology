@@ -165,6 +165,19 @@ impl Operation<'_> {
                     });
                     continue;
                 }
+                if self.working_rework_schema()?
+                    && let Some(rework) = self.query(
+                        "SELECT binding.round AS rejected_attempt, binding.rejection_event_id,
+                                binding.artifact_event_id, binding.origin_role AS rejecting_role, review.findings
+                         FROM workflow_working_rework_bindings binding
+                         JOIN workflow_working_reviews review ON review.task_id = binding.task_id
+                             AND review.event_id = binding.rejection_event_id
+                         WHERE binding.task_id = ?1 AND binding.grant_id = ?2",
+                        &[json!(binding.task), json!(enrollment)],
+                    )?.pop()
+                {
+                    step["rework"] = rework;
+                }
                 step["grant_id"] = json!(enrollment);
                 if claim {
                     step["expected_generation"] =
