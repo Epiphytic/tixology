@@ -5,7 +5,11 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tixology_workflow::Evidence;
+use tixology_workflow::{Evidence, Facts};
+
+const REQUEST_ONTOLOGY_CHANGES: &str = "request-ontology-changes";
+const REQUEST_TECHNICAL_CHANGES: &str = "request-technical-changes";
+const MAX_WORKING_REJECTIONS: u64 = 7;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +89,24 @@ impl Stage {
                 "technical-in-review",
                 "ready-to-push",
             ),
+        }
+    }
+
+    fn decision(
+        self,
+        transition: &str,
+    ) -> Result<(&'static str, &'static str, &'static str), Failure> {
+        let (_, approval, _, _, next) = self.names();
+        let rejection = match self {
+            Self::Ontology => REQUEST_ONTOLOGY_CHANGES,
+            Self::Technical => REQUEST_TECHNICAL_CHANGES,
+        };
+        if transition == format!("{NS}{approval}-transition") {
+            Ok((approval, "approve", next))
+        } else if transition == format!("{NS}{rejection}-transition") {
+            Ok((rejection, "request-changes", "rework-enrollment"))
+        } else {
+            Err(stale())
         }
     }
 }
@@ -240,7 +262,13 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[], true)?;
+        self.select_working(
+            &binding,
+            &event,
+            Some(&lease),
+            &[],
+            Facts::new(true, true, true),
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
@@ -258,13 +286,11 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let input: Decision = self.parse()?;
         let stage = Stage::parse(&input.role)?;
-        let (_, name, _, active, next) = stage.names();
-        if attempt != 1
-            || input.expected_state != format!("{NS}{active}")
-            || input.transition != format!("{NS}{name}-transition")
-        {
+        let (_, _, _, active, _) = stage.names();
+        if attempt != 1 || input.expected_state != format!("{NS}{active}") {
             return Err(stale());
         }
+        let (name, disposition, next) = stage.decision(&input.transition)?;
         let binding = self.working_binding(
             node,
             &input.workflow_digest,
@@ -326,17 +352,38 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &input.review_grant_id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[proof], true)?;
+        let mut facts = Facts::new(true, true, true);
+        if disposition == "request-changes" {
+            facts.rework_available = self.working_rejection_available(&binding.task)?;
+        }
+        self.select_working(&binding, &event, Some(&lease), &[proof], facts)?;
         self.query(
             "INSERT INTO workflow_working_reviews
              (task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, actor, grant_id,
               authority_lineage, disposition, base, head, sha256, findings, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'approve', ?10, ?11, ?12, ?13, ?14)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             &[json!(binding.task), json!(self.req.event_id), json!(artifact_id), attestation["ontology_event_id"].clone(),
               json!(binding.revision), json!(input.role), json!(self.req.principal), json!(input.review_grant_id),
-              json!(lineage.to_string()), attestation["base"].clone(), attestation["head"].clone(),
+              json!(lineage.to_string()), json!(disposition), attestation["base"].clone(), attestation["head"].clone(),
               attestation["sha256"].clone(), attestation["findings"].clone(), json!(self.now_micros)],
         )?;
         self.record_working(&binding, &event, false)
+    }
+
+    fn working_rejection_available(&self, task: &str) -> Result<bool, Failure> {
+        let count = self
+            .query(
+                "SELECT COUNT(*) AS total FROM workflow_working_role_events
+                 WHERE task_id = ?1 AND transition IN (?2, ?3)",
+                &[
+                    json!(task),
+                    json!(format!("{NS}{REQUEST_ONTOLOGY_CHANGES}-transition")),
+                    json!(format!("{NS}{REQUEST_TECHNICAL_CHANGES}-transition")),
+                ],
+            )?
+            .pop()
+            .and_then(|row| row["total"].as_u64())
+            .ok_or_else(Failure::internal)?;
+        Ok(count < MAX_WORKING_REJECTIONS)
     }
 }

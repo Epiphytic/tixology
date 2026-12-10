@@ -166,7 +166,7 @@ impl Operation<'_> {
         event: &WorkingEvent<'_>,
         lease: Option<&WorkingLease>,
         proof: &[Evidence],
-        independent: bool,
+        facts: Facts,
     ) -> Result<(), Failure> {
         let last = self
             .query(
@@ -242,7 +242,7 @@ impl Operation<'_> {
                         generation.as_deref()
                     },
                 },
-                Facts::new(true, true, independent),
+                facts,
                 &proof.iter().copied().collect(),
             )
             .map_err(|_| stale())?;
@@ -376,7 +376,13 @@ impl Operation<'_> {
                 request_id: &expiry_id,
                 grant: &evidence.grant,
             };
-            self.select_working(&binding, &expiry, Some(previous), &[], false)?;
+            self.select_working(
+                &binding,
+                &expiry,
+                Some(previous),
+                &[],
+                Facts::new(true, true, false),
+            )?;
             self.persist_working(
                 &binding,
                 &expiry,
@@ -405,7 +411,13 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &evidence.grant,
         };
-        self.select_working(&binding, &event, Some(&lease), &[], false)?;
+        self.select_working(
+            &binding,
+            &event,
+            Some(&lease),
+            &[],
+            Facts::new(true, true, false),
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
@@ -463,7 +475,7 @@ impl Operation<'_> {
             &event,
             Some(&lease),
             &[Evidence::BuilderStart],
-            false,
+            Facts::new(true, true, false),
         )?;
         self.record_working(&binding, &event, false)
     }
@@ -541,7 +553,7 @@ impl Operation<'_> {
             &event,
             Some(&lease),
             &[Evidence::Artifact, Evidence::BuilderStart],
-            false,
+            Facts::new(true, true, false),
         )?;
         self.query(
             "INSERT INTO workflow_working_artifacts
@@ -630,7 +642,13 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
-        self.select_working(&binding, &event, None, &[Evidence::CommittedArtifact], true)?;
+        self.select_working(
+            &binding,
+            &event,
+            None,
+            &[Evidence::CommittedArtifact],
+            Facts::new(true, true, true),
+        )?;
         self.record_working(&binding, &event, false)
     }
     fn working_dispatch_artifact(

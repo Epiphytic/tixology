@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tixology_workflow::Evidence;
+use tixology_workflow::{Evidence, Facts};
 
 use crate::{Failure, Operation, workflow_events::digest_json};
 
@@ -108,7 +108,7 @@ impl Operation<'_> {
             &event,
             Some(&lease),
             &[Evidence::ResolvedHold],
-            false,
+            Facts::new(true, true, false),
         )?;
         self.query(
             "INSERT INTO workflow_working_unconfirmed_holds
