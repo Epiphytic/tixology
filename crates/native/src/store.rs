@@ -775,121 +775,90 @@ mod scheduler_tests {
     fn legacy_detached_release_lookup_survives_schema_upgrade_and_rejects_ambiguity() {
         const REVIEW: &str = "/tasks/historical/detached-review";
         const OWNER: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
-        const NEXT: &str = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
-        const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        for old_version in [50, 51] {
+        const FIXTURES: [(usize, &str); 2] = [
+            (
+                50,
+                include_str!("../tests/fixtures/detached-release-schema-50.sql"),
+            ),
+            (
+                51,
+                include_str!("../tests/fixtures/detached-release-schema-51.sql"),
+            ),
+        ];
+
+        let stored_receipt = |db: &Connection, operation_id: &str| -> String {
+            db.query_row(
+                "SELECT response FROM task_detached_review_receipts
+                 WHERE task_id = 'historical' AND operation_id = ?1",
+                [operation_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let lookup_route = |receipt: &str| {
+            let binding: Value = serde_json::from_str(receipt).unwrap();
+            format!(
+                "{REVIEW}/receipts/by-claim?claim={}&generation={}",
+                binding["claim_id"].as_str().unwrap(),
+                binding["generation"].as_str().unwrap(),
+            )
+        };
+        let read = |db: &mut Connection, route: &str| {
+            let transaction = db.transaction().unwrap();
+            tixology_domain::dispatch_project(
+                &Sqlite(&transaction),
+                &Request {
+                    method: "GET".into(),
+                    route: route.into(),
+                    body: Vec::new(),
+                    principal: OWNER.into(),
+                    event_id: "9".repeat(64),
+                    operator: OWNER.into(),
+                    valid_until: i64::MAX,
+                    now: 1,
+                },
+                "test",
+                9,
+            )
+            .map(|reply| (reply.status, serde_json::to_string(&reply.body).unwrap()))
+            .map_err(|error| error.status)
+        };
+
+        for (old_version, fixture) in FIXTURES {
             let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("legacy.sqlite3");
-            let mut prior = Connection::open(&path).unwrap();
+            let path = directory
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("legacy.sqlite3");
+            let prior = Connection::open(&path).unwrap();
             prior.pragma_update(None, "foreign_keys", true).unwrap();
             for sql in &MIGRATIONS[..old_version] {
                 prior.execute_batch(sql).unwrap();
             }
+            prior.execute_batch(fixture).unwrap();
             prior
                 .pragma_update(None, "user_version", old_version as u32)
                 .unwrap();
 
-            let mut sequence = 0;
-            let mut call =
-                |db: &mut Connection, route: &str, payload: Option<Value>, actor: &str| {
-                    sequence += 1;
-                    let transaction = db.transaction().unwrap();
-                    let result = tixology_domain::dispatch_project(
-                        &Sqlite(&transaction),
-                        &Request {
-                            method: if payload.is_some() { "POST" } else { "GET" }.into(),
-                            route: route.into(),
-                            body: payload
-                                .map(|body| body.to_string().into_bytes())
-                                .unwrap_or_default(),
-                            principal: actor.into(),
-                            event_id: format!("{sequence:064x}"),
-                            operator: OWNER.into(),
-                            valid_until: i64::MAX,
-                            now: 1,
-                        },
-                        "test",
-                        sequence,
-                    );
-                    if result.is_ok() {
-                        transaction.commit().unwrap();
-                    }
-                    result
-                };
-            let mut prepare = |db: &mut Connection, route: &str, body: Value, actor: &str| {
-                call(db, route, Some(body), actor).unwrap().body
-            };
-            prepare(&mut prior, "/bootstrap", json!({"recipient":OWNER}), OWNER);
-            prepare(
-                &mut prior,
-                "/nodes",
-                json!({"id":"historical","path":"/task/historical/","title":"Historical"}),
-                OWNER,
-            );
-            prepare(
-                &mut prior,
-                "/grants",
-                json!({"id":"next","parent_id":"root-task","recipient":NEXT,
-                       "branch":"/task/historical/","actions":["read","write","claim"]}),
-                OWNER,
-            );
-            let claim = prepare(
-                &mut prior,
-                "/tasks/historical/claim",
-                json!({"lease_seconds":900}),
-                OWNER,
-            );
-            let release = prepare(
-                &mut prior,
-                &format!("{REVIEW}/hold"),
-                json!({"claim_id":claim["claim_id"],"generation":claim["generation"],
-                       "token":claim["token"],"revision":claim["revision"],"operation_id":"prior-hold",
-                       "evidence":"Verified checkpoint","next_owner":NEXT}),
-                OWNER,
-            );
-            prepare(
-                &mut prior,
-                &format!("{REVIEW}/resume"),
-                json!({"handoff_operation_id":"prior-hold","operation_id":"resumed","evidence":"Resume"}),
-                NEXT,
-            );
-            let newer = prepare(
-                &mut prior,
-                "/tasks/historical/claim",
-                json!({"lease_seconds":900}),
-                OWNER,
-            );
-            prepare(
-                &mut prior,
-                &format!("{REVIEW}/submit"),
-                json!({"claim_id":newer["claim_id"],"generation":newer["generation"],
-                       "token":newer["token"],"revision":newer["revision"],"operation_id":"later-submit",
-                       "evidence":"Verified changes","artifact_head":HEAD}),
-                OWNER,
-            );
             let direct = format!("{REVIEW}/receipts/prior-hold");
-            let lookup = format!(
-                "{REVIEW}/receipts/by-claim?claim={}&generation={}",
-                claim["claim_id"].as_str().unwrap(),
-                claim["generation"].as_str().unwrap(),
-            );
-            let original = call(&mut prior, &direct, None, OWNER).unwrap().body;
-            assert_eq!(original, release);
+            let original = stored_receipt(&prior, "prior-hold");
+            let later = stored_receipt(&prior, "later-submit");
+            let lookup = lookup_route(&original);
+            let later_lookup = lookup_route(&later);
             drop(prior);
 
-            let mut current = Connection::open(&path).unwrap();
-            migrate(&mut current).unwrap();
-            let recovered = call(&mut current, &lookup, None, OWNER);
+            let mut current = open_project(&path, OPEN_PROJECT).unwrap();
+            assert_eq!(migrate(&mut current).unwrap(), old_version as u32);
+            assert_eq!(schema_version(&current).unwrap(), MIGRATIONS.len() as u32);
+            assert_eq!(stored_receipt(&current, "prior-hold"), original);
             assert_eq!(
-                recovered.map(|reply| reply.body).map_err(|err| err.status),
-                Ok(original.clone()),
+                read(&mut current, &lookup),
+                Ok((200, original.clone())),
                 "historical claim lookup after upgrading schema {old_version}"
             );
-            assert_eq!(schema_version(&current).unwrap(), MIGRATIONS.len() as u32);
-            assert_eq!(
-                call(&mut current, &direct, None, OWNER).unwrap().body,
-                original
-            );
+            assert_eq!(read(&mut current, &later_lookup), Ok((200, later)));
+            assert_eq!(read(&mut current, &direct), Ok((200, original.clone())));
 
             // Supported claim transitions cannot create a second release. Import
             // an inconsistent row to verify that lookup fails closed anyway.
@@ -902,17 +871,8 @@ mod scheduler_tests {
                     [],
                 )
                 .unwrap();
-            assert_eq!(
-                call(&mut current, &lookup, None, OWNER)
-                    .err()
-                    .unwrap()
-                    .status,
-                409
-            );
-            assert_eq!(
-                call(&mut current, &direct, None, OWNER).unwrap().body,
-                original
-            );
+            assert_eq!(read(&mut current, &lookup), Err(409));
+            assert_eq!(read(&mut current, &direct), Ok((200, original)));
         }
     }
 
