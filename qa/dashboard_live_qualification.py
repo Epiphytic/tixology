@@ -63,6 +63,15 @@ class Plan:
                     parent_id=self.parent_grant, branch=path, recipient=keys[role],
                     actions=actions, delegable=False, expires_at=expires)
 
+    def handoff(self, index, parent, keys, expires):
+        ticket = self.tickets[index]
+        path = parent + ticket + "/"
+        grant = self.grant("worker", index, path, keys, expires)
+        return dict(idempotency_key=ticket, parent_id=self.parent, assignee=grant["recipient"],
+                    task=dict(id=ticket, path=path, title=f"Disposable qualification {ticket}",
+                              priority=0, document={"description": self.markers[ticket]}),
+                    grants=[{key: value for key, value in grant.items() if key != "recipient"}])
+
 
 def require(condition, message):
     if not condition:
@@ -107,7 +116,9 @@ def parent_path(call, plan):
     parent = call("operator", "read", plan.parent)
     path = parent["path"]
     require(parent["id"] == plan.parent and re.fullmatch(r"/task/(?:[a-z0-9_-]+/)+", path)
-            and path.split("/")[-2] == plan.parent, "signed parent does not identify the fixture subtree")
+            and path.split("/")[-2] == plan.parent
+            and not set(path.split("/")).intersection(MILESTONES),
+            "signed parent does not identify the fixture subtree")
     return path
 
 
@@ -118,13 +129,57 @@ def issue(call, grant, keys):
     return receipt
 
 
-def verify_issue(receipt, grant, keys):
+def verify_grant_identity(receipt, grant, keys):
     require(all(receipt.get(key) == value for key, value in grant.items() if key != "actions")
             and sorted(receipt.get("actions", [])) == sorted(grant["actions"])
             and receipt.get("issuer") == keys["operator"] and receipt.get("tree") == "task",
             "signed issue receipt differs from the exact fixture grant")
+
+
+def verify_depth(receipt):
     depth = receipt.get("depth")
     require(type(depth) is int and 3 <= depth <= 32, "fixture grant requires non-root parent authority")
+
+
+def verify_issue(receipt, grant, keys):
+    verify_grant_identity(receipt, grant, keys)
+    verify_depth(receipt)
+
+
+def accept_handoff(call, journal, state, ticket):
+    item = state["handoffs"][ticket]
+    request = item["input"]
+    if "receipt" not in item:
+        item["receipt"] = call("operator", "handoff", "-", body=request)
+        save(journal, state)
+    receipt = item["receipt"]
+    task = receipt["task"]
+    require(all(task.get(key) == value for key, value in request["task"].items())
+            and (task.get("assignee"), task.get("status")) == (request["assignee"], "ready"),
+            "signed handoff does not identify the exact assigned fixture")
+    grants = receipt["grants"]
+    require(len(grants) == 1, "signed handoff must contain one fixture grant")
+    grant = dict(request["grants"][0], recipient=request["assignee"])
+    verify_grant_identity(grants[0], grant, state["keys"])
+    require(grants[0].get("revoked_at", False) is None, "signed handoff grant was not issued active")
+    grant_id = grant["id"]
+    state["grants"].setdefault(grant_id, dict(input=grant, ticket=ticket, role="worker", issued=grants[0]))
+    if ticket not in state["created"]:
+        state["created"].append(ticket)
+    save(journal, state)
+    return grant_id
+
+
+def fixture_status(call, ticket, path):
+    status = get(call, "operator", f"/tasks/{ticket}/status")
+    require((status.get("id"), status.get("path")) == (ticket, path),
+            "signed status differs from the exact fixture")
+    return status
+
+
+def completion_witness(receipt):
+    completion = receipt.get("completion")
+    return dict(completion, revision=receipt["revision"]) if isinstance(completion, dict) else None
 
 
 def retire(call, path, state, grant_id):
@@ -140,9 +195,10 @@ def retire(call, path, state, grant_id):
     if item["ticket"] in state["created"]:
         deny(call, item["role"], f"/tasks/{item['ticket']}/status")
         if item["role"] == "worker":
-            status = get(call, "operator", f"/tasks/{item['ticket']}/status")
-            require(status["id"] == item["ticket"] and status["path"] == grant["branch"]
-                    and status["status"] == "open", "fixture lease is not released to the open state")
+            status = fixture_status(call, item["ticket"], grant["branch"])
+            state["disposition"][item["ticket"]] = status
+            save(path, state)
+            require(status["status"] in ("completed", "open"), "fixture still has a lease or review gate")
     state["retired"][grant_id] = revocation
     save(path, state)
 
@@ -161,47 +217,41 @@ def qualify(plan, call, work, journal, *, expires, revision):
         deny(call, role, f"/tasks/{plan.parent}/status")
     state = dict(target=list(DEV), parent=parent, parent_grant=plan.parent_grant, run_id=plan.run_id,
                  runner_revision=revision,
-                 keys=keys, expires=expires, attempted=[], created=[], grants={}, retired={}, worker=[],
+                 keys=keys, expires=expires, handoffs={}, created=[], grants={}, retired={}, worker=[],
+                 disposition={},
                  chrome="pending", post_commit_disconnect="pending", detached_review="pending")
     os.close(os.open(journal, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     save(journal, state)
     tickets = plan.tickets
 
-    def create_fixtures():
-        for ticket in tickets:
-            node = dict(id=ticket, path=parent + ticket + "/", title=f"Disposable qualification {ticket}",
-                        priority=0, document={"description": plan.markers[ticket]})
-            state["attempted"].append(ticket)
-            save(journal, state)
-            created = call("operator", "request", "POST", "/nodes", body=node)
-            require(all(created.get(key) == node[key] for key in ("id", "path", "document")),
-                    "signed creation response differs from the planned fixture")
-            state["created"].append(ticket)
-            save(journal, state)
-            deny(call, "reader", f"/tasks/{ticket}/status")
-
     @contextmanager
-    def scoped(role, index):
-        ticket = tickets[index]
-        grant = plan.grant(role, index, parent + ticket + "/", keys, expires)
-        item = dict(input=grant, ticket=ticket, role=role)
-        state["grants"][grant["id"]] = item
+    def reader_scope():
+        ticket = tickets[0]
+        grant = plan.grant("reader", 0, parent + ticket + "/", keys, expires)
+        item = dict(input=grant, ticket=ticket, role="reader")
+        grant_id = grant["id"]
+        state["grants"][grant_id] = item
         save(journal, state)
         item["issued"] = issue(call, grant, keys)
         save(journal, state)
         try:
-            yield grant["id"]
+            yield
         finally:
-            retire(call, journal, state, grant["id"])
+            retire(call, journal, state, grant_id)
 
     for index, ticket in enumerate(tickets):
         sibling = tickets[1 - index]
-        with scoped("worker", index) as grant_id:
-            if index == 0:
-                create_fixtures()
-            for view in (*history.VIEWS, "/turns"):
-                deny(call, "worker", f"/tasks/{sibling}{view}")
-            worker = work(ticket, sibling, keys["worker"], MODES[index], grant_id)
+        state["handoffs"][ticket] = dict(input=plan.handoff(index, parent, keys, expires))
+        save(journal, state)
+        grant_id = accept_handoff(call, journal, state, ticket)
+        try:
+            verify_depth(state["grants"][grant_id]["issued"])
+            deny(call, "reader", f"/tasks/{ticket}/status")
+            if index == 1:
+                fixture_status(call, sibling, parent + sibling + "/")
+                for view in (*history.VIEWS, "/turns", "/context", "/intake"):
+                    deny(call, "worker", f"/tasks/{sibling}{view}")
+            worker = work(ticket, sibling, keys["worker"], MODES[index], grant_id, parent + ticket + "/")
             generation = worker.get("generation")
             require((worker.get("ticket"), worker.get("signer")) == (ticket, keys["worker"])
                     and isinstance(generation, str) and re.fullmatch(SHA256, generation)
@@ -209,11 +259,19 @@ def qualify(plan, call, work, journal, *, expires, revision):
                     "worker receipt differs from the planned signer, ticket or fresh generation")
             state["worker"].append(worker)
             save(journal, state)
+        finally:
+            retire(call, journal, state, grant_id)
+        witness = worker.get("completion_witness") or {}
+        require(state["disposition"][ticket]["status"] == "completed"
+                and (witness.get("owner"), witness.get("generation"), witness.get("revision")) ==
+                (keys["worker"], generation, worker.get("revision"))
+                and type(worker.get("revision")) is int and worker["revision"] > 0,
+                f"fixture {ticket} has no witnessed completion for its planned claim")
     first, second = (item["records"] for item in state["worker"])
     for name in ("event_id", "run_id"):
         require(first and second and {row[name] for row in first}.isdisjoint(row[name] for row in second),
                 f"command history shares a {name} across the fixture claims")
-    with scoped("reader", 0):
+    with reader_scope():
         route = f"/tasks/{tickets[0]}"
         expected = first[0]
         commands = get(call, "reader", route + history.HISTORY)
@@ -223,6 +281,7 @@ def qualify(plan, call, work, journal, *, expires, revision):
                 and latest["graph"]["@graph"] == [expected]
                 and status["latest_command_execution"]["entry"] == expected,
                 "independent reader did not see the exact history and projections")
+        fixture_status(call, tickets[1], parent + tickets[1] + "/")
         for view in history.VIEWS:
             deny(call, "reader", f"/tasks/{tickets[1]}{view}")
         state["reader"] = dict(records=len(first), sibling_denials=len(history.VIEWS))
@@ -243,19 +302,25 @@ def recover(plan, call, journal, *, revision):
         ticket = plan.tickets[index]
         grant = plan.grant(role, index, parent + ticket + "/", keys, state["expires"])
         allowed[grant["id"]] = (role, ticket, grant)
+    requests = {ticket: plan.handoff(index, parent, keys, state["expires"])
+                for index, ticket in enumerate(plan.tickets)}
+    require(all(ticket in requests and requests[ticket] == item["input"]
+                for ticket, item in state["handoffs"].items()), "journal contains a handoff outside the planned fixtures")
     for grant_id, item in state["grants"].items():
         require(grant_id in allowed and (item["role"], item["ticket"], item["input"]) == allowed[grant_id],
                 "journal contains a grant outside the planned fixture")
+    for ticket in state["handoffs"]:
+        accept_handoff(call, journal, state, ticket)
     for grant_id, item in state["grants"].items():
         if grant_id in state["retired"]:
-            if item["ticket"] in state["created"]:
-                deny(call, item["role"], f"/tasks/{item['ticket']}/status")
+            deny(call, item["role"], f"/tasks/{item['ticket']}/status")
             continue
         if "issued" not in item:
+            require(item["role"] == "reader", "worker grant requires its exact handoff receipt")
             item["issued"] = issue(call, item["input"], keys)
             save(journal, state)
         else:
-            verify_issue(item["issued"], item["input"], keys)
+            verify_grant_identity(item["issued"], item["input"], keys)
         retire(call, journal, state, grant_id)
     return state
 
@@ -282,7 +347,8 @@ def checked(command, env, *, body=None, timeout=30, label, cwd=None):
     with subprocess.Popen(command, env=env, start_new_session=True, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd) as child:
         try:
-            output, error = child.communicate(None if body is None else json.dumps(body), timeout=timeout)
+            output, error = child.communicate(None if body is None else json.dumps(body, sort_keys=True),
+                                              timeout=timeout)
         except BaseException:
             child.terminate()
             try:
@@ -302,13 +368,33 @@ def checked(command, env, *, body=None, timeout=30, label, cwd=None):
 
 
 def request_command(cli, command, body):
-    if body is None:
+    if body is None or command == ("handoff", "-"):
         return [str(cli), *command]
     require(command[:2] == ("request", "POST"), "a JSON body requires a fixture POST request")
     return [str(cli), *command, "--json", "-"]
 
 
-def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id):
+def verify_bound_claim(view, binding, branch, marker, sibling_marker):
+    task = view["task"]
+    revision = view.get("revision")
+    require((view.get("view"), view.get("claim_id"), view.get("generation"), task.get("id"), task.get("path")) ==
+            ("bound", binding["claim"], binding["generation"], binding["ticket"], branch)
+            and task.get("document") == {"description": marker}
+            and sibling_marker not in json.dumps(view) and "token" not in view
+            and type(revision) is int and revision > 0 and view.get("pending_revision") is None,
+            "signed runtime context differs from the exact fixture assignment")
+    return revision
+
+
+def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id, branch):
+    match = re.fullmatch(r"qa-dash-([a-z0-9]{6,24})-(first|second)", ticket)
+    require(match is not None, "broker worker requires a planned qualification fixture")
+    run_id, stage = match.groups()
+    other, index = ("second", 1) if stage == "first" else ("first", 2)
+    require(sibling == f"qa-dash-{run_id}-{other}" and grant_id == f"qa-dash-{run_id}-worker-{index}"
+            and re.fullmatch(r"/task/(?:[a-z0-9_-]+/)+", branch)
+            and branch.endswith(f"/{ticket}/") and not set(branch.split("/")).intersection(MILESTONES),
+            "broker worker ticket, grant or branch differs from the qualification fixture")
     env = dict(os.environ)
     require((env.get("TIXOLOGY_ORIGIN"), env.get("TIXOLOGY_PROJECT")) == DEV
             and env.get("TIXOLOGY_SESSION_SOCKET") and env.get("TIXOLOGY_SESSION_CAPABILITY"),
@@ -321,12 +407,14 @@ def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id):
     signed("session", "check")
     require(signed("pubkey") == signer, "the worker signer changed")
     ready = signed("ready")
-    require([row["id"] for row in ready] == [ticket], "worker queue differs from the single planned fixture")
+    require([(row["id"], row["path"], row["assignee"]) for row in ready] == [(ticket, branch, signer)],
+            "worker queue differs from the single planned fixture")
     path = root / "binding.json"
     lease = signed("claim-next", "--lease-seconds", "900", "--turn-binding", str(path))
     binding = json.loads(path.read_text())
     require(lease.get("claim_grant_id") == grant_id, "claim did not use the fixture grant")
-    require(lease["task"]["id"] == ticket and "token" not in lease and
+    require((lease["task"]["id"], lease["task"]["path"], lease["task"]["assignee"]) == (ticket, branch, signer)
+            and "token" not in lease and
             re.fullmatch(SHA256, binding["claim"]) and re.fullmatch(SHA256, binding["generation"]) and
             (binding["origin"], binding["project"], binding["ticket"], binding["signer"],
              binding["claim"], binding["generation"]) ==
@@ -352,6 +440,9 @@ def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id):
 
     check_claim()
     env["TIXOLOGY_TURN_BINDING"] = str(path)
+    markers = {task: f"Assignment marker {task}." for task in (ticket, sibling)}
+    revision = verify_bound_claim(signed("claim-next"), binding, branch, markers[ticket], markers[sibling])
+    require(lease.get("revision") == revision, "runtime revision differs from the claim")
     sys.path.insert(0, str(plugin / "scripts"))
     reports = []
     receipts = []
@@ -364,7 +455,7 @@ def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id):
         marker.unlink(missing_ok=True)
         session, records, report = history.run(
             plugin, mode, root, env,
-            assignment=(ticket, {task: f"Assignment marker {task}." for task in (ticket, sibling)}),
+            assignment=(ticket, markers),
         )
         require(session not in sessions, "Codex reused a previous session")
         sessions.add(session)
@@ -395,11 +486,32 @@ def broker_worker(plugin, root, ticket, sibling, signer, modes, grant_id):
         receipts.append(dict(mode=mode, session=session, receipt=receipt,
                              recovered_pending=delivery == "pending"))
     status = signed("status", ticket)
-    require((status["status"], status["claimant"], status["generation"]) ==
-            ("claimed", signer, binding["generation"]), "an informational handoff changed the lease")
+    require((status["id"], status["path"], status["status"], status["claimant"], status["generation"]) ==
+            (ticket, branch, "claimed", signer, binding["generation"]),
+            "an informational handoff changed the lease")
     check_claim()
+    completion_error = None
+    try:
+        completion = signed("complete", ticket, "--revision", str(revision))
+        require((completion.get("id"), completion.get("path"), completion.get("assignee"),
+                 completion.get("status")) == (ticket, branch, signer, "completed"),
+                "signed completion differs from the exact fixture")
+    except CommandFailed as error:
+        # A lost response can leave a completed fixture. Get its signed status while
+        # the original broker is still available. Do not claim or amend another task.
+        completion_error = str(error)
+        try:
+            completion = signed("status", ticket)
+        except CommandFailed:
+            completion = None
+    try:
+        witness = completion_witness(signed("request", "GET", f"/tasks/{ticket}/revision/{revision}"))
+    except CommandFailed as error:
+        completion_error = completion_error or str(error)
+        witness = None
     return dict(ticket=ticket, signer=signer, generation=binding["generation"], modes=reports,
-                receipts=receipts, records=records)
+                receipts=receipts, records=records, revision=revision, completion=completion,
+                completion_error=completion_error, completion_witness=witness)
 
 
 def options(arguments):
@@ -413,7 +525,7 @@ def options(arguments):
     parser.add_argument("--operator-profile", help="native profile for the scoped parent grant")
     parser.add_argument("--journal", type=Path, help="evidence file inside an existing private directory")
     parser.add_argument("--cli", type=Path, help="reviewed native tix binary")
-    parser.add_argument("--broker-worker", nargs=7, help=argparse.SUPPRESS)
+    parser.add_argument("--broker-worker", nargs=8, help=argparse.SUPPRESS)
     args = parser.parse_args(arguments)
     args.target = "dev" if args.dev else "loopback"
     setup = (args.parent, args.parent_grant, args.run_id, args.operator_profile, args.journal, args.cli)
@@ -519,17 +631,17 @@ def dev(args):
                 plugin = root / "integrations/agent-turn"
                 worker_script = stage_worker(root, revision)
 
-                def work(ticket, sibling, signer, modes, grant_id):
+                def work(ticket, sibling, signer, modes, grant_id, branch):
                     private = root / ticket
                     private.mkdir(mode=0o700)
                     return session("worker", sys.executable, "-B", str(worker_script),
                                    "--dev", "--broker-worker", str(plugin), str(private), ticket,
-                                   sibling, signer, str(MODES.index(modes)), grant_id,
+                                   sibling, signer, str(MODES.index(modes)), grant_id, branch,
                                    timeout=210, label=f"worker launch for {ticket}")
 
                 result = qualify(plan, call, work, journal, expires=int(time.time()) + 1800, revision=revision)
         print(json.dumps({"journal": str(journal), "runner_revision": revision, "created": result["created"],
-                          "retired": sorted(result["retired"]),
+                          "retired": sorted(result["retired"]), "disposition": result["disposition"],
                           "chrome": result["chrome"], "post_commit_disconnect": result["post_commit_disconnect"],
                           "detached_review": result["detached_review"]}))
 
@@ -545,10 +657,11 @@ def main(arguments=None):
                         parent_grant=args.fixture.parent_grant, tickets=args.fixture.tickets, modes=MODES)
         print(json.dumps(plan, sort_keys=True))
     elif args.broker_worker:
-        plugin, root, ticket, sibling, signer, stage, grant_id = args.broker_worker
+        plugin, root, ticket, sibling, signer, stage, grant_id, branch = args.broker_worker
         root = Path(root)
         os.chdir(root.parent / "worker")
-        print(json.dumps(broker_worker(Path(plugin), root, ticket, sibling, signer, MODES[int(stage)], grant_id)))
+        print(json.dumps(broker_worker(Path(plugin), root, ticket, sibling, signer, MODES[int(stage)], grant_id,
+                                       branch)))
     elif args.dev:
         dev(args)
     else:

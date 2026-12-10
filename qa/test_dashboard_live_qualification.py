@@ -30,7 +30,9 @@ class StagedService:
         self.denied = []
         self.leak = None
         self.depth = 3
-        self.fail_issue = False
+        self.lose_handoff = False
+        self.handoffs = {}
+        self.handoff_attempts = []
 
     def __call__(self, actor, *args, body=None):
         self.calls.append((actor, args))
@@ -38,6 +40,24 @@ class StagedService:
             return self.keys[actor]
         if args[0] == "read":
             return self.nodes[args[1]]
+        if args == ("handoff", "-"):
+            encoded = json.dumps(body, sort_keys=True)
+            self.handoff_attempts.append(encoded)
+            key = body["idempotency_key"]
+            if key not in self.handoffs:
+                grant, = body["grants"]
+                grant = dict(grant, issuer=self.keys[actor], recipient=body["assignee"],
+                             revoked_at=None, tree="task", depth=self.depth)
+                task = dict(body["task"], assignee=body["assignee"], status="ready")
+                self.nodes[task["id"]] = {**task, "status": "open"}
+                self.grants[grant["id"]] = grant
+                self.handoffs[key] = encoded, deepcopy(dict(task=task, grants=[grant]))
+                if self.lose_handoff:
+                    raise runner.CommandFailed("handoff response lost")
+            original, receipt = self.handoffs[key]
+            if original != encoded:
+                raise runner.CommandFailed("different request bytes", status=409)
+            return deepcopy(receipt)
         method, route = args[1:]
         if route == "/nodes":
             self.nodes[body["id"]] = body
@@ -46,9 +66,6 @@ class StagedService:
             grant = dict(body, issuer=self.keys[actor], revoked_at=None, tree="task", depth=self.depth)
             if grant["id"] in self.grants:
                 return self.grants[grant["id"]]
-            if self.fail_issue and "-worker-" in grant["id"]:
-                self.grants[grant["id"]] = grant
-                raise runner.CommandFailed("uncertain issue")
             self.grants[grant["id"]] = grant
             return grant
         if route.startswith("/grants/"):
@@ -63,7 +80,7 @@ class StagedService:
             raise runner.CommandFailed("signed denial", status=404)
         node = self.nodes[ticket]
         if actor == "operator" and route.endswith("/status"):
-            return dict(id=ticket, path=node["path"], status="open")
+            return dict(id=ticket, path=node["path"], status=node["status"])
         active = tuple(grant["branch"] for grant in self.grants.values()
                        if grant["recipient"] == self.keys[actor] and grant["revoked_at"] is None)
         if node["path"] not in active and self.leak != (actor, route):
@@ -86,16 +103,19 @@ class DashboardLiveQualification(unittest.TestCase):
         self.plan = runner.Plan("fixture-parent", "fixture-parent-grant", "case123")
         self.launched = []
 
-    def work(self, ticket, sibling, signer, modes, grant_id):
+    def work(self, ticket, sibling, signer, modes, grant_id, branch):
         self.assertEqual(signer, self.service.keys["worker"])
         active = [g["branch"] for g in self.service.grants.values()
                   if g["recipient"] == signer and g["revoked_at"] is None]
         self.assertEqual(active, ["/task/fixture-parent/" + ticket + "/"])
-        self.assertEqual(self.service.grants[grant_id]["branch"], active[0])
+        self.assertEqual(self.service.grants[grant_id]["branch"], branch)
         self.assertNotEqual(ticket, sibling)
         self.launched.append((ticket, modes))
-        return {"ticket": ticket, "signer": signer, "generation": sha256(ticket.encode()).hexdigest(),
-                "modes": modes, "records": [{"event_id": ticket, "run_id": ticket}]}
+        self.service.nodes[ticket]["status"] = "completed"
+        generation = sha256(ticket.encode()).hexdigest()
+        return dict(ticket=ticket, signer=signer, generation=generation, modes=modes, revision=1,
+                    records=[{"event_id": ticket, "run_id": ticket}],
+                    completion_witness=dict(revision=1, generation=generation, owner=signer))
 
     def stage(self, work=None):
         return runner.qualify(self.plan, self.service, work or self.work, self.path, expires=1234,
@@ -126,31 +146,53 @@ class DashboardLiveQualification(unittest.TestCase):
         self.assertEqual(report["runner_revision"], FIXTURE_REVISION)
         self.assertEqual(json.loads(self.path.read_text())["runner_revision"], FIXTURE_REVISION)
         first_path = self.service.nodes[first]["path"]
-        second_path = self.service.nodes[second]["path"]
         views = ("/command-executions", "/command-executions/latest", "/status?include=latest-command")
-        expected = [("worker", f"/tasks/{sibling}{view}", (branch,))
-                    for sibling, branch in ((second, first_path), (first, second_path))
-                    for view in (*views, "/turns")]
+        expected = [("worker", f"/tasks/{first}{view}", (self.service.nodes[second]["path"],))
+                    for view in (*views, "/turns", "/context", "/intake")]
         expected += [("reader", f"/tasks/{second}{view}", (first_path,)) for view in views]
         self.assertEqual([denial for denial in self.service.denied if denial[2]], expected)
+        self.assertEqual([status["status"] for status in report["disposition"].values()],
+                         ["completed", "completed"])
+        self.assertEqual(list(self.service.handoffs), [first, second])
         self.assertTrue(self.path.is_file())
 
+    def test_fixture_never_appears_as_unassigned_work(self):
+        def observe(actor, *args, body=None):
+            if args == ("request", "POST", "/nodes"):
+                self.fail("POST /nodes exposes an unassigned fixture to other eligible claimants")
+            return self.service(actor, *args, body=body)
+
+        runner.qualify(self.plan, observe, self.work, self.path, expires=1234, revision=FIXTURE_REVISION)
+
     def test_successful_sibling_read_stops_qualification(self):
-        for actor, view, completed_launches in (("worker", "/turns", 0), ("reader", "/command-executions/latest", 2)):
+        for actor, index, view, completed_launches in (
+                ("worker", 0, "/turns", 1), ("reader", 1, "/command-executions/latest", 2)):
             with self.subTest(actor=actor), tempfile.TemporaryDirectory(dir=runner.ROOT) as directory:
                 self.path = Path(directory) / "evidence.json"
                 self.service = StagedService()
                 self.launched.clear()
-                self.service.leak = (actor, f"/tasks/{self.plan.tickets[1]}{view}")
+                self.service.leak = (actor, f"/tasks/{self.plan.tickets[index]}{view}")
                 with self.assertRaisesRegex(ValueError, f"{actor} unexpectedly read"):
                     self.stage()
                 self.assertEqual(len(self.launched), completed_launches)
 
-    def test_root_depth_is_rejected_before_fixture_creation(self):
+    def test_unexpected_depth_stops_before_work_and_retains_signed_receipt(self):
         self.service.depth = 2
         with self.assertRaisesRegex(ValueError, "non-root"):
             self.stage()
-        self.assertEqual(set(self.service.nodes), {"fixture-parent"})
+        self.assertEqual(self.launched, [])
+        self.assertIn("receipt", json.loads(self.path.read_text())["handoffs"][self.plan.tickets[0]])
+        self.assertIsNotNone(next(iter(self.service.grants.values()))["revoked_at"])
+
+    def test_completed_status_alone_does_not_prove_this_generation_completed(self):
+        def other_generation(*args):
+            result = self.work(*args)
+            result["completion_witness"] = dict(owner=result["signer"], generation="0" * 64, revision=1)
+            return result
+
+        with self.assertRaisesRegex(ValueError, "completion"):
+            self.stage(other_generation)
+        self.assertEqual(len(self.launched), 1)
 
     def test_operator_must_be_denied_existing_out_of_scope_control(self):
         self.service.leak = ("operator", "/tasks/dashboard-command-history-qualification/status")
@@ -163,6 +205,8 @@ class DashboardLiveQualification(unittest.TestCase):
         cmd = ("request", "POST", "/grants?replay=exact")
         self.assertEqual(runner.request_command("/native/tix", cmd, {}),
                          ["/native/tix", *cmd, "--json", "-"])
+        self.assertEqual(runner.request_command("/native/tix", ("handoff", "-"), {}),
+                         ["/native/tix", "handoff", "-"])
         with self.assertRaises(ValueError):
             runner.request_command("/native/tix", ("request", "GET", "/tasks/ready"), {})
 
@@ -182,8 +226,8 @@ class DashboardLiveQualification(unittest.TestCase):
                     self.service = StagedService()
                     self.path = Path(directory) / "evidence.json"
 
-                    def wrong_second(ticket, sibling, signer, modes, grant_id):
-                        result = self.work(ticket, sibling, signer, modes, grant_id)
+                    def wrong_second(ticket, sibling, signer, modes, grant_id, branch):
+                        result = self.work(ticket, sibling, signer, modes, grant_id, branch)
                         if ticket == self.plan.tickets[1]:
                             result[key] = value
                         return result
@@ -205,18 +249,21 @@ class DashboardLiveQualification(unittest.TestCase):
         self.assertEqual(len(self.service.grants), 1)
         self.assertIsNotNone(next(iter(self.service.grants.values()))["revoked_at"])
 
-    def test_uncertain_grant_needs_exact_receipt_before_cleanup(self):
-        self.service.fail_issue = True
-        with self.assertRaisesRegex(runner.CommandFailed, "uncertain issue"):
+    def test_uncertain_handoff_needs_exact_receipt_before_cleanup(self):
+        self.service.lose_handoff = True
+        with self.assertRaisesRegex(runner.CommandFailed, "handoff response lost"):
             self.stage()
         self.assertFalse(any("/revoke" in args[-1] for _, args in self.service.calls))
         self.assertTrue(self.path.is_file())
-        self.service.fail_issue = False
         report = runner.recover(self.plan, self.service, self.path, revision=FIXTURE_REVISION)
         self.assertEqual(len(report["retired"]), 1)
         self.assertEqual(len(self.service.grants), 1)
-        issues = [args for _, args in self.service.calls if args[-1] == "/grants?replay=exact"]
-        self.assertEqual(len(issues), 2)
+        self.assertEqual(len(self.service.handoff_attempts), 2)
+        self.assertEqual(len(set(self.service.handoff_attempts)), 1)
+        self.assertEqual(len(self.service.handoffs), 1)
+        self.assertEqual(set(self.service.nodes), {"fixture-parent", self.plan.tickets[0]})
+        self.assertEqual(report["disposition"][self.plan.tickets[0]]["status"], "open")
+        self.assertEqual(self.service.nodes[self.plan.tickets[0]]["assignee"], self.service.keys["worker"])
 
     def test_recovery_rejects_changed_or_missing_runner_revision_before_signing(self):
         for revision in (None, "f" * 40):
@@ -270,7 +317,8 @@ class StopService:
     grant_id = "qa-dash-case123-worker-1"
 
     def __init__(self, root, *, duplicate=False, other_effect=False, lose_response=False, uncommitted=False,
-                 changed_status=None, changed_claim=False, changed_grant=False):
+                 changed_status=None, changed_claim=False, changed_grant=False, wrong_context=False,
+                 deny_completion=False, lose_completion=False):
         self.root = root
         self.rows = {}
         self.extra = []
@@ -278,6 +326,11 @@ class StopService:
         self.recovered = []
         self.launches = []
         self.claim_reads = 0
+        self.completions = []
+        self.wrong_context = wrong_context
+        self.deny_completion = deny_completion
+        self.lose_completion = lose_completion
+        self.completed = False
         self.duplicate = duplicate
         self.other_effect = other_effect
         self.lose_response = lose_response
@@ -346,12 +399,22 @@ class StopService:
         if args == ["pubkey"]:
             return self.signer
         if args == ["ready"]:
-            return [{"id": self.ticket}]
+            return [dict(id=self.ticket, path=self.branch, assignee=self.signer)]
+        if args == ["claim-next"]:
+            assert env["TIXOLOGY_TURN_BINDING"] == str(self.root / "binding.json")
+            selected = self.sibling if self.wrong_context else self.ticket
+            return dict(view="bound", task=dict(id=selected, path=self.branch,
+                        document={"description": f"Assignment marker {selected}."}),
+                        claim_id=self.claim, generation=self.generation, revision=1)
         if args[0] == "claim-next":
             Path(args[-1]).write_text(json.dumps(self.binding))
-            return dict(task=dict(id=self.ticket, path=self.branch), claim_id=self.claim,
+            return dict(task=dict(id=self.ticket, path=self.branch, assignee=self.signer), claim_id=self.claim,
+                        revision=1,
                         generation=self.generation, claim_grant_id=("other" if self.changed_grant else self.grant_id))
         if args[:2] == ["request", "GET"]:
+            if args[2] == f"/tasks/{self.ticket}/revision/1":
+                return dict(revision=1, completion=dict(owner=self.signer, generation=self.generation)
+                            if self.completed else None)
             expected = (f"/tasks/{self.ticket}/claim-enrollment?grant={self.grant_id}"
                         f"&generation={self.generation}&claim_id={self.claim}")
             if args[2] != expected:
@@ -368,8 +431,18 @@ class StopService:
             self.replays.append(deepcopy(body))
             return self.record(body)
         if args == ["status", self.ticket]:
-            return dict(id=self.ticket, status="claimed", claimant=self.signer,
+            return dict(id=self.ticket, path=self.branch, status="completed" if self.completed else "claimed",
+                        claimant=self.signer,
                         generation=self.generation) | self.changed_status
+        if args == ["complete", self.ticket, "--revision", "1"]:
+            assert env["TIXOLOGY_TURN_BINDING"] == str(self.root / "binding.json")
+            self.completions.append(args)
+            if self.deny_completion:
+                raise runner.CommandFailed("workflow or review completion guard", status=409)
+            self.completed = True
+            if self.lose_completion:
+                raise runner.CommandFailed("fixture lost completion reply")
+            return dict(id=self.ticket, path=self.branch, assignee=self.signer, status="completed")
         raise AssertionError(args)
 
 
@@ -385,7 +458,7 @@ class BrokerWorkerTests(unittest.TestCase):
                     patch.object(runner, "checked", self.service.checked), \
                     patch.object(runner.history, "run", self.service.run_host):
                 return runner.broker_worker(root, root, self.service.ticket, self.service.sibling,
-                                            self.service.signer, modes, self.service.grant_id)
+                                            self.service.signer, modes, self.service.grant_id, self.service.branch)
 
     def test_two_exact_stop_replays_per_successful_launch(self):
         result = self.run_worker(modes=("enabled", "disabled", "kill", "second"))
@@ -396,6 +469,31 @@ class BrokerWorkerTests(unittest.TestCase):
             expected = dict(ticket=row["task_id"], claim=row["claim_id"], project=runner.DEV[1],
                             turn_id=row["turn_id"], comment=row["comment"])
             self.assertEqual(self.service.replays[2 * index:2 * index + 2], [expected, expected])
+
+    def test_worker_completes_after_exact_claim_proof(self):
+        result = self.run_worker()
+        self.assertEqual(result.get("completion", {}).get("status"), "completed")
+        self.assertEqual(len(self.service.completions), 1)
+
+    def test_worker_does_not_launch_or_complete_with_wrong_runtime_context(self):
+        with self.assertRaisesRegex(ValueError, "runtime context"):
+            self.run_worker(wrong_context=True)
+        self.assertEqual(self.service.launches, [])
+        self.assertEqual(self.service.completions, [])
+
+    def test_worker_preserves_proof_when_normal_completion_is_denied(self):
+        result = self.run_worker(deny_completion=True)
+        self.assertEqual(len(self.service.completions), 1)
+        self.assertEqual(result["completion"]["status"], "claimed")
+        self.assertIsNone(result["completion_witness"])
+        self.assertEqual(len(result["receipts"]), 1)
+
+    def test_worker_checks_exact_revision_when_completion_reply_is_lost(self):
+        result = self.run_worker(lose_completion=True)
+        self.assertEqual(len(self.service.completions), 1)
+        self.assertEqual(result["completion"]["status"], "completed")
+        self.assertEqual(result["completion_witness"],
+                         dict(owner=self.service.signer, generation=self.service.generation, revision=1))
 
     def test_stop_replay_cannot_create_duplicate_effect(self):
         with self.assertRaisesRegex(ValueError, "exactly one matching effect"):
@@ -499,7 +597,7 @@ class RunnerRevisionTests(unittest.TestCase):
             self.commands.append((command, dict(env)))
             return {"protocols": ["bound-claim-next-v1"]} if "--capabilities" in command else []
 
-        result = dict(created=[], retired={}, chrome="pending", post_commit_disconnect="pending",
+        result = dict(created=[], retired={}, disposition={}, chrome="pending", post_commit_disconnect="pending",
                       detached_review="pending")
         temporary_directory = tempfile.TemporaryDirectory
         with patch.dict(os.environ, native, clear=True), contextlib.redirect_stdout(io.StringIO()), \

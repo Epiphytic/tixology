@@ -15,10 +15,22 @@ python3 -B qa/dashboard_live_qualification.py --plan
 
 Run the staged tests. The tests use disposable Git repositories, a local
 SQLite outbox, and an in-memory signer and service. They check the signed
-request routes, the active grants, the journal revision, and Stop replay.
+request routes, the active grants, the journal revision, Stop replay, and
+the completion record for the exact work revision and claim generation.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_dashboard_live_qualification.py
+```
+
+Build the native service and CLI from the current checkout. Run the signed
+fixture with those binaries. The fixture uses a loopback service and public
+test keys. It checks queue and claim denial for a second eligible signer.
+It checks runtime context against an existing sibling with an independent
+claim. It discards one committed handoff receipt and checks exact replay.
+It reads the final task, grant, lease, and completion records from SQLite.
+
+```sh
+python3 -B qa/dashboard_assigned_fixtures.py --cli "$fixture_tix" --native "$fixture_native"
 ```
 
 Run the existing #209 matrix when local services are authorized. The command
@@ -45,8 +57,9 @@ that parent path. Check the parent grant branch in its reviewed receipt.
 The operator needs read and write access for the child nodes. The parent
 grant must permit delegation of `read` and `claim` for the two child paths.
 Confirm the grant can issue grants that expire in 30 minutes. Confirm
-authority to revoke those same grants. The first signed leaf grant receipt
-must show non-root ancestry before the runner creates the fixture nodes.
+authority to revoke those same grants. Use the reviewed parent grant receipt
+to verify non-root ancestry before the run. The runner checks the leaf grant
+ancestry in each signed handoff receipt before it starts a worker.
 
 Select a new run ID of 6 to 24 lowercase letters and digits. Set
 `run_id`, `fixture_parent`, `fixture_parent_grant`, `operator_profile`,
@@ -71,10 +84,9 @@ a private Codex home. Codex runs in a disposable checkout. It receives the
 synthetic provider URL and the hook definitions from #209 as command options.
 
 Confirm that Dev has quota for two child nodes, three grants, two claims,
-the command and Stop updates, the signed read and replay requests, and
-three grant revocations. Confirm that no other worker can claim these
-fixture tix. A rejected request stops the run. Review the journal before
-you retry.
+two completions, the command and Stop updates, the signed read and replay
+requests, and three grant revocations. A rejected request stops the run.
+Review the journal before you retry.
 
 ```sh
 python3 -B qa/dashboard_live_qualification.py --dev --plan \
@@ -94,12 +106,22 @@ python3 -B qa/dashboard_live_qualification.py --dev \
 ```
 
 The runner starts each child from files archived at its recorded Git revision.
-The runner issues one leaf grant to the worker at a time. It checks that
-the broker queue contains only the current fixture before it makes a claim.
-The same public key claims both fixtures with different generations. The
-signed claim enrollment must match the fixture grant and original claim. Signed
-requests for the sibling's history, latest command, enriched status, and
-turn updates must return HTTP 403 or 404. The first fixture runs the enabled,
+The runner uses `tix handoff -` to send a signed request to the project-relative
+route `POST /tasks/handoff`. Each request creates one direct child, assigns it
+to the worker, and delegates one leaf grant in the same transaction.
+The request requires write authority and scoped delegation on the parent.
+The runner uses the parent without a parent lease.
+
+The runner completes each fixture and revokes its leaf grant before it
+creates the next fixture. It checks that the broker queue contains only the
+current fixture before it makes a claim. The same public key claims both
+fixtures with different generations. The signed claim enrollment and bound
+runtime context must match the exact fixture. During the second worker
+stage, the operator first reads the completed first fixture. The worker's
+signed requests for that fixture's history, latest command, enriched
+status, turn updates, context, and intake must return HTTP 403 or 404.
+
+The first fixture runs the enabled,
 disabled, and kill cases. The second fixture runs a separate Codex process
 with one command. The localhost provider checks the assignment marker on
 initial intake. Successful launches require the startup marker and the exact
@@ -108,11 +130,14 @@ claim. Before replay, the runner confirms the signed Stop effect and the
 current claim enrollment. If the hook has a pending update with that
 committed effect, the runner retries the exact update in the same broker
 session. Two signed replays must return the same receipt and leave the turn
-history unchanged. The final signed reads must confirm the same claim and
-generation.
+history unchanged. The final signed claim reads must confirm the same
+claim and generation. The worker then runs `tix complete TICKET --revision REVISION`
+with the bound lease. The runner requires a signed completion record for
+that revision, generation, and worker before it starts the next fixture.
 
 A separate reader checks the first fixture after both worker runs. Signed
-reads must show the same history and latest command. The sibling reads must
+reads must show the same history and latest command. The operator first
+reads the second fixture. The reader's requests for the second fixture must
 return HTTP 403 or 404. The journal contains the command records and signed
 Stop receipts.
 
@@ -120,22 +145,29 @@ Stop receipts.
 
 The runner revokes the current grant when its stage ends. It records the
 signed revocation receipt and checks that the former recipient cannot read
-the tix. For each worker grant, the operator also checks that its fixture tix
-is open. The runner leaves the fixture nodes and the milestone tix in place.
-It does not revoke pre-existing grants or remove native profiles.
+the tix. The operator records the signed status of each exact fixture in
+`disposition`. On success, both fixture nodes remain in the completed state.
+The runner changes only the planned fixture nodes and grants.
 
 Use the same arguments and add `--cleanup` after an interruption. Use the
 same journal. First make sure the original process has stopped. Use a clean
 checkout at the exact runner revision in that journal. Cleanup checks that
 revision before it starts a signing session. It also checks the target,
-parent, public keys and exact grant definitions. For an uncertain grant
-write, it uses exact replay to get a signed
-receipt for the original request before revocation. Exact replay can issue
-the intended grant if the original request did not reach Dev. Reconcile a
-receipt mismatch, a missing runner revision, or an expired request before
-you retry. Inspect `attempted` and `created` for an uncertain node write.
-Read that exact node and compare its path and assignment marker with the plan. Preserve
-the journal and its adjacent lock file until evidence review is complete.
+parent, public keys, and exact request definitions. For an uncertain
+handoff, it sends the same JSON bytes with the same idempotency key. It
+checks the returned child and grant against the plan before it revokes the
+grant. Exact replay can create the assigned child if the original request
+did not reach Dev. It can also issue the intended reader grant on exact
+replay of an uncertain reader grant request.
+
+Inspect `handoffs`, `grants`, and `disposition` in the journal. If an
+interrupted worker has no witnessed completion, cleanup revokes the exact
+grant and records the signed task status. An `open` status means the fixture
+remains assigned to the worker. The runner preserves that status and its
+receipts for review. Normal completion requires the current lease token and
+the service's existing review and workflow checks. Reconcile a receipt
+mismatch, a missing runner revision, or an expired request before you retry.
+Preserve the journal and its lock file until the evidence review is complete.
 
 ## Pending Dev checks
 
