@@ -1,0 +1,298 @@
+--- a/detached_release.py
++++ b/detached_release.py
+@@ -1,7 +1,13 @@
+ """Validate durable native detached release without relying on ordinary status."""
++from contextlib import ExitStack
+ import hashlib
+ import json
++import os
++from pathlib import Path
+ import re
+ import sqlite3
++import stat
++import subprocess
++import tempfile
+ from urllib.parse import quote
+ 
+@@ -106,2 +112,75 @@
+             return False
+     return True
++
++
++CHECKPOINT_PREFIX = "Verified shared Git checkpoint:"
++CHECKPOINT = re.compile(
++    r"Verified shared Git checkpoint: (/.+) \(head ([0-9a-f]{40}), SHA-256 ([0-9a-f]{64})\)\."
++)
++MAX_BUNDLE_BYTES = 1024 ** 3
++
++
++def verify_archived_submission(receipt, exact, archive):
++    """Verify the exact signed bundle without writing to the managed Git repository."""
++    head = receipt.get("artifact_head")
++    if (receipt["state"] != "awaiting_review" or not isinstance(head, str)
++            or not receipt_matches_checkout(receipt, exact, head)):
++        raise ValueError("invalid archived detached submission")
++    archive = Path(archive)
++    if archive.anchor != "/" or len(archive.parts) < 2 or ".." in archive.parts:
++        raise ValueError("invalid registered detached checkpoint archive")
++    bundle = archive / exact["ticket"] / exact["generation"] / f"{head}.bundle"
++    lines = [line for line in (receipt.get("evidence") or "").splitlines()
++             if line.startswith(CHECKPOINT_PREFIX)]
++    match = CHECKPOINT.fullmatch(lines[0]) if len(lines) == 1 else None
++    if not match or match.group(1, 2) != (str(bundle), head):
++        raise ValueError("signed checkpoint does not match the registered archive and reviewed head")
++    digest = match[3]
++
++    def private(info):
++        return info.st_uid == os.getuid() and not info.st_mode & 0o077
++
++    with tempfile.TemporaryDirectory(prefix="native-isolated-release-") as tmp:
++        copied = Path(tmp) / "checkpoint.bundle"
++        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
++        with ExitStack() as handles:
++            def directory(name, parent=None):
++                fd = os.open(name, flags, dir_fd=parent)
++                handles.callback(os.close, fd)
++                return fd
++
++            parent = directory("/")
++            for index, segment in enumerate(bundle.parts[1:-1], start=1):
++                parent = directory(segment, parent)
++                if index >= len(archive.parts) - 1 and not private(os.fstat(parent)):
++                    raise ValueError("detached checkpoint directory is not private")
++            fd = os.open(bundle.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
++            with os.fdopen(fd, "rb") as source, copied.open("xb") as output:
++                info = os.fstat(source.fileno())
++                if (not stat.S_ISREG(info.st_mode) or not private(info)
++                        or not 0 < info.st_size <= MAX_BUNDLE_BYTES):
++                    raise ValueError("unsafe detached checkpoint file")
++                remaining = info.st_size
++                hashed = hashlib.sha256()
++                while remaining:
++                    chunk = source.read(min(remaining, 128 * 1024))
++                    if not chunk:
++                        raise ValueError("detached checkpoint was truncated")
++                    remaining -= len(chunk)
++                    hashed.update(chunk)
++                    output.write(chunk)
++                if source.read(1) or hashed.hexdigest() != digest:
++                    raise ValueError("detached checkpoint differs from signed evidence")
++
++        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
++        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
++        def git(*args):
++            return subprocess.check_output(["git", *args], cwd=tmp, env=env,
++                                           stdin=subprocess.DEVNULL, text=True, timeout=90).strip()
++
++        git("init", "--bare", "--quiet", "--template=", "--object-format=sha1")
++        refs = git("bundle", "unbundle", str(copied)).splitlines()
++        if len(refs) != 1 or refs[0].split()[0] != head or git("cat-file", "-t", head) != "commit":
++            raise ValueError("detached checkpoint does not restore the exact reviewed commit")
++        git("fsck", "--no-reflogs", "--no-dangling", head)
++    return {"checkpoint": str(bundle), "sha256": digest}
+--- a/rollover.py
++++ b/rollover.py
+@@ -11,5 +11,5 @@
+ import importlib.util
+ import time
+-from detached_release import receipt_matches_checkout, signed_release
++from detached_release import receipt_matches_checkout, signed_release, verify_archived_submission
+ import expired_reassignment as expiry
+ from builder_roster import admitted_slot
+@@ -95,5 +95,5 @@
+             and not git('status', '--porcelain', '--untracked-files=all'))
+ 
+-def detached_predecessor(previous, head, *, reclaim=False):
++def detached_predecessor(previous, *, reclaim=False):
+     marker=slot/'detached-review-runtime.json'
+     chosen=slot/'plugin-runtime.json'
+@@ -116,5 +116,5 @@
+ 
+     receipt = signed_release(previous, fetch)
+-    if receipt and receipt_matches_checkout(receipt, previous, head):
++    if receipt:
+         return receipt
+     if reclaim and (found or 'operation_id' in previous):
+@@ -159,8 +159,107 @@
+ 
+ 
++def reclaim_claim_matches(status):
++    return common.same_generation(status, {
++        'ticket': ticket, 'owner': bound['signer'], 'generation': bound['generation'],
++    }, int(time.time()))
++
++
++def pending_git_operation():
++    markers = ('CHERRY_PICK_HEAD', 'sequencer', 'MERGE_HEAD', 'rebase-merge',
++               'rebase-apply', 'REVERT_HEAD', 'BISECT_START')
++    args = [arg for marker in markers for arg in ('--git-path', marker)]
++    paths = git('rev-parse', '--path-format=absolute', *args).splitlines()
++    return next((Path(path).name for path in paths if os.path.lexists(path)), None)
++
++
++def clean_initial_checkout(previous, head):
++    return (previous.get('initial_head') == head
++            and not workspace.is_symlink()
++            and git('rev-parse', 'HEAD') == head
++            and not pending_git_operation()
++            and not git('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all',
++                        '--ignored=matching', '--ignore-submodules=none')
++            and not any(entry[0] == 'S' or entry[0].islower()
++                        for entry in git('ls-files', '-v', '-z').split('\0') if entry))
++
++
++def signed_pubkey():
++    return subprocess.check_output(
++        [os.environ['TIXOLOGY_TURN_BINARY'], 'pubkey'], cwd=workspace,
++        stdin=subprocess.DEVNULL, text=True, timeout=10,
++    ).strip()
++
++
++def isolated_reclaim(previous, receipt, head):
++    if receipt['state'] != 'awaiting_review' or not clean_initial_checkout(previous, head):
++        raise SystemExit('workspace reclaim has an invalid detached release')
++    signer = signed_pubkey()
++    intake = fetch_receipt(f'/tasks/{ticket}/intake') or {}
++    feedback = intake.get('detached_review_feedback') or {}
++    revision = receipt['revision']
++    if (signer != bound['signer'] or intake.get('project') != bound['project']
++            or intake.get('ticket') != ticket or intake.get('claim_id') != bound['claim']
++            or intake.get('revision') != revision or feedback.get('status') != 'recorded'
++            or any(feedback.get(key) != value for key, value in {
++                'handoff_operation_id': receipt['operation_id'], 'revision': revision,
++                'artifact_head': receipt.get('artifact_head'), 'submission_evidence': receipt.get('evidence'),
++            }.items())):
++        raise SystemExit('workspace reclaim requires signed feedback for the exact isolated release')
++
++    checkpoint = archived_release(previous, receipt)
++    verify_isolated_outboxes(signer)
++    if not isolated_checkout_matches(previous, head):
++        raise SystemExit('workspace changed during isolated release verification')
++    return checkpoint
++
++
++def archived_release(previous, receipt):
++    marker = slot / 'detached-review-runtime.json'
++    if marker.is_symlink():
++        raise SystemExit('workspace requires a registered detached checkpoint archive')
++    registration = json.loads(marker.read_text())
++    archive = registration.get('checkpoint_archive')
++    if not registration.get('reviewed_deployed_source') or not isinstance(archive, str):
++        raise SystemExit('workspace requires a registered detached checkpoint archive')
++    try:
++        return verify_archived_submission(receipt, previous, archive)
++    except (OSError, ValueError, subprocess.SubprocessError) as error:
++        raise SystemExit(f'workspace has an invalid archived release: {error}') from error
++
++
++def verify_isolated_outboxes(signer):
++    if (not expiry.settled(common, slot, task_status, fetch_receipt, signer, int(time.time()), successor=ticket)
++            or not expiry.activity_settled(git('rev-parse', '--absolute-git-dir'), os.environ)):
++        raise SystemExit('workspace requires settled outboxes for an isolated release')
++
++
++def isolated_checkout_matches(previous, head):
++    return (reclaim_claim_matches(task_status(ticket)) and common.binding_snapshot(binding_file) == bound
++            and json.loads(remembered.read_text()) == previous and clean_initial_checkout(previous, head))
++
++
++def no_conflicting_predecessor_claim(previous, status):
++    if status.get('id') != previous['ticket']:
++        return False
++    if status.get('status') == 'claimed':
++        return (expiry.live(status, previous['ticket'], int(time.time()))
++                and status['generation'] != previous['generation'] and status['claimant'] != previous['signer'])
++    return status.get('status') in {'open', 'awaiting_review', 'reviewing', 'held', 'accepted', 'completed'}
++
++
++def isolated_rollover(previous, receipt, head, prior):
++    signer = signed_pubkey()
++    if (signer != previous['signer'] or signer != bound['signer']
++            or any(previous[key] == bound[key] for key in ('claim', 'generation'))
++            or not no_conflicting_predecessor_claim(previous, prior)
++            or not isolated_checkout_matches(previous, head)):
++        raise SystemExit('workspace rollover requires a clean initial checkout and the current signed claim')
++    checkpoint = archived_release(previous, receipt)
++    verify_isolated_outboxes(signer)
++    return {**checkpoint, 'generation': previous['generation'], 'release_head': receipt['artifact_head']}
++
++
+ def reclaim_checkout(previous, current, head):
+-    if (not common.same_generation(current, {
+-            'ticket': ticket, 'owner': bound['signer'], 'generation': bound['generation'],
+-    }, int(time.time())) or previous.get('signer', bound['signer']) != bound['signer']):
++    if not reclaim_claim_matches(current) or previous.get('signer', bound['signer']) != bound['signer']:
+         raise SystemExit('workspace reclaim requires the current signed claim and prior signer')
+ 
+@@ -171,10 +270,10 @@
+     receipt = None
+     if all(key in previous for key in claim_fields):
+-        receipt = detached_predecessor(previous, head, reclaim=True)
++        receipt = detached_predecessor(previous, reclaim=True)
+     if not receipt:
+         path, retained = retained_predecessor(previous)
+         if any(key not in previous for key in claim_fields):
+             previous = {**previous, **{key: retained[key] for key in claim_fields}}
+-            receipt = detached_predecessor(previous, head, reclaim=True)
++            receipt = detached_predecessor(previous, reclaim=True)
+         if not receipt and (
+                 'operation_id' in previous or not common.settled_task_journals(slot, ticket)
+@@ -187,9 +286,13 @@
+     if receipt:
+         generation = previous['generation']
+-        git('update-ref', f'refs/native-pool-releases/{slot.name}/{ticket}/{generation}', head)
+-        record['prior_release'] = {
++        release = {
+             'operation_id': receipt['operation_id'], 'revision': receipt['revision'],
+             'release_head': head, 'generation': generation,
+         }
++        if receipt_matches_checkout(receipt, previous, head):
++            git('update-ref', f'refs/native-pool-releases/{slot.name}/{ticket}/{generation}', head)
++        else:
++            release.update(isolated_reclaim(previous, receipt, head), release_head=receipt['artifact_head'])
++        record['prior_release'] = release
+     save(record)
+ 
+@@ -214,8 +317,6 @@
+     if git('status', '--porcelain', '--untracked-files=all'):
+         raise SystemExit('workspace rollover requires a clean worktree, preserved for operator review')
+-    for marker in ('CHERRY_PICK_HEAD', 'sequencer', 'MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'REVERT_HEAD', 'BISECT_START'):
+-        operation = Path(git('rev-parse', '--path-format=absolute', '--git-path', marker))
+-        if operation.exists():
+-            raise SystemExit(f'workspace rollover is blocked by Git {marker}; preserve it for operator review')
++    if operation := pending_git_operation():
++        raise SystemExit(f'workspace rollover is blocked by Git {operation}; preserve it for operator review')
+     old_head = git('rev-parse', 'HEAD')
+     if old == ticket:
+@@ -257,6 +358,7 @@
+         )
+     release = None
++    archived = False
+     if not checkpoint and prior['status'] != 'completed' and not orphan_release:
+-        receipt = detached_predecessor(previous, old_head)
++        receipt = detached_predecessor(previous)
+         if not receipt:
+             raise SystemExit('workspace rollover requires verified completion or exact detached release of its prior tix')
+@@ -265,5 +367,9 @@
+         release = {'operation_id': receipt['operation_id'], 'revision': receipt['revision'],
+                    'release_head': old_head}
+-        save({**previous, **release})
++        if receipt_matches_checkout(receipt, previous, old_head):
++            save({**previous, **release})
++        else:
++            release.update(isolated_rollover(previous, receipt, old_head, prior))
++            archived = True
+     with (root / 'reviewed-main.lock').open('a+') as lock:
+         fcntl.flock(lock, fcntl.LOCK_EX)
+@@ -308,5 +414,10 @@
+         if git('status', '--porcelain', '--untracked-files=all') or git('rev-parse', 'HEAD') != old_head:
+             raise SystemExit('workspace changed during rollover preparation')
+-        if release:
++        if archived:
++            verify_isolated_outboxes(bound['signer'])
++            if (not no_conflicting_predecessor_claim(previous, task_status(old))
++                    or not isolated_checkout_matches(previous, old_head)):
++                raise SystemExit('workspace changed during isolated rollover preparation')
++        elif release:
+             git('update-ref', f'refs/native-pool-releases/{slot.name}/{old}/{previous["generation"]}', old_head)
+         git('update-ref', f'refs/native-pool/{slot.name}/{old}', old_head)
