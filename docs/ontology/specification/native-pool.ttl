@@ -715,7 +715,8 @@ tx:observeNativeBoundHostLiveness a tx:Capability ;
         "On the first receipt write, the launcher reads the child process user ID and start time. The plugin and monitor normalize this identity with LC_ALL=C and TZ=UTC. Process matching uses the one-second resolution of lstart. Later running receipts, including lease renewals, and the terminal receipt keep the same process_start value. An unavailable initial identity keeps the value null.",
         "The observer and sentry classify a review_required receipt as exited without checking the PID. For a running receipt, an absent or zombie process is exited. A live process with a different identity is exited. A live process with the recorded identity is running. A missing or unreadable receipt, an unavailable process read, or a live PID with no recorded identity gives unknown liveness.",
         "Use liveness for process alerts. Signed claim occupancy, lease alerts and scoped queue eligibility still use their existing evidence." ;
-    rdfs:seeAlso tx:nativeBoundHostReceiptIdentityChange,
+    rdfs:seeAlso tx:exclusiveBoundHostLaunch,
+        tx:nativeBoundHostReceiptIdentityChange,
         tx:observeCoordinatorReservedNativeSlot,
         tx:observeRetainedNativeCheckoutHost,
         tx:observeScopedNativeQueueEligibility,
@@ -847,6 +848,7 @@ tx:supervisedWorkerLoop a tx:Capability ;
         tx:boundHostIntake,
         tx:boundHostLeaseRenewal,
         tx:enrolledWorkerSignerCheck,
+        tx:exclusiveBoundHostLaunch,
         tx:interruptedWorkerSupervisionRecoveryChange,
         tx:managedCodexHookPreflight,
         tx:managedCodexSignerPreflight,
@@ -876,3 +878,17 @@ tx:supervisedWorkerLoop a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary_handoff.py> .
+
+tx:exclusiveBoundHostLaunch a tx:Capability ;
+    rdfs:label "Preserve one host receipt owner for a live binding" ;
+    rdfs:comment "A bound launcher acquires a private nonblocking lock beside the binding, rechecks the verified binding and checks the current receipt before it starts host activity. An existing running receipt fences a matching live process after its launcher exits. A live legacy receipt without comparable identity or an unreadable process check also prevents replacement.",
+        "The attachment wrapper waits for permission to proceed. The launcher opens the gate only after it atomically saves the running receipt with the child process identity. The wrapper exits if its gate closes before permission arrives.",
+        "Only the launcher owns the lock. Child processes and their descendants do not inherit it. Cleanup uses the same lock and verifies that no running host owns the receipt. It removes the binding before the lock and retires the claim directory when empty.",
+        "These checks apply to bound launchers on the reviewed implementation. Use the same reviewed revision for Codex and Claude when they share a binding." ;
+    rdfs:seeAlso tx:nativePoolOverlappingBoundHostReceiptsChange,
+        tx:observeNativeBoundHostLiveness ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/lease_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:partOf tx:supervisedWorkerLoop ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bound_host_launch.py> .
