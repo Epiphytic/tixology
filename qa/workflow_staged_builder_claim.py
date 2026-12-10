@@ -98,6 +98,21 @@ def claim_new_package(send, state, *, previous_pin=None):
         "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 4,
         "enrollment_grant_id": grant,
     }
+    # Exercise the existing prerequisite fence on a disposable project. The
+    # ordinary editor is already fenced once the task has retained work.
+    def phase_fixture(statement):
+        with closing(sqlite3.connect(project_db(state))) as conn, conn:
+            conn.execute(statement, ("claim-admission-candidate", "lifecycle"))
+
+    phase_fixture("INSERT INTO edges (from_id, to_id, kind) VALUES (?, ?, 'depends_on')")
+    try:
+        blocked = send("GET", workflow, actor=3)
+        assert "builder_claim" not in blocked
+        assert [step["unavailable"] for step in blocked["steps"]
+                if step["transition"] == BUILD + "claim-build-transition"] == ["prerequisite_blocked"]
+        send("POST", workflow + "/leases", body, actor=3, status=409)
+    finally:
+        phase_fixture("DELETE FROM edges WHERE from_id = ? AND to_id = ? AND kind = 'depends_on'")
     ready = send("GET", workflow, actor=3)
     assert ready["builder_claim"]["expected_sequence"] == 3
     assert ready["builder_claim"]["expected_generation"] == 0
@@ -127,6 +142,8 @@ def claim_new_package(send, state, *, previous_pin=None):
     assert steps[BUILD + "expire-builder-claim-transition"]["unavailable"] == "lease_active"
     assert steps[BUILD + "start-build-transition"]["unavailable"] is None
     assert steps[BUILD + "start-build-transition"]["expected_sequence"] == 4
+    assert steps[BUILD + "start-build-transition"]["lease_event_id"] == lease["event_id"]
+    assert steps[BUILD + "start-build-transition"]["lease_generation"] == lease["generation"]
     replacement = {
         **body, "idempotency_key": "replacement", "expected_state": BUILD + "claimed",
         "expected_sequence": 4, "expected_generation": 1, "lease_seconds": 30,
@@ -135,6 +152,12 @@ def claim_new_package(send, state, *, previous_pin=None):
     sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
     assert send("POST", workflow + "/leases", body, actor=3, raw=True) == receipt
     send("POST", workflow + "/leases", {**replacement, "expected_generation": 0}, actor=3, status=409)
+    send("POST", workflow + "/attempts/1/start", {
+        "workflow_digest": CLAIM_DIGEST, "expected_revision": revision,
+        "expected_state": BUILD + "claimed", "expected_sequence": 4,
+        "lease_generation": 1, "lease_event_id": lease["event_id"],
+        "enrollment_grant_id": grant, "idempotency_key": "expired-start",
+    }, actor=3, status=409)
     expired = send("GET", workflow, actor=3)
     assert expired["workflow"] == after["workflow"]
     assert expired["receipts"] == after["receipts"]
@@ -211,6 +234,13 @@ def claim_new_package(send, state, *, previous_pin=None):
             "SELECT lease_generation FROM workflow_handoff_notifications "
             "WHERE task_id = 'claim-admission-candidate' AND transition LIKE '%#start-build-transition'"
         ).fetchall() == [(2,)]
+        try:
+            conn.execute("UPDATE task_workflow_pins SET state = ? WHERE task_id = ?",
+                         (BUILD + "claimed", "claim-admission-candidate"))
+        except sqlite3.IntegrityError:
+            conn.rollback()
+        else:
+            raise AssertionError("Started pin moved without a policy event")
     assert send("POST", start_route, start, actor=3, raw=True) == started
     send("POST", start_route, {**start, "idempotency_key": "start-again"}, actor=3, status=409)
     return [row["transition"] for row in progress["receipts"]]
@@ -232,7 +262,7 @@ def preserve_legacy_role_lease(predecessor, current, signer, state):
         def send(*args, **kwargs):
             return signed(origin, signer, *args, **kwargs)
 
-        bootstrap(send, phase=False)
+        bootstrap(send)
         path, revision, grant, _ = initial_attempt(send, "older-role-lease")
         body = claim_body(old_digest, revision, grant, 1, 0, "old-lease")
         receipt = send("POST", path + "/leases", body, actor=3, raw=True)

@@ -114,9 +114,11 @@ END;
 
 CREATE TRIGGER workflow_staged_claim_pin_guard BEFORE UPDATE OF state ON task_workflow_pins
 WHEN OLD.digest = '2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63'
-AND OLD.state IN ('https://tixology.dev/workflows/reviewed-build#ready',
-                 'https://tixology.dev/workflows/reviewed-build#claimed')
-AND NEW.state <> OLD.state AND NOT EXISTS (
+AND NEW.state <> OLD.state
+AND (OLD.state IN ('https://tixology.dev/workflows/reviewed-build#ready',
+                   'https://tixology.dev/workflows/reviewed-build#claimed')
+     OR EXISTS (SELECT 1 FROM workflow_staged_role_events WHERE task_id = OLD.task_id))
+AND NOT EXISTS (
     SELECT 1 FROM workflow_staged_role_events event
     WHERE event.task_id = OLD.task_id AND event.digest = OLD.digest
       AND event.from_state = OLD.state AND event.to_state = NEW.state

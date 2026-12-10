@@ -328,7 +328,11 @@ impl Operation<'_> {
             let staged_claim_package =
                 lifecycle && digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST;
             #[cfg(feature = "workflow-role-preview")]
+            let staged_prerequisite_blocked =
+                staged_claim_package && !self.workflow_phase_ready(id)?;
+            #[cfg(feature = "workflow-role-preview")]
             let builder_claim = if staged_claim_package
+                && !staged_prerequisite_blocked
                 && self.permitted("task", &node.path, crate::authority::CLAIM)?
             {
                 self.staged_builder_claim_readback(&node, revision, state)?
@@ -372,19 +376,25 @@ impl Operation<'_> {
                                 == crate::workflow_role_preview::STAGED_CLAIM_TRANSITION =>
                         {
                             builder_claim
-                                .is_none()
-                                .then_some("builder_enrollment_required")
+                                .is_none().then_some(if staged_prerequisite_blocked {
+                                "prerequisite_blocked"
+                            } else {
+                                "builder_enrollment_required"
+                            })
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if staged_claim_package
                             && transition.id()
                                 == crate::workflow_role_preview::STAGED_EXPIRY_TRANSITION =>
                         {
-                            builder_claim
-                                .as_ref()
-                                .and_then(|claim| claim["available_after"].as_i64())
-                                .filter(|deadline| *deadline > self.now_micros)
-                                .map(|_| "lease_active")
+                            if staged_prerequisite_blocked {
+                                Some("prerequisite_blocked")
+                            } else {
+                                builder_claim.as_ref()
+                                    .and_then(|claim| claim["available_after"].as_i64())
+                                    .filter(|deadline| *deadline > self.now_micros)
+                                    .map(|_| "lease_active")
+                            }
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if staged_claim_package
@@ -394,6 +404,7 @@ impl Operation<'_> {
                                 Some(claim) if claim["available_after"].as_i64()
                                     .is_some_and(|deadline| deadline > self.now_micros) => None,
                                 Some(_) => Some("lease_expired"),
+                                None if staged_prerequisite_blocked => Some("prerequisite_blocked"),
                                 None => Some("builder_enrollment_required"),
                             }
                         }
@@ -527,6 +538,8 @@ impl Operation<'_> {
                         {
                             step["route"] = json!(format!("/tasks/{id}/workflow/attempts/1/start"));
                             step["expected_sequence"] = claim["expected_sequence"].clone();
+                            step["lease_event_id"] = claim["lease_event_id"].clone();
+                            step["lease_generation"] = claim["expected_generation"].clone();
                         }
                         match adapter {
                             Some(WorkflowAdapter::OntologyReview) => {

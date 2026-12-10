@@ -97,7 +97,10 @@ impl Operation<'_> {
             digest: digest.to_owned(),
             revision,
         };
-        match self.enrollment_grant(&binding, node, grant) {
+        match self
+            .enrollment_grant(&binding, node, grant)
+            .and_then(|grant| self.enrollment_evidence(&binding, node, grant))
+        {
             Ok(_) => {}
             Err(error) if matches!(error.status, 403 | 409) => return Ok(None),
             Err(error) => return Err(error),
@@ -112,7 +115,7 @@ impl Operation<'_> {
             .ok_or_else(Failure::internal)?;
         let lease = self
             .query(
-                "SELECT generation, expires_at FROM workflow_staged_builder_leases
+                "SELECT generation, expires_at, event_id FROM workflow_staged_builder_leases
              WHERE task_id = ?1 ORDER BY generation DESC LIMIT 1",
                 &[json!(task)],
             )?
@@ -120,7 +123,10 @@ impl Operation<'_> {
         let expected_generation = lease
             .as_ref()
             .map_or(0, |lease| lease["generation"].as_i64().unwrap_or(0));
-        let expires_at = lease.and_then(|lease| lease["expires_at"].as_i64());
+        let expires_at = lease
+            .as_ref()
+            .and_then(|lease| lease["expires_at"].as_i64());
+        let lease_event_id = lease.as_ref().and_then(|lease| lease["event_id"].as_str());
         Ok(Some(json!({
             "route": format!("/tasks/{task}/workflow/leases"),
             "role": BUILDER,
@@ -128,6 +134,7 @@ impl Operation<'_> {
             "expected_sequence": cursor["expected_sequence"],
             "expected_generation": expected_generation,
             "available_after": expires_at,
+            "lease_event_id": lease_event_id,
         })))
     }
 
