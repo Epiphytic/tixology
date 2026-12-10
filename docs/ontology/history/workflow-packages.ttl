@@ -3557,3 +3557,39 @@ tx:bindStagedIntegratorSuccessorToExpiredClaim a tx:Decision ;
     tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim,
         tx:useOneStagedMaintainerIndependenceCheck ;
     tx:recordedIn tx:workflowStagedExpiredIntegratorSuccessorChange .
+
+tx:history tx:includes tx:workflowStagedIntegratorHoldRecoveryChange .
+
+tx:workflowStagedIntegratorHoldRecoveryChange a tx:Change ;
+    rdfs:label "Recover a staged integration hold from signed provider evidence" ;
+    rdfs:comment "Schema 73 adds recovery after explicit expiry on the same approved working-role pin. It uses the package’s existing controller resume transition. This entry also records the edits to both repository ontology graphs.",
+        "The original approving maintainer records either an unchanged open pull request or a valid already-merged proof. An independent hold controller consumes the fresh observation. The resume advances the sequence and an eligible independent successor claims a fresh lease. An already-merged observation pins the proof used in the existing signed reconciliation event." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:98d7049dc28c17f3e2d0ad0a9afeb60b3465ea0e,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
+    tx:follows tx:workflowStagedExpiredIntegratorSuccessorChange ;
+    tx:verification "The private w2a-explicit-expiry-schema73-qualification.md has SHA-256 37c7760be0f4e309359347fe5bc2d40298a2ed88c5c4c86954c6a4c983f6f061. It records the product diff verified against its original base a45f28b8bad7fee12c3602162f0c5e420032d0f6. On SQLite and local workerd the schema 72 predecessor returned HTTP 404 for the signed observation. Fresh and upgraded schema 73 accepted the unchanged open and already-merged cases.",
+        "The signed local fixtures checked repeated explicit expiry, stale and expired observations, revoked maintainer denial, grant-lineage independence, and changed-head invalidation after open recovery. They verified byte-for-byte replay of the old and new lease receipts and recorded one terminal notification per closeout. The fixtures used disposable projects and fixture signers." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:requireProviderObservationAndIndependentIntegratorHoldResume a tx:Decision ;
+    rdfs:label "Bind integrator hold resume to fresh provider evidence and independent consent" ;
+    rdfs:comment "Bind the observation to the original approving maintainer, exact approval and expired lease. Require independent controller consent and a successor claim with a fresh lease. When the observation records an existing merge, pin the exact proof and record it through the existing reconciliation event." ;
+    tx:affects tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedTerminalCloseout ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
+    tx:follows tx:bindStagedIntegratorSuccessorToExpiredClaim ;
+    tx:recordedIn tx:workflowStagedIntegratorHoldRecoveryChange .

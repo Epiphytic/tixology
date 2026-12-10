@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub(super) const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
-const READY: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
+pub(super) const READY: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
 pub(super) const ACTIVE: &str = "https://tixology.dev/workflows/reviewed-build#integrating";
 pub(super) const RECONCILED: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
 
@@ -450,6 +450,7 @@ impl Operation<'_> {
             }
             _ => return Err(stale()),
         };
+        self.require_recovered_integrator(node, &grant.id, &authorization)?;
         let generation = input.expected_generation.checked_add(1).ok_or_else(stale)?;
         let expiration = self
             .now_micros
@@ -550,6 +551,11 @@ impl Operation<'_> {
             &auth,
             self.now_micros,
         )?;
+        if let Some(proof) = self.pinned_working_recovery_proof(&auth)?
+            && proof != json!(input.proof)
+        {
+            return Err(stale());
+        }
         let event = WorkingEvent {
             name: "integrate",
             from: ACTIVE,
@@ -666,6 +672,11 @@ impl Operation<'_> {
                 None,
             )?;
         }
+        let hold_observation = if matches!(kind, Kind::Maintainer) {
+            self.working_integrator_observation_hint(node, &binding, &grant.id, auth.as_ref())?
+        } else {
+            None
+        };
         let authorization = auth.map(|row| decode(&row, "receipt")).transpose()?;
         let mut result = json!({
             "task": node.id, "attempt": 1, "state": context["state"], "workflow_digest": binding.digest,
@@ -675,6 +686,9 @@ impl Operation<'_> {
             "integration_target": authorization.as_ref().map(|row| &row["integration_target"]),
             "authorization": authorization,
         });
+        if let Some(witness) = hold_observation {
+            result["hold_observation"] = witness;
+        }
         if matches!(kind, Kind::Maintainer)
             && context["state"] == ACTIVE
             && let Some(witness) = self.working_invalidation_step(node, &binding)?
@@ -722,6 +736,9 @@ impl Operation<'_> {
                 .integration_grant(node, Kind::Integrator, grant, &self.req.principal)
                 .and_then(|_| self.working_integration_scope(node, binding, grant, &auth))
                 .and_then(|_| {
+                    if claim {
+                        self.require_recovered_integrator(node, grant, &auth)?;
+                    }
                     predecessor.as_ref().map_or(Ok(()), |prior| {
                         self.require_independent_successor(grant, prior)
                     })
@@ -737,6 +754,9 @@ impl Operation<'_> {
                 "artifact_event_id": auth["artifact_event_id"], "ontology_event_id": auth["ontology_event_id"],
                 "technical_event_id": auth["technical_event_id"],
             });
+            if claim && self.pinned_working_recovery_proof(&auth)?.is_some() {
+                hints["recovery_mode"] = json!("reconcile_existing_merge");
+            }
             if let Some(prior) = predecessor.as_ref() {
                 hints["expected_generation"] = prior["generation"].clone();
             } else if claim {
@@ -750,6 +770,9 @@ impl Operation<'_> {
                 }
                 hints["expected_generation"] = json!(previous.map_or(0, |lease| lease.generation));
             } else {
+                if let Some(proof) = self.pinned_working_recovery_proof(&auth)? {
+                    hints["reconciliation_proof"] = proof;
+                }
                 let Some(lease) = self.working_live_integrator_lease(&node.id, grant)? else {
                     continue;
                 };
@@ -774,7 +797,7 @@ fn integration_facts() -> Facts {
     }
 }
 
-fn validate_proof(
+pub(super) fn validate_proof(
     proof: &IntegrationProof,
     pr: &Value,
     authorization: &Value,

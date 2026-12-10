@@ -201,6 +201,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0070_workflow_staged_changed_head.sql"),
     include_str!("../../../migrations/0071_workflow_staged_approval_independence.sql"),
     include_str!("../../../migrations/0072_workflow_staged_integrator_successor.sql"),
+    include_str!("../../../migrations/0073_workflow_staged_integrator_recovery.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -551,7 +552,9 @@ fn dispatch_with_context(
                 | "review-leases"
                 | "lease-renewals"
                 | "working-role-expiry"
-                | "working-role-resume",
+                | "working-role-resume"
+                | "working-integrator-observation"
+                | "working-integrator-resume",
             ]
             | [
                 "tasks",
@@ -1042,6 +1045,14 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "working-role-expiry"] => operation.expire_working_role_lease(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "working-role-resume"] => operation.resume_working_ontology(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "working-integrator-observation"] => {
+            operation.observe_working_integrator_expiry(id)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "working-integrator-resume"] => {
+            operation.resume_working_integrator(id)
+        }
         #[cfg(feature = "workflow-role-preview")]
         [
             "tasks",

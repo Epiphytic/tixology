@@ -423,7 +423,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         "The typed evaluator compares the event revision with the current revision. A lease becomes active at its issue time and becomes inactive at its expiration time. For an active lease, the event must supply the same nonempty lease generation. An event must omit the lease generation when there is no active lease. A generation mismatch prevents transition selection.",
         "The versioned Turtle qualification fixture starts at design-scoped and ends at done. It has separate states for builder claim, start, and commit. It keeps ontology review and technical review as separate signed steps. The integration path uses ready-to-push, integrating and closeout-ready. The fixture has zero tix approval gates.",
         "The workflow-role-preview feature adds the freshEvent guard. A transition can require this guard to be true. The validator rejects a requirement for this guard to be false even if no requirement for it to be true is present. The evaluator that accepts only Boolean facts cannot set this guard.",
-        "The signed schema 67 fixtures qualify staged terminal closeout after phase intake on local SQLite and workerd. The signed schema 71 fixtures check staged approval independence on fresh hosts and after upgrade from schema 70. Schema 71 denies a successor claim after ordinary integration lease expiry. Signed SQLite and local workerd tests check the schema 72 successor on fresh hosts and after upgrade from schema 71. The local tests also check the race with explicit expiry. Full W2a acceptance still requires complete signed runs for both intake paths and crash and retry tests at every role boundary." ;
+        "The signed schema 67 fixtures qualify staged terminal closeout after phase intake on local SQLite and workerd. The signed schema 71 fixtures check staged approval independence on fresh hosts and after upgrade from schema 70. Schema 71 denies a successor claim after ordinary integration lease expiry. Signed SQLite and local workerd tests check the schema 72 successor on fresh hosts and after upgrade from schema 71. The local tests also check the race with explicit expiry. Signed schema 73 tests exercise recovery of the resulting explicit hold on fresh hosts and after upgrade from schema 72. Full W2a acceptance still requires complete signed runs for both intake paths and crash and retry tests at every role boundary." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowBoundaryFixtureDeclarations,
         tx:workflowLifecycleClaimPreviewConformanceChange,
@@ -435,6 +435,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
         tx:workflowW2aQualificationMatrixChange ;
@@ -442,7 +443,8 @@ tx:workflowLifecycleQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl> ;
     tx:partOf tx:workflowPackageEvaluation ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
@@ -1278,6 +1280,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "Schema 69 stores staged approvals by task and artifact event and keeps one approval for each task. Schema 70 accepts a fresh approval for a replacement artifact after signed changed-head invalidation. Both schemas use route attempt 1 and preserve prior signed receipts.",
         "Schema 71 applies the same independence checks to new staged approvals and changed-head invalidation. Signed SQLite and local workerd tests check replacement approval and exact receipt replay on fresh schema 71 and after upgrade from schema 70.",
         "Schema 72 permits an independent integrator to claim the same approval at the same work revision after ordinary lease expiry. The host uses the expired claim in the ledger for this transition and keeps the original package digest. Explicit expiry can win the same sequence and move the pin to integrating-hold-unconfirmed.",
+        "Schema 73 can resume an explicit integration expiry hold after the approving maintainer signs fresh provider evidence and an independent hold controller records consent. A successor keeps the original review and approval and must use a new lease.",
         "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
@@ -1288,12 +1291,14 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
         tx:workflowW2aQualificationMatrixChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/migrations/0072_workflow_staged_integrator_successor.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working.rs>,
@@ -1307,7 +1312,8 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
@@ -1350,6 +1356,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         "The proof, role event, pin move to closeout-ready, lease retirement and one handoff notification commit in one transaction. The tix stays open. An authorized replay by the same signer with the same request key and body returns the original receipt after restart. A changed body under the same key or a fresh key for the recorded result returns HTTP 409. Lease expiry prevents a new proof and can move the pin to integrating-hold-unconfirmed through the working-role expiry route. The historical claim receipt remains available for exact replay.",
         "Schema 72 permits a new claim on the same route after the effective deadline of the latest unretired integration claim. The pin must be in integrating and the latest role event must be that claim. The request must bind the same tix, workflow digest, work revision, artifact and live approval. It must give the next sequence and the predecessor generation. The successor uses a distinct live, nondelegable integrator grant designated for this tix. The server checks the successor actor and grant lineage against the preceding holder and grant lineage, as well as the existing independence checks for the approval and working roles.",
         "The successor stays in integrating and advances the sequence and generation by one. One transaction records the lease, claim event, receipt and handoff notification. Competing claims and explicit working-role expiry use the same next sequence. If explicit expiry wins, the pin moves to integrating-hold-unconfirmed and the successor claim is stale. If a successor wins, explicit expiry for the preceding lease is stale. A live lease, a later role event, retirement, changed-head invalidation, reconciliation or closeout prevents a new successor claim for that predecessor.",
+        "At schema 73, an explicit hold can resume to ready-to-push with the same approval. The successor claims a new lease. When the recorded observation identifies an existing merge, signed status identifies reconciliation-only recovery and supplies the pinned proof to the live holder. The integration route accepts only that proof.",
         "Signed workflow status gives the successor claim route, grant, next sequence, expired generation and approval witnesses only to an eligible successor. After the new claim, signed status gives the new holder the reconciliation witnesses for the same approval and the new lease. A changed-head invalidation must also bind the new live lease. The expired lease cannot authorize either mutation. An exact authorized retry of either claim returns the original receipt bytes. A change to the request under the same key returns HTTP 409. Grant revocation prevents replay under that grant." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowLifecycleQualification,
@@ -1358,6 +1365,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliationChange,
+        tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedTerminalCloseout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
@@ -1373,7 +1381,8 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/migrations/0066_workflow_staged_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/test_staged_approval_schema.py>,
@@ -1388,6 +1397,7 @@ tx:workflowStagedTerminalCloseout a tx:Capability ;
         "The request must match the stored signed reconciliation event, approval digest, reviewed head, merge commit, integration target, and retired integration lease event and generation. The retired lease supplies evidence for the reconciliation. The closeout event has no active lease. Scoped workflow status supplies the route, grant and exact witnesses to an eligible signer.",
         "The immutable closeout evidence, terminal role event, move to done, ordinary completion, and one matching notification commit in one transaction. A notification write failure rolls back the closeout. The tix revision shows the closer, completion time, closeout event, integration event, merge commit and attempt. An eligible direct dependent can enter the ready queue after completion.",
         "With current authority, the same signer can replay the same body and key after response loss and restart and recover the original receipt. A changed body with the same key or a new key for the recorded closeout returns HTTP 409. Default hosts install schema 67 and preserve stored readback. The staged closeout write returns HTTP 404 on those hosts. The upgrade preserves earlier signed reconciliation and legacy terminal receipts.",
+        "After a schema 73 integration hold resume, the closer must also pass the recovery independence check against recorded hold controllers and integration lease holders for the approved artifact.",
         "The upgrade to schema 69 keeps the exact proof reference and terminal closeout receipt. The signed local fixtures recover the original closeout receipt after upgrade and verify that the direct dependent stays ready." ;
     rdfs:seeAlso tx:claimedTicketRevisions,
         tx:migrations,
@@ -1401,7 +1411,8 @@ tx:workflowStagedTerminalCloseout a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py> .
 
 tx:workflowStagedOntologyHoldResume a tx:Capability ;
@@ -1460,6 +1471,7 @@ tx:workflowStagedChangedHeadRecovery a tx:Capability ;
         "One transaction records the immutable observation and evidence digest, the signed transition and the handoff notification. It moves the pin to rework-enrollment and retires the lease at the recorded time. The approval and claim remain in the ledger. They cannot authorize a new merge proof for the invalidated artifact. Reconciliation and invalidation compete for the same sequence.",
         "The eligible maintainer can read the original receipt through signed GET /tasks/{id}/workflow/attempts/1/integration-invalidation-receipts/{grant}/{key}. Exact replay under current authority returns the original receipt after response loss, restart or later role events. A changed body under the same key returns HTTP 409.",
         "After a schema 72 successor claim, a new invalidation uses the same approval and the successor lease event and generation. The expired claim remains available for exact replay.",
+        "At schema 73, a successor after open-PR hold recovery can record a changed-head invalidation against its new live lease. If hold recovery pinned an existing merge proof for the approval, the new invalidation is unavailable.",
         "A replacement uses the invalidation round and event. The replacement requires a distinct artifact and independent dispatch. It requires fresh ontology and technical approvals. The maintainer must approve the new artifact. At schema 71, both the approval and invalidation check the maintainer actor and grant lineage against the previous integrator leases. The integrator must claim a new lease. After the new merge proof, independent closeout completes the tix and makes an eligible direct dependent ready." ;
     rdfs:seeAlso tx:cliWorkflowChangedHeadPreview,
         tx:migrations,
@@ -1475,7 +1487,27 @@ tx:workflowStagedChangedHeadRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/test_staged_approval_schema.py> .
+
+tx:workflowStagedIntegratorHoldRecovery a tx:Capability ;
+    rdfs:label "Recover a staged integration hold from signed provider evidence" ;
+    rdfs:comment "Schema 73 applies to the exact build-qualified predetermined-tree 0.5.0-preview working-role pin. After explicit expiry, the original approving maintainer signs POST /tasks/{id}/workflow/working-integrator-observation using the same live exact-tix grant. Signed maintainer context offers the route and scope when a current hold lacks a fresh observation.",
+        "The scope binds the workflow digest, work revision, next sequence, explicit hold event, expired lease event and generation, and approval event and digest. The signed observation is dated at or after the hold and within five minutes of receipt. An open observation must match the approved pull request, including its repository, target, base and reviewed head. A merged observation must give a valid signed single-parent reviewed-tree proof for the same approval. The service checks the proof fields and uses the signer’s statement about ancestry. Once an observation records a merge proof, subsequent observations for the same approval must preserve it.",
+        "Signed workflow status offers POST /tasks/{id}/workflow/working-integrator-resume to an eligible independent hold controller with a current observation. The controller binds the observation event and exact hold scope. The resume records a receipt and moves the same approved artifact to ready-to-push. A successor uses a fresh lease and must pass grant-lineage independence checks against controllers and prior lease holders for the artifact.",
+        "An open observation permits ordinary integration after the successor claim. A merged observation permits the successor to record the exact pinned proof through the existing integration event. The service records reconciliation evidence. A separately eligible closer can then complete the tix.",
+        "An exact authorized retry preserves the original observation, resume, expiry and claim receipts. A stale or expired observation cannot authorize a new resume. The local fixtures check recovery on fresh schema 73 and after upgrade from a schema 72 hold on SQLite and workerd." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedIntegratorHoldRecoveryChange,
+        tx:workflowStagedTerminalCloseout ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py> .

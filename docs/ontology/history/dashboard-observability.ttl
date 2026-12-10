@@ -13,7 +13,9 @@ tx:history tx:includes tx:dashboardAssignedFixturesChange,
 
 tx:dashboardCombinedB2QualificationChange a tx:PullRequest ;
     tx:number 243 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:98d7049dc28c17f3e2d0ad0a9afeb60b3465ea0e ;
+    tx:mergedAt "2026-12-10T11:18:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/243> ;
     rdfs:label "Qualify managed Codex and committed command response recovery together" ;
     rdfs:comment "Commit 2002151497a3d454dbb006c22fc76b9b3c1d3eb5 is one commit on the PR 242 merge 058604b1f745d16811cb2816df4f32e925120d1d. It combines the PR 239 managed startup fixture with the PR 234 caller-side fault. The source changes are in four QA files. This history entry also records the updates to both repository graphs.",
