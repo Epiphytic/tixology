@@ -216,8 +216,9 @@ tx:resumableRdfPublication a tx:Capability ;
 tx:rdfImports a tx:Capability ;
     rdfs:label "Source-owned RDF assertions and scoped Turtle export" ;
     rdfs:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 weighted search steps. The CLI validates the document before submitting a signed Turtle import.",
-        "The service skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect." ;
-    rdfs:comment "A source can import and export reference triples on subjects that it owns. Direct and staged imports give HTTP 403 for a predicate in the urn:tixology:external-reference: vocabulary on a Tixology node or project IRI." ;
+        "The direct import skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect.",
+        "Approval of an inline RDF proposal advances the source version, even if the proposed graph is equivalent and no mirror binding is active. Direct and staged writes and approved RDF proposals can add revisions to an active RDF mirror queue.",
+        "A source can import and export reference triples on subjects that it owns. Direct and staged imports give HTTP 403 for a predicate in the urn:tixology:external-reference: vocabulary on a Tixology node or project IRI." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
         tx:deterministicTurtleEncoding,
         tx:externalRecordReferences,
@@ -239,11 +240,13 @@ tx:rdfImports a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
@@ -302,15 +305,17 @@ tx:explicitRdfSourceVersionPublication a tx:Capability ;
     rdfs:label "Publish Turtle with an explicit source version precondition" ;
     rdfs:comment "tix import turtle accepts --expected-version on /spec/ and /history/ destinations. Use 0 for a source with no current revision or deletion marker. Use an integer through 9,007,199,254,740,990 for an explicit version. The flag is unavailable with preflight, Beads input or other destinations.",
         "The flag uses staged publication even for a small import. The caller's version goes into the signed stage request directly. The existing automatic lookup applies when a staged caller omits the flag. A host without staged support returns the service upgrade diagnosis before the CLI makes a write.",
-        "The staged service checks the caller's version at begin and again at commit. A stale begin returns HTTP 409. A publication that wins before commit preserves its source and can retire the older upload. For an exact retry after a lost successful reply, resupply the same source bytes, flags, operation and caller version to recover the committed receipt." ;
+        "The staged service checks the caller's version at begin and again at commit. It uses the deletion marker version if the source has no current revision. A stale begin returns HTTP 409. A publication that wins before commit preserves its source and can retire the older upload. For an exact retry after a lost successful reply, resupply the same source bytes, flags, operation and caller version to recover the committed receipt." ;
     rdfs:seeAlso tx:committedRdfSourceChecksum,
         tx:explicitRdfSourceVersionPublicationChange,
         tx:rdfMirrorCapture,
         tx:stagedRdfValidation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
     tx:partOf tx:resumableRdfPublication ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> .
 
 tx:rdfNeighborhood a tx:Capability ;
     rdfs:label "Scoped RDF neighborhood retrieval and verification" ;
@@ -337,21 +342,25 @@ tx:rdfNeighborhood a tx:Capability ;
 
 tx:rdfMirrorCapture a tx:Capability ;
     rdfs:label "Scoped RDF mirror baseline and revision queue" ;
-    rdfs:comment "Use POST /imports/rdf-mirror/bind to bind a project or an RDF subtree to a GitHub repository and branch. The request signer is the publishing identity. The bind transaction stores the readable source revisions in a baseline at queue sequence 0.",
+    rdfs:comment "Use POST /imports/rdf-mirror/bind to bind a project or an RDF subtree to a GitHub repository and branch. The request signer is the publishing identity. The bind transaction stores the readable source revisions in a baseline at queue sequence 0. The repository and branch are local binding data. Capture and inspection use the project database.",
         "Use POST /imports/rdf-mirror/authority with a live project-local tree root grant to give mirror-manage authority for a subtree. The authority record identifies the issuing root grant. A whole-project binding requires live project-local roots for the specification and history trees.",
         "The service checks mirror-manage and read authority. A source revision enters the queue only if the publishing identity can read its destination and each local RDF reference.",
         "An accepted RDF write and its queue event use the same transaction. An approval that changes multiple readable sources stores those changes in one queue event per binding. Inline snapshots keep their Turtle bytes. Staged snapshots keep a pin on the stored publication.",
-        "POST /imports/rdf-mirror/pending returns up to 20 queue events in binding sequence order. It checks read authority for the requested source revisions.",
+        "POST /imports/rdf-mirror/pending returns event and snapshot metadata for up to 20 queue events in binding sequence order. Each page requires current scope authority for the caller and the publishing identity. If either identity cannot read a snapshot destination or a local RDF reference in that snapshot, the service returns HTTP 403 for the page.",
         "POST /imports/rdf-mirror/unbind removes the queue and releases its pins. It records the end of the coverage interval. A later bind at the same scope starts a new baseline. The bind and pending responses set previous_coverage_ended to true for that scope.",
-        "POST /imports/rdf-mirror/delete checks the expected source version before it deletes a specification source. The deletion marker has a new source version. The next revision of the same source has a higher version.",
+        "POST /imports/rdf-mirror/delete requires mirror scope authority and mutation authority for a specification destination. It checks the expected source version and the RDF terms of the current graph before deletion. The deletion marker has a new source version. An active binding with sufficient storage records one delete event at the next queue sequence if the publishing identity can read the source before deletion. The next revision of the same source has a higher version.",
         "The project can have up to eight bindings. The baseline can contain up to 1,024 sources. The binding quota is 16 MiB of charged bytes.",
-        "If a new event exceeds the quota, the RDF write continues. The service sets the coverage state to interrupted and keeps the last captured sequence. An accepted write in the binding scope also stops capture if the publishing identity loses mirror-manage or scope read authority." ;
-    rdfs:seeAlso tx:immutableRdfRevisionIndex,
+        "If a new event exceeds the quota, the RDF write continues. The service sets the coverage state to interrupted and keeps the last captured sequence. An accepted write in the binding scope also stops capture if the publishing identity loses mirror-manage or scope read authority.",
+        "If a replacement is unreadable, or if a deletion removes an unreadable graph, the service checks the last event for that source in the binding. If that event captured a graph, the service sets coverage to interrupted and keeps the last sequence. If there is no such event or the last event was a deletion, the service leaves the queue and coverage state as they are." ;
+    rdfs:seeAlso tx:explicitRdfSourceVersionPublication,
+        tx:immutableRdfRevisionIndex,
+        tx:migrations,
         tx:proposeOutboundGitHubMirror,
         tx:rdfMirrorCaptureChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql> ;
     tx:partOf tx:rdfImports ;

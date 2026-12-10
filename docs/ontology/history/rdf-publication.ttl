@@ -1011,20 +1011,30 @@ tx:history tx:includes tx:rdfMirrorCaptureChange .
 
 tx:rdfMirrorCaptureChange a tx:Change ;
     rdfs:label "Store scoped RDF mirror baselines and revision queues" ;
-    rdfs:comment "Add an optional local RDF mirror binding. Store its baseline, accepted changes and deletion markers in the project database." ;
+    rdfs:comment "Add the M1 RDF mirror binding and its durable queue. Store the baseline, accepted changes and deletion markers in the project database. Register schema 61 after the staged working-role ledger in schema 60. M2 covers background publication separately.",
+        "The signed review requested changes to author artifact dbe801c2483a89cc307e8c8fd920b429a0d43879 after both hosts reproduced visibility failures. The composed revision 7edc14ebf9a2df6a6e9d44417a10b0a0641ae5ee uses the schema 60 merge as its base. It stops capture at the last sequence when a replacement or deletion loses visibility for a captured source. It preserves the inline RDF proposal version increment when the mirror is inactive." ;
     tx:affects tx:explicitRdfSourceVersionPublication,
         tx:immutableRdfRevisionIndex,
+        tx:migrations,
         tx:rdfImports,
         tx:rdfMirrorCapture ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c4a7f382ea1c1a2018f99abc07227384921fb2a0/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#optional-github-ontology-mirror>,
+    tx:evidence commit:dbe801c2483a89cc307e8c8fd920b429a0d43879,
+        commit:7edc14ebf9a2df6a6e9d44417a10b0a0641ae5ee,
+        <https://github.com/Epiphytic/tixology/blob/c4a7f382ea1c1a2018f99abc07227384921fb2a0/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#optional-github-ontology-mirror>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a> ;
     tx:follows tx:immutableRdfRevisionIndexChange,
-        tx:rdfRevisionIndexRestartFixtureChange ;
-    tx:verification "Run python3 qa/rdf_mirror_capture.py native. Run python3 qa/rdf_mirror_capture.py workerd. Each fixture checks the baseline race, scope, rollback and queue recovery after restart.",
-        "The fixtures also check staged retention, a multi-source approval, source deletion and recreation, and coverage interruption at the quota." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
+        tx:rdfRevisionIndexRestartFixtureChange,
+        tx:workflowStagedWorkingRolesPreviewChange ;
+    tx:verification "The signed native SQLite and local workerd runs passed the baseline race, scope, rollback, restart, staged retention, multi-source approval, source deletion and recreation, and coverage quota checks. Both runs passed the visibility loss cases, the equivalent inline proposal test with no binding, and the upgrade from the actual schema 60 host to schema 61. The upgrade preserved the Turtle export and the RDF neighborhood response.",
+        "The staged D1 archive checks on native SQLite and local workerd accepted 4,096 distinct assertions plus a duplicate and returned HTTP 413 for 4,097 distinct assertions. The schema 25 rewind suite passed 11 tests.",
+        "The RDF authority run for this revision passed 61 tests. Two schema 58 fixtures returned HTTP 500 on POST /imports. Qualification of those predecessor fixtures remains pending." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
     tx:workItem "tixology-9xx" .
 
 tx:storeMirrorCaptureWithSourceWrite a tx:Decision ;
@@ -1046,6 +1056,16 @@ tx:scopeMirrorAuthorityByIssuingRoot a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
     tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorCaptureChange .
+
+tx:stopMirrorCaptureOnSourceVisibilityLoss a tx:Decision ;
+    rdfs:label "Stop mirror capture at the last sequence when a captured source loses visibility" ;
+    rdfs:comment "Use the last queued event for the source to decide whether to stop capture. Keep the last sequence if the event captured a graph and a replacement or deletion fails the publishing identity's read check. Record one delete event at the next sequence for an authorized withdrawal within the storage quota. Check current visibility again on queue inspection." ;
+    tx:affects tx:rdfMirrorCapture ;
+    tx:evidence commit:f93d8d73e6c22436ce0fd138428d4cd9f8964e81,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
+    tx:follows tx:scopeMirrorAuthorityByIssuingRoot ;
     tx:recordedIn tx:rdfMirrorCaptureChange .
 
 tx:recordEndedMirrorCoverage a tx:Decision ;

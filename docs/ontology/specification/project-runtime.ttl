@@ -45,10 +45,12 @@ tx:migrations a tx:Capability ;
         "Version 47 adds the command history index. Version 48 adds the RDF stage mode, the explicit operation and the transfer lookup indexes. Version 49 recalculates the reservation of each open RDF upload with the begin formula. The part count excludes the bytes of a nonempty base IRI. Version 50 limits the deadline of each open RDF upload to 24 hours after the upgrade and indexes retired index revisions for collection.",
         "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database.",
         "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.",
-        "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses." ;
+        "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses.",
+        "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots and deletion markers after the staged working-role ledger. It adds storage for staged publication pins." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
         tx:orderPriorityAndWorkflowMigrations,
+        tx:rdfMirrorCapture,
         tx:stagedRdfValidation,
         tx:workflowArtifactReview,
         tx:workflowBuilderDirectWakePreview,
@@ -114,6 +116,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
@@ -146,6 +149,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
