@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -264,6 +265,7 @@ class TerminalActivity(unittest.TestCase):
         guardian_path = self.root / "guardian.py"
         launch_path = self.root / "launch.py"
         operator = self.root / "detached_reassignment.py"
+        sources = (module, guardian_path, launch_path, operator)
         before = self.box.path.read_bytes()
         installer = SOURCE.parents[1] / "deploy/native-pool/install-detached-reassignment.py"
 
@@ -275,10 +277,15 @@ class TerminalActivity(unittest.TestCase):
             self.assertFalse(load(module).activity_settled(self.git_dir, self.state))
             self.assertEqual(self.box.path.read_bytes(), before)
 
+        def snapshot():
+            return {path: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+                    for path in sources if path.exists()}
+
         module.write_bytes((options.runtime / module.name).read_bytes())
+        baseline = snapshot()
         strict_gate()
         install()
-        installed = {path: path.read_bytes() for path in (module, guardian_path, launch_path, operator)}
+        installed = snapshot()
         self.assertTrue(callable(load(operator).retained_terminal_activity))
         installed_guardian = load(guardian_path)
         self.assertNotIn("TIXOLOGY_DETACHED_LAUNCH_TOKEN", installed_guardian.runtime({})[1])
@@ -287,21 +294,18 @@ class TerminalActivity(unittest.TestCase):
             "fixture",
         )
         install()
-        self.assertEqual({path: path.read_bytes() for path in installed}, installed)
+        self.assertEqual(snapshot(), installed)
         strict_gate()
-        operator.write_bytes(installed[operator] + b"\n# local change\n")
+        operator.write_bytes(installed[operator][0] + b"\n# local change\n")
+        drifted = snapshot()
         self.assertNotEqual(install("--rollback", check=False).returncode, 0)
-        self.assertEqual({path: path.read_bytes() for path in installed if path != operator},
-                         {path: data for path, data in installed.items() if path != operator})
-        operator.write_bytes(installed[operator])
+        self.assertEqual(snapshot(), drifted)
+        operator.write_bytes(installed[operator][0])
         install("--rollback")
-        self.assertFalse(operator.exists())
-        self.assertNotIn("TIXOLOGY_DETACHED_LAUNCH_TOKEN",
-                         load(guardian_path).runtime({"detached_launch_token": "fixture"})[1])
-        self.assertNotIn("detached_reassignment", launch_path.read_text())
+        self.assertEqual(snapshot(), baseline)
         strict_gate()
         install()
-        self.assertEqual({path: path.read_bytes() for path in installed}, installed)
+        self.assertEqual(snapshot(), installed)
         strict_gate()
 
     def test_native_signed_history(self):
