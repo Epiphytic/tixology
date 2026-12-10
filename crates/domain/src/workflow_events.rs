@@ -17,8 +17,8 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
     workflow_packages::{StoredWorkflowPackage, preview_host_required},
     workflow_registry::{
-        AdapterFamily, LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, PHASE_INTAKE,
-        family_for_digest, lifecycle_step, qualified_family, staged_lifecycle_digest,
+        AdapterFamily, LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, LIFECYCLE_WORKING_DIGEST,
+        PHASE_INTAKE, family_for_digest, lifecycle_step, qualified_family, staged_lifecycle_digest,
     },
     workflow_reviews::Review,
 };
@@ -89,12 +89,13 @@ impl Operation<'_> {
                 &format!(
                     "SELECT {PUBLIC_RECEIPT} FROM workflow_transition_receipts
                       WHERE task_id = ?1 ORDER BY recorded_at,
-                        CASE WHEN digest IN (?2, ?3) AND transition = ?4 THEN 1 ELSE 2 END, transition"
+                        CASE WHEN digest IN (?2, ?3, ?4) AND transition = ?5 THEN 1 ELSE 2 END, transition"
                 ),
                 &[
                     json!(id),
                     json!(LIFECYCLE_PHASE_DIGEST),
                     json!(LIFECYCLE_CLAIM_DIGEST),
+                    json!(LIFECYCLE_WORKING_DIGEST),
                     json!(PHASE_INTAKE),
                 ],
             )?
@@ -109,6 +110,17 @@ impl Operation<'_> {
                 "SELECT task_id, transition, digest AS workflow_digest, from_state, to_state,
                         actor, event_id, work_revision, recorded_at, sequence
                  FROM workflow_staged_role_events WHERE task_id = ?1 ORDER BY sequence",
+                &[json!(id)],
+            )?);
+        }
+        if receipts
+            .first()
+            .is_some_and(|receipt| receipt["workflow_digest"] == LIFECYCLE_WORKING_DIGEST)
+        {
+            receipts.extend(self.query(
+                "SELECT task_id, transition, digest AS workflow_digest, from_state, to_state,
+                        actor, event_id, work_revision, recorded_at, sequence
+                 FROM workflow_working_role_events WHERE task_id = ?1 ORDER BY sequence",
                 &[json!(id)],
             )?);
         }

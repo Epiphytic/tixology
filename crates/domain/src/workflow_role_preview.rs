@@ -22,6 +22,7 @@ mod build_dispatch;
 mod builder_ready;
 mod builder_wake;
 mod staged_claim;
+mod staged_working;
 pub(super) use staged_claim::{
     CLAIM_TRANSITION as STAGED_CLAIM_TRANSITION, EXPIRY_TRANSITION as STAGED_EXPIRY_TRANSITION,
 };
@@ -487,6 +488,9 @@ impl Operation<'_> {
         {
             return Err(Failure::bad_request("invalid builder lease request"));
         }
+        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
+            return self.claim_working_builder(&node, &input);
+        }
         if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
             return self.claim_staged_builder(&node, &input);
         }
@@ -574,6 +578,12 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let attempt = attempt_number(segment)?;
+        if self
+            .workflow_pin(id)?
+            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+        {
+            return self.submit_working_artifact(&node, attempt, &self.parse()?);
+        }
         let input: AttemptSubmit = self.parse()?;
         if input.lease_generation <= 0
             || input.role != BUILDER

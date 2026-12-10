@@ -86,7 +86,10 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
 impl Operation<'_> {
     /// Only the predetermined tree has a lifecycle intake adapter.
     pub(super) fn lifecycle_pin_digest(&self, digest: &str) -> Result<bool, Failure> {
-        if !matches!(digest, LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST) {
+        if !matches!(digest, LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST)
+            && !(digest == LIFECYCLE_WORKING_DIGEST
+                && option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1"))
+        {
             return Ok(false);
         }
         let staged = self
