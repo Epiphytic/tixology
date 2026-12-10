@@ -316,7 +316,11 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn assign_rdf_adjacency(&self, revision: &str, triples: &[Triple]) -> Result<(), Failure> {
+    pub(super) fn assign_rdf_adjacency(
+        &self,
+        revision: &str,
+        triples: &[Triple],
+    ) -> Result<(), Failure> {
         let prefix = format!("urn:tixology:node:{}:", self.project);
         let mut jobs = Vec::with_capacity(triples.len());
         for triple in triples {

@@ -645,3 +645,48 @@ fn signed_rdf_neighborhood_keeps_blank_nodes_local_to_their_source_revisions() {
     assert_eq!(labels, ["first", "second"]);
     assert_eq!(result["sha256"], query(&mut host, 2)["sha256"]);
 }
+
+#[test]
+fn signed_schema58_neighborhood_backfill_advances_one_current_readable_source() {
+    let mut host = Host::version_three();
+    for migration in &MIGRATIONS[3..58] {
+        host.conn.execute_batch(migration).unwrap();
+    }
+    host.bootstrap();
+    let graph = (0..50)
+        .map(|i| format!("<{ROOT_ENTITY}> <{RELATION}> <urn:fixture:item:{i:02}> .\n"))
+        .collect::<String>();
+    import(&mut host, "old-source", &graph);
+    host.conn.execute_batch(MIGRATIONS[58]).unwrap();
+
+    let route = "/imports/rdf-neighborhood/backfill";
+    let input = json!({"destination":DESTINATION,"source":"old-source","version":1});
+    assert_eq!(
+        host.invoke(CHILD, "POST", route, input.clone(), 404)["error"],
+        "node not found"
+    );
+    let query = json!({"root":ROOT_ENTITY, "predicates":[RELATION], "direction":"outgoing",
+                       "depth":0, "page_size":1, "hash_only":true});
+    host.invoke(ROOT, "POST", ROUTE, query.clone(), 503);
+    for (expected, rest) in [("pending", 26), ("pending", 2), ("ready", 0)] {
+        assert_eq!(
+            host.invoke(ROOT, "POST", route, input.clone(), 200)["state"],
+            expected
+        );
+        let remaining: i64 = host
+            .conn
+            .query_row(
+                "SELECT count(*) FROM rdf_assertions WHERE neighborhood_partition IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, rest);
+    }
+    let digest = host.invoke(ROOT, "POST", ROUTE, query.clone(), 200);
+    assert!(digest["sha256"].as_str().is_some_and(|sha| sha.len() == 64));
+    assert_eq!(digest, host.invoke(ROOT, "POST", ROUTE, query, 200));
+    let mut stale = input;
+    stale["version"] = json!(2);
+    host.invoke(ROOT, "POST", route, stale, 409);
+}

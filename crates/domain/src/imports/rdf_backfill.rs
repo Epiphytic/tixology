@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology::rdf::packing::{MAX_PART_BYTES, MAX_PART_STATEMENTS};
 
@@ -28,6 +28,26 @@ impl Operation<'_> {
         )?.pop() else {
             return Ok(());
         };
+        self.advance_rdf_backfill_row(row)
+    }
+
+    pub(super) fn advance_exact_rdf_backfill(&self, binding: &[Value; 3]) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO rdf_backfill_pending(destination,source,version)
+             VALUES(?1,?2,?3) ON CONFLICT(destination,source,version) DO NOTHING",
+            binding,
+        )?;
+        if let Some(row) = self.query(
+            "SELECT id,destination,source,version,next_part,byte_offset
+             FROM rdf_backfill_pending WHERE destination=?1 AND source=?2 AND version=?3 AND failure IS NULL",
+            binding,
+        )?.pop() {
+            self.advance_rdf_backfill_row(row)?;
+        }
+        Ok(())
+    }
+
+    fn advance_rdf_backfill_row(&self, row: Value) -> Result<(), Failure> {
         let work: Backfill = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         let key = [
             json!(work.destination),

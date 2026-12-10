@@ -9,7 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, Operation, PoolEvidence, forest::not_found};
+use crate::{
+    Failure, Operation, PoolEvidence,
+    authority::READ,
+    forest::{not_found, tree},
+};
+
+use super::validate_binding;
 
 const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
@@ -298,7 +304,91 @@ fn stable_key(value: &impl Serialize) -> Result<String, Failure> {
     Ok(format!("{:x}", Sha256::digest(encoded)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackfillRequest {
+    destination: String,
+    source: String,
+    version: i64,
+}
+
 impl Operation<'_> {
+    pub(crate) fn backfill_rdf_neighborhood(&self) -> Result<Value, Failure> {
+        let BackfillRequest {
+            destination,
+            source,
+            version,
+        } = self.parse()?;
+        validate_binding(&destination, &source)?;
+        if !(1..=9_007_199_254_740_991).contains(&version) {
+            return Err(Failure::bad_request("invalid RDF neighborhood revision"));
+        }
+        if !self.permitted(tree(&destination), &destination, READ)? {
+            return Err(not_found());
+        }
+        let binding = [json!(destination), json!(source), json!(version)];
+        let head = self
+            .query(
+                "SELECT version FROM import_graphs WHERE destination=?1 AND source=?2",
+                &binding[..2],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
+        if head["version"] != version {
+            return Err(Failure::new(409, "RDF neighborhood source version changed"));
+        }
+        let status = |operation: &Self| {
+            operation
+                .query(
+                    "SELECT id,ready,adjacency_ready,adjacency_blocked FROM rdf_index_revisions
+                 WHERE destination=?1 AND source=?2 AND version=?3 AND retired=0",
+                    &binding,
+                )
+                .map(|mut rows| rows.pop())
+        };
+        let revision = status(self)?;
+        if let Some(revision) = revision.filter(|row| row["ready"] == 1) {
+            if revision["adjacency_ready"] == 0 && revision["adjacency_blocked"] == 0 {
+                let id = revision["id"].as_str().ok_or_else(Failure::internal)?;
+                let next = self.query(
+                    "SELECT subject,predicate,object FROM rdf_assertions
+                     WHERE revision=?1 AND neighborhood_partition IS NULL
+                     ORDER BY subject,predicate,object LIMIT ?2",
+                    &[json!(id), json!(STATEMENT_BATCH)],
+                )?;
+                let triples = next
+                    .into_iter()
+                    .map(|row| {
+                        let row: StoredStatement =
+                            serde_json::from_value(row).map_err(|_| Failure::internal())?;
+                        parse_statement(&format!(
+                            "{} <{}> {} .",
+                            row.subject, row.predicate, row.object
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.assign_rdf_adjacency(id, &triples)?;
+            }
+        } else {
+            self.advance_exact_rdf_backfill(&binding)?;
+        }
+        let new = status(self)?;
+        let state = if new
+            .as_ref()
+            .is_some_and(|row| row["ready"] == 1 && row["adjacency_ready"] == 1)
+        {
+            "ready"
+        } else if new
+            .as_ref()
+            .is_some_and(|row| row["adjacency_blocked"] == 1)
+        {
+            "unavailable"
+        } else {
+            "pending"
+        };
+        Ok(json!({"state":state,"destination":destination,"source":source,"version":version}))
+    }
+
     pub(crate) fn rdf_neighborhood(&self) -> Result<Value, Failure> {
         let TraversalRequest {
             query,
@@ -739,6 +829,14 @@ fn canonicalize_blanks(entities: &mut [Entity]) -> Result<(), Failure> {
         entity.assertions.sort_unstable();
     }
     Ok(())
+}
+
+fn parse_statement(line: &str) -> Result<oxrdf::Triple, Failure> {
+    NTriplesParser::new()
+        .for_slice(line.as_bytes())
+        .next()
+        .ok_or_else(Failure::internal)?
+        .map_err(|_| Failure::internal())
 }
 
 fn entity_json(entity: Entity) -> Result<Value, Failure> {
