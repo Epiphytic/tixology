@@ -15,7 +15,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
 from codex_preflight import SigningPreflightBlocked, require_bound_claim_read, worker_command
-from intake import CONTEXT, launch_environment, prepare_command, save_payload, startup_marker, worker_content
+from intake import CONTEXT, launch_environment, prepare_command, save_payload, start_content, startup_marker, worker_content
 
 
 class CodexFirstPrompt(unittest.TestCase):
@@ -137,6 +137,8 @@ class CodexFirstPrompt(unittest.TestCase):
                 "intake_route": "/tasks/probe/intake/linked",
                 "context": {"project": "fixture", "revision": 2, "next_cursor": None,
                             "rules": [{"id": "pinned"}],
+                            "specifications": [{"id": "pinned-spec"}],
+                            "decisions": [{"id": "pinned-decision"}],
                             "secrets": [{"label": "INTERNAL-CATALOG"}],
                             "detached_review_feedback": {"status": "recorded", "builder_feedback": "Retest"}},
                 "intake": {"format": "rdf-neighborhood-v1", "project": "fixture",
@@ -146,6 +148,8 @@ class CodexFirstPrompt(unittest.TestCase):
             }
             pinned, intake = claimed_context("/missing-cli", claim, binding, {})
             self.assertNotIn("secrets", pinned)
+            self.assertEqual(pinned["specifications"], [{"id": "pinned-spec"}])
+            self.assertEqual(pinned["decisions"], [{"id": "pinned-decision"}])
             save_payload(context, {"task": claim["task"], "revision": 2,
                                    "context": pinned, "intake": intake})
             text = worker_content(context, binding)
@@ -153,6 +157,9 @@ class CodexFirstPrompt(unittest.TestCase):
             self.assertIn("request POST /tasks/probe/intake/linked --json -", text)
             self.assertIn("Pinned assignment and rules", text)
             self.assertIn("jq '.context.detached_review_feedback'", text)
+            self.assertIn(".context.specifications", text)
+            self.assertIn(".context.decisions", text)
+            self.assertIn("tix neighborhood IRI", text)
             self.assertNotIn(".project_ontologies[]", text)
             claim["intake"]["claim_id"] = "different"
             with self.assertRaisesRegex(ValueError, "linked intake"):
@@ -174,6 +181,7 @@ class CodexFirstPrompt(unittest.TestCase):
             self.assertNotIn("neighborhood", payload["intake"])
             text = worker_content(context, {"ticket": "probe", "project": "fixture"})
             self.assertIn(".intake.selection | .page_size = 1", text)
+            self.assertIn(".intake.selection | .page_size = 1", start_content(context))
             self.assertNotIn("original-cursor", text)
 
     def test_worker_without_repo_or_decision_grant_does_not_offer_empty_selectors(self):

@@ -231,6 +231,29 @@ def feedback_guidance(section, *, name="intake"):
     return f"Read the requested changes and reviewed artifact with `{command}`.\n"
 
 
+def linked_intake_guidance(intake, ticket, context):
+    lines = []
+    if "status" in intake:
+        lines.append(f"Linked project intake status: `jq '.intake.status' {context}`.")
+        if intake.get("status") == 413 and intake.get("selection"):
+            lines.append(
+                f"Read the linked specification on demand: `jq '.intake.selection | .page_size = 1' "
+                f"{context} | tix request POST /tasks/{ticket}/intake/linked --json -`."
+            )
+    else:
+        lines.append(f"Linked specification entities: `jq '.intake.neighborhood.entities' {context}`.")
+        if intake["neighborhood"].get("cursor"):
+            lines.append(
+                f"Continue the linked snapshot: `jq '.intake | .selection + "
+                f"{{cursor: .neighborhood.cursor}}' {context} | "
+                f"tix request POST /tasks/{ticket}/intake/linked --json -`."
+            )
+            lines.append("If a cursor expires, restart the signed query with its selection and no cursor.")
+    lines.append("Explore an explicit RDF entity by IRI with `tix neighborhood IRI --depth 2` "
+                 "and add `--predicate` to follow the required relationship.")
+    return lines
+
+
 def start_content(path):
     with path.open(encoding="utf-8") as stream:
         content = stream.read(MAX_INTAKE_BYTES + 1)
@@ -245,6 +268,11 @@ def start_content(path):
             "Read a staged ontology on demand. The reader selects the version from "
             "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
+    ticket = snapshot.get("task", {}).get("id")
+    intake = snapshot.get("intake", {})
+    if (intake.get("format") == "rdf-neighborhood-v1" and isinstance(ticket, str)
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket)):
+        read_guidance += "\n".join(linked_intake_guidance(intake, ticket, '"$TIXOLOGY_CLAIM_CONTEXT"')) + "\n"
     feedback = feedback_guidance(snapshot.get("intake", {}))
     if not feedback:
         feedback = feedback_guidance(snapshot.get("context", {}), name="context")
@@ -287,21 +315,11 @@ def worker_content(path, binding):
     lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
 
     if intake.get("format") == "rdf-neighborhood-v1":
-        if "status" in intake:
-            lines.append(f"Linked project intake status: `jq '.intake.status' {context}`.")
-            if intake.get("status") == 413 and intake.get("selection"):
-                lines.append(
-                    f"Read the linked specification on demand: `jq '.intake.selection | .page_size = 1' "
-                    f"{context} | tix request POST /tasks/{ticket}/intake/linked --json -`."
-                )
-        else:
-            lines.append(f"Linked specification entities: `jq '.intake.neighborhood.entities' {context}`.")
-            if intake["neighborhood"].get("cursor"):
-                lines.append(
-                    f"Continue the linked snapshot: `jq '.intake | .selection + "
-                    f"{{cursor: .neighborhood.cursor}}' {context} | "
-                    f"tix request POST /tasks/{ticket}/intake/linked --json -`."
-                )
+        lines.extend(linked_intake_guidance(intake, ticket, context))
+        if snapshot["context"].get("specifications"):
+            lines.append(f"Pinned specifications: `jq '.context.specifications' {context}`.")
+        if snapshot["context"].get("decisions"):
+            lines.append(f"Related decision records: `jq '.context.decisions' {context}`.")
         if handoff := handoff_guidance(snapshot):
             lines.append(handoff.rstrip())
         if feedback := feedback_guidance(snapshot["context"], name="context"):

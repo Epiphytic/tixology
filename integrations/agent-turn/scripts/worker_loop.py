@@ -176,8 +176,8 @@ def claimed_context(binary, claim, binding, env):
             and (intake.get("status") not in (404, 409, 422, 429, 503)
                  or not isinstance(intake.get("error"), str))):
         raise ValueError("invalid linked intake availability response")
-    exposed_context = {key: pinned[key] for key in ("revision", "rules", "detached_review_feedback")
-                       if key in pinned}
+    groups = ("revision", "rules", "specifications", "decisions", "detached_review_feedback")
+    exposed_context = {key: pinned[key] for key in groups if key in pinned}
     return exposed_context, intake
 
 
