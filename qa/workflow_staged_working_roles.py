@@ -408,7 +408,7 @@ def check_prior_state(send, state, before):
     assert send("GET", node, actor=3) == pin
     assert send("POST", node + "/attempts/1/start", body, actor=3, raw=True) == receipt
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == 60
+        assert schema_version(conn) == 62
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     return earlier
 
@@ -458,9 +458,14 @@ def main():
             return result
         previous_pin = check_prior_state(send, state, prior) if prior else None
         if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback or args.rework_stage:
-            return builder_to_independent_dispatch(send, reviews=args.reviews or args.rework_stage is not None, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
-                                                   rollback_state=state if args.rollback else None, previous_pin=previous_pin,
-                                                   rework_stage=args.rework_stage)
+            result = builder_to_independent_dispatch(send, reviews=args.reviews or args.rework_stage is not None, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
+                                                     rollback_state=state if args.rollback else None, previous_pin=previous_pin,
+                                                     rework_stage=args.rework_stage)
+            if args.rework_stage:
+                with closing(sqlite3.connect(project_db(state))) as conn:
+                    assert schema_version(conn) == 62
+                    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            return result
         return stage_working_package(send)
     signer = build_signer()
     results = []
