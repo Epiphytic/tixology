@@ -194,6 +194,27 @@ class RepositoryOntologySync(unittest.TestCase):
         actual = self.apply(local, result, graph(remote))
         self.assertEqual(actual[MODULE], local[MODULE])
 
+    def test_large_module_keeps_separate_reviewable_hunks(self):
+        base = fixture()
+        middle = b"".join(f"# Retained annotation {index}\n".encode() for index in range(2500))
+        base[MODULE] = A + middle
+        replacement = A.replace(b'"01"', b'"02"')
+        remote = {**base, MODULE: replacement + middle}
+        result = sync.plan_patch(FAMILY, base, base, graph(remote))
+        self.assertLess(len(result.patch), 1500)
+        self.assertEqual(result.patch.count(b"@@ -"), 2)
+        self.assertNotIn(b"Retained annotation 1249", result.patch)
+        applied = self.apply(base, result, graph(remote))
+        self.assertIn(middle, applied[MODULE])
+        self.assertEqual(applied[OTHER], B)
+
+    def test_removing_final_import_does_not_add_blank_line(self):
+        base = fixture()
+        remote = {ROOT: imports(MODULE), MODULE: A}
+        result = sync.plan_patch(FAMILY, base, base, graph(remote))
+        applied = self.apply(base, result, graph(remote))
+        self.assertEqual(applied[ROOT], remote[ROOT])
+
     def test_duplicate_removal_and_ambiguous_replacement(self):
         base = fixture()
         base[MODULE] += A

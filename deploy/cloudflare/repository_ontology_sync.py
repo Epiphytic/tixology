@@ -1,10 +1,12 @@
 """Hash repository Turtle sources and plan a local patch from an accepted base."""
 
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 import hashlib
+from itertools import accumulate
 from math import factorial
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ MAX_COMPONENT_BLANKS = 8
 MAX_CANONICAL_WORK = 65_536
 MAX_DIFF_WORK = 4_000_000
 COMMENT = re.compile(r"#[^\r\n]*")
+LINE_END = re.compile(r"[ \t]*(?:\r?\n|\Z)")
 PATCH_BLANK_LABEL = re.compile(r"_:tixsync_*")
 ABSOLUTE_IRI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20<>"{}|^\x60\\]*')
 
@@ -560,22 +563,46 @@ def _render(module, removed, added):
                             pending.append(index)
                     seen_blanks.add(term)
 
-    output = ["\ufeff"] if text.startswith("\ufeff") else []
+    bom = "\ufeff".encode() if text.startswith("\ufeff") else b""
+    output = [bom]
+    preserved = [(0, 0, len(bom))] if bom else []
+    old_offset = new_offset = len(bom)
     end = 0
+
+    def copy_until(stop):
+        nonlocal old_offset, new_offset
+        data = source[end:stop].encode("utf-8")
+        if data:
+            preserved.append((old_offset, new_offset, len(data)))
+            output.append(data)
+            old_offset += len(data)
+            new_offset += len(data)
+
     for index in sorted(touched):
         span = spans[index]
-        output.append(source[end:span.start])
-        output.extend(comment + newline for comment in span.comments)
         kept = sorted(span.triples - removed, key=statement)
-        # The source owns the newline after the final token and any comment.
-        output.append("".join(map(emit, kept)).removesuffix(newline))
-        end = span.end
-    output.append(source[end:])
+        start, stop = span.start, span.end
+        if not kept and not span.comments:
+            suffix = LINE_END.match(source, stop)
+            before = source[end:start]
+            indent = before.rsplit("\n", 1)[-1]
+            if (suffix and not indent.strip(" \t")
+                    and ("\n" in before or end == 0 or source[end - 1] == "\n")):
+                start -= len(indent)
+                stop = suffix.end()
+        copy_until(start)
+        replacement = "".join(comment + newline for comment in span.comments)
+        replacement += "".join(map(emit, kept)).removesuffix(newline)
+        data = replacement.encode("utf-8")
+        output.append(data)
+        new_offset += len(data)
+        old_offset += len(source[start:stop].encode("utf-8"))
+        end = stop
+    copy_until(len(source))
     if added:
-        body = "".join(output)
-        output = [body]
-        if body and not body.endswith("\n"):
-            output.append(newline)
+        final_byte = next((chunk[-1:] for chunk in reversed(output) if chunk), b"")
+        if final_byte and final_byte != b"\n":
+            output.append(newline.encode())
         for key, count in added:
             for _ in range(count):
                 # Repeated components need distinct blank-node identities.
@@ -583,8 +610,8 @@ def _render(module, removed, added):
                 for triple in sorted(history_graph(key), key=statement):
                     scoped = tuple(BNode(f"addition{offset}_{term}") if isinstance(term, BNode) else term
                                    for term in triple)
-                    output.append(emit(scoped))
-    return "".join(output).encode("utf-8")
+                    output.append(emit(scoped).encode("utf-8"))
+    return b"".join(output), preserved
 
 
 def _lines(raw):
@@ -597,7 +624,46 @@ def _lines(raw):
     return lines
 
 
-def _git_diff(path, old, new):
+def _anchored_opcodes(left, right, preserved):
+    """Use renderer-proven unchanged byte runs as line anchors."""
+    left_offsets = list(accumulate(map(len, left), initial=0))
+    right_offsets = list(accumulate(map(len, right), initial=0))
+    a = c = 0
+    opcodes = []
+    for old, new, length in preserved:
+        i = bisect_left(left_offsets, old)
+        j = bisect_left(right_offsets, new)
+        if left_offsets[i] - old != right_offsets[j] - new:
+            # Only one side started at a line boundary. Start on the
+            # line after the first newline in the shared bytes.
+            if left_offsets[i] == old:
+                i = min(i + 1, len(left))
+            else:
+                j = min(j + 1, len(right))
+        if left_offsets[i] - old != right_offsets[j] - new:
+            continue
+        count = min(bisect_right(left_offsets, old + length) - i - 1,
+                    bisect_right(right_offsets, new + length) - j - 1)
+        if count <= 0:
+            continue
+        if a != i or c != j:
+            opcodes.append(("replace", a, i, c, j))
+        opcodes.append(("equal", i, i + count, j, j + count))
+        a, c = i + count, j + count
+    if a != len(left) or c != len(right):
+        opcodes.append(("replace", a, len(left), c, len(right)))
+    return opcodes
+
+
+class _AnchoredDiff(SequenceMatcher):
+    def __init__(self, opcodes):
+        self._anchored_opcodes = opcodes
+
+    def get_opcodes(self):
+        return list(self._anchored_opcodes)
+
+
+def _git_diff(path, old, new, preserved=()):
     filename = path.encode("utf-8")
     output = [b"diff --git a/" + filename + b" b/" + filename + b"\n"]
     if old is None:
@@ -612,24 +678,12 @@ def _git_diff(path, old, new):
         b"--- " + (b"/dev/null" if old is None else b"a/" + filename) + b"\n",
         b"+++ " + (b"/dev/null" if new is None else b"b/" + filename) + b"\n",
     ))
-    # Keep diff work bounded even for long files of nearly identical lines.
+    # Use exact matching for short inputs and the renderer's known unchanged
+    # spans for long inputs, where repeatedly matching lines is expensive.
     if len(left) * len(right) <= MAX_DIFF_WORK:
         groups = SequenceMatcher(None, left, right, autojunk=False).get_grouped_opcodes()
     else:
-        # Strip the common ends before emitting the middle as a replacement.
-        head = 0
-        tail = 0
-        common = min(len(left), len(right))
-        while head < common and left[head] == right[head]:
-            head += 1
-        while tail < common - head and left[-1 - tail] == right[-1 - tail]:
-            tail += 1
-        start = max(0, head - 3)
-        end_left, end_right = len(left) - tail, len(right) - tail
-        context = min(tail, 3)
-        groups = [[("equal", start, head, start, head),
-                   ("replace", head, end_left, head, end_right),
-                   ("equal", end_left, end_left + context, end_right, end_right + context)]]
+        groups = _AnchoredDiff(_anchored_opcodes(left, right, preserved)).get_grouped_opcodes()
 
     for group in groups:
         _, a, _, c, _ = group[0]
@@ -792,9 +846,10 @@ def _place_patch(family, base, local, local_modules, local_units, triples, merge
         else:
             del result[path]
 
+    preserved = {}
     for path in sorted(reachable):
         if removed[path] or added[path] or path not in local:
-            result[path] = _render(local_modules.get(path), removed[path], sorted(added[path]))
+            result[path], preserved[path] = _render(local_modules.get(path), removed[path], sorted(added[path]))
 
     # Reparse the exact proposed bytes with the publisher's resolver. This also
     # checks that lexical forms, import topology and blank-node scope survived.
@@ -808,5 +863,6 @@ def _place_patch(family, base, local, local_modules, local_units, triples, merge
         subjects = (subject for key in (actual - merged) | (merged - actual)
                     for subject in _subjects(triples.get(key, ())))
         return PatchPlan(conflicts=(_conflict("unrepresentable_graph", (*changed, *detached), subjects),))
-    return PatchPlan(b"".join(_git_diff(path, local.get(path), result.get(path)) for path in changed),
+    return PatchPlan(b"".join(_git_diff(path, local.get(path), result.get(path), preserved.get(path, ()))
+                              for path in changed),
                      changed_paths=changed)
