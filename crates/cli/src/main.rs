@@ -512,6 +512,15 @@ enum Command {
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
+    /// Bind a coordinator-authorized exact claim in a managed signing session
+    ClaimExact {
+        /// JSON file with the authorized target and exact request
+        #[arg(long)]
+        operation: std::path::PathBuf,
+        /// Absolute path to the private directory for operation.json and binding.json
+        #[arg(long)]
+        state_dir: std::path::PathBuf,
+    },
     /// Extend a task lease
     Heartbeat {
         id: String,
@@ -1048,6 +1057,7 @@ impl Command {
                 let action = if force { "force" } else { "claim" };
                 Request::lease(format!("/tasks/{id}/{action}"), None, Some(lease_seconds))?
             }
+            Self::ClaimExact { .. } => unreachable!("exact claim handled by the binding lifecycle"),
             Self::Heartbeat {
                 id,
                 token_file,

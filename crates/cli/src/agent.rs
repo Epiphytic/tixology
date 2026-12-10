@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 
+mod exact_claim;
+
 // The server receipt is final even when its local lease bookkeeping fails.
 fn committed_lease_error(_: CliError) -> CliError {
     (3, "the server accepted the task operation, but local lease bookkeeping did not finish. Check the ticket and binding before retrying".into())
@@ -582,6 +584,12 @@ pub(crate) fn dispatch(
         Command::Approvals { command, wait } => c.approvals(command, wait)?,
         Command::Approve { id } => print_json(&c.decision(&id, "approve")?)?,
         Command::Reject { id } => print_json(&c.decision(&id, "reject")?)?,
+        Command::ClaimExact {
+            operation,
+            state_dir,
+        } => {
+            print_json(&exact_claim::bind(&c, &operation, &state_dir)?)?;
+        }
         Command::ClaimNext {
             wait,
             lease_seconds,

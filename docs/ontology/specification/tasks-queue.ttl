@@ -1,6 +1,25 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix tx: <urn:tixology:repo:> .
 
+tx:queue rdfs:seeAlso tx:recoverExactClaimBinding .
+
+tx:recoverExactClaimBinding a tx:Capability ;
+    rdfs:label "Create and recover a private binding for an exact claim" ;
+    rdfs:comment "Use tix claim-exact --operation FILE --state-dir DIR in an unbound managed signing session. The caller verifies the coordinator authorization for the operation. The CLI checks the origin, project and enrolled signer. The operation identifies the tix, path, grant, node version, preceding generation, operation ID and lease duration.",
+        "The state directory must have a canonical absolute path, private permissions and the current user as owner. The CLI saves operation.json before it sends the signed request to POST /tasks/{id}/claim. It requests only the specified tix. Other eligible tix remain unclaimed by this operation.",
+        "The managed broker saves the lease token in the OS credential store. The CLI then creates private binding.json with the origin, project, tix, signer, claim ID and generation. The token stays out of the command output, operation file and binding.",
+        "If the reply is lost or local storage fails, run claim-exact again with the saved operation.json, the same directory and the same signer. The exact repeat returns the same active claim and generation without a new acquisition or lease extension. If binding.json exists, the CLI verifies signed claim enrollment and compares the replay receipt with the binding. It keeps the existing file and stops if the evidence differs.",
+        "The existing one-shot launcher can use the binding with the expected signer and record a host receipt. A repeat launch requires a check of signed tix status and the host receipt against the binding. Managed Slot 2 operator start, staging and signed live start evidence remain pending." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/223>,
+        tx:boundClaimEnrollmentProof,
+        tx:exactClaimBindingChange,
+        tx:qualifySlotTwoReservedAdmission,
+        tx:workerCredentialLifecycle ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/fb001204916d5fab3d70a9c0d9698c01806b37c4/crates/cli/src/agent/exact_claim.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fb001204916d5fab3d70a9c0d9698c01806b37c4/crates/cli/src/session.rs> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/fb001204916d5fab3d70a9c0d9698c01806b37c4/qa/slot2_exact_binding.py> .
+
 tx:leaseRecovery a tx:Capability ;
     rdfs:label "Lease expiry, fencing and completion" ;
     rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer." ;

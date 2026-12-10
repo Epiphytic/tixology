@@ -540,7 +540,8 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeNativeBoundHostLiveness,
         tx:observeRetainedNativeCheckoutHost,
-        tx:qualifySlotTwoReservedAdmission ;
+        tx:qualifySlotTwoReservedAdmission,
+        tx:recoverExactClaimBinding ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor-roster.patch>,
