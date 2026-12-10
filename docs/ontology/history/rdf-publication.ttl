@@ -947,7 +947,8 @@ tx:rdfNeighborhoodChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1/turns?after=2120> ;
     tx:follows tx:committedRdfSourceChecksumChange,
         tx:immutableRdfRevisionIndexChange,
         tx:rdfRevisionIndexRestartFixtureChange,
@@ -972,6 +973,29 @@ tx:separateRdfNeighborhoodVisibilityPartitions a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood_partitions.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
     tx:recordedIn tx:rdfNeighborhoodChange .
+
+tx:history tx:includes tx:rdfNeighborhoodReferenceReconciliation .
+
+tx:rdfNeighborhoodReferenceReconciliation a tx:PullRequest ;
+    tx:number 195 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/195> ;
+    rdfs:label "docs(ontology): reconcile D1 integration evidence" ;
+    rdfs:comment "Record the external reference merge and add the RDF neighborhood integration evidence. Link the RDF neighborhood and external reference capabilities." ;
+    tx:affects tx:rdfNeighborhood,
+        tx:externalRecordReferences ;
+    tx:evidence commit:830f918cb9d1466de14de63a2dd08cda2460320e,
+        commit:3bcee0d05b85bf2cee4859a415083381cfd20a2b,
+        commit:a6e1ec9848027834029337b4179be97df3ce9e9a,
+        <https://github.com/Epiphytic/tixology/pull/189>,
+        <https://github.com/Epiphytic/tixology/pull/192>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1/turns?after=2120>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936/turns?after=2157> ;
+    tx:follows tx:rdfNeighborhoodChange,
+        tx:externalRecordReferencesChange ;
+    tx:verification "Signed turn 2160 records prior native SQLite and local workerd evidence for RDF neighborhood retrieval and the schema 58 to 59 upgrade. Signed turn 2163 records the prior external-reference verification, including 39 passing signed checks per host. The independent reconciliation ran the locked repository ontology suite and checked the recorded GitHub merge commit IDs and timestamps." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "rdf-publication-d1" .
 
 tx:bindRdfNeighborhoodDigestToCompleteVisibleResult a tx:Decision ;
     rdfs:label "Commit complete visible traversal independently of named source layout" ;

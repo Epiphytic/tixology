@@ -316,7 +316,9 @@ tx:rdfNeighborhood a tx:Capability ;
         "Return a SHA-256 commitment for the complete visible result using tix-rdf-neighborhood-v1. Use length-prefixed UTF-8 entity keys and canonical N-Triples statements in traversal order. Hash-only verification evaluates the supplied query under current authority and returns a digest or comparison without transferring statements. Partial coverage carries no digest. Signed exact-version backfill advances bounded index work on a readable source and reports unavailable for retained sources outside the adjacency limits." ;
     rdfs:seeAlso tx:immutableRdfRevisionIndex,
         tx:committedRdfSourceChecksum,
-        tx:rdfNeighborhoodChange ;
+        tx:externalRecordReferences,
+        tx:rdfNeighborhoodChange,
+        tx:rdfNeighborhoodReferenceReconciliation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,

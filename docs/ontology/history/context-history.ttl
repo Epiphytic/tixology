@@ -276,7 +276,9 @@ tx:history tx:includes tx:externalRecordReferencesChange .
 
 tx:externalRecordReferencesChange a tx:PullRequest ;
     tx:number 192 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:a6e1ec9848027834029337b4179be97df3ce9e9a ;
+    tx:mergedAt "2026-12-10T02:48:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/192> ;
     rdfs:label "feat(cli): attach and list external references" ;
     rdfs:comment "Phase R adds signed API and CLI operations to attach and list references. A record can contain references before the first Geas import. This change updates both repository graphs and reconciles the formatting gate merge inherited from PR 190." ;
@@ -288,7 +290,8 @@ tx:externalRecordReferencesChange a tx:PullRequest ;
     tx:evidence commit:bbf1a6f6f96ad38f5663b10af19a37db59ff26b3,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936/turns?after=2157> ;
     tx:follows tx:externalReferencePlan,
         tx:rdfRevisionIndexRestartFixtureChange,
         tx:rustFormattingGateRepairChange ;
