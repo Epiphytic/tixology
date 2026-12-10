@@ -768,7 +768,9 @@ tx:history tx:includes tx:rdfPublicationC3Change .
 
 tx:rdfPublicationC3Change a tx:PullRequest ;
     tx:number 175 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:f0f3d600c86197547a1b6b00aeddf1300a2fe950 ;
+    tx:mergedAt "2026-12-10T00:23:20Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/175> ;
     rdfs:label "feat(api): review immutable staged RDF proposals" ;
     rdfs:comment "Check the history rule before applying a conflict policy. Return a skipped receipt for an equivalent graph. Reject a different graph under the existing history source.",

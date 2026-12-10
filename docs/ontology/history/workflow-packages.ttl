@@ -1317,7 +1317,9 @@ tx:workflowBuildStartTransitionIdentityChange a tx:Change ;
 
 tx:workflowLifecycleFirstPhaseEventChange a tx:PullRequest ;
     tx:number 174 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:81a1783a4d0324fe8d04a83e3204d9e50b9b9316 ;
+    tx:mergedAt "2026-12-10T00:01:34Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/174> ;
     rdfs:label "feat(workflow): admit the first staged lifecycle event" ;
     rdfs:comment "This W2a increment exercises one signed phase event on a build-qualified preview host. The original workflow-handoffs-2a work remains partial: enrollment reports missing_adapter, suggestion-pool remains staged, and later role boundaries and managed activation still require qualification.",

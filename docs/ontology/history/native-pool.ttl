@@ -2347,3 +2347,33 @@ tx:nativePoolImplementationReviewerRegistrationChange a tx:PullRequest ;
         "The next live observer snapshot at 2026-12-09T12:16:49.376572Z reported implementation-reviewer PID 89112 alive with no alert for that role. This verifies the coordinator correction to the registration. Qualification of the permanent patch on the live service remains pending.",
         "The registration preflight passed six registration cases and 29 artifact cases with the PR 143 observer patch. Install, rollback and reinstall checks passed on private copies. Four disposable restart cases passed with REVIEWER_FIXTURE_NO_PS=1. The cases include a replacement that exits because it cannot get the listener lock. This mode uses fixture process identities and operating system process groups, signals, exits and locks." ;
     tx:workItem "pool-implementation-reviewer-registration-and-routing-20261209" .
+
+
+tx:history tx:includes tx:nativePoolRetainedClaimEvidenceChange .
+
+tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
+    tx:number 177 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/177> ;
+    rdfs:label "docs(pool): reconcile retained claim and lease evidence" ;
+    rdfs:comment "Signed expiry reads establish that the original reserved Slot 2 claim renewed. The host receipt reports its own last recorded renewal. Together those records leave the identity of the process that requested renewal undetermined.",
+        "The Slot 1 evidence records the signed hold and preserved checkpoint for the exact coordination generation. It cites the existing detached review routing merge and keeps the original claim custody evidence distinct from the investigation." ;
+    tx:affects tx:nativePoolRolloverReleaseReceipt,
+        tx:observeCoordinatorReservedNativeSlot,
+        tx:recoverNativeProviderCapacityHold,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-provider-capacity-readback-recovery/turns?after=1996>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-provider-lease-e2a94435/turns>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-provider-lease-e2a94435-221155-checkpoint/turns>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-coordination-hold-host-exit-3e9f93ec/turns>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-provider-capacity-lease-stopped-e2a94435/turns>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot5-retained-review-hold-20261209-b016fa68/turns?after=2013> ;
+    tx:follows tx:nativePoolDetachedSubmissionReviewChange,
+        tx:nativePoolProviderCapacityReadbackRecoveryChange ;
+    tx:verification "Compare the signed claim expiry and terminal custody readbacks with the retained host receipt and signed intervention records. The repository ontology test resolves the reviewed capability and evidence links." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-observer-provider-lease-e2a94435",
+        "pool-observer-provider-lease-e2a94435-221155-checkpoint",
+        "pool-slot1-coordination-hold-host-exit-3e9f93ec",
+        "pool-slot2-provider-capacity-lease-stopped-e2a94435" .
