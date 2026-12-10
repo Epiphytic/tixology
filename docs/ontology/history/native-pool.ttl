@@ -7,7 +7,9 @@ tx:history tx:includes tx:slot5AttendedOriginalSignerRecoveryChange .
 
 tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
     tx:number 231 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47 ;
+    tx:mergedAt "2026-12-10T09:43:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/231> ;
     rdfs:label "Recover a stopped worker through its original signer" ;
     rdfs:comment "The product commit is 8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926. Its base is 79b158473c4c88b1519e617ec5f3e9ba6f15ea4a, the PR 230 merge. This entry also records the changes to both repository ontology graphs.",

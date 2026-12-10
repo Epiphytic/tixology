@@ -3364,7 +3364,7 @@ tx:workflowStagedApprovalAttemptStorageChange a tx:PullRequest ;
     rdfs:label "feat(workflow): preserve staged approvals by artifact attempt" ;
     rdfs:comment "The draft product revision is cabfbea6821109c01ce717f81648f2440073d19c. Its exact base is a367451e6349f19122290b3be350b396c74deee2, the PR 226 merge. This entry records the changes to both repository ontology graphs.",
         "Schema 69 changes the staged approval key to the task ID and artifact event ID. The migration preserves the approval event ID, request key and digest, grant lineage, approval digest and exact receipt bytes. It preserves the foreign keys from the merge proof to the exact approval and from closeout to the exact proof. The one-approval-per-task guard and route attempt 1 stay in effect.",
-        "Acceptance of signed changed-head invalidation, retirement of the prior integration lease, and rework with a replacement artifact and new independent approval remain pending. The current package has no changed-head transition from ready-to-push or integrating-hold-unconfirmed. The replacement path needs replay selection by request key and live approval selection by artifact." ;
+        "At schema 69, signed changed-head invalidation and the replacement path were pending. Schema 70 adds that path from integrating. The package has no changed-head transition from ready-to-push or integrating-hold-unconfirmed." ;
     tx:affects tx:migrations,
         tx:repositoryOntologies,
         tx:workflowStagedIntegrationReconciliation,
@@ -3399,3 +3399,66 @@ tx:keyStagedApprovalsByArtifactEvent a tx:Decision ;
     tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim,
         tx:bindStagedCloseoutToStoredReconciliation ;
     tx:recordedIn tx:workflowStagedApprovalAttemptStorageChange .
+
+tx:history tx:includes tx:workflowStagedChangedHeadRecoveryChange .
+
+tx:workflowStagedChangedHeadRecoveryChange a tx:PullRequest ;
+    tx:number 232 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/232> ;
+    rdfs:label "feat(workflow): resume staged integration after an observed head change" ;
+    rdfs:comment "The product revision is 531f932881d9b66043854b252d16941c1a1792e9. Its base is the PR 231 merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47. The earlier qualification ran with the PR 227 merge 16edecb73cc8ceeb21d42d9614a3e62c20f1991e as the schema 69 predecessor. PR 231 added an independent ordinary detached recovery route and used the same schema. This entry also records the edits to both repository ontology graphs.",
+        "The exact approving maintainer can sign an invalidation for the open pull request during integrating. The signed observation binds the approval, live lease and next sequence. One transaction records the observation and notification. The same transaction retires the lease and moves the pin to rework-enrollment. The invalidation and a review rejection are separate causes in the same seven-round ledger.",
+        "A replacement goes through dispatch, both independent reviews, a fresh maintainer approval, a new integrator lease, reconciliation and independent closeout. Schema 70 keeps separate approvals for the old and new artifacts and keeps route attempt 1. Use schema 70 or later for data with replacement approvals.",
+        "The fixtures used local hosts, fixture signing keys, a synthetic pull request and a CLI provider stub. Actual deployment and signed live qualification remain pending." ;
+    tx:affects tx:cliWorkflowChangedHeadPreview,
+        tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedWorkingRework,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:531f932881d9b66043854b252d16941c1a1792e9,
+        commit:57b674c5608bc4d4936a26d587e9ae945a51e461,
+        commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47,
+        commit:79b158473c4c88b1519e617ec5f3e9ba6f15ea4a,
+        commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql> ;
+    tx:follows tx:workflowStagedApprovalAttemptStorageChange ;
+    tx:verification "The local w2a-staged-changed-head-schema70-testing-receipt.txt has SHA-256 61290605fc0a91943fedd78654226402e01b74cc4b8fa70852558306498e3f15. The file lists the tool versions, commands and product file hashes. The 20 file hashes identify the local product test revision before rebasing onto PR 231, 57b674c5608bc4d4936a26d587e9ae945a51e461. The local w2a-staged-changed-head-flow.jsonl has SHA-256 9ab71d6fc8e88a487805d09caaa9adbbd4bb42e36290e397d3fdc21616b0a489.",
+        "The prior schema 69 replay fixture under PR 227 preserved the exact approval and claim receipts and refused a new signed invalidation. On SQLite and local workerd, the schema 70 fixture first tested both signed request shapes on schema 69. The earlier shape returned HTTP 409. The body with the approval and lease witnesses returned HTTP 400. Neither request changed workflow state or receipts.",
+        "Both hosts passed signed runs on fresh schema 70 and upgrades from schema 69. The runs denied wrong signers, a different maintainer grant, stale witnesses, a different target and invalidation after reconciliation or closeout. After response loss and restart, both hosts returned the original invalidation receipt. Replacement preserved the earlier approval and claim receipt bytes. The completed tix had two approval records, one invalidation, one merge proof and one closeout. A waiting direct dependent became ready only after closeout.",
+        "After upgrade, both hosts used a pending schema 69 review-rejection binding for enrollment at round 1. Both hosts also replayed the original merge and closeout receipt bytes from a completed schema 69 tix. The replacement lease race awarded one fresh claim. In the same-sequence invalidation and reconciliation race, both hosts recorded one winner. Local workerd also replayed the schema 25 rewind through schema 70 and preserved the signed node receipt bytes with no foreign key violations.",
+        "The recorded checks passed 3 staged approval schema tests, 14 working-role schema tests and 65 integration storage tests. The CLI check passed 25 preview integration tests and 2 default integration tests. The staged CLI regression first failed on the predecessor because it sent no invalidation POST. The passing test checks the signed approval and lease witnesses and return of the saved receipt before another provider read." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/test_staged_approval_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindStagedHeadInvalidationToActiveApprovalLease a tx:Decision ;
+    rdfs:label "Bind staged changed-head evidence to the exact approval and live lease" ;
+    rdfs:comment "Require the original approving maintainer and grant. Bind the current approval, active integrator lease and next sequence. Record one immutable observation with its transition, lease retirement and notification. Use the stored receipt for an exact retry." ;
+    tx:affects tx:cliWorkflowChangedHeadPreview,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py> ;
+    tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim ;
+    tx:recordedIn tx:workflowStagedChangedHeadRecoveryChange .
+
+tx:authorizeCurrentStagedArtifactAfterInvalidation a tx:Decision ;
+    rdfs:label "Use a fresh artifact approval after staged invalidation" ;
+    rdfs:comment "Keep the task and artifact approval key from schema 69. Replace its temporary one-approval-per-task guard with a guard for the current artifact and its fresh reviews. Select historical approval replay by signer and request key. Keep the invalidation basis separate from review rejection and count both causes in the same rework ledger." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedWorkingRework ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/rework.rs> ;
+    tx:follows tx:bindStagedHeadInvalidationToActiveApprovalLease,
+        tx:keyStagedApprovalsByArtifactEvent ;
+    tx:recordedIn tx:workflowStagedChangedHeadRecoveryChange .

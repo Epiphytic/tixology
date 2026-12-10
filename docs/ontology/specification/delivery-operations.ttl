@@ -356,12 +356,15 @@ tx:cliWorkflowChangedHeadPreview a tx:Capability ;
     rdfs:label "Inspect integration and sign an exact changed-head observation" ;
     rdfs:comment "The build start, dispatch and artifact review commands accept the exact preview.10 digest. Authorize and record use the single-parent contract for that pin. Closeout accepts the exact preview.10 digest with --workflow-digest or reads it from the accepted workflow pin.",
         "The opt-in tix workflow integration inspect TASK command takes --attempt, --grant, --pr and --authorization-event. It uses the scoped integrator context for the exact preview.10 pin. It reads the authorized provider PR and reports open_unchanged, open_changed or merged_record_required. Inspection makes no relay writes and issues no receipt. If inspection reports a merge after the old lease expires, a designated independent integrator can claim the next generation and use the record command with the existing authorization. Record verifies the actual local Git objects, the single parent, the reviewed tree and target tip ancestry before signing the result.",
-        "The tix workflow integration invalidate-head TASK command uses the exact maintainer grant, attempt, PR and authorization event. It also takes --observed-head and --operation-key. On an exact receipt lookup hit it returns the saved receipt without a provider call. On a receipt miss it reads the provider, checks the exact changed head and sends one signed invalidation request. The CLI reads GitHub metadata and writes workflow evidence to the relay. It makes no hosted Git writes. External branch protection and historical merge controls are outside the attestation." ;
+        "The tix workflow integration invalidate-head TASK command uses the exact maintainer grant, attempt, PR and authorization event. It also takes --observed-head and --operation-key. On an exact receipt lookup hit it returns the saved receipt without a provider call. On a receipt miss it reads the provider, checks the exact changed head and sends one signed invalidation request. The CLI reads GitHub metadata and writes workflow evidence to the relay. It makes no hosted Git writes. External branch protection and historical merge controls are outside the attestation.",
+        "For the exact staged 0.5.0-preview working-role pin at schema 70, invalidate-head uses attempt 1. On a receipt miss, it reads the scoped maintainer context and binds the approval digest, lease event, lease generation and next sequence in the signed POST. A matching historical receipt returns before the CLI reads the current context or GitHub." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/74/files>,
         tx:cliWorkflowSingleParentIntegrationPreview,
         tx:w2cChangedHeadPreviewChange,
-        tx:workflowChangedHeadPreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/agent.rs>,
+        tx:workflowChangedHeadPreview,
+        tx:workflowStagedChangedHeadRecovery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/cli/src/workflow_integration/observation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_build.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/git.rs>,
@@ -369,7 +372,8 @@ tx:cliWorkflowChangedHeadPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/observation.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_review.rs> ;
     tx:partOf tx:cliWorkflowIntegrationPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_build.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/cli/tests/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_build.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py> .
 

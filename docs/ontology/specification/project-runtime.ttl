@@ -55,6 +55,7 @@ tx:migrations a tx:Capability ;
         "Version 67 adds immutable staged closeout evidence linked to the exact reconciliation, terminal event and notification. The terminal pin update projects ordinary completion and closes the tix in the same transaction. Both hosts install the schema in default builds. The upgrade from schema 66 retains staged reconciliation and legacy terminal receipts.",
         "Version 68 adds optional operation IDs and request digests to the claim acquisition records. A partial unique index limits each signer and operation ID to one acquisition in the project. Earlier acquisition records remain available for the preceding generation check.",
         "Version 69 changes the staged approval primary key from the task ID to the task ID and artifact event ID. Both hosts copy the approval rows, rebuild the approval table under its original name, and update the schema ledger in one write transaction. Foreign key enforcement stays enabled. The migration defers its foreign key checks until commit. The upgrade preserves approval, merge proof and closeout rows. If the upgrade from version 68 fails, the schema, ledger and evidence stay as they were before the upgrade.",
+        "Version 70 stores immutable staged changed-head invalidation evidence. The lease fence uses this evidence to record the retirement time. It preserves existing replacement bindings and enrollments. The rework ledger orders review rejections and invalidations together. After the signed upgrade from schema 69, exact approval and lease requests return the original receipts. A pending review-rejection binding remains valid for enrollment. Keep schema 70 or later for data with replacement approvals.",
         "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. Initial delivery storage requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. In a fixture build, rdf_mirror_retry_fixture.sql adds retry storage when the database has delivery storage. It also applies to an existing M2 fixture database and preserves its checkpoints and queue. Both fixture SQL files leave the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
@@ -77,6 +78,7 @@ tx:migrations a tx:Capability ;
         tx:workflowReworkRoleLeasePreview,
         tx:workflowRuntimePinning,
         tx:workflowStagedApprovalAttemptStorageChange,
+        tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
@@ -143,11 +145,13 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/migrations/0068_exact_claim_acquisitions.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
         <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/provisional/rdf_mirror_delivery_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/fixtures/restore_workflow_schema_25.sql>,
