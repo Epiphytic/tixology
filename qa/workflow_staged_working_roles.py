@@ -39,7 +39,7 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, prepare=None):
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -65,7 +65,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     claim = {
         "idempotency_key": "builder-claim", "workflow_digest": DIGEST, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
-        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 3 if reclaim else 60, "enrollment_grant_id": grant,
+        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 3 if reclaim or expire else 60, "enrollment_grant_id": grant,
     }
     claim_raw = send("POST", workflow + "/leases", claim, actor=3, raw=True)
     lease = json.loads(claim_raw)
@@ -83,6 +83,26 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
              "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
     started = json.loads(start_raw)
+    if expire:
+        route = workflow + "/working-role-expiry"
+        expiry = {
+            "workflow_digest": DIGEST, "expected_revision": revision, "expected_sequence": start_sequence + 1,
+            "expected_state": BUILD + "in-progress", "lease_event_id": lease["event_id"],
+            "lease_generation": lease["generation"],
+        }
+        send("POST", route, expiry, actor=3, status=403)
+        send("POST", route, expiry, status=409)
+        sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
+        send("POST", route, {**expiry, "lease_event_id": "other-lease"}, status=409)
+        expired_raw = send("POST", route, expiry, raw=True)
+        assert send("POST", route, expiry, raw=True) == expired_raw
+        status = send("GET", workflow)
+        assert status["workflow"]["state"] == BUILD + "builder-hold-unconfirmed"
+        expired = json.loads(expired_raw)
+        assert expired["actor"] == "system:staged-working-role-expiry"
+        assert status["receipts"][-1]["event_id"] == expired["event_id"]
+        assert status["receipts"][-1]["transition"] == BUILD + "in-progress-expire-working-role-transition"
+        return status["workflow"]["state"], [event["transition"] for event in status["receipts"]]
     if renew:
         renewal_route = workflow + "/lease-renewals"
         renewal = {
@@ -172,11 +192,14 @@ def main():
     parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--reclaim", action="store_true")
     parser.add_argument("--renew", action="store_true")
+    parser.add_argument("--expire", action="store_true")
     args = parser.parse_args()
+    if args.expire and (args.reclaim or args.renew or args.reviews):
+        parser.error("working expiry ends this fixture in unconfirmed hold")
 
     def exercise(send):
-        if args.working or args.reviews or args.reclaim or args.renew:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew)
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire)
         return stage_working_package(send)
     signer = build_signer()
     results = []

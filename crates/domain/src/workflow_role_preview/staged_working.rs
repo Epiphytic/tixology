@@ -11,6 +11,7 @@ use crate::{
 
 use super::build_dispatch::BuildStart;
 
+mod expiry;
 mod renewals;
 mod reviews;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
@@ -189,7 +190,13 @@ impl Operation<'_> {
                 expires_at: lease.effective_expires_at,
             });
         let package = self.pinned_workflow_package(&binding.digest)?;
-        let automatic = event.name == "expire-builder-claim";
+        let working_expiry = event.name.ends_with("-expire-working-role");
+        let automatic = working_expiry || event.name == "expire-builder-claim";
+        let event_name = if working_expiry {
+            "expire-working-role"
+        } else {
+            event.name
+        };
         let controller = format!("{NS}hold-controller");
         let next = package
             .evaluate_event(
@@ -204,7 +211,7 @@ impl Operation<'_> {
                 },
                 SelectionEvent {
                     role: if automatic { &controller } else { event.role },
-                    event: &format!("{NS}{}", event.name),
+                    event: &format!("{NS}{event_name}"),
                     kind: if automatic {
                         EventKind::Automatic
                     } else {
