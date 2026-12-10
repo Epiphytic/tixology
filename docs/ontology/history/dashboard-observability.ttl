@@ -10,7 +10,7 @@ tx:history tx:includes tx:dashboardAssignedFixturesChange,
 
 tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): qualify the standalone scoped Dev reader" ;
-    rdfs:comment "Draft PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is 1a665d40db0bf6954083353109d99e8c7914ad99. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is 1a665d40db0bf6954083353109d99e8c7914ad99. This entry also records the edits to both repository ontology graphs.",
         "The loopback test uses the real CLI dashboard command and a disposable native SQLite service. The test executable uses a temporary key store in place of the OS credential store. The test checks the public lifecycle record and the two nondelegable read grants for the standalone reader.",
         "The standalone Dev run remains pending. It requires separately authorized grants and an isolated native credential store. The managed detached handoff and a real post-commit disconnect on Dev also remain pending." ;
     tx:affects tx:agentActivityDashboardQualification,
@@ -27,7 +27,9 @@ tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
     tx:follows tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange ;
     tx:number 226 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:a367451e6349f19122290b3be350b396c74deee2 ;
+    tx:mergedAt "2026-12-10T09:12:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/226> ;
     tx:verification "The receipt checker accepted the completed Dev receipt from PR 220 with five command records for the first tix and one for the second.",
         "Line 130 of dashboard-standalone-fixture.jsonl records 35 passing tests in 4.554 seconds. The run used pending changes on base 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d. The SHA-256 of the log is af3406da3883e1916be8d3560448ddb0d03b873066d739412ac433e0161d3729.",
