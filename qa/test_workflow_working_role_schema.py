@@ -1,0 +1,199 @@
+"""Fast SQLite contract checks for the 0.5 append-only working role ledger."""
+
+import sqlite3
+import unittest
+from pathlib import Path
+
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+BUILD = "https://tixology.dev/workflows/reviewed-build#"
+DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
+OLD_DIGEST = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
+
+
+class WorkingRoleSchema(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        for migration in sorted(MIGRATIONS.glob("[0-9]*.sql")):
+            self.db.executescript(migration.read_text())
+        self.db.execute("PRAGMA foreign_keys = ON")
+        for task, digest, version in (("new", DIGEST, "0.5"), ("old", OLD_DIGEST, "0.4")):
+            self.db.execute(
+                "INSERT INTO workflow_packages VALUES (?, 'preview', ?, 'fixture')",
+                (digest, version),
+            )
+            self.db.execute(
+                "INSERT INTO workflow_lifecycle_staged_admissions "
+                "VALUES (?, 'harness', 'hash', 'engine', 'version', 'admin', ?, 0)",
+                (digest, task + "-admission"),
+            )
+            self.db.execute(
+                "INSERT INTO nodes (id, path, title, accepted_at, accepted_by) "
+                "VALUES (?, ?, ?, 0, 'owner')",
+                (task, f"/task/{task}/", task),
+            )
+            self.db.execute(
+                "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) "
+                "VALUES (?, ?, ?, 'issuer')",
+                (task, digest, BUILD + "design-scoped" if task == "new" else BUILD + "ready"),
+            )
+            self.db.execute(
+                "INSERT INTO task_work_revisions (task_id, revision, author, recorded_at, content) "
+                "VALUES (?, 1, 'owner', 0, '{}')",
+                (task,),
+            )
+            self.db.execute(
+                "INSERT INTO task_work_state (task_id, effective_revision) VALUES (?, 1)",
+                (task,),
+            )
+            for actor, actions in (("builder", 4), ("dispatch", 32), ("reviewer", 32)):
+                self.db.execute(
+                    "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
+                    "VALUES (?, 'issuer', ?, 'task', ?, ?, 0, 1)",
+                    (f"{task}-{actor}", actor, f"/task/{task}/", actions),
+                )
+            self.db.execute(
+                "INSERT INTO workflow_enrollment_grants VALUES (?, ?, ?, 1, '{}')",
+                (task + "-builder", task, digest),
+            )
+            if task == "new":
+                self.db.execute(
+                    "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'new'",
+                    (BUILD + "enrollment",),
+                )
+                self.db.execute(
+                    "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'new'",
+                    (BUILD + "ready",),
+                )
+            self.db.execute(
+                "INSERT INTO workflow_transition_receipts VALUES "
+                "(?, ?, ?, ?, ?, 'builder', ?, 'enroll', 'hash', 1, 'owner', 'builder', ?, '{}', '{}', 'hash', 1)",
+                (task, BUILD + "enroll-transition", digest, BUILD + "enrollment", BUILD + "ready",
+                 task + "-enroll", task + "-builder"),
+            )
+
+    def state(self, task="new"):
+        return self.db.execute(
+            "SELECT state FROM task_workflow_pins WHERE task_id = ?", (task,)
+        ).fetchone()[0]
+
+    def lease(self, role="builder", generation=1, *, task="new", actor="builder",
+              event_id="claim", recorded_at=2, expires_at=12):
+        digest = DIGEST if task == "new" else OLD_DIGEST
+        self.db.execute(
+            "INSERT INTO workflow_working_role_leases "
+            "(task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at) "
+            "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+            (task, BUILD + role, generation, digest, actor, f"{task}-{actor}", event_id,
+             recorded_at, expires_at),
+        )
+
+    def event(self, sequence, transition, start, end, event_id, *,
+              actor="builder", grant=None, role="builder", generation=1,
+              artifact_event_id=None, recorded_at=2, request_id=None):
+        self.db.execute(
+            "INSERT INTO workflow_working_role_events "
+            "(task_id, sequence, digest, work_revision, transition, from_state, to_state, actor, "
+            "grant_id, event_id, request_id, request_digest, lease_role, lease_generation, "
+            "artifact_event_id, recorded_at) VALUES ('new', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (sequence, DIGEST, BUILD + transition + "-transition", BUILD + start, BUILD + end,
+             actor, "new-" + (grant or actor), event_id, request_id or event_id, "request-hash",
+             BUILD + role if role else None, generation, artifact_event_id, recorded_at),
+        )
+
+    def claim(self):
+        self.lease()
+        self.event(3, "claim-build", "ready", "claimed", "claim")
+
+    def start(self):
+        self.claim()
+        self.event(4, "start-build", "claimed", "in-progress", "start", recorded_at=4)
+
+    def renew(self, recorded_at=8, expires_at=20, request_id="renew"):
+        self.db.execute(
+            "INSERT INTO workflow_working_role_renewals "
+            "(task_id, role, generation, event_id, actor, request_id, request_digest, recorded_at, expires_at) "
+            "VALUES ('new', ?, 1, ?, 'builder', ?, 'request-hash', ?, ?)",
+            (BUILD + "builder", request_id, request_id, recorded_at, expires_at),
+        )
+
+    def artifact(self, start_event_id="start", *, recorded_at=10):
+        self.db.execute(
+            "INSERT INTO workflow_working_artifacts "
+            "(task_id, event_id, start_event_id, work_revision, actor, base, head, sha256, bytes, patch, recorded_at) "
+            "VALUES ('new', 'commit', ?, 1, 'builder', ?, ?, ?, 5, 'patch', ?)",
+            (start_event_id, "a" * 40, "b" * 40, "c" * 64, recorded_at),
+        )
+
+    def test_new_pin_starts_at_design_scope(self):
+        self.db.execute("INSERT INTO nodes (id, path, title) VALUES ('skip', '/task/skip/', 'skip')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES ('skip', ?, ?)",
+                (DIGEST, BUILD + "ready"),
+            )
+        self.db.execute(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES ('skip', ?, ?)",
+            (DIGEST, BUILD + "design-scoped"),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'skip'", (BUILD + "claimed",)
+            )
+
+    def test_exact_claim_fences_pin_and_cannot_apply_to_previous_digest(self):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "matching ledger event"):
+            self.db.execute(
+                "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'new'", (BUILD + "claimed",)
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lease(task="old")
+        self.lease()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.event(4, "claim-build", "ready", "claimed", "claim")
+        self.event(3, "claim-build", "ready", "claimed", "claim")
+        self.assertEqual(self.state(), BUILD + "claimed")
+        self.assertEqual(self.state("old"), BUILD + "ready")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE workflow_working_role_leases SET expires_at = 24")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM workflow_working_role_events")
+
+    def test_renewal_is_append_only_and_cannot_resurrect_expired_generation(self):
+        self.start()
+        self.renew()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.renew(recorded_at=20, expires_at=28, request_id="late")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.renew(recorded_at=10, expires_at=30, request_id="start")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM workflow_working_role_renewals")
+        self.assertEqual(self.db.execute(
+            "SELECT expires_at FROM workflow_working_role_leases"
+        ).fetchone(), (12,))
+
+    def test_submit_and_dispatch_require_the_current_proven_artifact(self):
+        self.start()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.artifact("claim")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.event(5, "submit", "in-progress", "committed", "commit", recorded_at=10)
+        self.artifact()
+        self.event(5, "submit", "in-progress", "committed", "commit",
+                   artifact_event_id="commit", recorded_at=10)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.event(6, "dispatch-artifact", "committed", "ontology-ready", "dispatch",
+                       actor="dispatch", role=None, generation=None, recorded_at=11)
+        self.event(6, "dispatch-artifact", "committed", "ontology-ready", "dispatch",
+                   actor="dispatch", role=None, generation=None, artifact_event_id="commit", recorded_at=11)
+        self.lease("ontology-reviewer", actor="reviewer", event_id="review-claim",
+                   recorded_at=12, expires_at=24)
+        self.event(7, "claim-ontology-review", "ontology-ready", "ontology-in-review",
+                   "review-claim", actor="reviewer", role="ontology-reviewer",
+                   artifact_event_id="commit", recorded_at=12)
+        self.assertEqual(self.state(), BUILD + "ontology-in-review")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
