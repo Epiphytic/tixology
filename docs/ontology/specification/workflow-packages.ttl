@@ -386,7 +386,8 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
     rdfs:label "Versioned Turtle packages for lifecycle selection" ;
     rdfs:comment "A preview host can store a staged admission receipt for each package. Managed activation requires separate qualification. See the staged lifecycle admission capability for the host checks.",
         "Build the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.",
-        "The Turtle files declare boundary fixtures on their transitions. The tests use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.",
+        "The shipped package conformance inventory includes predetermined-tree-lifecycle-claim-preview. The lifecycle tests use the shipped 0.4.0-preview Turtle source and check its workflow IRI, version and canonical package digest.",
+        "The Turtle files declare boundary fixtures on their transitions. The 0.3.0-preview lifecycle traces use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.",
         "The preview packages require separate managed host adapters. A build-qualified host can execute phase review and worktree enrollment for the predetermined-tree 0.3.0-preview package and write their notifications. The suggestion-pool lifecycle stays staged only. The qualified predetermined-tree 0.4.0-preview host also supports staged builder claim, pre-start expiry during re-claim and evidenced build start. Lease disposition, checkpoint storage and subsequent lifecycle transitions require other adapters.",
         "The selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.",
         "The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.",
@@ -399,29 +400,35 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
         tx:workflowLifecycleStagedAdmission,
         tx:workflowRuntimePinning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs> ;
     tx:partOf tx:workflowLifecycleQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/approval_gate_guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
 
 tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:label "Workflow lifecycle transition qualification" ;
     rdfs:comment "An independent hold controller can request a builder hold while the builder lease is active. The builder can supply checkpoint evidence with that lease to enter on-hold. Resume requires resolved hold evidence and an inactive lease. Resume selects ready for a new builder claim.",
         "An independent ontology reviewer or technical reviewer can request changes during the applicable review. The transition requires the evidence for that review, an active lease, and available rework. It selects rework-enrollment. The selector denies the request when the lease is absent or has expired. The builder can return the work to ready with worktree enrollment and rework basis evidence.",
+        "In the lifecycle qualification fixture and the shipped 0.4.0-preview package, the signed builder start-build event selects start-build-transition from claimed to in-progress. It requires currentRevision, phaseReady, activeRoleLease, freshEvent and BuilderStart evidence.",
+        "The build-start tests check the handoffSuccess, staleRevision, expiredLease and duplicateDelivery declarations. They check denial for an incorrect role or event kind and for missing evidence. They also check denial for incorrect time, revision, sequence, lease generation and request identity values. The same input selects the same transition. The event is unavailable in the supplied next state.",
         "The caller verifies the event and evidence before selection. The caller verifies the role of the actor separately from the lease on the affected work. A hold controller or maintainer can act on work with a lease for a different role.",
         "The freshEvent guard requires a clock value at or after the last event time. It requires a sequence number one more than the last sequence number. It requires a nonempty request identity that the caller did not include in the accepted request identities.",
         "The typed evaluator compares the event revision with the current revision. A lease becomes active at its issue time and becomes inactive at its expiration time. For an active lease, the event must supply the same nonempty lease generation. An event must omit the lease generation when there is no active lease. A generation mismatch prevents transition selection.",
         "The versioned Turtle qualification fixture starts at design-scoped and ends at done. It has separate states for builder claim, start, and commit. It keeps ontology review and technical review as separate signed steps. The integration path uses ready-to-push, integrating and closeout-ready. The fixture has zero tix approval gates.",
         "The workflow-role-preview feature adds the freshEvent guard. A transition can require this guard to be true. The validator rejects a requirement for this guard to be false even if no requirement for it to be true is present. The evaluator that accepts only Boolean facts cannot set this guard." ;
     rdfs:seeAlso tx:workflowBoundaryFixtureDeclarations,
+        tx:workflowLifecycleClaimPreviewConformanceChange,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowLifecycleQualificationChange,
         tx:workflowPluginQualification,
         tx:workflowRoleHoldQualification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl> ;
     tx:partOf tx:workflowPackageEvaluation ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
@@ -989,6 +996,7 @@ tx:workflowPackageEvaluation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/hold_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/integration_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/rework_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/task_authorization_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/workflow_package.rs> .
@@ -1210,15 +1218,18 @@ tx:workflowLifecycleBuilderClaimPreview a tx:Capability ;
     rdfs:label "Stage the predetermined-tree builder claim preview package" ;
     rdfs:comment "The predetermined-tree 0.4.0-preview package declares an automatic expire-builder-claim event. At the lease expiry boundary the selector can move supplied claimed state to ready under the hold-controller role. An active lease, stale revision or stale sequence prevents this selection.",
         "A build-qualified preview host stages the recognized source with a signed request. Its canonical package digest is 2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63 and the exact reviewed Turtle SHA-256 is a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641.",
+        "The workflow IRI is https://tixology.dev/workflows/predetermined-tree-lifecycle-preview. The default parser returns ValidationError::Schema for the shipped 0.4.0-preview source. The workflow-role-preview parser accepts this source.",
         "The staged receipt preserves the version and digest on replay. An authorized acceptance can pin this digest on a build-qualified preview host. Managed activation remains unavailable. Existing task pins for 0.3.0-preview retain their original digest and state." ;
     rdfs:seeAlso tx:workflowLifecycleBuilderClaimPreviewChange,
+        tx:workflowLifecycleClaimPreviewConformanceChange,
         tx:workflowLifecycleEnrollment,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedBuilderRoleLedger ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> .
 

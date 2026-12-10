@@ -3012,7 +3012,9 @@ tx:history tx:includes tx:historicalWorkflowPinFixtureChange .
 
 tx:historicalWorkflowPinFixtureChange a tx:PullRequest ;
     tx:number 186 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e03787185497b2925bdded9080f21423d3ae03e6 ;
+    tx:mergedAt "2026-12-10T01:42:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/186> ;
     rdfs:label "Build the native workflow pin fixture with historical migrations" ;
     rdfs:comment "On the PR 185 merge commit, the ordinary native pin migration test failed during the second upgrade. Migration 0058 tried to create workflow_staged_builder_leases, which remained in the test database after the rollback to schema 24.",
@@ -3031,4 +3033,31 @@ tx:historicalWorkflowPinFixtureChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:history tx:includes tx:workflowLifecycleClaimPreviewConformanceChange .
+
+tx:workflowLifecycleClaimPreviewConformanceChange a tx:PullRequest ;
+    tx:number 187 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/187> ;
+    rdfs:label "test(workflow): cover the shipped builder-claim preview" ;
+    rdfs:comment "On the PR 186 merge commit, every_shipped_package_has_a_named_conformance_path found predetermined-tree-lifecycle-claim-preview in the shipped files but not in the coverage inventory.",
+        "Add the shipped file to the inventory and use its exact Turtle source in the lifecycle tests. The default parser must return ValidationError::Schema. The preview tests check the workflow IRI, version and canonical package digest.",
+        "Use the same build-start checks for the lifecycle qualification fixture and the shipped 0.4.0-preview source. Keep the lease expiry checks on the shipped source. The tests supply state and evidence to the package evaluator and make no host writes." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLifecycleBuilderClaimPreview,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowLifecycleQualification,
+        tx:workflowPackageEvaluation ;
+    tx:evidence commit:1afe31b4dc26fedfc2e85b17de36c2a583f11bad,
+        commit:e03787185497b2925bdded9080f21423d3ae03e6,
+        <https://github.com/Epiphytic/tixology/blob/1afe31b4dc26fedfc2e85b17de36c2a583f11bad/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/pull/187/files> ;
+    tx:follows tx:historicalWorkflowPinFixtureChange,
+        tx:workflowHandoffConformanceChange,
+        tx:workflowLifecycleBuilderClaimPreviewChange ;
+    tx:verification "The baseline make check run failed in the shipped package inventory test. Source qualification reported 44 passing workflow tests with default features and 72 with workflow-role-preview." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1afe31b4dc26fedfc2e85b17de36c2a583f11bad/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1afe31b4dc26fedfc2e85b17de36c2a583f11bad/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
