@@ -240,8 +240,9 @@ tx:workflowLifecycleFirstPhaseEvent a tx:Capability ;
     rdfs:label "Apply the first staged predetermined-tree lifecycle event on a qualified preview host" ;
     rdfs:comment "The host checks the staged 0.3.0-preview package digest, reviewed Turtle and stored qualification against its configured build. After explicit signed task acceptance, the pin starts at design-scoped. Its phase-review step advertises expected_sequence 1.",
         "An independent phase reviewer signs the accept-phase event for the current digest, state, work revision and first sequence. The selector evaluates the request against server-derived authority and timing facts. It refuses the acceptance actor, a builder without phase-review authority, and a reviewer who delegated claim authority to the assigned builder.",
-        "A successful event moves the pin to enrollment and writes the immutable sequence-1 receipt and handoff notification in the same transaction. An exact authorized retry after restart returns the same bytes. A changed payload using the same key or a stale sequence or revision fails. Enrollment reports missing_adapter. Ordinary claim and completion gates remain in effect. Default hosts refuse new lifecycle pins and signed lifecycle events." ;
-    rdfs:seeAlso tx:workflowLifecyclePreviewPackages,
+        "A successful event moves the pin to enrollment and writes the immutable sequence-1 receipt and handoff notification in the same transaction. An exact authorized retry after restart returns the same bytes. A changed payload using the same key or a stale sequence or revision fails. The next step is worktree enrollment. Ordinary claim and completion gates remain in effect. Default hosts refuse new lifecycle pins and signed lifecycle events." ;
+    rdfs:seeAlso tx:workflowLifecycleEnrollment,
+        tx:workflowLifecyclePreviewPackages,
         tx:workflowRuntimePinning ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
@@ -250,6 +251,22 @@ tx:workflowLifecycleFirstPhaseEvent a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py> .
+
+tx:workflowLifecycleEnrollment a tx:Capability ;
+    rdfs:label "Enroll a builder in the staged predetermined-tree lifecycle" ;
+    rdfs:comment "A build-qualified preview host reports sequence 2 for the worktree enrollment step on the same staged predetermined-tree digest. Provisioning requires a signature over the exact request body, the qualified staged pin, the authorized enrollment issuer and the current work revision. The builder submits the matching scoped grant with the signed enrollment event after the first phase receipt.",
+        "The event rechecks the pinned digest, enrollment state, work revision, sequence and grant. Success moves the workflow pin to ready and records the immutable sequence-2 receipt and notification. An authorized exact replay after restart returns the same receipt. Request-key freshness is scoped to the signing actor. An enrollment builder and the prior phase reviewer can use the same key string in their own requests.",
+        "The workflow ready state leaves ordinary claim gated. The later staged builder dispatch step still requires an adapter. Default hosts can read stored receipts within scope and refuse fresh staged enrollment." ;
+    rdfs:seeAlso tx:workflowLifecycleEnrollmentChange,
+        tx:workflowLifecycleFirstPhaseEvent,
+        tx:workflowRuntimePinning ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/provision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_pin_migrations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry.rs> ;
+    tx:partOf tx:workflowLifecycleStagedAdmission ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py> .
 
 tx:workflowLifecycleStagedAdmission a tx:Capability ;
     rdfs:label "Staged admission for the two lifecycle preview packages" ;
@@ -260,6 +277,7 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
         "With workflow-role-preview, a project administrator can send a signed POST to /projects/{project}/workflow/packages with digest, turtle and staged_qualification. The request signature must identify the exact request bytes. The server checks the package digest and the exact reviewed Turtle bytes for version 0.3.0-preview." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/144/files>,
         tx:workflowLifecyclePreviewPackages,
+        tx:workflowLifecycleEnrollment,
         tx:workflowLifecycleFirstPhaseEvent,
         tx:workflowLifecycleStagedAdmissionChange,
         tx:workflowPluginQualification,

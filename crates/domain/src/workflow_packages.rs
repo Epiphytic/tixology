@@ -22,7 +22,7 @@ use crate::{
 use crate::workflow_registry::{
     AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
     CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, HOLD_PREVIEW_DIGEST,
-    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, PHASE_INTAKE, REVIEWED_PREVIEW_DIGEST,
+    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
     REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
     rework_preview_digest, role_preview_family,
 };
@@ -329,8 +329,9 @@ impl Operation<'_> {
                 .map(|(role, event, transition)| {
                     let adapter = family.and_then(|family| family.adapter(transition.id()));
                     #[cfg(feature = "workflow-role-preview")]
-                    let adapter = if lifecycle && transition.id() == PHASE_INTAKE {
-                        Some(WorkflowAdapter::Phase)
+                    let adapter = if lifecycle {
+                        crate::workflow_registry::lifecycle_step(transition.id())
+                            .map(|(adapter, _)| adapter)
                     } else {
                         adapter
                     };
@@ -461,8 +462,11 @@ impl Operation<'_> {
                         "unavailable": unavailable,
                     });
                     #[cfg(feature = "workflow-role-preview")]
-                    if lifecycle && transition.id() == PHASE_INTAKE {
-                        step["expected_sequence"] = json!(1);
+                    if lifecycle
+                        && let Some((_, sequence)) =
+                            crate::workflow_registry::lifecycle_step(transition.id())
+                    {
+                        step["expected_sequence"] = json!(sequence);
                     }
                     match adapter {
                         Some(WorkflowAdapter::OntologyReview) => {

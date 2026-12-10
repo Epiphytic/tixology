@@ -15,6 +15,14 @@ pub(super) const LIFECYCLE_PHASE_DIGEST: &str =
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 
+pub(super) fn lifecycle_step(transition: &str) -> Option<(WorkflowAdapter, u64)> {
+    match transition {
+        PHASE_INTAKE => Some((WorkflowAdapter::Phase, 1)),
+        ENROLL_TRANSITION => Some((WorkflowAdapter::Enrollment, 2)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AdapterFamily {
     Phase,
