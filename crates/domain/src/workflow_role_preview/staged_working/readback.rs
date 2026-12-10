@@ -118,11 +118,13 @@ impl Operation<'_> {
                     step["unavailable"] = json!("builder_enrollment_required");
                     continue;
                 };
-                let lease = self.working_lease(&node.id, BUILDER)?;
+                let lease = if claim {
+                    self.working_claim_lease(&node.id, BUILDER)?
+                } else {
+                    self.working_lease(&node.id, BUILDER)?
+                };
                 let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-                let active = lease
-                    .as_ref()
-                    .is_some_and(|lease| lease.effective_expires_at > now);
+                let active = lease.as_ref().is_some_and(|lease| lease.active_until > now);
                 if claim == active {
                     step["unavailable"] = json!(if active {
                         "lease_active"
@@ -163,20 +165,20 @@ impl Operation<'_> {
         node: &StoredNode,
         binding: &EnrollmentBinding,
     ) -> Result<Option<String>, Failure> {
-        let row = self.query(
-            "SELECT authority_grant FROM workflow_transition_receipts
-             WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3 AND actor = ?4 AND transition = ?5",
-            &[json!(node.id), json!(binding.digest), json!(binding.revision), json!(self.req.principal), json!(format!("{NS}enroll-transition"))],
-        )?.pop();
-        let Some(row) = row else { return Ok(None) };
-        let id = row["authority_grant"]
+        let Some(enrollment) = self.current_working_enrollment(binding)? else {
+            return Ok(None);
+        };
+        let id = enrollment["grant_id"]
             .as_str()
             .ok_or_else(Failure::internal)?;
+        if enrollment["actor"] != self.req.principal {
+            return Ok(None);
+        }
         match self
             .enrollment_grant(binding, node, id)
-            .and_then(|grant| self.enrollment_evidence(binding, node, grant))
+            .and_then(|grant| self.require_current_working_builder(node, binding, grant))
         {
-            Ok(evidence) => Ok(Some(evidence.grant)),
+            Ok(()) => Ok(Some(id.to_owned())),
             Err(error) if matches!(error.status, 403 | 409) => Ok(None),
             Err(error) => Err(error),
         }
@@ -191,7 +193,7 @@ impl Operation<'_> {
             return Ok(None);
         };
         let builder = artifact["actor"].as_str().ok_or_else(Failure::internal)?;
-        let lineage = stored_lineage(&artifact, "lineage")?;
+        let lineage = stored_lineage(&artifact, "authority_lineage")?;
         for grant in self.workflow_approval_grants(&node.path)? {
             if self.restricted_dispatch_grant(&grant)? {
                 continue;
@@ -242,13 +244,13 @@ impl Operation<'_> {
         } else {
             Value::Null
         };
-        let lease = self.working_lease(&node.id, role)?;
+        let lease = if claim {
+            self.working_claim_lease(&node.id, role)?
+        } else {
+            self.working_lease(&node.id, role)?
+        };
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-        if claim
-            == lease
-                .as_ref()
-                .is_some_and(|lease| lease.effective_expires_at > now)
-        {
+        if claim == lease.as_ref().is_some_and(|lease| lease.active_until > now) {
             return Ok(None);
         }
         let leased_grant = if !claim {
@@ -278,8 +280,9 @@ impl Operation<'_> {
                     enrollment,
                     artifact_event: artifact_id,
                     ontology_event: &ontology,
-                    grant_id: &grant.id,
                 },
+                &grant,
+                false,
             ) {
                 Ok(_) => {
                     let mut hints = serde_json::Map::new();

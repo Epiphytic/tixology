@@ -962,7 +962,7 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "enroll"] => {
-            operation.enroll_rework_preview(id, workflow_role_preview::attempt_number(attempt)?)
+            operation.enroll_workflow_attempt(id, workflow_role_preview::attempt_number(attempt)?)
         }
         #[cfg(feature = "workflow-role-preview")]
         ["workflow", "integration-authority"] => operation.designate_integration_authority(),
