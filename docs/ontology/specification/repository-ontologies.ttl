@@ -44,7 +44,8 @@ tx:repositoryHistorySnapshots a tx:Capability ;
 tx:repositoryOntologyModules a tx:Capability ;
     rdfs:label "Resolve repository ontology modules" ;
     rdfs:comment "A scoped review can recognize a change to an imported history module as a history update even when the root file is unchanged.",
-        "The repository history and specification roots import topic modules from their respective directories through repository file IRIs. Each module is valid Turtle. The logical graph includes statements from the root and its imported modules. Capabilities, decisions, pull requests and references keep their existing identifiers across files." ;
+        "The repository history and specification roots import topic modules from their respective directories through repository file IRIs. Each module is valid Turtle. The logical graph includes statements from the root and its imported modules. Capabilities, decisions, pull requests and references keep their existing identifiers across files.",
+        "Reformatting equivalent Turtle or moving equivalent statements between reachable modules preserves the logical graph." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
@@ -53,13 +54,14 @@ tx:repositoryOntologyModules a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs> ;
     tx:partOf tx:repositoryOntologies ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:repositoryOntologyPatchPlanning a tx:Capability ;
     rdfs:label "Fingerprint repository ontology modules and plan reviewable patches" ;
-    rdfs:comment "The local planner reads one family from a pinned Git tree or the worktree. It computes a versioned SHA-256 manifest from reachable module paths in UTF-8 byte order and the exact bytes of each file. It separately hashes canonical RDF. Moving an assertion between modules can change the manifest while preserving the graph digest.",
+    rdfs:comment "The local planner reads one family from a pinned Git tree or the worktree. It computes a versioned SHA-256 manifest from reachable module paths in UTF-8 byte order and the exact bytes of each file. It separately hashes canonical RDF. A file reformat or an assertion move between modules can change the file and manifest hashes while preserving the graph SHA-256. An edit that changes the RDF graph changes the graph SHA-256.",
         "Given an agreed base, current local modules and an authorized remote graph supplied by the caller, the planner returns a deterministic Git patch for compatible changes. It preserves the bytes of untouched files, keeps existing statement owners when the ownership is unambiguous, and places a new named subject in its configured module, a reachable incoming module or the family root in that order. It keeps connected blank-node components intact and checks the proposed result before returning it.",
         "For large files beyond the line-comparison work limit, the planner uses unchanged source spans as line anchors. Separated edits keep their own patch hunks with surrounding context.",
         "Overlapping edits or ambiguous ownership produce structured conflicts. Invalid inputs and work beyond configured bounds are rejected. Planning leaves the checkout unchanged." ;
@@ -67,6 +69,7 @@ tx:repositoryOntologyPatchPlanning a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/repository_ontology_sync.py> ;
     tx:partOf tx:repositoryOntologyModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:repositoryOntologies a tx:Capability ;
@@ -85,6 +88,7 @@ tx:repositoryOntologies a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase> ;
     tx:partOf tx:specification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
@@ -92,18 +96,20 @@ tx:repositoryOntologies a tx:Capability ;
 tx:repositoryOntologySyncClient a tx:Capability ;
     rdfs:label "Synchronize Git ontology modules with a verified Tix source" ;
     rdfs:comment "The sync command binds a local agreement to origin, project, signer, ontology family, destination and source. Adopt reads the signed revision and verifies its part bytes and graph before it records the matching Git revision, file manifest, canonical graph and committed transport checksums. The agreement file normally resides in the Git directory.",
-        "Check reports changes to file layout, graph, service version and transport separately. An unchanged agreed revision can be checked with signed checksum metadata alone. Pull uses the agreed Git commit and current local modules to generate a Git patch from the verified remote revision. Overlapping edits return a structured conflict. Git application and the next agreement require separate review and adoption.",
+        "Check reports changes to file layout, graph, service version and transport separately. With a verified unchanged peer, check and pull use signed checksum metadata and transfer no full graph. When a local file edit preserves the semantic graph and the peer is unchanged, push can record the new Git revision and manifest with the same service version. Pull uses the agreed Git commit and current local modules to generate a Git patch from the verified remote revision. Overlapping edits return a structured conflict. Git application and the next agreement require separate review and adoption.",
         "Push reads the reviewed origin/main revision for specification or vocabulary. The target must contain the agreed Git commit. If a squash changes commit identity and keeps the agreed graph, adopt that matching commit before pushing. A push passes the verified peer version as the staged import precondition. It checks the packed transport commitment against the signed commit readback before it updates the agreement. A differing peer graph requires review. A matching already-committed upload can advance the local agreement after a lost response.",
         "A named immutable history read can use a direct publication or a manifest with named shards. With a stored descriptor whose bytes match the signed commitment, a check compares the authorized manifest and shard bindings by metadata. Use the separate publisher for new immutable history snapshots." ;
     rdfs:seeAlso tx:committedRdfSourceChecksum,
         tx:explicitRdfSourceVersionPublication,
         tx:repositoryHistorySnapshots,
         tx:repositoryOntologyPatchPlanning,
-        tx:repositoryOntologySyncClientChange ;
+        tx:repositoryOntologySyncClientChange,
+        tx:rdfPublicationE1Change ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/repository_ontology_transport.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/sync_repository_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/repository-ontology-sync.md> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_repository_ontology_transport.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_sync_repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/repository_ontology_sync.py> .

@@ -178,15 +178,50 @@ fn repository_graphs_round_trip_as_turtle() {
             chunk_bytes += bytes;
         }
 
-        let destination = "/spec/repository/";
+        let destination = if source == "history" {
+            "/history/repository/"
+        } else {
+            "/spec/repository/"
+        };
         let mut actual = Graph::new();
         for (index, chunk) in chunks.into_iter().enumerate() {
             let source = format!("{source}-{index}");
             let body = envelope("turtle", destination, &source, &chunk);
             assert_eq!(
-                p.check(1, "POST", "/imports", Some(body), 200)["created"],
+                p.check(1, "POST", "/imports", Some(body.clone()), 200)["created"],
                 1
             );
+            let version = || {
+                p.check(
+                    1,
+                    "POST",
+                    "/imports/rdf-stage/version",
+                    Some(json!({"destination":destination,"source":source})),
+                    200,
+                )["version"]
+                    .clone()
+            };
+            assert_eq!(version(), 1, "{source}");
+            let skipped = json!({"created":0,"updated":0,"skipped":1});
+            assert_eq!(p.check(1, "POST", "/imports", Some(body), 200), skipped);
+            let replay: String = parse(chunk.as_bytes())
+                .unwrap()
+                .into_iter()
+                .rev()
+                .map(|triple| format!("{triple} .\n"))
+                .collect();
+            let replay = envelope("turtle", destination, &source, &replay);
+            assert_eq!(p.check(1, "POST", "/imports", Some(replay), 200), skipped);
+            if index == 0 {
+                let changed = envelope(
+                    "turtle",
+                    destination,
+                    &source,
+                    "<urn:qa:change> <urn:qa:contains> <urn:qa:negative-control> .",
+                );
+                p.check(1, "POST", "/imports", Some(changed), 409);
+            }
+            assert_eq!(version(), 1, "{source}");
             let route = "/exports/turtle";
             let body =
                 json!({"mode":"import","destination":destination,"source":source}).to_string();

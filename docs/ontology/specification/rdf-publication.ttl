@@ -28,8 +28,9 @@ tx:geasProjectionQualification a tx:Capability ;
     rdfs:label "Signed qualification of a pinned Geas topic" ;
     rdfs:comment "At 2,048 statements, the direct import and CLI both accept the graph. At 2,049 distinct statements, the direct route returns HTTP 413. The CLI stages the graph and exports all 2,049 triples. Both entry points accept 256 distinct blank nodes and reject 257.",
         "Build the public Geas fluoridation fixture from a pinned Git revision and a fixed clock. Compare the export and source digests with the fixture manifest. Follow both claims to their source versions and check the exact quote and digest against each immutable evidence record. Reject a quote with multiple matches, including overlapping matches, or a quote that differs from the evidence record.",
-        "Send the same signed import, replay and export requests through the native SQLite and local workerd handlers. Replay equivalent compact Turtle against the source created from the original serialization. Check the skipped receipt and confirm that export still returns version 1. Compare the exported graphs with the original graph. Measure the JSON request, expanded graph and source blobs separately. Check the request, triple, expanded-byte, blank-node and local-reference limits. Confirm that a rejected replacement leaves the prior source version available." ;
+        "Send the same signed import, replay and export requests through the native SQLite and local workerd handlers. Replay equivalent compact and reordered Turtle against the source created from the original serialization. Check that both receipts report a skip. Check that changed input gives HTTP 409 and that the signed export still matches the original graph. Measure the JSON request, expanded graph and source blobs separately. Check the request, triple, expanded-byte, blank-node and local-reference limits. Confirm that a rejected replacement leaves the prior source version available." ;
     rdfs:seeAlso tx:geasProjectionQualificationChange,
+        tx:rdfPublicationE1Change,
         tx:resumableRdfPublication,
         tx:verification ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-workerd.capnp>,
@@ -39,6 +40,7 @@ tx:geasProjectionQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/geas_qualification.py> ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/geas-projection-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/geas_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/geas-fluoridation.json>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_geas_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
@@ -233,6 +235,7 @@ tx:rdfImports a tx:Capability ;
         tx:rdfNeighborhood,
         tx:rdfMirrorCapture,
         tx:rdfMirrorDelivery,
+        tx:rdfPublicationE1Change,
         tx:resumableRdfPublication,
         tx:scopedKnowledgePlan,
         tx:semanticRdfRevisionComparisonChange,
@@ -247,6 +250,7 @@ tx:rdfImports a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
@@ -301,6 +305,7 @@ tx:committedRdfSourceChecksum a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0057_rdf_committed_proofs.sql> ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_source_checksum.py> .
 
 tx:explicitRdfSourceVersionPublication a tx:Capability ;
@@ -339,6 +344,7 @@ tx:rdfNeighborhood a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
