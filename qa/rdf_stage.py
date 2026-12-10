@@ -194,30 +194,36 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     assert all(not row[1].endswith("/version") and "/parts/" not in row[1]
                and not row[1].endswith("/imports") for row in attempt)
     assert export("builder", SPECIFICATION, "pinned-version") == first
-    retry = (*cas, "--expected-version", "1", "--operation", "lost-version-commit")
-    proxy.hold_next("commit")
-    with subprocess.Popen(
-        [cli, *retry], cwd=state, env=signers["publisher"],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-    ) as child:
-        try:
-            child.stdin.write(changed)
-            child.stdin.close()
-            assert proxy.interrupted.wait(timeout=45), (
-                child.stderr.read(2048) if child.poll() is not None else "pending commit receipt"
-            )
-            assert export("builder", SPECIFICATION, "pinned-version") == changed
-            receipt = command("publisher", "request", "GET", f"{ROUTE}/{proxy.upload_id}")
-            assert receipt["version"] == 2
-        finally:
-            child.kill()
-            child.wait(timeout=8)
-            proxy.continue_response.set()
-    before = len(proxy.observations)
-    assert command("publisher", *retry, data=changed) == receipt["result"]
-    assert all(not row[1].endswith("/version") and "/parts/" not in row[1]
-               for row in proxy.observations[before:])
-    assert export("builder", SPECIFICATION, "pinned-version") == changed
+    def replay_pinned(args, source, payload, version):
+        proxy.hold_next("commit")
+        with subprocess.Popen(
+            [cli, *args], cwd=state, env=signers["publisher"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        ) as child:
+            try:
+                child.stdin.write(payload)
+                child.stdin.close()
+                assert proxy.interrupted.wait(timeout=45), (
+                    child.stderr.read(2048) if child.poll() is not None else "pending commit receipt"
+                )
+                assert export("builder", SPECIFICATION, source) == payload
+                receipt = command("publisher", "request", "GET", f"{ROUTE}/{proxy.upload_id}")
+                assert receipt["version"] == version
+            finally:
+                child.kill()
+                child.wait(timeout=8)
+                proxy.continue_response.set()
+        before = len(proxy.observations)
+        assert command("publisher", *args, data=payload) == receipt["result"]
+        assert all(not row[1].endswith("/version") and "/parts/" not in row[1]
+                   for row in proxy.observations[before:])
+        assert export("builder", SPECIFICATION, source) == payload
+
+    replay_pinned((*cas, "--expected-version", "1", "--operation", "lost-version-commit"),
+                  "pinned-version", changed, 2)
+    replay_pinned(("import", "turtle", SPECIFICATION, "automatic-pinned", "-",
+                   "--expected-version", "0"), "automatic-pinned", changed, 1)
+
     before = len(proxy.observations)
     proxy.legacy_rdf = True
     try:
