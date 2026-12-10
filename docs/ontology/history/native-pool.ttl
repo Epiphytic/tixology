@@ -3,6 +3,49 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:slotTwoReservedAdmissionQualificationChange .
+
+tx:slotTwoReservedAdmissionQualificationChange a tx:PullRequest ;
+    tx:number 218 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/218> ;
+    rdfs:label "feat(pool): qualify a reserved Slot 2 intake" ;
+    rdfs:comment "Draft PR 218 adds a read-only dry qualification at product revision 41e4125743a15746c069c85bbea4d010f016b1b4 on actual base 994f47ab62638f3594b0c6633494ad73ea15c3ce. This entry also records the review of the two repository ontology graphs.",
+        "The saved fresh signed eligibility read found zero permitted ready tix across five scopes. The Slot 2 coordinator reservation keeps ordinary dispatch stopped.",
+        "Signed custody comment 2088 records the coordinator as the exact successor for the fail-closed investigation. It keeps the W2a review gate separate and leaves Slot 2 reattachment pending an operations-verified checkpoint. The guardian ledger identifies dashboard generation 69109bc0. The active marker identifies W2a generation 21c98edc. Keep both records under their separate custody controls.",
+        "Signed custody comment 1910 reserves the dashboard generation, its checkout and the undelivered RDF A3 row. Comment 1930 supplies the checkpoint for that investigation hold. The retained RDF A3 idle checkpoint has settled_wait=false. The earlier isolated launcher refers to a prior guardian process and has used its one-use authorization.",
+        "The disposable adapter starts an inert child once in a separate Git worktree and XDG state directory. It drops the response after it writes the signed fixture receipt. The operator verifies the receipt. The adapter refuses a second start. Live admission remains pending fresh signed Dev evidence for an eligible tix and a reviewed isolated launcher." ;
+    tx:affects tx:observeCoordinatorReservedNativeSlot,
+        tx:qualifySlotTwoReservedAdmission,
+        tx:repositoryOntologies ;
+    tx:evidence commit:41e4125743a15746c069c85bbea4d010f016b1b4,
+        commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
+        <https://github.com/Epiphytic/tixology/pull/218>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/README.md#qualify-the-existing-slot-2-fence-offline>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1909>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1929>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-fail-closed-after-dashboard-release-20261209/turns?after=2087> ;
+    tx:follows tx:nativePoolCoordinatorReservationObservationChange,
+        tx:nativePoolReviewedReassignmentLoopInitializationChange ;
+    tx:verification "Run python3 -B -m unittest discover -s qa -p test_native_pool_slot2_qualification.py in the product checkout. In the first local RED run, eight tests ran and the operator calls failed because slot2_qualification.py was absent. In the nine-test RED run, stale authorization in reconciliation gave authorization_unverified. The test expected response_unknown. The final local run passed all nine tests with the disposable adapter.",
+        "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository ontology graphs." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-slot2-fail-closed-after-dashboard-release-20261209",
+        "pool-slot2-detached-release-checkpoint-69109bc0" .
+
+tx:keepCoordinatorFenceDuringSlotTwoDryQualification a tx:Decision ;
+    rdfs:label "Keep the Slot 2 coordinator reservation during qualification" ;
+    rdfs:comment "Keep the historical reservation, checkout and outbox in custody. Keep the dashboard and W2a generations in separate records. Bind the signed coordinator authorization to the exact ready tix and to both sample digests. Use the signed disposable start receipt to check readback after a lost response. Keep the attempt unresolved when the receipt cannot be verified." ;
+    tx:affects tx:observeCoordinatorReservedNativeSlot,
+        tx:qualifySlotTwoReservedAdmission ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py#L98>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py#L172>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1909>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-fail-closed-after-dashboard-release-20261209/turns?after=2087> ;
+    tx:recordedIn tx:slotTwoReservedAdmissionQualificationChange .
+
 tx:history tx:includes tx:nativePoolSlot1Qa196RetainedCustodyEvidence .
 
 tx:history tx:includes tx:nativePoolLegacyClaimHelpFixtureChange .
@@ -2537,6 +2580,7 @@ tx:nativePoolReviewedReassignmentLoopInitializationChange a tx:PullRequest ;
         tx:repositoryOntologies ;
     tx:evidence commit:158fc53b0f6d78f82e18817bf597f5b73c948554,
         commit:aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6,
+        commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
         <https://github.com/Epiphytic/tixology/pull/215>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/deploy/native-pool/builder-roster.patch#L13>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/deploy/native-pool/builder-roster.patch#L203> ;

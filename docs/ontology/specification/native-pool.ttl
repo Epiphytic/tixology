@@ -506,13 +506,15 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         "The observer reads the protected coordinator reservation. The protected enrollment must identify the checkout for the exact binding. The Git directory device and inode must agree with the enrollment. The binding and running receipt must agree.",
         "The scoped broker, supervisor and host must run in the reserved checkout. The process parent chain must connect the host to the broker. The observer can include a maximum of eight intermediate processes between the supervisor and broker. The observer checks process group, account and start order in the chain. The host must use the exact binding.",
         "Use the monitor patch for the installed layout. Install slot_capacity.py, native_pool.py and supervision.py from the same repository revision. Restore the saved monitor files if you reverse the installation.",
-        "With this evidence, the observer and sentry use the reserved supervisor for process checks. The sentry uses the reserved worker output for the silence check. The hourly observer examines work activity in the reserved checkout." ;
+        "With this evidence, the observer and sentry use the reserved supervisor for process checks. The sentry uses the reserved worker output for the silence check. The hourly observer examines work activity in the reserved checkout.",
+        "The Slot 2 dry qualification keeps the coordinator reservation in effect. Its result gives no idle capacity and does not permit ordinary dispatch. The historical dashboard ledger and the W2a active marker remain under their separate custody controls." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
         <https://github.com/Epiphytic/tixology/pull/169/files>,
         tx:nativePoolCoordinatorReservationObservationChange,
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeNativeBoundHostLiveness,
-        tx:observeRetainedNativeCheckoutHost ;
+        tx:observeRetainedNativeCheckoutHost,
+        tx:qualifySlotTwoReservedAdmission ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor-roster.patch>,
@@ -520,7 +522,22 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_monitor_install.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py#L102> .
+
+tx:qualifySlotTwoReservedAdmission a tx:Capability ;
+    rdfs:label "Check dry evidence for reserved Slot 2" ;
+    rdfs:comment "The operator reads the supplied bundle and reports a dry result. It uses a trusted OpenSSH allowed-signers file and the tixology-slot2-dry-v1 namespace. It checks the operations, scope-reader and coordinator signatures for their specified evidence. Each signed file must identify the current sample and have a validity period of at most 60 seconds. The signed evidence must still be current when the operator returns a positive result.",
+        "The operations attestation gives the digest of the copied Slot 2 reservation and identifies the guardian revision. It records use of the earlier one-use authorization, the stopped historical processes and the digest of a settled idle checkpoint. It identifies a checkout and XDG state directory for the reserved signer. These paths must be separate from each other, the retained paths and the canonical slot path. The attestation must state that the destination is outside ordinary dispatch and has empty loop and activity state.",
+        "The scope-reader sample must identify the Dev origin, the tixology project, the reserved signer and the destination in the operations attestation. An empty sample gives no_eligible_ticket. Qualification requires a verified scope and one ready entry for the requested tix ID with a valid tix path. The coordinator authorization must match the exact scope, tix ID, path and status. It must contain the SHA-256 digests of the operations and ready envelopes.",
+        "With valid evidence and no receipt files, the operator gives fixture_qualified. The disposable adapter owns the one-use start lock. A current scope-reader receipt must match the authorization digest, scope, tix and destination and record fixture_started. The operator gives fixture_start_reconciled with --reconcile and duplicate_refused in the normal check. With --reconcile, missing, stale or mismatched evidence gives response_unknown.",
+        "Live admission requires fresh signed Dev evidence and a reviewed isolated launcher. At admission, the launcher must check the current reservation and process state. It must match the new signed claim and generation to the worker, checkout and tix activity." ;
+    rdfs:seeAlso tx:slotTwoReservedAdmissionQualificationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py#L40>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/slot2_qualification.py#L73>,
+        <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/integrations/native-pool/README.md#qualify-the-existing-slot-2-fence-offline> ;
+    tx:partOf tx:observeCoordinatorReservedNativeSlot ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/41e4125743a15746c069c85bbea4d010f016b1b4/qa/test_native_pool_slot2_qualification.py> .
 
 tx:settleAcknowledgedSelectorArchive a tx:Capability ;
     rdfs:label "Check acknowledged selector archives during checkout recovery" ;
