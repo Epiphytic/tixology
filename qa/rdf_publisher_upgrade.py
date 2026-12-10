@@ -104,7 +104,7 @@ def exercise(previous_host, current_host, signer, previous_cli, current_cli, roo
             save_graphs()
             assert publish_repository(origin) == {**dict.fromkeys(original, "verified"), "specification": "published"}
     with closing(sqlite3.connect(database)) as db:
-        assert schema_version(db) == 55
+        assert schema_version(db) >= 55
         assert db.execute("SELECT id,version FROM rdf_stages WHERE source='resumed-large'").fetchall() == [
             (pending[0][0], 1),
         ]

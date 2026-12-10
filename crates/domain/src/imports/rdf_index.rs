@@ -202,11 +202,24 @@ impl Operation<'_> {
             ],
         )?;
         let digest = format!("{:x}", Sha256::digest(content));
-        self.query(
+        let args = [json!(digest), json!(content)];
+        let inserted = self.query(
             "INSERT INTO rdf_part_content(digest,turtle) VALUES(?1,?2)
-             ON CONFLICT(digest) DO NOTHING",
-            &[json!(digest), json!(content)],
+             ON CONFLICT(digest) DO NOTHING RETURNING digest",
+            &args,
         )?;
+        if inserted.is_empty()
+            && self
+                .query(
+                    "SELECT 1 FROM rdf_part_content WHERE digest=?1 AND turtle=?2",
+                    &args,
+                )?
+                .is_empty()
+        {
+            return Err(Failure::bad_request(
+                "RDF part digest does not match stored bytes",
+            ));
+        }
         self.query(
             "INSERT INTO rdf_index_parts(revision,part,digest) VALUES(?1,?2,?3)",
             &[json!(revision), json!(part), json!(digest)],
