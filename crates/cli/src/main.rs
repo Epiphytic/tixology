@@ -1315,6 +1315,8 @@ fn http_exchange_inner(
     signed_headers: &mut Option<http::HeaderMap>,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
     recovery_budget::with_attempt(deadline, |deadline| {
+        #[cfg(all(test, unix))]
+        let action_loss = action_response_loss::Armed::select(request, url, credentials)?;
         let tls = if let Credentials::X509(tls) = credentials {
             Some(&tls.http)
         } else {
@@ -1373,6 +1375,10 @@ fn http_exchange_inner(
         if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers())
         {
             response = attempt(Some(nonce))?;
+        }
+        #[cfg(all(test, unix))]
+        if let Some(loss) = action_loss {
+            loss.discard(&mut response)?;
         }
         Ok(response)
     })
@@ -2721,3 +2727,6 @@ mod workflow_hold_routing_tests {
         assert!(read.body.is_none());
     }
 }
+
+#[cfg(all(test, unix))]
+mod action_response_loss;
