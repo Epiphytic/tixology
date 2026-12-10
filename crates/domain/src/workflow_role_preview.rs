@@ -157,7 +157,7 @@ impl Operation<'_> {
             .is_empty())
     }
 
-    fn preview_read_node(&self, id: &str) -> Result<StoredNode, Failure> {
+    pub(super) fn preview_read_node(&self, id: &str) -> Result<StoredNode, Failure> {
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());

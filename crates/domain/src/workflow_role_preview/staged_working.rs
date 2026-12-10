@@ -14,6 +14,7 @@ use super::build_dispatch::BuildStart;
 mod expiry;
 mod readback;
 mod renewals;
+mod resume;
 mod reviews;
 mod rework;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
@@ -274,6 +275,8 @@ impl Operation<'_> {
         let automatic = working_expiry || event.name == "expire-builder-claim";
         let event_name = if working_expiry {
             "expire-working-role"
+        } else if event.name == resume::RESUME_NAME {
+            "resume-role-hold"
         } else {
             event.name
         };

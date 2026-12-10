@@ -12,13 +12,14 @@ from rdf_revision_index import project_db, schema_version
 from test_lifecycle_staged_admission import WORKING_DIGEST as DIGEST, WORKING_SOURCE_FILE
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
-    BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
+    BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, REVIEWER, WORKFLOW, candidate,
     refused_pin, request,
 )
 from workflow_staged_builder_claim import CLAIM_DIGEST, claim_new_package, retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
 from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, enrollment_request, grant_request
 from signing import OPERATOR, build_signer
+from workflow_hold_preview import CONTROLLER, DELEGATOR, cli_hold
 
 PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
 
@@ -171,7 +172,7 @@ def replace_rejected_round(send, context):
 
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
                                     expire=False, hints=False, keys=False, rollback_state=None,
-                                    prepare=None, previous_pin=None, rework_stage=None, pause_rework=False):
+                                    prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False):
     stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
     if prepare is not None:
         prepare()
@@ -303,11 +304,15 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         assert step["artifact_event_id"] == committed["event_id"] and step["artifact_sha256"] == patch["sha256"]
     dispatch = {**dispatch_body(DIGEST, revision, committed, patch, "dispatch"),
                 "expected_state": BUILD + "committed", "expected_sequence": start_sequence + 2}
+    dispatcher = 2
+    if resume_hold:
+        dispatch["dispatch_grant_id"] = "root-task"
+        dispatcher = 1
     send("POST", attempt + "/dispatch", dispatch, actor=3, status=403)
-    send("POST", attempt + "/dispatch", {**dispatch, "artifact_sha256": "0" * 64}, actor=2, status=409)
-    dispatched_raw = send("POST", attempt + "/dispatch", dispatch, actor=2, raw=True)
+    send("POST", attempt + "/dispatch", {**dispatch, "artifact_sha256": "0" * 64}, actor=dispatcher, status=409)
+    dispatched_raw = send("POST", attempt + "/dispatch", dispatch, actor=dispatcher, raw=True)
     assert send("POST", attempt + "/events", submit, actor=3, raw=True) == committed_raw
-    assert send("POST", attempt + "/dispatch", dispatch, actor=2, raw=True) == dispatched_raw
+    assert send("POST", attempt + "/dispatch", dispatch, actor=dispatcher, raw=True) == dispatched_raw
     assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
     state = send("GET", workflow, actor=2)
     assert state["workflow"]["state"] == BUILD + "ontology-ready"
@@ -335,7 +340,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "enrollment_event_id": enrollment["event_id"]}
             claim = {**common, "expected_state": BUILD + ready, "expected_sequence": sequence,
                      "attempt": 1, "artifact_event_id": committed["event_id"],
-                     "expected_generation": 0, "lease_seconds": 300 if rework_stage else 60,
+                     "expected_generation": 0, "lease_seconds": 3 if resume_hold else 300 if rework_stage else 60,
                      "idempotency_key": f"claim-{stage}"}
             proof = {field: patch[field] for field in ("base", "head", "sha256")}
             proof.update(artifact_event_id=committed["event_id"], verification="localGitDiff", findings="Review fixture")
@@ -372,6 +377,10 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
                       "review": proof, "idempotency_key": f"approve-{stage}"}
+            if resume_hold:
+                return record_ontology_expiry(
+                    send, name, workflow, claim, review, review_lease, committed, patch,
+                )
             if rework_stage == stage:
                 review["transition"] = BUILD + f"request-{stage}-changes-transition"
                 review["idempotency_key"] = f"reject-{stage}"
@@ -392,6 +401,144 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
         assert [event["sequence"] for event in state["receipts"]] == list(range(1, start_sequence + 7))
     return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
+
+
+def record_ontology_expiry(send, task, workflow, claim, review, lease, committed, patch):
+    artifact_route = workflow + "/attempts/1/artifact/" + patch["sha256"]
+    escrow = send("GET", artifact_route, actor=4, raw=True)
+    expiry_route = workflow + "/working-role-expiry"
+    expiry = {key: review[key] for key in (
+        "workflow_digest", "expected_state", "expected_revision",
+        "expected_sequence", "lease_generation", "lease_event_id",
+    )}
+    sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
+    expired_raw = send("POST", expiry_route, expiry, raw=True)
+    return dict(task=task, workflow=workflow, claim=claim, review=review, lease=lease,
+                artifact_event=committed["event_id"], artifact_route=artifact_route, escrow=escrow,
+                expiry_route=expiry_route, expiry=expiry, expired_raw=expired_raw)
+
+
+def resume_ontology_hold(send, run_cli, *, task, workflow, claim, review, lease, artifact_event,
+                         artifact_route, escrow, expiry_route, expiry, expired_raw):
+    node = workflow.removesuffix("/workflow")
+    attempt = workflow + "/attempts/1"
+    snapshots = []
+
+    def check_state(state, sequence, successor):
+        status = send("GET", workflow)
+        assert status["workflow"]["state"] == BUILD + state
+        receipts = [receipt["transition"] for receipt in status["receipts"]]
+        assert [receipt["sequence"] for receipt in status["receipts"]] == list(range(1, sequence + 1))
+        step = next(step for step in status["steps"] if step["transition"] == BUILD + successor)
+        ready = send("GET", PROJECT + "/tasks/ready", actor=4)
+        assert ready == []
+        assert send("GET", artifact_route, actor=4, raw=True) == escrow
+        snapshots.append((state, receipts, step["transition"], step["role"], step["required_evidence"], ready))
+
+    for grant, recipient in [
+        ("hold-control", CONTROLLER), ("revoked-hold-control", DELEGATOR),
+        ("reviewer-hold-control", ONTOLOGY), ("intake-hold-control", REVIEWER),
+    ]:
+        send("POST", PROJECT + "/grants", {
+            "id": grant, "parent_id": "root-task", "recipient": recipient,
+            "branch": BRANCH + task + "/", "actions": ["read", "approve"], "delegable": False,
+        }, status=201)
+        send("POST", PROJECT + "/workflow/hold-authority", {"task": task, "grant": grant})
+    send("POST", PROJECT + "/grants/revoked-hold-control/revoke")
+
+    held = BUILD + "ontology-in-review-hold-unconfirmed"
+    route = workflow + "/working-role-resume"
+    name = "ontology-in-review-hold-resume-unconfirmed-transition"
+    transition = BUILD + name
+    expired = json.loads(expired_raw)
+    sequence = review["expected_sequence"] + 1
+    check_state("ontology-in-review-hold-unconfirmed", sequence - 1, name)
+    status = run_cli(7, "status", task) if run_cli else send("GET", workflow, actor=7)
+    step = next(item for item in status["steps"] if item["transition"] == transition)
+    assert step["unavailable"] is None and step["route"] == route.removeprefix(PROJECT), step
+    assert step["expected_sequence"] == sequence and step["required_evidence"] == ["resolvedHold"]
+    assert step["role"] == BUILD + "hold-controller" and step["event"] == BUILD + "resume-role-hold"
+    assert step["resume_role"] == claim["role"]
+    assert step["hold_event_id"] == expired["event_id"]
+    assert step["lease_generation"] == lease["generation"]
+    assert step["artifact_event_id"] == artifact_event
+    for actor in (1, 2, 4):
+        denied = next(item for item in send("GET", workflow, actor=actor)["steps"]
+                      if item["transition"] == transition)
+        assert denied["unavailable"] == "independent_hold_controller_required"
+        assert {"route", "hold_event_id", "grant_id", "artifact_event_id"}.isdisjoint(denied)
+
+    body = dict(sorted({
+        "idempotency_key": "resume-ontology",
+        "workflow_digest": status["workflow"]["digest"],
+        "expected_revision": status["work_revision"],
+        "expected_state": held,
+        "expected_sequence": sequence,
+        "hold_grant_id": step["grant_id"],
+        "hold_event_id": step["hold_event_id"],
+        "lease_generation": step["lease_generation"],
+        "artifact_event_id": step["artifact_event_id"],
+    }.items()))
+    send("POST", route, body, status=403)
+    send("POST", route, {**body, "hold_grant_id": "reviewer-hold-control"}, actor=4, status=403)
+    send("POST", route, {**body, "hold_grant_id": "intake-hold-control"}, actor=2, status=403)
+    send("POST", route, {**body, "hold_grant_id": "revoked-hold-control"}, actor=9, status=404)
+    for changes in (
+        {"expected_sequence": sequence - 1}, {"expected_revision": status["work_revision"] + 1},
+        {"workflow_digest": CLAIM_DIGEST}, {"lease_generation": lease["generation"] + 1},
+        {"hold_event_id": "0" * 64}, {"artifact_event_id": "0" * 64}, {"expected_sequence": 2**64 - 1},
+    ):
+        send("POST", route, {**body, **changes}, actor=7, status=409)
+    generic = {key: body[key] for key in (
+        "idempotency_key", "workflow_digest", "expected_revision", "expected_state", "expected_sequence",
+    )}
+    send("POST", workflow + "/events", {**generic, "transition": transition}, actor=7, status=409)
+    send("POST", node + "/claim", {"lease_seconds": 30}, actor=3, status=409)
+    next_claim = {**claim, "expected_generation": lease["generation"], "expected_sequence": sequence + 1,
+                  "idempotency_key": "resumed-ontology-claim", "lease_seconds": 60}
+    send("POST", workflow + "/review-leases", next_claim, actor=4, status=409)
+    assert send("GET", workflow, actor=7) == status
+
+    if run_cli:
+        cli_receipt = run_cli(
+            7, "hold", "resume-ontology", "--task", task, "--key", body["idempotency_key"],
+            "--work-revision", str(body["expected_revision"]), "--expected-sequence", str(sequence),
+            "--hold-grant", body["hold_grant_id"], "--hold-event", body["hold_event_id"],
+            "--lease-generation", str(body["lease_generation"]), "--artifact-event", body["artifact_event_id"],
+        )
+    resumed_raw = send("POST", route, body, actor=7, raw=True)
+    resumed = json.loads(resumed_raw)
+    if run_cli:
+        assert resumed == cli_receipt
+    assert resumed["transition"] == transition and resumed["actor"] == CONTROLLER
+    assert resumed["hold_event_id"] == expired["event_id"] and resumed["fenced_generation"] == lease["generation"]
+    assert resumed["resume_role"] == claim["role"] and resumed["artifact_event_id"] == artifact_event
+    send("POST", route, {**body, "expected_sequence": sequence + 1}, actor=7, status=409)
+    send("POST", route, {**body, "idempotency_key": "second-resume"}, actor=7, status=409)
+    check_state("ontology-ready", sequence, "claim-ontology-review-transition")
+    (hint,) = send("GET", workflow, actor=4)["steps"]
+    assert hint["transition"] == BUILD + "claim-ontology-review-transition"
+    assert hint["route"] == (workflow + "/review-leases").removeprefix(PROJECT)
+    assert hint["expected_generation"] == lease["generation"] and hint["expected_sequence"] == sequence + 1
+    assert hint["artifact_event_id"] == artifact_event and hint["grant_id"] == claim["review_grant_id"]
+    send("POST", workflow + "/review-leases", next_claim, actor=7, status=403)
+    send("POST", workflow + "/review-leases", {**next_claim, "expected_generation": 0}, actor=4, status=409)
+    fresh_raw = send("POST", workflow + "/review-leases", next_claim, actor=4, raw=True)
+    fresh = json.loads(fresh_raw)
+    assert fresh["generation"] == lease["generation"] + 1 and fresh["event_id"] != lease["event_id"]
+    check_state("ontology-in-review", sequence + 1, "approve-ontology-transition")
+    next_review = {**review, "expected_sequence": sequence + 2}
+    send("POST", attempt + "/reviews", next_review, actor=4, status=409)
+    next_review.update(lease_generation=fresh["generation"], lease_event_id=fresh["event_id"])
+    approved = send("POST", attempt + "/reviews", next_review, actor=4, raw=True)
+    check_state("technical-review-ready", sequence + 2, "claim-technical-review-transition")
+    return snapshots, (
+        ("POST", expiry_route, expiry, 1, expired_raw),
+        ("POST", route, body, 7, resumed_raw),
+        ("POST", workflow + "/review-leases", next_claim, 4, fresh_raw),
+        ("POST", attempt + "/reviews", next_review, 4, approved),
+        ("GET", artifact_route, None, 4, escrow),
+    )
 
 
 def record_prior_state(send, state):
@@ -443,12 +590,18 @@ def main():
     parser.add_argument("--keys", action="store_true")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--rework-stage", choices=["ontology", "technical"])
+    parser.add_argument("--resume-hold", action="store_true")
+    parser.add_argument("--cli-bin", type=Path, help="Use the preview CLI for signed resume")
     args = parser.parse_args()
-    if args.expire and (args.reclaim or args.renew or args.reviews or args.rework_stage):
+    if args.cli_bin and not args.resume_hold:
+        parser.error("--cli-bin requires --resume-hold")
+    if args.resume_hold and any((args.rework_stage, args.expire, args.reclaim, args.renew, args.rollback)):
+        parser.error("--resume-hold runs its own expiry and restart scenario")
+    if args.expire and (args.reclaim or args.renew or args.reviews or args.rework_stage or args.resume_hold):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
-    if (args.predecessor_native_bin or args.predecessor_worker_config) and not (args.working or args.rework_stage):
-        parser.error("predecessor qualification requires --working or --rework-stage")
+    if (args.predecessor_native_bin or args.predecessor_worker_config) and not (args.working or args.rework_stage or args.resume_hold):
+        parser.error("predecessor qualification requires --working, --rework-stage or --resume-hold")
 
     def predecessor(send, state):
         if not args.rework_stage:
@@ -458,6 +611,47 @@ def main():
         with closing(sqlite3.connect(project_db(state))) as conn:
             assert schema_version(conn) == 61
         return context
+
+    def resume_on_host(host, state, options, old_options):
+        context = None
+        if old_options:
+            with host(state, crash_on_exit=True, **old_options) as origin:
+                send = request(origin, signer)
+                context = builder_to_independent_dispatch(send, reviews=True, resume_hold=True)
+                held = send("GET", context["workflow"])
+                assert held["workflow"]["state"] == BUILD + "ontology-in-review-hold-unconfirmed"
+                assert all("route" not in step for step in held["steps"])
+            with closing(sqlite3.connect(project_db(state))) as conn:
+                assert schema_version(conn) == 62
+        with host(state, crash_on_exit=True, **options) as origin:
+            send = request(origin, signer)
+            if context is None:
+                context = builder_to_independent_dispatch(send, reviews=True, resume_hold=True)
+            else:
+                migrated = send("GET", context["workflow"])
+                for field in ("workflow", "receipts", "work_revision"):
+                    assert migrated[field] == held[field]
+
+            def run_cli(actor, *parts):
+                return cli_hold(args.cli_bin, origin, state.parent, actor, *parts, project=PROJECT)
+
+            snapshots, replays = resume_ontology_hold(send, run_cli if args.cli_bin else None, **context)
+        with host(state, **options) as origin:
+            send = request(origin, signer)
+            for method, route, body, actor, expected in replays:
+                assert send(method, route, body, actor=actor, raw=True) == expected
+            _, resume_route, body, _, _ = replays[1]
+            send("POST", PROJECT + "/grants/hold-control/revoke")
+            send("POST", resume_route, body, actor=7, status=404)
+            workflow = resume_route.removesuffix("/working-role-resume")
+            assert len(send("GET", workflow)["receipts"]) == len(snapshots[-1][1])
+        with closing(sqlite3.connect(project_db(state))) as conn:
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert conn.execute("SELECT COUNT(*) FROM workflow_working_artifacts").fetchone() == (1,)
+            assert conn.execute("SELECT COUNT(*) FROM workflow_working_unconfirmed_holds").fetchone() == (1,)
+            assert conn.execute("SELECT COUNT(*) FROM workflow_working_role_events WHERE transition = ?",
+                                (BUILD + "ontology-in-review-hold-resume-unconfirmed-transition",)).fetchone() == (1,)
+        return snapshots
 
     def exercise(send, state, prior):
         if args.rework_stage and prior:
@@ -488,20 +682,30 @@ def main():
         if args.host in ("native", "both"):
             state = root / "sqlite"
             previous = None
-            if args.predecessor_native_bin:
+            if args.predecessor_native_bin and not args.resume_hold:
                 with native(state, executable=args.predecessor_native_bin, workflow_role_preview=True) as origin:
                     previous = predecessor(request(origin, signer), state)
-            with native(state, executable=args.native_bin, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer), state, previous))
+            options = {"executable": args.native_bin, "workflow_role_preview": True}
+            if args.resume_hold:
+                old = {**options, "executable": args.predecessor_native_bin} if args.predecessor_native_bin else None
+                results.append(resume_on_host(native, state, options, old))
+            else:
+                with native(state, **options) as origin:
+                    results.append(exercise(request(origin, signer), state, previous))
             print("SQLite signed 0.5 qualification passed")
         if args.host in ("workerd", "both"):
             state = root / "workerd"
             previous = None
-            if args.predecessor_worker_config:
+            if args.predecessor_worker_config and not args.resume_hold:
                 with worker(state, config=args.predecessor_worker_config, workflow_role_preview=True) as origin:
                     previous = predecessor(request(origin, signer), state)
-            with worker(state, config=args.worker_config, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer), state, previous))
+            options = {"config": args.worker_config, "workflow_role_preview": True}
+            if args.resume_hold:
+                old = {**options, "config": args.predecessor_worker_config} if args.predecessor_worker_config else None
+                results.append(resume_on_host(worker, state, options, old))
+            else:
+                with worker(state, **options) as origin:
+                    results.append(exercise(request(origin, signer), state, previous))
             print("workerd signed 0.5 qualification passed")
     if len(results) == 2:
         assert results[0] == results[1]

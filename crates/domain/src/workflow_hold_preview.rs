@@ -258,7 +258,11 @@ impl Operation<'_> {
         Ok(node)
     }
 
-    fn hold_controller(&self, node: &StoredNode, grant_id: &str) -> Result<Grant, Failure> {
+    pub(super) fn hold_controller(
+        &self,
+        node: &StoredNode,
+        grant_id: &str,
+    ) -> Result<Grant, Failure> {
         let designated = self.query(
             "SELECT 1 AS designated FROM workflow_hold_authority WHERE task_id = ?1 AND grant_id = ?2",
             &[json!(node.id), json!(grant_id)],
@@ -278,7 +282,16 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         let input: Designation = self.parse()?;
-        let node = self.hold_node(&input.task)?;
+        let node = self.preview_read_node(&input.task)?;
+        if self
+            .workflow_pin(&node.id)?
+            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+            && self.working_ontology_resume_schema()?
+        {
+            self.pinned_workflow_package(crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)?;
+        } else {
+            self.hold_node(&input.task)?;
+        }
         validate_id(&input.grant)?;
         self.reject_authorization_designated_grant(&input.grant)?;
         self.reject_coverage_designated_grant(&input.grant)?;
