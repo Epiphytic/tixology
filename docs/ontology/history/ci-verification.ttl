@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:rustFormattingGateRepairChange .
+
+tx:rustFormattingGateRepairChange a tx:PullRequest ;
+    rdfs:label "style: restore the detached-claim formatting gate" ;
+    rdfs:comment "Apply rustfmt to the domain claim review code and the QA claim review test. The review logic, test assertions and format commands stay the same.",
+        "Update the specification link to the same rejection checks at their new line numbers. After retargeting to merged PR 189, apply rustfmt to the RDF neighborhood backfill route, domain authority module declarations, native transaction branching and CLI argument test. This formatting preserves the existing RDF routes, transaction behavior and test assertions. Record the merge of PR 189." ;
+    tx:affects tx:claimantArtifactReviewReadiness,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:rejectedDetachedReviewRecovery,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence commit:590cfc2d55bd568f2caef9f1ae411875bba994c9,
+        commit:940de0c79b0cfdb9673d00f11fd9b57c280f9ff2,
+        commit:3bcee0d05b85bf2cee4859a415083381cfd20a2b,
+        commit:4e61ebc9071fcf1a7354cd16bac23874d8df643a,
+        <https://github.com/Epiphytic/tixology/blob/b47312a76c2c5a9265018e09916734164e707804/Makefile> ;
+    tx:follows tx:rdfNeighborhoodChange ;
+    tx:number 190 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/190> ;
+    tx:verification "On b47312a76c2c5a9265018e09916734164e707804, cargo fmt --manifest-path MANIFEST -- --check failed for crates/domain/Cargo.toml and qa/Cargo.toml. On 940de0c79b0cfdb9673d00f11fd9b57c280f9ff2, the format check passed for all nine manifests in the Makefile.",
+        "The same format checks on the retargeted tree before 4e61ebc9071fcf1a7354cd16bac23874d8df643a reported diffs in crates/cli/src/main.rs, crates/domain/src/lib.rs, crates/domain/tests/authority.rs and crates/native/src/store.rs. At that revision, all nine Makefile manifests passed." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
 tx:checkBelAdoptedIdleGuestExit a tx:Decision ;
     rdfs:label "Check guest exit before adopted idle runner retirement" ;
     rdfs:comment "Use the upstream guest drain procedure with the broker and transport journals. Use the local listener and agent processes for the guest exit check in the loopback test. Keep the listener active after its stop acknowledgement. Make sure that the supervisor waits for guest exit. Make sure that the retirement record identifies the original worker and attempt." ;

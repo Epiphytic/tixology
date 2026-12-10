@@ -929,7 +929,9 @@ tx:history tx:includes tx:rdfNeighborhoodChange .
 
 tx:rdfNeighborhoodChange a tx:PullRequest ;
     tx:number 189 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:3bcee0d05b85bf2cee4859a415083381cfd20a2b ;
+    tx:mergedAt "2026-12-10T02:16:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/189> ;
     rdfs:label "feat(cli)!: retrieve and verify scoped RDF neighborhoods" ;
     rdfs:comment "Add bounded indexed RDF traversal and digest verification across readable source revisions. Register schema 59 after the shipped schema 58 role ledger. Add a CLI command and signed request routes for traversal and exact-version index backfill.",

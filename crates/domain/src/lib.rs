@@ -798,7 +798,9 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports", "rdf-neighborhood", "backfill"]) if req.route == path => {
-            return operation.backfill_rdf_neighborhood().map(|body| Reply { status: 200, body });
+            return operation
+                .backfill_rdf_neighborhood()
+                .map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports", "rdf-neighborhood"]) if req.route == path => {
             return operation
