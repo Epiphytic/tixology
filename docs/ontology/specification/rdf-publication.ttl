@@ -381,12 +381,12 @@ tx:scopedRdfRetrieval a tx:Capability ;
     rdfs:seeAlso tx:externalRecordReferences,
         tx:immutableRdfRevisionIndex,
         tx:scopedRdfRetrievalChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/native/src/store.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/src/lib.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/src/lib.rs> ;
     tx:partOf tx:rdfNeighborhood ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/domain/tests/authority.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/crates/domain/tests/authority/rdf_neighborhood.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5018b7db915f4f30d9b48879edb906083092533b/qa/rdf_retrieval.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/rdf_retrieval.py> .

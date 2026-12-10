@@ -3106,7 +3106,9 @@ tx:history tx:includes tx:workflowStagedWorkingReworkChange .
 
 tx:workflowStagedWorkingReworkChange a tx:PullRequest ;
     tx:number 197 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d279ba08e59f022cd25603305227498eb68438d7 ;
+    tx:mergedAt "2026-12-10T04:50:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/197> ;
     rdfs:label "feat(workflow): qualify signed staged rework and replacement enrollment" ;
     rdfs:comment "The schema 62 candidate uses the schema 61 merge of PR 194 as its base. It adds signed rejection for either review stage and replacement enrollment for the exact predetermined-tree 0.5.0-preview pin. It keeps the evidence for authorized receipt replay and artifact readback. The readback fix gives the eligible replacement builder the original rejection findings on the claim, start and submit steps after enrollment at the same work revision." ;
