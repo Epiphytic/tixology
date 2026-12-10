@@ -121,6 +121,10 @@ def exercise(cli, origin, directory):
     post(2, ROUTE, corrupted, error="snapshot unavailable")
     post(2, ROUTE, {**continuation, "depth": 1}, error="snapshot unavailable")
     post(1, ROUTE, continuation, error="node not found")
+    renewed = post(2, f"/tasks/{TASK}/heartbeat", {
+        "token": claim["token"], "lease_seconds": 180,
+    })
+    assert renewed["expires_at"] > claim["expires_at"]
     publish(PROJECT_SPEC, "linked-rules", [
         f"<urn:fixture:a> <{RELATION}> <urn:fixture:new> .",
         f"<urn:fixture:b> <{RELATION}> <urn:fixture:new> .",
@@ -133,6 +137,25 @@ def exercise(cli, origin, directory):
     post(2, ROUTE, continuation, error="snapshot unavailable")
     assert entities(intake(**exact)) == EXPECTED[:3]
 
+    stage_root = "urn:fixture:staged-root"
+    staged = directory / "revision.ttl"
+
+    def stage(expected, leaf):
+        staged.write_text(
+            f'<{stage_root}> <{RELATION}> <{leaf}> .\n'
+            f'<{leaf}> <urn:fixture:title> "staged" .\n'
+        )
+        command(1, "import", "turtle", REPOSITORY, "staged-moving", str(staged),
+                "--expected-version", str(expected), "--policy", "trust_import")
+
+    stage(0, "urn:fixture:staged-v1")
+    staged_query = {**exact, "root": stage_root, "depth": 1, "page_size": 1}
+    staged_first = intake(**staged_query)
+    assert entities(staged_first) == [stage_root] and staged_first["cursor"]
+    stage(1, "urn:fixture:staged-v2")
+    assert entities(intake(**staged_query, cursor=staged_first["cursor"])) == ["urn:fixture:staged-v1"]
+    assert entities(intake(**{**staged_query, "page_size": 16}))[-1] == "urn:fixture:staged-v2"
+
     fanout = "urn:fixture:fanout"
     publish(REPOSITORY, "fanout", [
         statement for index in range(120) for statement in (
@@ -144,7 +167,8 @@ def exercise(cli, origin, directory):
     assert len(first["entities"]) == 16 and first["cursor"]
     assert first["sha256"] is None
     return {"sha256": complete["sha256"], "entities": len(complete["entities"]),
-            "fanout": 120, "page_size": 16, "p50_ms": round(median(times), 2)}
+            "fanout": 120, "page_size": 16, "staged_replacement_pinned": True,
+            "p50_ms": round(median(times), 2)}
 
 
 def main():
