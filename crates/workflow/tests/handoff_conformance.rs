@@ -153,6 +153,7 @@ fn every_shipped_package_has_a_named_conformance_path() {
         // These sources use the explicit event traces in lifecycle_conformance.
         .chain([
             "predetermined-tree-lifecycle-preview".to_owned(),
+            "predetermined-tree-lifecycle-claim-preview".to_owned(),
             "suggestion-pool-lifecycle-preview".to_owned(),
         ])
         .collect();
