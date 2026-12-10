@@ -3,21 +3,59 @@
 
 tx:currentOntologyIntake a tx:Capability ;
     rdfs:label "Read current authorized ontology for a live claim" ;
-    rdfs:comment "Direct claim-next and claim responses with claim context carry the current first page in intake and its base route in intake_route, including after lease resumption or reacquisition. Follow intake.next_cursor on that signed route while the cursor is present. If the live traversal exceeds its bounds, the route returns 422 and the claim response carries the machine-readable intake.error with the lease and pinned context still available.",
+    rdfs:comment "Legacy claim responses with claim context carry the current first page in intake and its base route in intake_route. This also applies when claim-next resumes or reacquires a claim. Follow intake.next_cursor on the signed route. If the live traversal exceeds its bounds, the route returns HTTP 422. The claim response includes intake.error and keeps the lease and pinned context available.",
         "The signed GET /tasks/{id}/intake route requires the current lease owner with read and claim access. It pages current authorized project ontology bindings and versions, specifications, rules and relevant decisions, and returns the project, tix, claim ID and effective work revision. The existing context route supplies revision-pinned execution rules subject to current read access. Both views return a digest of the readable branches so a reader can verify that all pages use the same read scope. Intake continuation binds the live claim, current grant scope, graph state and effective revision. A stale cursor returns 409 and the reader starts a fresh traversal. A caller without the qualifying claim receives 404." ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:claimContext,
         tx:claimResume,
         tx:claimedTicketRevisions,
         tx:detachedReviewFeedbackIntake,
+        tx:linkedOntologyIntake,
         tx:planDepthLimitedRdfRetrieval,
         tx:projectPurpose,
         tx:resumableRdfPublication ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs> ;
     tx:partOf tx:claimContext ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
+
+tx:linkedOntologyIntake a tx:Capability ;
+    rdfs:label "Read indexed project RDF for a live claim" ;
+    rdfs:comment "Signed GET /tasks/intake-capabilities gives rdf-neighborhood-v1 in linked_intake. Set linked_intake to true in a signed claim request to select this format. Both formats use the same queue and lease resumption rules.",
+        "The claim gives /tasks/{id}/context/linked as context_route and /tasks/{id}/intake/linked as intake_route. The signed context GET gives the assignment context at the effective work revision. It uses a separate context cursor and omits project ontology entries. A new work revision initialized by a linked claim uses RDF indexes and source metadata. This path does not read full RDF documents or Turtle parts to make the pins. The default claim gives one bounded neighborhood page or an availability status.",
+        "The service checks read access to each source destination and both local endpoints before it counts RDF links for the assignment context. The predicate is urn:tixology:relation:references. The target must be a readable local specification. The service takes up to 64 visible links per indexed source in subject and object order. Unreadable links do not use this limit. Direct task references and readable specification roots still supply rules and specifications.",
+        "The linked assignment context gives links_complete and incomplete_link_sources. Each visible gap gives the destination, source, version and reason. The reason is link_limit when more than 64 links were visible at pin time. The reason is index_unavailable when the source had no ready index. Later reads omit gaps for destinations outside current read scope. Read the signed assignment context to inspect these fields. The neighborhood response has its own coverage indicator.",
+        "A linked assignment pin stores an archive ID for the exact inline source vintage. An unchanged head supplies its existing bytes to legacy reads. Replacement or deletion saves the prior bytes in the same transaction. If a recreated source reuses a version number, it has a different archive ID. The archive remains while a work revision refers to it. A legacy context or revision read renders the pinned vintage under the intersection of pinned and current read scope. Staged assignment pins keep their publication metadata. Existing legacy revision context remains readable.",
+        "The signed intake POST requires the live lease owner with tix read and claim access. A caller without this access receives HTTP 404. A successful response gives format, project, ticket, claim_id, generation, revision, selection and neighborhood. The claim can report HTTP 404, 409, 422, 429 or 503 in its intake field. The lease and pinned assignment context remain available.",
+        "A fresh neighborhood query uses the current readable RDF bindings at /spec/ or in /spec/project/, /spec/repository/ and /spec/rules/. The source limit is 16 bindings. The traversal uses the D1 visibility partitions. A statement counts only when all its local terms are readable. If a readable source lacks a qualified index, the response can give complete=false. This response has no public SHA-256.",
+        "If the request omits root, the service tests up to 32 distinct acknowledged reference targets in sorted order for readable outgoing RDF. If none qualifies, it tests up to 64 named subject and partition candidates per source in destination and source order. If the search reaches its limit and finds no root, the service returns HTTP 429. Supply an explicit root in that case. The default query follows urn:tixology:relation:references outward to depth one. The default page size is 16 entities. Explicit queries permit depths zero through two and page sizes from one through 64. External HTTP IRIs remain references.",
+        "Send the returned selection with neighborhood.cursor to continue. The cursor binds the caller, normalized query, claim generation, effective work revision and original source revisions. The service checks the live lease and intersects the original read scope with current read scope on each page. Start a fresh query to use new read access. If the service cannot reproduce the visible result, it returns HTTP 409. Start a fresh query after HTTP 409.",
+        "The cursor expires after five minutes or at the lease deadline at cursor creation, whichever comes first. A heartbeat does not extend the cursor deadline. An unexpired cursor keeps its inline and staged index revisions across replacement. The limits are four linked sessions per authenticated claim scope and 64 per project. Standalone neighborhood sessions have separate capacity.",
+        "The last page of a complete result gives the D1 neighborhood SHA-256 for the full visible result. Earlier pages have no public digest. The digest covers canonical statements and entity keys. It is separate from the source Turtle bytes that legacy readers receive. The signed fixture compares legacy Turtle with the source export and checks the original digest on the final continuation page." ;
+    rdfs:seeAlso tx:boundHostIntake,
+        tx:claimContext,
+        tx:claimResume,
+        tx:linkedOntologyIntakeChange,
+        tx:migrations,
+        tx:rdfNeighborhood,
+        tx:workflowRoleStartupIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood_default_root.sql>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:partOf tx:currentOntologyIntake ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/codex_first_prompt.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py> .
 
 tx:exportHistory a tx:Capability ;
     rdfs:label "History limits independent of graph depth" ;
@@ -117,13 +155,14 @@ tx:workflowQueueWatches a tx:Capability ;
 
 tx:claimContext a tx:Capability ;
     rdfs:label "Paginated authorized tix context" ;
-    rdfs:comment "Claim context includes readable project ontology bindings, project specification nodes, rules, relevant records and notes. Project roots include /spec/project/, /spec/repository/ and /spec/rules/. Traversal follows typed service-local references to spec nodes, including supported links in readable RDF bindings, checks read authority at every hop and deduplicates cycles. Responses contain the authorized view. A page carries the current tix actions, separate authority to issue grants or provision a default assigned child, and paginated effective scopes with expiry and onward delegation. Continuation binds the project, signer, claim, current permissions and pinned tix revision. Snapshot reads recheck node and RDF reference access. An expired or stale cursor requires a fresh authorized traversal. The response pages contain up to 20 items, target a 64 KiB budget, and enforce explicit processing limits of 2,048 reachable specification nodes and 16 project RDF bindings.",
-        "Direct claim-next and claim responses with claim context include the revision-pinned context and a separate bounded first page of current intake, computed for the live claim on each response. The pinned context and lease remain available when the live traversal exceeds its bounds." ;
+    rdfs:comment "Claim context includes readable project specification nodes, rules, relevant records and notes. The legacy format also includes readable project ontology bindings. Project roots include /spec/project/, /spec/repository/ and /spec/rules/. Traversal follows typed service-local references to spec nodes, including supported links in readable RDF bindings, checks read authority at every hop and deduplicates cycles. Responses contain the authorized view. A page carries the current tix actions, separate authority to issue grants or provision a default assigned child, and paginated effective scopes with expiry and onward delegation. Continuation binds the project, signer, claim, current permissions and pinned tix revision. Snapshot reads recheck node and RDF reference access. An expired or stale cursor requires a fresh authorized traversal. The response pages contain up to 20 items, target a 64 KiB budget, and enforce explicit processing limits of 2,048 reachable specification nodes and 16 project RDF bindings.",
+        "Claim responses with claim context give the revision-pinned context and a separate bounded first page of current intake. The intake format controls the routes and the project RDF fields. The pinned context and lease remain available when the live traversal exceeds its bounds." ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
         tx:delegateScopedSecretManagement,
+        tx:linkedOntologyIntake,
         tx:proposeExternalRecordReferences ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;

@@ -47,9 +47,11 @@ tx:migrations a tx:Capability ;
         "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.",
         "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses.",
         "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots, deletion markers and withdrawal markers after the staged working-role ledger. The schema pins staged snapshots and requires each withdrawal marker to have zero bytes and no publication pin.",
-        "The schema 62 candidate adds staged working-role rework after RDF mirror capture. The migration adds immutable replacement bindings and enrollment records. It calculates the current enrollment, rejection round and lease retirement from recorded evidence. It adds guards for the exact grant, rejection and artifact. The migration retains the earlier pin, review, lease and artifact records." ;
+        "Version 62 adds staged working-role rework after RDF mirror capture. The migration adds immutable replacement bindings and enrollment records. It calculates the current enrollment, rejection round and lease retirement from recorded evidence. It adds guards for the exact grant, rejection and artifact. The migration retains the earlier pin, review, lease and artifact records.",
+        "Version 63 adds linked claim context, exact inline RDF archive pins and link coverage records. Both hosts install it after schema 62. The upgrade keeps existing inline revision pins readable. A schema 62 host rejects a schema 63 database. To rewind, restore a schema 62 backup and use its corresponding host." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
+        tx:linkedOntologyIntake,
         tx:orderPriorityAndWorkflowMigrations,
         tx:rdfMirrorCapture,
         tx:stagedRdfValidation,
@@ -119,7 +121,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql>,
-        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/migrations/0062_workflow_working_rework.sql>,
+        <https://github.com/Epiphytic/tixology/blob/7471b324f99bb91180113eca35f0f8f3b9f1ba4d/migrations/0062_workflow_working_rework.sql>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
@@ -140,6 +143,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/workflow_phase_coverage_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/phase_acceptance_upgrade.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_build_dispatch_storage.rs>,

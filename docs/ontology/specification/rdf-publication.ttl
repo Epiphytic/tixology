@@ -321,21 +321,23 @@ tx:rdfNeighborhood a tx:Capability ;
     rdfs:label "Scoped RDF neighborhood retrieval and verification" ;
     rdfs:comment "Use tix neighborhood or signed POST /imports/rdf-neighborhood to read a project snapshot. Depth zero describes the root. Depths one and two follow the requested predicates in the selected direction, visit each visible entity once in deterministic breadth-first order, and retain HTTP IRIs as references without fetching them. Named assertions deduplicate across source files. Blank nodes keep their source-revision identity during traversal and use response-local labels.",
         "Qualify outgoing and incoming adjacency by source revision and every local node reference in the assertion. Resolve those references through current readable paths before reading the partition's assertions. Advance at most 32 visible partitions at a time and allow 256 per entity. Bound a visible traversal to 256 entities, 4,096 statements and 512 KiB of canonical statement bytes. New staged publications enforce 4,096 distinct assertions per direction, entity and visibility partition, including archive fallback. A retained revision beyond that limit remains available through its publication routes.",
-        "Bind each opaque cursor to the authenticated principal and scope, the normalized query and the source snapshot. Recheck current read authority on every page. Return a restart error when the cursor expires or authorization or retention prevents reproducing its visible result.",
+        "Bind each opaque cursor to the authenticated principal and scope, the normalized query and the source snapshot. Recheck current read authority on every page. Return a restart error when the cursor expires or authorization or retention prevents reproducing its visible result. A linked intake session keeps retired index revisions until its original deadline. A standalone neighborhood session returns a restart error if replacement prevents reproduction of the result.",
         "Return a SHA-256 commitment for the complete visible result using tix-rdf-neighborhood-v1. Use length-prefixed UTF-8 entity keys and canonical N-Triples statements in traversal order. Hash-only verification evaluates the supplied query under current authority and returns a digest or comparison without transferring statements. Partial coverage carries no digest. Signed exact-version backfill advances bounded index work on a readable source and reports unavailable for retained sources outside the adjacency limits." ;
     rdfs:seeAlso tx:immutableRdfRevisionIndex,
         tx:committedRdfSourceChecksum,
         tx:externalRecordReferences,
+        tx:linkedOntologyIntake,
         tx:scopedRdfRetrieval,
         tx:rdfNeighborhoodChange,
         tx:rdfNeighborhoodReferenceReconciliation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood_partitions.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
     tx:partOf tx:rdfImports ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,

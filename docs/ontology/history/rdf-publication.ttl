@@ -1150,3 +1150,81 @@ tx:matchRdfRetrievalTermsInTheAssertionIndex a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs> ;
     tx:recordedIn tx:scopedRdfRetrievalChange .
+
+tx:history tx:includes tx:linkedOntologyIntakeChange .
+
+tx:linkedOntologyIntakeChange a tx:Change ;
+    rdfs:label "Deliver linked project RDF at claim intake" ;
+    rdfs:comment "D2 adds a negotiated indexed RDF view for a live claim. The effective work revision supplies the pinned assignment and rules. Legacy clients can still use the paginated RDF context.",
+        "The product revision is 6218fa5b45310f8d209a70fa647fd4464b52f20b. Its base is the PR 198 merge 7471b324f99bb91180113eca35f0f8f3b9f1ba4d. The base includes schema 62 from PR 197. The D2 pull request number is pending.",
+        "The original signed D2 tix remains open. The Phase 3 dependency is separate." ;
+    tx:affects tx:boundHostIntake,
+        tx:claimContext,
+        tx:claimResume,
+        tx:currentOntologyIntake,
+        tx:detachedReviewFeedbackIntake,
+        tx:linkedOntologyIntake,
+        tx:migrations,
+        tx:rdfNeighborhood,
+        tx:workflowRoleStartupIntake ;
+    tx:evidence commit:6218fa5b45310f8d209a70fa647fd4464b52f20b,
+        commit:89b52ca2f0c6159a95002e4ca1e517646e91fd5f,
+        commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
+        commit:d279ba08e59f022cd25603305227498eb68438d7,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d2> ;
+    tx:follows tx:freshTixIntakeChange,
+        tx:rdfNeighborhoodChange,
+        tx:scopedRdfRetrievalChange,
+        tx:workflowStagedWorkingReworkChange ;
+    tx:verification "The integration handoff records 15 passing SQLite authority tests on an earlier schema 63 snapshot. The tests deny SQL reads of graph documents, archive documents and Turtle parts during a negotiated fresh claim. They also cover visible link limits, incomplete sources, and exact inline archive reads after replacement and deletion. One test recreates a source with the original version number and checks both vintages. The workerd fixture checks observable behavior without a SQL authorizer.",
+        "The pre-Phase 2 signed run records native SQLite and local workerd on the actual schema 62 base and schema 63 candidate. Both hosts preserved the schema 62 inline pins through upgrade. The schema 62 host gave HTTP 500 after upgrade. The run checked this rewind guard. To rewind, restore the schema 62 backup with its corresponding host.",
+        "The signed fixture checks older-host fallback, unnegotiated legacy reads, legacy Turtle parity with the source export, exact inline assignment vintages, staged replacement, heartbeat, cursor tampering and revocation. Both pre-Phase 2 hosts reported zero external requests. Both returned 16 entities on the first page of the 120-neighbor fixture.",
+        "Both pre-Phase 2 hosts reported four entities and SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. The fixture compares this result with tix neighborhood. It also checks the same digest on the last page of the original traversal after replacement. Exact final host qualification remains pending." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/codex_first_prompt.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py> ;
+    tx:workItem "rdf-publication-d2" .
+
+tx:negotiateLinkedIntakeForLiveClaim a tx:Decision ;
+    rdfs:label "Select linked intake in the existing claim path" ;
+    rdfs:comment "Check the signed host capability before requesting linked intake. Keep the legacy format for older clients and hosts. Use the existing queue and lease resumption rules. Use the acknowledged references and bounded index reads to select the default root." ;
+    tx:affects tx:boundHostIntake,
+        tx:claimContext,
+        tx:claimResume,
+        tx:linkedOntologyIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs> ;
+    tx:recordedIn tx:linkedOntologyIntakeChange .
+
+tx:pinLinkedClaimInlineSourceVintages a tx:Decision ;
+    rdfs:label "Store exact inline archive pins without loading RDF payloads at claim time" ;
+    rdfs:comment "Store an archive ID for each pinned inline source vintage. Use the current head bytes while the head is unchanged. Save the prior bytes on replacement or deletion. Keep the archive while a revision refers to it. Apply both pinned and current read access during legacy rendering." ;
+    tx:affects tx:claimContext,
+        tx:linkedOntologyIntake,
+        tx:migrations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:recordedIn tx:linkedOntologyIntakeChange .
+
+tx:reportLinkedClaimSourceLinkCoverage a tx:Decision ;
+    rdfs:label "Count visible assignment links per source and report incomplete coverage" ;
+    rdfs:comment "Check both local endpoints before applying the 64-link limit. Report a gap for each visible source that exceeds the limit or has no ready index. Keep the direct assignment rules available." ;
+    tx:affects tx:claimContext,
+        tx:linkedOntologyIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:recordedIn tx:linkedOntologyIntakeChange .
+
+tx:retainLinkedIntakeSourceRevisions a tx:Decision ;
+    rdfs:label "Keep linked source revisions for the cursor lifetime" ;
+    rdfs:comment "Keep retired index revisions until their linked session pins expire. Check the live lease and current read access on each page. Compare the visible result with its original digest. Apply the original cursor deadline after heartbeat. Give linked sessions separate capacity from standalone D1 sessions." ;
+    tx:affects tx:linkedOntologyIntake,
+        tx:rdfNeighborhood ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/stage.rs> ;
+    tx:recordedIn tx:linkedOntologyIntakeChange .

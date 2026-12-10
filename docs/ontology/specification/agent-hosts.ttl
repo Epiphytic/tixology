@@ -146,11 +146,13 @@ tx:claimantArtifactReviewReadiness a tx:Capability ;
 
 tx:boundHostIntake a tx:Capability ;
     rdfs:label "Supply current authorized context at bound host startup" ;
-    rdfs:comment "Bound manual and supervised launches assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.",
+    rdfs:comment "Bound launches with legacy intake assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.",
+        "The agent-turn 0.13.9 supervisor checks local CLI support for --linked-intake. The CLI checks signed host support before it claims work and stores the selected format in the private binding. A CLI without the option uses legacy intake. The CLI also uses legacy intake if the host returns HTTP 404 with route not found or gives a valid capability response without rdf-neighborhood-v1. An authorization or service failure during negotiation stops the request. With linked intake, the supervisor checks the complete pinned context and the claim identifiers. The private snapshot gives the first neighborhood page or its recognized availability status. The startup guidance gives a signed continuation command when the page has a cursor. It also gives selectors for available pinned specifications and related decisions. If the linked page would make the snapshot exceed 192 KiB, the snapshot keeps the assignment and gives status 413 and a smaller on-demand query. Startup stops if the reduced snapshot still exceeds 192 KiB.",
         "For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker." ;
     rdfs:seeAlso tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntake,
         tx:freshTixIntakeChange,
+        tx:linkedOntologyIntake,
         tx:resumableRdfPublication,
         tx:supervisedWorkerLoop,
         tx:workflowRoleStartupIntake ;
@@ -158,12 +160,14 @@ tx:boundHostIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:hostTurnHooks ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
 
 tx:boundHostActivity a tx:Capability ;
