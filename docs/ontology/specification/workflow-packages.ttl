@@ -393,13 +393,15 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
         "The preview packages require separate managed host adapters. A build-qualified host can execute phase review and worktree enrollment for the predetermined-tree 0.3.0-preview package and write their notifications. The suggestion-pool lifecycle stays staged only. The qualified predetermined-tree 0.4.0-preview host also supports staged builder claim, pre-start expiry during re-claim and evidenced build start. The separately qualified 0.5.0-preview host adds working leases, artifact dispatch, independent review through ready-to-push with the task-authorization gate disabled, and an unconfirmed expiry hold. See the staged working-role capability for its host boundaries.",
         "The selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.",
         "The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.",
-        "The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment." ;
+        "The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.",
+        "These are selector paths. The qualified 0.5.0-preview working-role host uses the disabled approval path. At schema 74 the working-role ledger also rejects new events for the gated technical approval edge." ;
     rdfs:seeAlso tx:workflowBoundaryFixtureDeclarations,
         tx:workflowLifecycleAdmissionRollback,
         tx:workflowLifecycleBuilderClaimPreview,
         tx:workflowLifecycleDefaultAdmission,
         tx:workflowLifecyclePreviewPackagesChange,
         tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedDisabledApprovalFence,
         tx:workflowRuntimePinning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
@@ -1281,6 +1283,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "Schema 71 applies the same independence checks to new staged approvals and changed-head invalidation. Signed SQLite and local workerd tests check replacement approval and exact receipt replay on fresh schema 71 and after upgrade from schema 70.",
         "Schema 72 permits an independent integrator to claim the same approval at the same work revision after ordinary lease expiry. The host uses the expired claim in the ledger for this transition and keeps the original package digest. Explicit expiry can win the same sequence and move the pin to integrating-hold-unconfirmed.",
         "Schema 73 can resume an explicit integration expiry hold after the approving maintainer signs fresh provider evidence and an independent hold controller records consent. A successor keeps the original review and approval and must use a new lease.",
+        "At schema 74 the working-role ledger enforces the disabled approval policy at insert. The qualified pin still uses the same package digest, technical review transition to ready-to-push and receipt replay.",
         "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
@@ -1289,6 +1292,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedBuilderHold,
         tx:workflowStagedBuilderRoleLedger,
         tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedDisabledApprovalFence,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedIntegratorHoldRecovery,
@@ -1312,7 +1316,8 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
@@ -1511,3 +1516,15 @@ tx:workflowStagedIntegratorHoldRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py> .
+
+tx:workflowStagedDisabledApprovalFence a tx:Capability ;
+    rdfs:label "Enforce disabled approval for qualified staged working pins" ;
+    rdfs:comment "The qualified predetermined-tree 0.5.0-preview working-role host uses disabled task approval. Signed technical approval selects ready-to-push. The signed route rejects a request for approve-technical-with-gate-transition.",
+        "Schema 74 rejects inserts for that gated edge in the working-role event ledger. The migration leaves transition and lease views and previously stored rows intact. The default signed technical approval records one review, one role event and one notification, retires the technical lease and preserves exact receipt replay.",
+        "The local regression checks signed status, ready queue, stored rows and receipts on SQLite and workerd. It covers fresh schema 74 and persisted schema 73 upgrades with either an active technical review lease or a recorded technical approval." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowStagedDisabledApprovalFenceChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py> .
