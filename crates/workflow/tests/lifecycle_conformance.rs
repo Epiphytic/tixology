@@ -1,17 +1,21 @@
 const PREVIEW: &str = include_str!("fixtures/predetermined-tree-lifecycle.ttl");
+const CLAIM_PREVIEW: &str =
+    include_str!("../packages/predetermined-tree-lifecycle-claim-preview.ttl");
 
 #[cfg(not(feature = "workflow-role-preview"))]
 #[test]
 fn default_grammar_rejects_the_lifecycle_qualification_package() {
-    assert_eq!(
-        tixology_workflow::Package::parse_turtle(PREVIEW).unwrap_err(),
-        tixology_workflow::ValidationError::Schema
-    );
+    for source in [PREVIEW, CLAIM_PREVIEW] {
+        assert_eq!(
+            tixology_workflow::Package::parse_turtle(source).unwrap_err(),
+            tixology_workflow::ValidationError::Schema
+        );
+    }
 }
 
 #[cfg(feature = "workflow-role-preview")]
 mod preview {
-    use super::PREVIEW;
+    use super::{CLAIM_PREVIEW, PREVIEW};
     use std::collections::BTreeSet;
 
     use tixology_workflow::{
@@ -47,10 +51,20 @@ mod preview {
 
     #[test]
     fn staged_builder_expiry_returns_claimed_work_to_ready() {
-        let package = Package::parse_turtle(include_str!(
-            "../packages/predetermined-tree-lifecycle-claim-preview.ttl"
-        ))
-        .unwrap();
+        let package = Package::parse_turtle(CLAIM_PREVIEW).unwrap();
+        assert_eq!(
+            package.id(),
+            "https://tixology.dev/workflows/predetermined-tree-lifecycle-preview"
+        );
+        assert_eq!(package.version(), "0.4.0-preview");
+        assert_eq!(
+            package
+                .digest()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+            "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
+        );
         let claimed = iri("claimed");
         let controller = iri("hold-controller");
         let expiry = iri("expire-builder-claim");
@@ -118,7 +132,14 @@ mod preview {
 
     #[test]
     fn start_build_leaves_the_claimed_state() {
-        let package = Package::parse_turtle(PREVIEW).unwrap();
+        for source in [PREVIEW, CLAIM_PREVIEW] {
+            assert_start_build_requires_current_lease_and_evidence(
+                &Package::parse_turtle(source).unwrap(),
+            );
+        }
+    }
+
+    fn assert_start_build_requires_current_lease_and_evidence(package: &Package) {
         let start = iri("start-build");
         let claimed = iri("claimed");
         let accepted_requests = ["claim-11".to_owned()].into();
