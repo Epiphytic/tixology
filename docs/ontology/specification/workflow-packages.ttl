@@ -423,12 +423,14 @@ tx:workflowLifecycleQualification a tx:Capability ;
         "The typed evaluator compares the event revision with the current revision. A lease becomes active at its issue time and becomes inactive at its expiration time. For an active lease, the event must supply the same nonempty lease generation. An event must omit the lease generation when there is no active lease. A generation mismatch prevents transition selection.",
         "The versioned Turtle qualification fixture starts at design-scoped and ends at done. It has separate states for builder claim, start, and commit. It keeps ontology review and technical review as separate signed steps. The integration path uses ready-to-push, integrating and closeout-ready. The fixture has zero tix approval gates.",
         "The workflow-role-preview feature adds the freshEvent guard. A transition can require this guard to be true. The validator rejects a requirement for this guard to be false even if no requirement for it to be true is present. The evaluator that accepts only Boolean facts cannot set this guard." ;
-    rdfs:seeAlso tx:workflowBoundaryFixtureDeclarations,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
+        tx:workflowBoundaryFixtureDeclarations,
         tx:workflowLifecycleClaimPreviewConformanceChange,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowLifecycleQualificationChange,
         tx:workflowPluginQualification,
-        tx:workflowRoleHoldQualification ;
+        tx:workflowRoleHoldQualification,
+        tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl> ;
@@ -1256,12 +1258,16 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
     rdfs:comment "The working-role host uses the predetermined-tree 0.5.0-preview staged package. Its canonical package digest is e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91 and the admitted Turtle SHA-256 is 16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2. New explicit pins require the staged admission and separate working-role build qualification. Earlier staged pins retain their original digest, state and receipts.",
         "Signed builder claim and start bind the work revision, sequence, enrollment grant and active generation. A signed renewal binds the live grant, lease event, generation and effective deadline and can extend a live lease without changing its generation. A project administrator with read access to the tix can request expiry at the effective deadline. The typed unconfirmed hold receipt preserves the automatic system actor and records the administrator and signed event that first triggered it. Replay preserves that original trigger evidence. An expired pre-start claim can be replaced with a new generation.",
         "Artifact submission checks the patch checksum and binds the submitted artifact to the exact start and lease. Independent dispatch binds the immutable artifact event and checksum and preserves dispatch authority lineage. The ledger rejects authority lineage on other role events. The pin, role event and handoff notification commit in the same transaction. Authorized identical requests can recover original receipts. Changing a request under its existing actor key returns 409.",
+        "For the shipped 0.5.0-preview package, the evaluator uses the supplied facts to select resume for the independent hold controller from builder-hold-unconfirmed to ready. Resume requires resolvedHold evidence, ready phase prerequisites and an inactive lease. The resume event must omit the lease generation. In ready the resume event is unavailable. The evaluator denies a builder claim with the old lease generation and selects claimed for a fresh claim with the new generation.",
+        "The signed builder hold lifecycle requires separate qualification on native SQLite and local workerd. That qualification includes resume, exact receipt replay, lease settlement and denial of stale operations after resume.",
         "Ontology and technical approvals use separate stage-designated live grants and exact review leases for the same immutable artifact. Technical review binds the exact prior ontology approval. With task authorization disabled the technical approval advances the preview pin to ready-to-push. Scoped status readback exposes the next signed route and its required witnesses only when the caller is eligible. For an eligible reviewer, the decision step includes the lease event, generation and effective deadline, including a successful renewal of that generation.",
         "With schema 62, the candidate also permits signed review rejection and replacement enrollment for the same qualified pin. The eligible replacement builder can read the bound rejection findings when workflow status gives the next builder action after enrollment at the same work revision. Qualification for acknowledged hold and resume, enabled task authorization, integration, closeout and suggestion intake is pending." ;
-    rdfs:seeAlso tx:workflowLifecyclePreviewPackages,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
+        tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedBuilderRoleLedger,
         tx:workflowStagedWorkingRework,
-        tx:workflowStagedWorkingRolesPreviewChange ;
+        tx:workflowStagedWorkingRolesPreviewChange,
+        tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
@@ -1270,7 +1276,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0060_workflow_staged_working_roles.sql> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py> .
 
