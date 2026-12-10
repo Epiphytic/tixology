@@ -322,6 +322,7 @@ tx:verification a tx:Capability ;
         tx:nativePoolObserverSignerRestartability,
         tx:privateRunnerFleetRecovery,
         tx:profileRoadmapExecution,
+        tx:rustFormattingGateRepairChange,
         tx:qualifyReviewedRoleTransitionsBeforeRestart,
         tx:reviewedPullRequestIntegration,
         tx:stackIntegrationEvidenceVerification,

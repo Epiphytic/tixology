@@ -1926,14 +1926,40 @@ mod tests {
 
     #[test]
     fn neighborhood_command_accepts_scoped_checksum_arguments() {
-        use clap::Parser;
         use super::Options;
-        let command = ["tix", "neighborhood", "urn:fixture:root", "--predicate", "urn:fixture:link",
-                       "--direction", "both", "--depth", "2", "--page-size", "16", "--hash-only"];
+        use clap::Parser;
+        let command = [
+            "tix",
+            "neighborhood",
+            "urn:fixture:root",
+            "--predicate",
+            "urn:fixture:link",
+            "--direction",
+            "both",
+            "--depth",
+            "2",
+            "--page-size",
+            "16",
+            "--hash-only",
+        ];
         assert!(Options::try_parse_from(command).is_ok());
-        assert!(Options::try_parse_from(command.into_iter().chain(["--cursor","opaque"])).is_err());
-        assert!(Options::try_parse_from(["tix","neighborhood","urn:fixture:root","--depth","3"]).is_err());
-        assert!(Options::try_parse_from(["tix","neighborhood","urn:fixture:root","--page-size","0"]).is_err());
+        assert!(
+            Options::try_parse_from(command.into_iter().chain(["--cursor", "opaque"])).is_err()
+        );
+        assert!(
+            Options::try_parse_from(["tix", "neighborhood", "urn:fixture:root", "--depth", "3"])
+                .is_err()
+        );
+        assert!(
+            Options::try_parse_from([
+                "tix",
+                "neighborhood",
+                "urn:fixture:root",
+                "--page-size",
+                "0"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

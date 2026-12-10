@@ -107,7 +107,8 @@ impl Operation<'_> {
         revision: i64,
         next_owner: Option<&str>,
     ) -> Result<Option<Value>, Failure> {
-        let Some(ready) = self.latest_readiness(&node.id)?
+        let Some(ready) = self
+            .latest_readiness(&node.id)?
             .filter(|row| row["generation"] == generation)
         else {
             return Ok(None);
@@ -129,8 +130,11 @@ impl Operation<'_> {
              WHERE task_id = ?1 AND owner = ?2 AND claim_id = ?3 AND turn_id = ?4
                AND expires_at > ?5 LIMIT 1",
             &[
-                json!(node.id), ready["owner"].clone(), ready["claim_id"].clone(),
-                ready["turn_id"].clone(), json!(self.req.now),
+                json!(node.id),
+                ready["owner"].clone(),
+                ready["claim_id"].clone(),
+                ready["turn_id"].clone(),
+                json!(self.req.now),
             ],
         )?;
         if !active.is_empty() {
@@ -162,7 +166,10 @@ impl Operation<'_> {
             &[json!(id), json!(revision), json!(artifact_head)],
         )?;
         if !blocked.is_empty() {
-            return Err(Failure::new(409, "legacy review requires a new artifact head"));
+            return Err(Failure::new(
+                409,
+                "legacy review requires a new artifact head",
+            ));
         }
         Ok(())
     }
