@@ -5,10 +5,13 @@
 
 tx:history tx:includes tx:nativePoolDetachedReservationWakeChange .
 
-tx:nativePoolDetachedReservationWakeChange a tx:Change ;
+tx:nativePoolDetachedReservationWakeChange a tx:PullRequest ;
+    tx:number 241 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/241> ;
     tx:state "pending" ;
     rdfs:label "Recognize detached reassignment reservations during periodic supervision" ;
-    rdfs:comment "The product commit is 259875caf68f2cd45b7d452602a11b87028a7a45. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. This entry also records the updates to both repository ontology graphs.",
+    rdfs:comment "The product commit is 95c5371abe78b07ac1b9c7cd7e5231cfd9e0688f. Its base is the PR 237 merge 13b708a28ae2887ae5d730361796c1f88880b9c4. This entry also records the updates to both repository ontology graphs.",
         "The installed observer and sentry checked coordinator-reservation.json and missed detached-reassignment-reservation.json. The guardian already checked both. The 07:08 UTC wake and 07:09 UTC snapshot showed a Slot 3 role exit and missing supervisor during reserved recovery. The observer repeated the exit alert at 07:37:55, 07:39:38 and 08:38:52 UTC on December 10, 2026. The old Slot 3 receipt was terminal. The paired Slot 6 attempt stopped before intake. The matching reservations and one-use admission stayed under custody.",
         "The 10:31 UTC operations page had three pending proposals for the existing incident. The proposals record alert evidence and request independent review. They give no authority to retry a launch or change a reservation. The executor authentication prerequisite in signed incident turn 2262 still applies.",
         "The registered observer and sentry now use the detached marker to report unknown capacity and replace false slot alerts with detached_reassignment_reservation_unresolved. The marker check does not read its contents. An invalid file or a dangling symbolic link still prevents capacity credit. A second check after role or process evidence catches a marker that appeared during the sweep. The diagnostic includes physical Slot 6 without adding builder capacity or a builder role. The sentry can still act on an unrelated alert.",
