@@ -117,6 +117,84 @@ mod preview {
     }
 
     #[test]
+    fn expired_working_roles_require_an_unconfirmed_hold() {
+        let package = Package::parse_turtle(include_str!(
+            "../packages/predetermined-tree-lifecycle-working-preview.ttl"
+        ))
+        .unwrap();
+        let controller = iri("hold-controller");
+        let expiry = iri("expire-working-role");
+        let accepted_requests = ["started-6".to_owned()].into();
+        for (working, held) in [
+            ("in-progress", "builder-hold-unconfirmed"),
+            ("ontology-in-review", "ontology-in-review-hold-unconfirmed"),
+            (
+                "technical-in-review",
+                "technical-in-review-hold-unconfirmed",
+            ),
+            ("integrating", "integrating-hold-unconfirmed"),
+        ] {
+            let working = iri(working);
+            let state = SelectionState {
+                stage: &working,
+                revision: 4,
+                now: lease().expires_at,
+                last_event_at: 105,
+                last_sequence: 6,
+                lease: Some(lease()),
+                accepted_requests: &accepted_requests,
+            };
+            let event = SelectionEvent {
+                role: &controller,
+                event: &expiry,
+                kind: EventKind::Automatic,
+                revision: 4,
+                sequence: 7,
+                request_id: "working-expiry-7",
+                lease_generation: None,
+            };
+            let proof = &[Evidence::ResolvedHold].into();
+            let evaluate =
+                |state, event, proof: &_| package.evaluate_event(state, event, facts(), proof);
+            assert_eq!(
+                evaluate(state, event, proof).unwrap().next_state(),
+                iri(held)
+            );
+            assert_eq!(
+                evaluate(state, event, &BTreeSet::new()).unwrap_err(),
+                Denied::Evidence
+            );
+            assert_eq!(
+                evaluate(
+                    SelectionState {
+                        now: state.now - 1,
+                        ..state
+                    },
+                    SelectionEvent {
+                        lease_generation: Some(lease().generation),
+                        ..event
+                    },
+                    proof
+                )
+                .unwrap_err(),
+                Denied::Guard
+            );
+            assert_eq!(
+                evaluate(
+                    state,
+                    SelectionEvent {
+                        revision: 3,
+                        ..event
+                    },
+                    proof
+                )
+                .unwrap_err(),
+                Denied::Guard
+            );
+        }
+    }
+
+    #[test]
     fn start_build_leaves_the_claimed_state() {
         let package = Package::parse_turtle(PREVIEW).unwrap();
         let start = iri("start-build");
