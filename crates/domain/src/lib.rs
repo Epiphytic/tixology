@@ -746,6 +746,14 @@ fn dispatch_with_context(
                 .get_work_revision(id, revision)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", "intake-capabilities"]) if req.route == path => {
+            return Ok(Reply { status: 200, body: json!({"linked_intake":"rdf-neighborhood-v1"}) });
+        }
+        ("GET", ["tasks", id, "context", "linked"]) => {
+            return operation
+                .get_linked_claim_context(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, view @ ("context" | "intake")]) => {
             return operation
                 .get_claim_context(id, *view == "intake")

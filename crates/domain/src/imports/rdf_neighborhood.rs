@@ -404,6 +404,54 @@ impl Operation<'_> {
         self.rdf_neighborhood_page(self.parse()?, None)
     }
 
+    pub(crate) fn default_intake_rdf_root(&self, preferred: &[String]) -> Result<String, Failure> {
+        let ranges = read_ranges(self.read_branches()?)?;
+        let (sources, complete) = self.active_neighborhood_sources(&ranges, true)?;
+        let ranges = json!(json!(&ranges).to_string());
+        let ids = json!(json!(&sources).to_string());
+        for iri in preferred {
+            let named = NamedNodeRef::new(iri).map_err(|_| Failure::internal())?;
+            if !self
+                .query(
+                    include_str!("rdf_neighborhood_partitions.sql"),
+                    &[
+                        ids.clone(),
+                        json!(0),
+                        json!(named.to_string()),
+                        json!(""),
+                        json!(0),
+                        ranges.clone(),
+                        json!(1),
+                    ],
+                )?
+                .is_empty()
+            {
+                return Ok(iri.clone());
+            }
+        }
+        for revision in &sources {
+            if let Some(row) = self
+                .query(
+                    include_str!("rdf_neighborhood_default_root.sql"),
+                    &[json!(revision), ranges.clone()],
+                )?
+                .pop()
+            {
+                return row["entity"]
+                    .as_str()
+                    .and_then(|term| term.strip_prefix('<'))
+                    .and_then(|term| term.strip_suffix('>'))
+                    .map(str::to_owned)
+                    .ok_or_else(Failure::internal);
+            }
+        }
+        Err(if complete {
+            not_found()
+        } else {
+            unavailable_index()
+        })
+    }
+
     pub(crate) fn intake_rdf_neighborhood(
         &self,
         body: Value,
@@ -632,8 +680,12 @@ impl Operation<'_> {
                 id,actor,scope_key,query_key,source_revisions,initial_ranges,result_sha256,coverage_complete,expires_at
              )
              SELECT lower(hex(randomblob(32))),?1,?2,?3,?4,?5,?6,?7,?8
-             WHERE (SELECT count(*) FROM rdf_neighborhood_sessions)<64
-               AND (SELECT count(*) FROM rdf_neighborhood_sessions WHERE actor=?1)<8
+             WHERE (SELECT count(*) FROM rdf_neighborhood_sessions
+                    WHERE (scope_key GLOB 'intake-v1:*')=(?2 GLOB 'intake-v1:*'))<64
+               AND (SELECT count(*) FROM rdf_neighborhood_sessions WHERE actor=?1 AND (
+                       (?2 GLOB 'intake-v1:*' AND scope_key=?2)
+                       OR (?2 NOT GLOB 'intake-v1:*' AND scope_key NOT GLOB 'intake-v1:*')
+                   ))<CASE WHEN ?2 GLOB 'intake-v1:*' THEN 4 ELSE 8 END
              RETURNING id",
             &[json!(self.req.principal),json!(scope),json!(query),json!(sources),json!(ranges),
               json!(digest),json!(i64::from(complete)),json!(expires_at)],

@@ -214,3 +214,222 @@ fn linked_intake_cursor_pins_old_inline_heads_until_its_original_expiry() {
         .unwrap();
     assert!(!remains);
 }
+
+#[test]
+fn linked_intake_defaults_to_acknowledged_local_specification_before_indexed_project_subjects() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("preferred-spec", "/spec/repository/preferred/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"kind":"references","from_id":TASK,"to_id":"preferred-spec"}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/repository/",
+        "defaults",
+        "<urn:aaa:unrelated> <urn:fixture:label> \"other project subject\" .\n\
+         <urn:tixology:node:alpha:preferred-spec> <urn:tixology:relation:references> <urn:fixture:default-leaf> .\n\
+         <urn:fixture:default-leaf> <urn:fixture:label> \"linked\" .",
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+    let result = host.invoke(ROOT, "POST", LINKED_INTAKE, json!({}), 200);
+    let selection = &result["selection"];
+    assert_eq!(selection["root"], "urn:tixology:node:alpha:preferred-spec");
+    assert_eq!(
+        selection["predicates"],
+        json!(["urn:tixology:relation:references"])
+    );
+    assert_eq!(selection["depth"], 1);
+    assert_eq!(selection["direction"], "outgoing");
+    let entities = result["neighborhood"]["entities"].as_array().unwrap();
+    assert_eq!(entities[0]["iri"], "urn:tixology:node:alpha:preferred-spec");
+    assert_eq!(entities[1]["iri"], "urn:fixture:default-leaf");
+}
+
+#[test]
+fn linked_intake_recognizes_an_indexed_named_project_subject_without_a_forest_link() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":TASK}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/project/",
+        "indexed-default",
+        "<urn:fixture:project-root> <urn:fixture:label> \"Project root\" .",
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+    let result = host.invoke(ROOT, "POST", LINKED_INTAKE, json!({}), 200);
+    assert_eq!(result["selection"]["root"], "urn:fixture:project-root");
+    assert_eq!(
+        result["neighborhood"]["entities"][0]["iri"],
+        "urn:fixture:project-root"
+    );
+}
+
+#[test]
+fn classifies_linked_intake_reads_without_exempting_neighboring_mutations() {
+    assert!(tixology_domain::is_read_only("POST", LINKED_INTAKE));
+    for invalid in [
+        "/tasks/aaa-linked-intake/intake/linked/extra",
+        "/tasks/aaa-linked-intake/claim",
+        "/tasks//intake/linked",
+    ] {
+        assert!(!tixology_domain::is_read_only("POST", invalid));
+    }
+}
+
+#[test]
+fn linked_claim_cursors_have_their_own_capacity_and_are_fenced_by_generation() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":TASK}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/repository/",
+        "scoped-cursors",
+        "<urn:fixture:intake> <urn:fixture:related> <urn:fixture:leaf> .\n\
+         <urn:fixture:leaf> <urn:fixture:label> \"visible\" .",
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+    host.conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<64)
+         INSERT INTO rdf_neighborhood_sessions(
+             id,actor,scope_key,query_key,source_revisions,initial_ranges,result_sha256,coverage_complete,expires_at)
+         SELECT printf('other-%d',i),'unrelated','ordinary','other','[]','[]','other',1,400
+         FROM n;",
+    ).unwrap();
+    let input = json!({
+        "root":ROOT_IRI,"predicates":[RELATION],"direction":"outgoing","depth":1,"page_size":1
+    });
+    let mut first = Value::Null;
+    for _ in 0..4 {
+        let result = host.invoke(ROOT, "POST", LINKED_INTAKE, input.clone(), 200);
+        if first.is_null() {
+            first = result["neighborhood"]["cursor"].clone();
+        }
+    }
+    host.invoke(ROOT, "POST", LINKED_INTAKE, input.clone(), 429);
+
+    let mut continuation = input.clone();
+    continuation["cursor"] = first;
+    host.invoke(ROOT, "POST", LINKED_INTAKE, continuation.clone(), 200);
+    host.conn
+        .execute(
+            "UPDATE task_leases SET generation=lower(hex(randomblob(32))) WHERE task_id=?1",
+            [TASK],
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", LINKED_INTAKE, continuation, 409);
+    host.invoke(ROOT, "POST", LINKED_INTAKE, input, 200);
+}
+
+#[test]
+fn claim_next_negotiates_linked_live_intake_without_reloading_graph_bytes() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":TASK}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/project/",
+        "negotiated",
+        "<urn:fixture:project-root> <urn:fixture:label> \"Project root\" .",
+    );
+    let legacy = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+    assert_eq!(
+        legacy["intake"]["project_ontologies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    host.conn
+        .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read {
+                table_name: "import_graphs",
+                column_name: "document",
+                ..
+            }
+            | AuthAction::Read {
+                table_name: "rdf_part_content" | "rdf_stage_parts" | "rdf_publication_parts",
+                column_name: "turtle",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let linked = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+    assert_eq!(linked["claim_id"], legacy["claim_id"]);
+    assert_eq!(linked["revision"], legacy["revision"]);
+    assert_eq!(linked["context"]["rules"], legacy["context"]["rules"]);
+    assert_eq!(linked["context"]["project_ontologies"], json!([]));
+    assert_eq!(linked["intake"]["format"], "rdf-neighborhood-v1");
+    assert_eq!(
+        linked["intake"]["neighborhood"]["entities"][0]["iri"],
+        "urn:fixture:project-root"
+    );
+}

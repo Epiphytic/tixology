@@ -75,7 +75,8 @@ entries(kind, id, content) AS (
     SELECT 'notes', CAST(rowid AS TEXT), NULL FROM task_turn_updates WHERE task_id = ?1
     UNION ALL
     SELECT kind, item_id, content FROM task_revision_context snapshot
-    WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
+    WHERE task_id = ?1 AND revision = ?2
+      AND (?7=1 OR kind<>'project_ontologies') AND EXISTS (
         SELECT 1 FROM json_each(?3)
         WHERE substr(snapshot.path, 1, length(value)) = value
     )
@@ -113,6 +114,14 @@ impl Operation<'_> {
     }
 
     pub(super) fn linked_claim_intake(&self, id: &str) -> Result<Value, Failure> {
+        self.linked_claim_intake_query(id, self.parse()?)
+    }
+
+    pub(super) fn linked_claim_intake_query(
+        &self,
+        id: &str,
+        mut query: Value,
+    ) -> Result<Value, Failure> {
         let lease = self.owned_context_lease(id)?;
         let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
         let claim_id = crate::tasks::claim_id(token);
@@ -120,11 +129,51 @@ impl Operation<'_> {
         let expires_at = lease["expires_at"].as_i64().ok_or_else(Failure::internal)?;
         let revision = self.effective_work_revision(id)?;
         let binding = json!([id, claim_id, generation, revision]);
-        let neighborhood = self.intake_rdf_neighborhood(self.parse()?, &binding, expires_at)?;
+        if query.get("root").is_none() && query.is_object() {
+            if query.get("cursor").is_some() {
+                return Err(Failure::new(
+                    409,
+                    "repeat the linked intake selection to continue",
+                ));
+            }
+            let references = match revision {
+                Some(revision) => self.work_revision_content(id, revision)?["edges"].clone(),
+                None => json!([]),
+            };
+            let mut roots = references
+                .as_array()
+                .ok_or_else(Failure::internal)?
+                .iter()
+                .filter(|edge| edge["kind"] == "references")
+                .filter_map(|edge| edge["to_id"].as_str())
+                .map(|id| format!("urn:tixology:node:{}:{id}", self.project))
+                .collect::<Vec<_>>();
+            roots.sort_unstable();
+            roots.dedup();
+            roots.truncate(32);
+            query["root"] = json!(self.default_intake_rdf_root(&roots)?);
+        }
+        let features = query
+            .as_object_mut()
+            .ok_or_else(|| Failure::bad_request("invalid linked intake query"))?;
+        for (field, fallback) in [
+            ("predicates", json!(["urn:tixology:relation:references"])),
+            ("direction", json!("outgoing")),
+            ("depth", json!(1)),
+            ("page_size", json!(16)),
+        ] {
+            features.entry(field).or_insert(fallback);
+        }
+        let neighborhood = self.intake_rdf_neighborhood(query.clone(), &binding, expires_at)?;
+        let mut selection = query;
+        selection
+            .as_object_mut()
+            .expect("parsed object")
+            .remove("cursor");
         Ok(
             json!({"format":"rdf-neighborhood-v1","project":self.project,"ticket":id,
                   "claim_id":claim_id,"generation":generation,"revision":revision,
-                  "neighborhood":neighborhood}),
+                  "selection":selection,"neighborhood":neighborhood}),
         )
     }
 
@@ -134,7 +183,7 @@ impl Operation<'_> {
         token: &str,
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
-        let mut context = self.claim_context_page(id, token, cursor, None, true)?;
+        let mut context = self.claim_context_page(id, token, cursor, None, true, true)?;
         context["ticket"] = json!(id);
         context["claim_id"] = json!(crate::tasks::claim_id(token));
         Ok(context)
@@ -146,8 +195,32 @@ impl Operation<'_> {
         token: &str,
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
+        self.claim_context_mode(id, token, cursor, true)
+    }
+
+    pub(super) fn get_linked_claim_context(&self, id: &str) -> Result<Value, Failure> {
+        let cursor = context_cursor_parameter(&self.req.route)?;
+        let lease = self.owned_context_lease(id)?;
+        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
+        self.claim_context_mode(id, token, cursor, false)
+    }
+
+    pub(super) fn claim_context_mode(
+        &self,
+        id: &str,
+        token: &str,
+        cursor: Option<&str>,
+        include_ontologies: bool,
+    ) -> Result<Value, Failure> {
         let revision = self.effective_work_revision(id)?;
-        let mut context = self.claim_context_page(id, token, cursor, revision, false)?;
+        if revision.is_none() && !include_ontologies {
+            return Err(Failure::new(
+                409,
+                "resume the claim before reading linked assignment context",
+            ));
+        }
+        let mut context =
+            self.claim_context_page(id, token, cursor, revision, false, include_ontologies)?;
         let task = self.load_node(id)?;
         context["secrets"] = self.context_secret_catalog(&task.path)?;
         Ok(context)
@@ -182,6 +255,7 @@ impl Operation<'_> {
         cursor: Option<&str>,
         pinned_revision: Option<i64>,
         intake: bool,
+        include_ontologies: bool,
     ) -> Result<Value, Failure> {
         let task = self.load_node(id)?;
         let grants = self.effective_grants()?;
@@ -233,7 +307,11 @@ impl Operation<'_> {
             },
         ]);
         let cursor_for = |offset: usize| {
-            let material = json!([binding, offset, token]);
+            let material = if include_ontologies {
+                json!([binding, offset, token])
+            } else {
+                json!(["linked-assignment-v1", binding, offset, token])
+            };
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
         };
         let offset = context_offset(cursor, &cursor_for)?;
@@ -319,6 +397,7 @@ impl Operation<'_> {
                     json!(scopes.len()),
                     json!(PAGE_SIZE + 1),
                     json!(offset),
+                    json!(i64::from(include_ontologies)),
                 ],
             )?
         } else {
