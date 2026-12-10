@@ -242,19 +242,23 @@ tx:recoverNativeSlotAfterDetachedSuccessor a tx:Capability ;
         "The recovery command checks each other enrolled ordinary slot in the roster. It refuses recovery if the selected enrollment uses the original slot signer. This check applies when the other slot has no active supervisor.",
         "The recovery command checks the old lease expiry, binding, signer, and process exit. It makes sure the old checkout is clean. It compares the checkout head with the specified commit. For review recovery, the signed status for the same tix and path must be awaiting_review. The command reads the detached submission receipt with the successor signer.",
         "For review recovery, the command checks the sequence and stored row hash of the stale run_end record. Both recovery paths use the installed guardian's ordinary turn journal settlement check. They preserve the old queue, journals and checkout.",
+        "For review and held recovery, the command creates the private destination loop directory with mode 0700 after it writes both exclusive launch reservations and before it calls the idle launcher. If the loop path already exists at creation, the command stops before launch and keeps both reservations and the existing path.",
         "The --check option takes an exclusive lock on the existing guardian.lock through a read-only file descriptor. If the file is missing, the command fails without creating it. A successful check returns evidence without creating reservations, an admission record or a loop directory, and without starting a supervisor.",
         "The recovery command uses the guardian builder roster to identify all ordinary slots. An ordinary slot cannot be the destination, even when it is idle. An invalid roster prevents recovery. A guardian with no roster support and no roster file has three ordinary slots." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/168/files>,
         tx:nativePoolDetachedSuccessorRecoveryChange,
         tx:nativePoolHeldReassignmentLoopInitializationChange,
+        tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:ordinaryDetachedWorkerHandoff,
         tx:recoverNativeSlotAfterDetachedHold ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/native-pool/detached_reassignment.py#L495>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/agent-turn/scripts/worker_loop.py#L23>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py> ;
     tx:partOf tx:recoverExpiredReassignedNativeCheckout ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L127>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L260>,
+        <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133> .
 
 tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
     rdfs:label "Start an isolated native claim wait after a verified successor hold" ;
@@ -262,16 +266,18 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
         "The operator supplies the SHA-256 digests for all retained terminal activity records. A read-only SQLite snapshot must give one to 128 nonaccepted records, with one record per run and no overflow. Each record must be an undelivered run_end with reason action_stale_claim, for a different tix and generation from the expired predecessor. The record must have an accepted registration and run_start for the same run, enrolled worktree, origin, project and retired signer. The digest covers the stale queue record, run fields, registration and run_start.",
         "For each run, signed reads under the retired signer must give a completed tix with no active claim, a matching completion owner and generation, and the complete ordered signed action history and exact binding. The local accepted events must match the signed records in order, including the original run_start. The proof rejects a page that reports additional records and confirms the exact undelivered run_end is absent. The completion time must be at or after the run start and at or before the check time. The command checks the status again and reads the local proof again after the signed reads. Missing or changed evidence prevents recovery. The command preserves the activity rows and their delivery state. The ordinary guardian activity gate still treats the undelivered records as unsettled.",
         "For a launch, the command writes matching exclusive reservations on the original slot and destination. It then checks the hold, journals, activity, ledger, reservations and local slot evidence again. A failed recheck leaves the reservations in place and prevents launch.",
-        "After both reservation readbacks, the held recovery command creates the destination loop directory with mode 0700 before it calls the idle launcher. An existing loop path prevents recovery. If the path appears after the last absence check, directory creation fails. The command keeps both reservations and the conflicting path and stops before admission.",
+        "The held recovery command completes the final evidence checks and reads both reservations again before it creates the private destination loop directory. A directory creation failure stops the command before admission.",
         "The reservations store only the digest of the one-use launch token. The roster-aware launcher requires the matching token and creates an exclusive admission record. It removes the token from the environment before it starts the worker. Reuse of the authorization fails. The existing slot launch lock stays held across exec." ;
     rdfs:seeAlso tx:boundHostActivity,
         tx:nativePoolHeldReassignmentLoopInitializationChange,
+        tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolTerminalActivityReattachmentChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/integrations/native-pool/detached_reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/integrations/agent-turn/scripts/worker_loop.py#L23> ;
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/native-pool/detached_reassignment.py#L495>,
+        <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/agent-turn/scripts/worker_loop.py#L23> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedSuccessor ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L136>,
         <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_terminal_activity.py> .
 
 tx:rejectedDetachedReviewRecovery a tx:Capability ;
@@ -811,19 +817,23 @@ tx:recoverExpiredReassignedNativeCheckout a tx:Capability ;
         "The guardian checks the prior binding, process exit, checkout and local delivery records before it starts a fresh claim wait. An unreadable or inconsistent check stops recovery.",
         "The native pool guardian records the process start time and signed lease expiry for the original claim. After expiry, the guardian checks the signed status for the same tix and path. A live claim with a different signer and generation permits further checks.",
         "The rollover plan binds the successor claim and Git target. Rollover uses that plan to continue after an interruption following the checkout change.",
+        "When a detached release permits isolated recovery, the operator prepares the private destination loop directory before the idle launcher starts. The worker loop checks ownership and permissions and locks the directory before it can wait for a claim.",
         "The detached reattachment installer stages an exact private before and after source snapshot. Rollback restores the immediate predecessor bytes, file modes and file presence, and refuses active reservations or unrelated source drift." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>,
         tx:claimResume,
         tx:nativePoolExpiredReassignedCheckoutChange,
+        tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolRolloverReleaseReceipt,
         tx:observeNativeBoundHostLiveness,
         tx:ordinaryDetachedWorkerHandoff,
         tx:recoverNativeSlotAfterDetachedSuccessor,
         tx:settleAcknowledgedSelectorArchive ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/native-pool/detached_reassignment.py#L495> ;
     tx:partOf tx:supervisedWorkerLoop ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L127> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
     rdfs:label "Release the ordinary builder after an acknowledged handoff" ;

@@ -2484,24 +2484,28 @@ tx:history tx:includes tx:nativePoolHeldReassignmentLoopInitializationChange .
 
 tx:nativePoolHeldReassignmentLoopInitializationChange a tx:PullRequest ;
     tx:number 214 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:158fc53b0f6d78f82e18817bf597f5b73c948554 ;
+    tx:mergedAt "2026-12-10T07:11:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/214> ;
     rdfs:label "fix(pool): initialize the held reassignment loop" ;
     rdfs:comment "Signed incident turn 2253 records the PR 207 held recovery attempt. The authorized preflight verified the immutable hold, enrolled signer and terminal activity records 1640 and 2101. The isolated supervisor exited before claim intake because slot-6/loop was missing. The failed destination and both one-use reservations stayed under custody.",
-        "Draft PR 214 creates the private loop directory after the held recovery command checks both reservations and the signed and local evidence again. It stops if another process creates the path before directory creation. Both reservations stay in place. The --check option opens the existing guardian lock in read-only mode.",
-        "The change keeps the immutable hold receipt, exact terminal activity proof, ordinary turn journal check and one-use admission. The original checkout, journals and activity records stay in place. Validation of the corrected startup uses a staged runtime." ;
+        "PR 214 added private loop directory creation after the held recovery command checks both reservations and the signed and local evidence again. It stops if another process creates the path before directory creation. Both reservations stay in place. The --check option opens the existing guardian lock in read-only mode.",
+        "The change keeps the immutable hold receipt, exact terminal activity proof, ordinary turn journal check and one-use admission. The original checkout, journals and activity records stay in place. Validation of the corrected startup uses a staged runtime.",
+        "Signed incident turn 2255 records that the second guarded live attempt created the private loop directory. The separate Codex command-executor signing preflight stopped the supervisor before claim intake. Both reservations and the one-use admission stayed under custody. Live recovery remains pending." ;
     tx:affects tx:recoverNativeSlotAfterDetachedHold,
         tx:recoverNativeSlotAfterDetachedSuccessor,
         tx:repositoryOntologies ;
     tx:evidence commit:e49b35865c1900e4852e99d45942cf6b11431759,
-        commit:79b02a08c1c033e745323116dadf97b6e0d6b7d5,
+        commit:158fc53b0f6d78f82e18817bf597f5b73c948554,
         <https://github.com/Epiphytic/tixology/pull/214>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2252> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2252>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2254> ;
     tx:follows tx:nativePoolTerminalActivityReattachmentChange ;
     tx:verification "Before the fix, the staged regression failed with FileNotFoundError at worker loop startup. The regression uses the real worker_loop.serve entry to check, open and lock the directory. It replaces run_worker with a fixture that exits before claim I/O. The test checks mode 0700, ownership and one-use admission.",
         "Four focused tests passed at the product head. They cover staged startup, a loop path that appears after the last absence check, loss of the signed receipt after reservation and --check with or without an existing guardian lock.",
         "The SQLite signed operator and installer suite passed all 23 cases. The staged terminal activity suite passed all 13 cases. The upgrade rehearsal used exact installed source copies, verified that the prior installer snapshot rejects a different installer revision, and demonstrated byte and mode equality after the new installer rollback." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
 
@@ -2510,9 +2514,49 @@ tx:initializeLoopAfterHeldRecoveryChecks a tx:Decision ;
     rdfs:comment "Keep the absence check for the destination loop path. Create the directory after both reservation readbacks and before the idle launcher starts. If directory creation fails, keep both reservations and stop before admission. Open the existing guardian lock in read-only mode for --check." ;
     tx:affects tx:recoverNativeSlotAfterDetachedHold,
         tx:recoverNativeSlotAfterDetachedSuccessor ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/integrations/native-pool/detached_reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/native-pool/detached_reassignment.py#L495>,
+        <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133> ;
     tx:recordedIn tx:nativePoolHeldReassignmentLoopInitializationChange .
+
+tx:history tx:includes tx:nativePoolReviewedReassignmentLoopInitializationChange .
+
+tx:nativePoolReviewedReassignmentLoopInitializationChange a tx:PullRequest ;
+    tx:number 215 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/215> ;
+    rdfs:label "fix(pool): initialize the reviewed reassignment loop" ;
+    rdfs:comment "Draft PR 215 uses the actual PR 214 merge as its base. PR 214 created the loop directory only for held recovery. Review recovery reached worker_loop.serve with no loop directory. PR 215 moves directory creation to the launch step that both paths use.",
+        "The review and held tests use the real worker_loop.serve and run_worker functions. The tests replace the CLI calls and the executor preflight with fixtures. The worker opens and locks the directory, then reaches the simulated claim-next --wait call. The fixture checks ownership, mode 0700 and temporary claim directory removal.",
+        "The tests check that --check creates no loop directory, reservation or admission record. They compare the retained bundle, ledger, identity record and activity database byte for byte. The held path still checks the signed evidence and uses one-use admission.",
+        "A separate local check found that the provider wrapper's ordinary-roster guard rejects detached slots 4 and 6 under three- and five-builder rosters respectively. The rollover patch uses the same guard. PR 215 covers loop directory startup in the local fixture. Live recovery remains pending." ;
+    tx:affects tx:recoverExpiredReassignedNativeCheckout,
+        tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor,
+        tx:repositoryOntologies ;
+    tx:evidence commit:158fc53b0f6d78f82e18817bf597f5b73c948554,
+        commit:aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6,
+        <https://github.com/Epiphytic/tixology/pull/215>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/deploy/native-pool/builder-roster.patch#L13>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/deploy/native-pool/builder-roster.patch#L203> ;
+    tx:follows tx:nativePoolHeldReassignmentLoopInitializationChange ;
+    tx:verification "For RED, use git archive to make a temporary copy of product commit aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6. From the source repository, use git show 158fc53b0f6d78f82e18817bf597f5b73c948554:integrations/native-pool/detached_reassignment.py to replace only the operator file in the copy. In the copy, run python3 -B -m unittest qa.test_native_pool_detached_reassignment.Recovery.test_isolated_recovery_and_duplicate_refusal qa.test_native_pool_detached_reassignment.Recovery.test_review_recovery_refuses_loop_created_after_reservations. The first test fails with FileNotFoundError at directory.stat(). The second test reports FileExistsError not raised. Both results occur with staged and installed plugin scripts.",
+        "For GREEN, restore the product operator file. Run python3 -B -m unittest qa.test_native_pool_detached_reassignment qa.test_native_pool_detached_reassignment_installer qa.test_native_pool_builder_roster.BuilderRosterTests. Each run passed 26 tests and skipped two cases that require a disposable signed host.",
+        "For staged tests, unset DETACHED_RECOVERY_TEST_PLUGIN. For installed tests, set CODEX_HOME to a fresh private test directory. From the product checkout, run codex plugin marketplace add \"$PWD\". Run codex plugin add agent-turn@tixology --json. Compare the installed tree with integrations/agent-turn. Set DETACHED_RECOVERY_TEST_PLUGIN to installedPath from the installation result. Repeat the test command." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L127>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L260>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_builder_roster.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:initializeLoopAfterDetachedRecoveryReservations a tx:Decision ;
+    rdfs:label "Create the private loop directory for both detached recovery paths" ;
+    rdfs:comment "Write both exclusive launch reservations before directory creation. For held recovery, complete the final evidence checks before directory creation. Create the directory before the idle launcher starts. If the destination loop path appears after the absence check, keep the conflicting path and both reservations and stop the launch." ;
+    tx:affects tx:recoverExpiredReassignedNativeCheckout,
+        tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/native-pool/detached_reassignment.py#L495>,
+        <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L130> ;
+    tx:recordedIn tx:nativePoolReviewedReassignmentLoopInitializationChange .
 
 tx:history tx:includes tx:nativePoolSlotThreeIdleRecoveryDispositionChange .
 

@@ -501,7 +501,7 @@ def recover(guardian, options, now):
                     or any(path.is_symlink() or json.loads(path.read_text()) != evidence
                            for path in (marker, destination_marker))):
                 raise ValueError("reserved slot evidence changed before launch")
-            (destination / "loop").mkdir(mode=0o700)
+        (destination / "loop").mkdir(mode=0o700)
         return guardian.start_idle(destination, options.destination_slot, isolated)
 
     pid = launch_once(marker, evidence, lambda: launch_once(destination_marker, evidence, launch))
