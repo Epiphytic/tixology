@@ -1100,3 +1100,43 @@ tx:withdrawUnreadableCapturedMirrorSource a tx:Decision ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2171> ;
     tx:recordedIn tx:rdfMirrorCaptureChange ;
     tx:supersedes tx:stopMirrorCaptureOnSourceVisibilityLoss .
+
+tx:history tx:includes tx:scopedRdfRetrievalChange .
+
+tx:scopedRdfRetrievalChange a tx:Change ;
+    rdfs:label "Add scoped RDF find, follow and explain operations" ;
+    rdfs:comment "Add signed retrieval requests and CLI commands. Identify the readable source revision for each row. Return a named target that the caller can follow into other readable files. Use the neighborhood read permissions and cursor storage." ;
+    tx:affects tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:scopedRdfRetrieval ;
+    tx:evidence commit:6f72efbecfd768672428b09ee69d81e5420f6da1,
+        commit:9e5a9d8d367b34beb84c880b7b54d5c2368824db,
+        commit:9d760d91fe88f2c36d7cb2e5e0a54ab4c06e145d,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#core-phase-contracts>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-2f200b0f146a2b0af4985012215802e6be69fff255bd3783910ca452ea3c81e2> ;
+    tx:follows tx:rdfNeighborhoodChange,
+        tx:externalRecordReferencesChange ;
+    tx:verification "The local suite compared signed CLI results from fresh native SQLite and local workerd. The Engineering reader read the tix external reference, found its decision and followed its citation to a separate memo file. The legal source and a partition with an unreadable node did not enter the visible response. The suite paged through 256 of 257 visible edges. It checked cursor replay, stale cursors after replacement and revocation.",
+        "The pinned 549-triple Geas export traced the competing positions to exact passages and compared their source digests. After a retraction, the signed historical read returned a graph equivalent to the original. The 20 warm CLI find samples gave p50 and p95 of 23.80 ms and 43.37 ms on native SQLite and 11.05 ms and 40.00 ms on local workerd.",
+        "The local release CLI build and both host builds passed. Nineteen RDF neighborhood authority tests, the read-only route test and the CLI request shape test passed. The regression tests first showed the missing link target, the exact literal mismatch and the incorrect query route classification." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_retrieval.py> ;
+    tx:workItem "tixology-epk" .
+
+tx:explainRdfAssertionsFromTheirSourceRevisions a tx:Decision ;
+    rdfs:label "Read citation edges from the source revisions of the assertion" ;
+    rdfs:comment "Include a citation edge on the subject only if its readable source revision also contains the selected assertion. Check read authority for each citation edge. Use its named target to read evidence from another readable source." ;
+    tx:affects tx:scopedRdfRetrieval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_retrieval.py> ;
+    tx:recordedIn tx:scopedRdfRetrievalChange .
+
+tx:matchRdfRetrievalTermsInTheAssertionIndex a tx:Decision ;
+    rdfs:label "Match exact RDF terms in their stored form" ;
+    rdfs:comment "Parse the object argument as an RDF term. Compare its stored index representation. Keep the separate transport encoding for staged transfers." ;
+    tx:affects tx:scopedRdfRetrieval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs> ;
+    tx:recordedIn tx:scopedRdfRetrievalChange .
