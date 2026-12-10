@@ -82,7 +82,7 @@ def replace_rejected_round(send, context):
     send("POST", PROJECT + "/tasks/provision", grant_body, actor=2, status=403)
     replacement = send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201)
     assert send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201) == replacement
-    altered_scope = {**grant_body["workflow_rework"], "rejection_event_id": "lost-or-stale-review"}
+    altered_scope = {**grant_body["workflow_rework"], "rejection_event_id": json.loads(start_raw)["event_id"]}
     send("POST", PROJECT + "/tasks/provision", {**grant_body, "workflow_rework": altered_scope},
          actor=6, status=409)
     replacement_grant = next(item["id"] for item in replacement["grants"] if item["actions"] == ["claim"])
