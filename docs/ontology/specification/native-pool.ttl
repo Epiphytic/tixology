@@ -373,7 +373,8 @@ tx:detachedReleaseReceiptByClaim a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/detached_release_upgrade.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3e8b129cecf1f8ec256b960b9de667afc386cda6/crates/native/src/store.rs#L775>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/detached_release_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:detachedReviewRoleEnrollment a tx:Capability ;
