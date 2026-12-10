@@ -1,0 +1,91 @@
+--- a/launch.py
++++ b/launch.py
+@@ -3,9 +3,13 @@
+ from plugin_runtime import resolve, detached_archive
+ from builder_roster import LEGACY_COUNT, builder_numbers, lock_launch
+-from detached_reassignment import launch_slot
++from detached_reassignment import LAUNCH_TOKEN, launch_slot
++from held_provider import LOCK_FD, authorize_launch, publish_supervisor
+ root=Path(__file__).parent
+ slot=root/f'slot-{sys.argv[1]}'
+ ordinary=builder_numbers(root)
+-number=launch_slot(root,slot,ordinary)
++held=LAUNCH_TOKEN in os.environ
++if held and '--preflight-only' in sys.argv[2:]:
++    raise ValueError('held admission requires the supervised loop')
++number=None if held else launch_slot(root,slot,ordinary)
+ socket=Path(os.environ['TIXOLOGY_SESSION_SOCKET']).resolve()
+ codex_home,installed,structured=resolve(root,slot)
+@@ -30,4 +34,6 @@
+ archive=detached_archive(root,slot,installed)
+ env={**os.environ,'CODEX_HOME':str(codex_home)}
++env.pop(LOCK_FD,None)
++env.pop(LAUNCH_TOKEN,None)
+ env.pop('TIXOLOGY_HANDOFF_CHECKPOINTS',None)
+ env.pop('TIXOLOGY_HANDOFF_CHECKPOINT_MAX_BYTES',None)
+@@ -43,4 +49,8 @@
+ command=[sys.executable,str(launcher),'--loop',str(slot/'loop'),'--',worker,'-a','never','exec','-m','gpt-6.2-sol','--json','--enable','network_proxy','--disable','apps']
+ if archive is not None: config.append('approval_policy="never"')
++if held:
++    reservation=authorize_launch(root,slot,env['TIXOLOGY_TURN_BINARY'],launcher.parent)
++    number=launch_slot(root,slot,ordinary)
++    command[4:4]=['--max-tickets','1','--expected-signer',reservation['signer']]
+ for line in config: command.extend(('-c',line))
+ command.append(prompt)
+@@ -54,4 +64,6 @@
+     raise SystemExit(0)
+ if number>LEGACY_COUNT:
++    if held:
++        os.umask(0o077)
+     lock=lock_launch(slot)
+     if number not in ordinary and os.path.lexists(slot/'supervisor.pid'):
+@@ -61,3 +73,5 @@
+     pid.write_text(str(os.getpgrp())+'\n')
+     pid.replace(slot/'supervisor.pid')
++    if held:
++        env[LOCK_FD]=publish_supervisor(slot,reservation,lock)
+ os.execve(sys.executable,command,env)
+--- a/bin/codex
++++ b/bin/codex
+@@ -13,7 +13,8 @@
+ slot=workspace.parent
+ sys.path.insert(0,str(pool))
+-from builder_roster import admitted_slot
++from held_provider import LOCK_FD, admit_wrapper, run_rollover
+ if workspace.name!='work':
+     raise SystemExit('current directory is not an enrolled builder worktree')
+-admitted_slot(pool,slot)
++arguments=sys.argv[1:]
++held_lock=admit_wrapper(pool,slot,arguments)
+ git_dir=Path(subprocess.check_output(['git','rev-parse','--absolute-git-dir'],text=True).strip())
+@@ -31,7 +32,10 @@
+     writables=(*writables,archive)
+ filesystem='permissions.tix-native-pool.filesystem={' + ','.join(f'{json.dumps(str(path))}="write"' for path in writables) + '}'
+-arguments=sys.argv[1:]
+ if arguments[:3]==['-a','never','exec']:
+-    subprocess.run([sys.executable,str(pool/'rollover.py'),str(slot)],check=True)
++    run_rollover([sys.executable,str(pool/'rollover.py'),str(slot)],held_lock)
++if held_lock is not None:
++    os.close(held_lock)
++    os.environ.pop(LOCK_FD,None)
++if arguments[:3]==['-a','never','exec']:
+     arguments[3:3]=['-c',filesystem]
+     if (slot/'plugin-runtime.json').is_file():
+--- a/rollover.py
++++ b/rollover.py
+@@ -13,5 +13,5 @@
+ from detached_release import receipt_matches_checkout, signed_release
+ import expired_reassignment as expiry
+-from builder_roster import admitted_slot
++from held_provider import admit_rollover
+
+ root = Path(__file__).resolve().parent
+@@ -21,6 +21,6 @@
+ slot = Path(sys.argv[1]).resolve()
+ workspace = slot / 'work'
+-admitted_slot(root, slot)
+-binding_file = Path(os.environ['TIXOLOGY_TURN_BINDING']).resolve()
++held_binding = admit_rollover(root, slot)
++binding_file = held_binding or Path(os.environ['TIXOLOGY_TURN_BINDING']).resolve()
+ if binding_file.parent.parent != slot / 'loop':
+     raise SystemExit('binding is outside the worker slot')

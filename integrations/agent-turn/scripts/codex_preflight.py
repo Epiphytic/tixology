@@ -2,12 +2,35 @@
 
 from collections import Counter
 import json
+import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import threading
 
 from intake import WORKER_BOOTSTRAP
 from turn_binding import read_binding
+
+
+def native_launch_fds(host, env=None):
+    """Carry only the isolated native provider's launch lock to its wrapper."""
+    environment = os.environ if env is None else env
+    value = environment.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
+    if value is None:
+        return ()
+    wrapper = Path(host[0])
+    work = Path.cwd()
+    if (not re.fullmatch(r"[3-9]|[1-9][0-9]{1,8}", value) or work.name != "work"
+            or wrapper != work.parent.parent / "bin/codex"):
+        raise ValueError("invalid native held provider descriptor")
+    fd = int(value)
+    info = os.fstat(fd)
+    lock = (work.parent / "launch.lock").lstat()
+    if (not stat.S_ISREG(lock.st_mode) or lock.st_uid != os.getuid()
+            or not os.path.samestat(info, lock)):
+        raise ValueError("invalid native held provider lock")
+    return (fd,)
 
 
 class SigningPreflightBlocked(ValueError):
@@ -169,6 +192,7 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
         with subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, encoding="utf-8", env=env,
+            pass_fds=native_launch_fds(host, env),
         ) as process:
             timed_out = threading.Event()
 

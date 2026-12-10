@@ -129,3 +129,74 @@ Roster upgrades and rollback publish only the declared operator files. A backup 
 
 Follow the [native pool plugin cutover procedure](plugin-cutover.md) to
 install the operator patch and switch one enrolled worker at a time.
+
+## Stage the held provider repair
+
+Use this package only for an independently approved held reassignment to an
+isolated slot. The authorization file applies to one destination, original
+slot, predecessor ticket, generation, signer, and release operation. Use these
+same values for the supervised recovery. The ordinary builder roster stays
+in force.
+
+Active Slot 5 pins the original shared `launch.py` and `bin/codex` bytes.
+Wait for signed settlement before a live installation.
+Wait for the Slot 5 supervisor to exit.
+Stop the guardian before you change the shared files.
+Stop all other pool supervisors before you change the shared files.
+Keep the pool stopped during installation and rollback. Reconcile the destination's
+previous supervised attempt before running the installer. Keep the prior
+admission, reservation, and supervisor records as incident evidence.
+
+Prepare an authorization JSON object with the fields below. Use the full
+approved values. Keep the file private.
+
+| Field | Value |
+| --- | --- |
+| `destination` | Exact isolated slot name |
+| `original_slot` | Original roster slot number |
+| `ticket` | Predecessor ticket ID |
+| `generation` | Predecessor claim generation |
+| `signer` | Retired signer's public key |
+| `operation` | Approved release operation ID |
+| `binary` | Absolute canonical path of the approved scoped tix binary |
+| `transport` | Object with the SHA-256 digests of the reviewed `agent-launch.py` and `codex_preflight.py`, keyed by file name |
+
+Prepare a second JSON object. Use the names `launch.py`, `bin/codex`, and
+`rollover.py` as keys. Set each value to the SHA-256 digest from the
+independently reviewed source-only preimage. Use the approved installed
+agent-turn source with the two transport digests in the authorization. The
+held launcher checks both files before it consumes the launch authorization.
+
+Install or resume the installation with the same arguments.
+
+```sh
+python3 deploy/native-pool/install-held-provider.py "$POOL_ROOT" \
+  --authorization "$HELD_AUTHORIZATION" --preimages "$HELD_PREIMAGES"
+```
+
+The installer preserves the modes of the shared source files. It installs
+the helper, the destination authorization, and the rollback record with mode
+`0600`. The installer rejects changes outside the saved installation state.
+The first held launch requires the paired reservations and the consumed
+one-use admission. It permits one startup probe, one bound probe, and one
+rollover for the signed claim. The wrapper closes the launch lock descriptor
+before it starts the Codex binary.
+
+After signed settlement and reconciliation of the destination records, use
+the same authorization with `--rollback` to restore the original bytes and
+modes. Use the rollback record even if the approved scoped binary is gone.
+
+```sh
+python3 deploy/native-pool/install-held-provider.py "$POOL_ROOT" \
+  --authorization "$HELD_AUTHORIZATION" --rollback
+```
+
+Verify the installer and the provider entry points with the approved
+source-only fixture. Put the fixture in the checkout.
+Use a fresh disposable plugin installation.
+The test uses a local fake executor and a fake claim command.
+
+```sh
+python3 -B qa/test_native_pool_held_wrapper.py --source "$SOURCE_ONLY_POOL" \
+  --plugin "$DISPOSABLE_AGENT_TURN" -v
+```

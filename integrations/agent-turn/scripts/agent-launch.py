@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from activity import begin_host
-from codex_preflight import require_bound_claim_read, signing_preflight, worker_command
+from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
 from intake import (
@@ -79,14 +79,16 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         capture_stdout = activity is not None and capture_commands(activity_host, env)
     child = None
     try:
-        fds = ()
+        fds = native_launch_fds(command, env) if runner == "--attached-host" else ()
+        if runner == "--supervised-loop" and os.environ.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
+            fds = native_launch_fds(command[command.index("--") + 1:])
         if binding is not None:
             heartbeat = LeaseHeartbeat(binary, env, binding)
             read_fd, write_fd = os.pipe()
             gate_read, gate_write = os.pipe()
             env = {**env, ATTACHED_FD: str(write_fd), START_GATE_FD: str(gate_read)}
             env.pop("TIXOLOGY_LEASE_TOKEN", None)
-            fds = (write_fd, gate_read)
+            fds += (write_fd, gate_read)
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
             env=env, pass_fds=fds, stdout=subprocess.PIPE if capture_stdout else None,
