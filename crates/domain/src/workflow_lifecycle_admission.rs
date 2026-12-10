@@ -3,7 +3,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Failure, Operation, workflow_artifacts::valid_sha256, workflow_registry::LIFECYCLE_PHASE_DIGEST,
+    Failure, Operation,
+    workflow_artifacts::valid_sha256,
+    workflow_registry::{LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, staged_lifecycle_digest},
 };
 
 // These values configure a qualification build. They do not attest its provenance.
@@ -62,7 +64,7 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
             include_str!("../../workflow/packages/predetermined-tree-lifecycle-preview.ttl"),
             "0f19db30b88a900fd8de808a762e6ef271a6287b996d0d54d338b3b14fd00db7",
         ),
-        "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63" => (
+        LIFECYCLE_CLAIM_DIGEST => (
             include_str!("../../workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl"),
             "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641",
         ),
@@ -78,7 +80,7 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
 impl Operation<'_> {
     /// Only the predetermined tree has a lifecycle intake adapter.
     pub(super) fn lifecycle_pin_digest(&self, digest: &str) -> Result<bool, Failure> {
-        if digest != LIFECYCLE_PHASE_DIGEST {
+        if !staged_lifecycle_digest(digest) {
             return Ok(false);
         }
         let staged = self

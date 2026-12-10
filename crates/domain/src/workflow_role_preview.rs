@@ -21,8 +21,12 @@ use crate::{
 mod build_dispatch;
 mod builder_ready;
 mod builder_wake;
+mod staged_claim;
+pub(super) use staged_claim::{
+    CLAIM_TRANSITION as STAGED_CLAIM_TRANSITION, EXPIRY_TRANSITION as STAGED_EXPIRY_TRANSITION,
+};
 
-pub(super) use build_dispatch::{ARTIFACT_COMMITTED, build_dispatch_transition};
+pub(super) use build_dispatch::{ARTIFACT_COMMITTED, START_BUILD, build_dispatch_transition};
 pub use builder_wake::{expire_due_builder_wakes, next_builder_wake_deadline};
 
 const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
@@ -41,6 +45,8 @@ struct LeaseClaim {
     role: String,
     enrollment_grant_id: String,
     expected_generation: i64,
+    #[serde(default, deserialize_with = "staged_claim::read_optional_sequence")]
+    expected_sequence: Option<u64>,
     lease_seconds: i64,
     idempotency_key: String,
 }
@@ -480,6 +486,14 @@ impl Operation<'_> {
             || input.role != BUILDER
         {
             return Err(Failure::bad_request("invalid builder lease request"));
+        }
+        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
+            return self.claim_staged_builder(&node, &input);
+        }
+        if input.expected_sequence.is_some() {
+            return Err(Failure::bad_request(
+                "expected_sequence requires a staged workflow claim",
+            ));
         }
         let binding = self.preview_binding(
             id,

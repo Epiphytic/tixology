@@ -17,8 +17,8 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
     workflow_packages::{StoredWorkflowPackage, preview_host_required},
     workflow_registry::{
-        AdapterFamily, LIFECYCLE_PHASE_DIGEST, PHASE_INTAKE, family_for_digest, lifecycle_step,
-        qualified_family,
+        AdapterFamily, LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, PHASE_INTAKE,
+        family_for_digest, lifecycle_step, qualified_family, staged_lifecycle_digest,
     },
     workflow_reviews::Review,
 };
@@ -61,7 +61,9 @@ const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
     from_state, to_state, actor, event_id, work_revision, recorded_at";
 
 fn public_receipt(mut receipt: Value) -> Value {
-    if receipt["workflow_digest"] == LIFECYCLE_PHASE_DIGEST
+    if receipt["workflow_digest"]
+        .as_str()
+        .is_some_and(staged_lifecycle_digest)
         && let Some((_, sequence)) = receipt["transition"].as_str().and_then(lifecycle_step)
     {
         receipt["sequence"] = json!(sequence);
@@ -82,22 +84,35 @@ pub(super) fn digest_json(domain: &[u8], value: &Value) -> String {
 
 impl Operation<'_> {
     pub(super) fn workflow_receipts(&self, id: &str) -> Result<Vec<Value>, Failure> {
-        Ok(self
+        let mut receipts: Vec<Value> = self
             .query(
                 &format!(
                     "SELECT {PUBLIC_RECEIPT} FROM workflow_transition_receipts
                       WHERE task_id = ?1 ORDER BY recorded_at,
-                        CASE WHEN digest = ?2 AND transition = ?3 THEN 1 ELSE 2 END, transition"
+                        CASE WHEN digest IN (?2, ?3) AND transition = ?4 THEN 1 ELSE 2 END, transition"
                 ),
                 &[
                     json!(id),
                     json!(LIFECYCLE_PHASE_DIGEST),
+                    json!(LIFECYCLE_CLAIM_DIGEST),
                     json!(PHASE_INTAKE),
                 ],
             )?
             .into_iter()
             .map(public_receipt)
-            .collect())
+            .collect();
+        if receipts
+            .first()
+            .is_some_and(|receipt| receipt["workflow_digest"] == LIFECYCLE_CLAIM_DIGEST)
+        {
+            receipts.extend(self.query(
+                "SELECT task_id, transition, digest AS workflow_digest, from_state, to_state,
+                        actor, event_id, work_revision, recorded_at, sequence
+                 FROM workflow_staged_role_events WHERE task_id = ?1 ORDER BY sequence",
+                &[json!(id)],
+            )?);
+        }
+        Ok(receipts)
     }
 
     pub(super) fn apply_workflow_event(&self, id: &str) -> Result<Value, Failure> {
@@ -107,7 +122,7 @@ impl Operation<'_> {
         }
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
-        let lifecycle = step.workflow_digest == LIFECYCLE_PHASE_DIGEST;
+        let lifecycle = staged_lifecycle_digest(&step.workflow_digest);
         if lifecycle {
             #[cfg(not(feature = "workflow-role-preview"))]
             return Err(preview_host_required());
@@ -802,7 +817,7 @@ impl Operation<'_> {
         let checkpoints = self.query(
             "SELECT transition, actor, recorded_at, idempotency_key FROM workflow_transition_receipts
              WHERE task_id = ?1 AND digest = ?2 LIMIT 3",
-            &[json!(id), json!(LIFECYCLE_PHASE_DIGEST)],
+            &[json!(id), json!(step.workflow_digest)],
         )?;
         if checkpoints.len() > 2
             || checkpoints.iter().any(|receipt| {
