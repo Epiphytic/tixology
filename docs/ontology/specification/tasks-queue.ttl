@@ -90,16 +90,19 @@ tx:claimedTicketRevisions a tx:Capability ;
     rdfs:comment "Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.",
         "An authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.",
         "Signed revision reads show proposal_generation for a coordinator proposal. An effective proposal with the current claim generation supplies evidence that the lease holder acknowledged that revision.",
-        "Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events." ;
+        "Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.",
+        "For a staged 0.5.0-preview tix, schema 67 supplies completion evidence for the exact revision from the staged closeout record. The read gives the closer, completion time, closeout event, integration event, merge commit and attempt." ;
     rdfs:seeAlso tx:boundClaimEnrollmentProof,
         tx:proposeOutboundGitHubMirror,
         tx:rejectedDetachedReviewRecovery,
+        tx:workflowStagedTerminalCloseout,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_integration_preview/closeout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/crates/domain/src/workflow_role_preview/staged_working/closeout.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0011_claim_revisions.sql> ;
     tx:partOf tx:tasks ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/claimed_revisions.rs>,
@@ -110,7 +113,8 @@ tx:claimedTicketRevisions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py> .
 
 tx:handoff a tx:Capability ;
     rdfs:label "Atomic scoped handoff and reassignment" ;
@@ -214,6 +218,7 @@ tx:proposeAcceptedPhaseGates a tx:Capability ;
 tx:queue a tx:Capability ;
     rdfs:label "Ordered ready queue and atomic claims" ;
     rdfs:comment "A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.",
+        "On schema 67, a direct dependency on a staged 0.5.0-preview tix stays blocked after signed integration reconciliation. Signed staged closeout produces the ordinary completion that satisfies the dependency.",
         "GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
         tx:deterministicClaimConformanceChange,
@@ -226,11 +231,13 @@ tx:queue a tx:Capability ;
         tx:queueRecoveryGuidance,
         tx:taskPriority,
         tx:workflowLegacyFencing,
+        tx:workflowStagedTerminalCloseout,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
     tx:partOf tx:tasks ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
@@ -238,7 +245,8 @@ tx:queue a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py> .
 
 tx:tasks a tx:Capability ;
     rdfs:label "Agent tix handoff and leasing" ;

@@ -2559,7 +2559,9 @@ tx:nativePoolHeldReassignmentLoopInitializationChange a tx:PullRequest ;
 
 tx:nativePoolHeldProviderExecutorAdmissionChange a tx:PullRequest ;
     tx:number 216 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:abab2fe538ef19d29ff3d3536f6014a718b597d4 ;
+    tx:mergedAt "2026-12-10T08:26:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/216> ;
     rdfs:label "fix(pool): preserve held admission through the provider executor" ;
     rdfs:comment "Slot 3 recovery has priority. Signed incident turn 2255 records that the live attempt on merged PR 214 created the private loop in Slot 6 and failed the Codex command-executor signing preflight before a claim. Both reservations and the consumed admission stayed under custody.",

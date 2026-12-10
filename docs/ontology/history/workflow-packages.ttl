@@ -3282,7 +3282,8 @@ tx:workflowStagedIntegrationReconciliationChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/219> ;
     rdfs:label "feat(workflow): reconcile a signed staged merge" ;
     rdfs:comment "Product revision b7f50e8eda3accf403c46c6c4028d79c88d7076a is based on 46a13bf92a0f61186b66a553d6de9de7fb206c76. Schema 66 adds the signed staged integration adapter for the existing qualified predetermined-tree 0.5.0-preview pin. The adapter uses the existing transition selector. It advances to closeout-ready and leaves the tix open. This change also records the updates to both repository ontology graphs.",
-        "Signed terminal closeout, changed-head invalidation, a new integration claim after expiry, and CLI collection of staged GitHub evidence are pending. The complete W2a lifecycle and managed activation still require qualification." ;
+        "At the PR 219 merge, signed terminal closeout, changed-head invalidation, a new integration claim after expiry, and CLI collection of staged GitHub evidence were pending. The complete W2a lifecycle and managed activation still required qualification." ;
+    rdfs:seeAlso tx:workflowStagedTerminalCloseoutChange ;
     tx:affects tx:migrations,
         tx:repositoryOntologies,
         tx:workflowLifecycleQualification,
@@ -3307,3 +3308,43 @@ tx:bindStagedIntegrationToApprovedTargetAndClaim a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/migrations/0066_workflow_staged_integration.sql> ;
     tx:follows tx:bindStagedWorkingRolesToExactWitnesses ;
     tx:recordedIn tx:workflowStagedIntegrationReconciliationChange .
+
+tx:history tx:includes tx:workflowStagedTerminalCloseoutChange .
+
+tx:workflowStagedTerminalCloseoutChange a tx:PullRequest ;
+    tx:number 222 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/222> ;
+    rdfs:label "feat(workflow): close out a signed staged integration" ;
+    rdfs:comment "The draft product revision is 2897bbee4019ef59960f21bfc1dcbfa3206ae9d9. Its exact base is 13c156f04209d699dc58f1f1745b00b7001b6a1b, the PR 221 merge. This base includes PR 218 and the schema 66 reconciliation from PR 219. Schema 67 applies the existing closeout-ready to done transition for the same predetermined-tree 0.5.0-preview pin. This change also updates both repository ontology graphs.",
+        "Qualification of historical grant ancestry across deployment projection changes is pending. Changed-head return to rework, a replacement integration claim after expiry, and CLI collection of staged GitHub evidence remain pending. Full W2a acceptance and managed activation require separate qualification." ;
+    tx:affects tx:claimedTicketRevisions,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:2897bbee4019ef59960f21bfc1dcbfa3206ae9d9,
+        commit:13c156f04209d699dc58f1f1745b00b7001b6a1b,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/crates/domain/src/workflow_role_preview/staged_working/closeout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
+    tx:follows tx:workflowStagedIntegrationReconciliationChange ;
+    tx:verification "The recorded signed RED run used the schema 66 predecessor from PR 219. Native SQLite and local workerd reached closeout-ready after reconciliation and returned HTTP 400 for the exact signed closeout request. The later base commits did not change domain code or migrations.",
+        "The recorded signed GREEN runs passed on fresh schema 67 stores and after upgrade from schema 66 on both local hosts. Both hosts accepted a separate closer designated after reconciliation. They accepted the stored approval after revocation of the maintainer grant. They rejected changes to the reconciliation evidence and refused revoked grants, grants with incorrect scope, and the original reconciler trying to act as closer. The tests used synthetic GitHub evidence.",
+        "Both hosts rolled back the terminal event and completion when the notification write failed. After loss of the reply and restart, the same request returned the original receipt. An exact repeat returned the same bytes. The stored result had one closeout record, one terminal event and one notification. Revision readback showed the same closeout and integration event IDs. A direct dependent became ready after completion.",
+        "Both default hosts returned HTTP 404 for the staged closeout write and kept the stored workflow readback. Both qualified hosts preserved the earlier staged integration evidence and replayed a legacy terminal receipt byte for byte after upgrade." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindStagedCloseoutToStoredReconciliation a tx:Decision ;
+    rdfs:label "Bind staged closeout to stored reconciliation" ;
+    rdfs:comment "Use the stored signed reconciliation as the evidence for closeout. Require a live task-scoped approval grant for a separately designated integrator. Check the actor and grant lineage against the reconciler and the other recorded roles. Use the retired integration lease as evidence of reconciliation. Allow designation after reconciliation so a tix from schema 66 can close. Commit the exact terminal event, ordinary completion and notification together." ;
+    tx:affects tx:migrations,
+        tx:queue,
+        tx:workflowStagedTerminalCloseout ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/crates/domain/src/workflow_role_preview/staged_working/closeout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
+    tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim ;
+    tx:recordedIn tx:workflowStagedTerminalCloseoutChange .

@@ -41,7 +41,9 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
 
 tx:repositoryOntologyChecksumPublicationChange a tx:PullRequest ;
     tx:number 221 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:13c156f04209d699dc58f1f1745b00b7001b6a1b ;
+    tx:mergedAt "2026-12-10T08:33:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/221> ;
     rdfs:label "fix(ontology): verify publication with signed checksums" ;
     rdfs:comment "The product commit is 037d53923346ad4f838a3f6ba96bc0caeda88b3f. The base is the PR 216 merge abab2fe538ef19d29ff3d3536f6014a718b597d4. This entry also records the review of both repository ontology graphs.",
@@ -62,7 +64,7 @@ tx:repositoryOntologyChecksumPublicationChange a tx:PullRequest ;
         "Local log checksum-first-signed-host-qualification.txt records the signed Native SQLite and local workerd runs of qa/repository_history_publication.py with synthetic 8,191, 8,192, 8,193 and 8,277 statement inputs. Both runs exited 0. Both checked first publication, read-only replay with no writes, mutable drift repair and refusal of an incompatible legacy history checksum. Both recovered after a lost part response at 8,193 statements and a lost commit response at 8,277 statements. Native times were 6.33, 5.65, 10.60 and 11.65 seconds in that order. Local workerd times were 6.12, 4.85, 8.80 and 8.59 seconds.",
         "The local signed qualification used HEAD 46a13bf92a0f61186b66a553d6de9de7fb206c76 with the product patch. Its binary diff SHA-256 is 610532626c9e7db9630b3efb09f2aefb5d280f56ac1628320f5797d73021bdca. The same SHA-256 identifies the binary diff from the PR 221 base to the product commit.",
         "The separate local workerd exact-tree check used the committed ontology imports at 46a13bf92a0f61186b66a553d6de9de7fb206c76. First publication sent 202 requests with 178 writes. Read-only replay sent 9 requests with 0 writes. The publisher downloaded zero graph payload bytes in both phases. The test then downloaded Turtle in a separate readback and checked graph isomorphism. History had 12,181 triples, vocabulary had 60 and specification had 5,350.",
-        "The pinned schema 54 to 55 upgrade and live infrastructure were outside the recorded run. The local qualification records 97 passing deployment tests and 2 passing repository ontology tests. Use cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." ;
+        "A separate pinned legacy upgrade test later reused persisted schema 54 input with the legacy CLI checksum fixed. Both signed native SQLite and local workerd passed against the product tree with migrations through 66. The fixture checked old CLI multipart resume, signed export equality, rollback, and checksum-first publication and replay. Live infrastructure remained outside these runs. The local qualification records 97 passing deployment tests and 2 passing repository ontology tests. Use cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/tests/test_publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/qa/repository_history_publication.py>,
         <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/qa/tests/repository_ontology.rs> ;
