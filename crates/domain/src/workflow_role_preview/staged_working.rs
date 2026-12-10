@@ -11,6 +11,7 @@ use crate::{
 
 use super::build_dispatch::BuildStart;
 
+mod renewals;
 mod reviews;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
 

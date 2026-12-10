@@ -511,7 +511,12 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         (
             "POST",
-            ["tasks", _, "workflow", "leases" | "review-leases"]
+            [
+                "tasks",
+                _,
+                "workflow",
+                "leases" | "review-leases" | "lease-renewals",
+            ]
             | [
                 "tasks",
                 _,
@@ -902,6 +907,8 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "leases"] => operation.claim_preview_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "lease-renewals"] => operation.renew_working_role_lease(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)

@@ -39,7 +39,7 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, prepare=None):
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -83,6 +83,22 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, prepa
              "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
     started = json.loads(start_raw)
+    if renew:
+        renewal_route = workflow + "/lease-renewals"
+        renewal = {
+            "idempotency_key": "builder-renew", "workflow_digest": DIGEST,
+            "expected_revision": revision, "expected_state": BUILD + "in-progress",
+            "role": BUILD + "builder", "grant_id": grant, "lease_generation": lease["generation"],
+            "lease_event_id": lease["event_id"], "expected_expires_at": lease["expires_at"], "lease_seconds": 180,
+        }
+        send("POST", renewal_route, renewal, actor=2, status=403)
+        send("POST", renewal_route, {**renewal, "expected_expires_at": lease["expires_at"] - 1}, actor=3, status=409)
+        renewed_raw = send("POST", renewal_route, renewal, actor=3, raw=True)
+        renewed = json.loads(renewed_raw)
+        assert renewed["generation"] == lease["generation"] and renewed["expires_at"] > lease["expires_at"]
+        assert send("POST", renewal_route, renewal, actor=3, raw=True) == renewed_raw
+        send("POST", renewal_route, {**renewal, "lease_seconds": 190}, actor=3, status=409)
+        send("POST", renewal_route, {**renewal, "idempotency_key": "old-expiration"}, actor=3, status=409)
     patch = artifact(1)
     submit = {**commit_body(DIGEST, revision, grant, lease, patch, "commit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
@@ -155,11 +171,12 @@ def main():
     parser.add_argument("--working", action="store_true")
     parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--reclaim", action="store_true")
+    parser.add_argument("--renew", action="store_true")
     args = parser.parse_args()
 
     def exercise(send):
-        if args.working or args.reviews or args.reclaim:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim)
+        if args.working or args.reviews or args.reclaim or args.renew:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew)
         return stage_working_package(send)
     signer = build_signer()
     results = []
