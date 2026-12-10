@@ -1,3 +1,14 @@
+-- Remove linked claim context before restoring the RDF and task tables.
+DROP TRIGGER IF EXISTS rdf_inline_claim_head_update;
+DROP TRIGGER IF EXISTS rdf_inline_claim_head_delete;
+DROP TRIGGER IF EXISTS rdf_inline_claim_unpin;
+DROP INDEX IF EXISTS rdf_linked_claim_reference_index;
+DROP INDEX IF EXISTS rdf_inline_claim_pins;
+DROP TABLE IF EXISTS rdf_linked_claim_link_gaps;
+DROP TABLE IF EXISTS rdf_linked_claim_context;
+ALTER TABLE task_revision_context DROP COLUMN inline_archive_id;
+DROP TABLE IF EXISTS rdf_inline_claim_archive;
+
 -- Remove mirror queue rows before the retained RDF publications they pin.
 DROP TABLE IF EXISTS rdf_mirror_delivery;
 DROP TABLE IF EXISTS rdf_mirror_snapshots;
@@ -11,6 +22,8 @@ DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 DROP TRIGGER IF EXISTS workflow_working_pin_guard;
 DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
 DROP TRIGGER IF EXISTS workflow_working_legacy_key_guard;
+DROP TRIGGER IF EXISTS workflow_working_ontology_resume_guard;
+DROP VIEW IF EXISTS workflow_working_ontology_expiries;
 DROP VIEW IF EXISTS workflow_working_current_enrollments;
 DROP TABLE IF EXISTS workflow_working_rework_enrollments;
 DROP TRIGGER IF EXISTS workflow_working_rework_provision_no_insert;

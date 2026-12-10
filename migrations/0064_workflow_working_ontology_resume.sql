@@ -1,4 +1,3 @@
--- Assign the migration ordinal after the D2 and M2 migrations are integrated.
 DROP TRIGGER workflow_hold_authority_guard;
 CREATE TRIGGER workflow_hold_authority_guard BEFORE INSERT ON workflow_hold_authority
 WHEN EXISTS (SELECT 1 FROM workflow_hold_authority WHERE grant_id = NEW.grant_id)

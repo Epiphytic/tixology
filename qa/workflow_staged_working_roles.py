@@ -1,14 +1,21 @@
-"""Verify signed staged working-role qualification on disposable SQLite and workerd."""
+"""Verify signed staged working-role qualification on disposable SQLite and workerd.
+
+For --resume-hold, build the predecessor hosts from d58f004c73ecce50e373778a50ee70758c10e506.
+Build both revisions with workflow-role-preview and TIXOLOGY_LIFECYCLE_WORKING_ROLES=1.
+Use the synthetic build values in workflow_lifecycle_first_event.QUALIFICATION.
+Supply default builds with --default-native-bin and --default-worker-config to check the route gate.
+"""
 
 import argparse
 from contextlib import closing, contextmanager
 import json
+import os
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep, time_ns
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from test_lifecycle_staged_admission import WORKING_DIGEST as DIGEST, WORKING_SOURCE_FILE
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
@@ -22,6 +29,10 @@ from signing import OPERATOR, build_signer
 from workflow_hold_preview import CONTROLLER, DELEGATOR, cli_hold
 
 PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
+HELD = BUILD + "ontology-in-review-hold-unconfirmed"
+RESUME_NAME = "ontology-in-review-hold-resume-unconfirmed-transition"
+PREDECESSOR_SCHEMA = 63  # d58f004c (PR203)
+RESUME_SCHEMA = 64
 
 
 def stage_working_package(send, *, allow_pin=False, previous_pin=None):
@@ -418,6 +429,40 @@ def record_ontology_expiry(send, task, workflow, claim, review, lease, committed
                 expiry_route=expiry_route, expiry=expiry, expired_raw=expired_raw)
 
 
+def ontology_resume_request(expiry, expired_raw, lease, artifact_event):
+    return dict(sorted({
+        "idempotency_key": "resume-ontology",
+        "workflow_digest": expiry["workflow_digest"],
+        "expected_revision": expiry["expected_revision"],
+        "expected_state": HELD,
+        "expected_sequence": expiry["expected_sequence"] + 1,
+        "hold_grant_id": "hold-control",
+        "hold_event_id": json.loads(expired_raw)["event_id"],
+        "lease_generation": lease["generation"],
+        "artifact_event_id": artifact_event,
+    }.items()))
+
+
+def held_evidence(send, context):
+    status = send("GET", context["workflow"])
+    assert status["workflow"]["state"] == HELD
+    assert send("POST", context["expiry_route"], context["expiry"], raw=True) == context["expired_raw"]
+    assert send("GET", context["artifact_route"], actor=4, raw=True) == context["escrow"]
+    return {field: status[field] for field in ("workflow", "receipts", "work_revision")}
+
+
+def check_resume_schema(state, expected):
+    with closing(sqlite3.connect(project_db(state))) as conn:
+        actual = schema_version(conn)
+        assert actual == expected, f"expected schema {expected}, got {actual}"
+        objects = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema")}
+        for name in ("workflow_working_ontology_expiries", "workflow_working_ontology_resume_guard"):
+            assert (name in objects) == (expected == RESUME_SCHEMA), name
+        assert "rdf_mirror_delivery" not in objects
+        assert "accepted_by" not in {row[1] for row in conn.execute("PRAGMA table_info(rdf_mirror_events)")}
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def resume_ontology_hold(send, run_cli, *, task, workflow, claim, review, lease, artifact_event,
                          artifact_route, escrow, expiry_route, expiry, expired_raw):
     node = workflow.removesuffix("/workflow")
@@ -446,13 +491,11 @@ def resume_ontology_hold(send, run_cli, *, task, workflow, claim, review, lease,
         send("POST", PROJECT + "/workflow/hold-authority", {"task": task, "grant": grant})
     send("POST", PROJECT + "/grants/revoked-hold-control/revoke")
 
-    held = BUILD + "ontology-in-review-hold-unconfirmed"
     route = workflow + "/working-role-resume"
-    name = "ontology-in-review-hold-resume-unconfirmed-transition"
-    transition = BUILD + name
+    transition = BUILD + RESUME_NAME
     expired = json.loads(expired_raw)
     sequence = review["expected_sequence"] + 1
-    check_state("ontology-in-review-hold-unconfirmed", sequence - 1, name)
+    check_state("ontology-in-review-hold-unconfirmed", sequence - 1, RESUME_NAME)
     status = run_cli(7, "status", task) if run_cli else send("GET", workflow, actor=7)
     step = next(item for item in status["steps"] if item["transition"] == transition)
     assert step["unavailable"] is None and step["route"] == route.removeprefix(PROJECT), step
@@ -468,17 +511,10 @@ def resume_ontology_hold(send, run_cli, *, task, workflow, claim, review, lease,
         assert denied["unavailable"] == "independent_hold_controller_required"
         assert {"route", "hold_event_id", "grant_id", "artifact_event_id"}.isdisjoint(denied)
 
-    body = dict(sorted({
-        "idempotency_key": "resume-ontology",
-        "workflow_digest": status["workflow"]["digest"],
-        "expected_revision": status["work_revision"],
-        "expected_state": held,
-        "expected_sequence": sequence,
-        "hold_grant_id": step["grant_id"],
-        "hold_event_id": step["hold_event_id"],
-        "lease_generation": step["lease_generation"],
-        "artifact_event_id": step["artifact_event_id"],
-    }.items()))
+    body = ontology_resume_request(expiry, expired_raw, lease, artifact_event)
+    assert step["grant_id"] == body["hold_grant_id"]
+    assert status["workflow"]["digest"] == body["workflow_digest"]
+    assert status["work_revision"] == body["expected_revision"]
     send("POST", route, body, status=403)
     send("POST", route, {**body, "hold_grant_id": "reviewer-hold-control"}, actor=4, status=403)
     send("POST", route, {**body, "hold_grant_id": "intake-hold-control"}, actor=2, status=403)
@@ -569,7 +605,7 @@ def check_prior_state(send, state, before):
     assert send("GET", node, actor=3) == pin
     assert send("POST", node + "/attempts/1/start", body, actor=3, raw=True) == receipt
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == 62
+        assert schema_version(conn) == latest_schema_version()
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     return earlier
 
@@ -581,6 +617,8 @@ def main():
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--predecessor-native-bin", type=Path)
     parser.add_argument("--predecessor-worker-config", type=Path)
+    parser.add_argument("--default-native-bin", type=Path, help="Native build without workflow-role-preview")
+    parser.add_argument("--default-worker-config", type=Path, help="Worker build without workflow-role-preview")
     parser.add_argument("--working", action="store_true")
     parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--reclaim", action="store_true")
@@ -595,6 +633,8 @@ def main():
     args = parser.parse_args()
     if args.cli_bin and not args.resume_hold:
         parser.error("--cli-bin requires --resume-hold")
+    if (args.default_native_bin or args.default_worker_config) and not args.resume_hold:
+        parser.error("default build checks require --resume-hold")
     if args.resume_hold and any((args.rework_stage, args.expire, args.reclaim, args.renew, args.rollback)):
         parser.error("--resume-hold runs its own expiry and restart scenario")
     if args.expire and (args.reclaim or args.renew or args.reviews or args.rework_stage or args.resume_hold):
@@ -602,6 +642,13 @@ def main():
 
     if (args.predecessor_native_bin or args.predecessor_worker_config) and not (args.working or args.rework_stage or args.resume_hold):
         parser.error("predecessor qualification requires --working, --rework-stage or --resume-hold")
+    if args.resume_hold:
+        for selected, predecessor_bin in (
+            (args.host in ("native", "both"), args.predecessor_native_bin),
+            (args.host in ("workerd", "both"), args.predecessor_worker_config),
+        ):
+            if selected and not predecessor_bin:
+                parser.error("--resume-hold requires the selected host's d58f004c predecessor build")
 
     def predecessor(send, state):
         if not args.rework_stage:
@@ -612,25 +659,32 @@ def main():
             assert schema_version(conn) == 61
         return context
 
-    def resume_on_host(host, state, options, old_options):
-        context = None
-        if old_options:
-            with host(state, crash_on_exit=True, **old_options) as origin:
-                send = request(origin, signer)
-                context = builder_to_independent_dispatch(send, reviews=True, resume_hold=True)
-                held = send("GET", context["workflow"])
-                assert held["workflow"]["state"] == BUILD + "ontology-in-review-hold-unconfirmed"
-                assert all("route" not in step for step in held["steps"])
-            with closing(sqlite3.connect(project_db(state))) as conn:
-                assert schema_version(conn) == 62
+    def resume_on_host(host, state, options, old_options, default_options):
+        with host(state, crash_on_exit=True, **old_options) as origin:
+            send = request(origin, signer)
+            context = builder_to_independent_dispatch(send, reviews=True, resume_hold=True)
+            held = held_evidence(send, context)
+            workflow = context["workflow"]
+            route = workflow + "/working-role-resume"
+            body = ontology_resume_request(
+                context["expiry"], context["expired_raw"], context["lease"], context["artifact_event"],
+            )
+        check_resume_schema(state, PREDECESSOR_SCHEMA)
+        with host(state, crash_on_exit=True, **old_options) as origin:
+            send = request(origin, signer)
+            assert held_evidence(send, context) == held
+            (step,) = send("GET", workflow, actor=4)["steps"]
+            assert step["transition"] == BUILD + RESUME_NAME
+            assert step["unavailable"] == "missing_adapter" and "route" not in step, step
+            send("POST", route, body, actor=4, status=404)
+            assert held_evidence(send, context) == held
+        check_resume_schema(state, PREDECESSOR_SCHEMA)
+        print(f"{host.__name__}: PR203 held at schema 63 and denied resume after restart", flush=True)
+
         with host(state, crash_on_exit=True, **options) as origin:
             send = request(origin, signer)
-            if context is None:
-                context = builder_to_independent_dispatch(send, reviews=True, resume_hold=True)
-            else:
-                migrated = send("GET", context["workflow"])
-                for field in ("workflow", "receipts", "work_revision"):
-                    assert migrated[field] == held[field]
+            assert held_evidence(send, context) == held
+            check_resume_schema(state, RESUME_SCHEMA)
 
             def run_cli(actor, *parts):
                 return cli_hold(args.cli_bin, origin, state.parent, actor, *parts, project=PROJECT)
@@ -641,16 +695,33 @@ def main():
             for method, route, body, actor, expected in replays:
                 assert send(method, route, body, actor=actor, raw=True) == expected
             _, resume_route, body, _, _ = replays[1]
+        if default_options:
+            with host(state, **default_options) as origin:
+                send = request(origin, signer)
+                # The same controller and body can replay on the preview host.
+                send("POST", resume_route, body, actor=7, status=404)
+            check_resume_schema(state, RESUME_SCHEMA)
+            print(f"{host.__name__}: default build denied the signed schema 64 resume replay")
+        with host(state, **options) as origin:
+            send = request(origin, signer)
+            assert send("POST", resume_route, body, actor=7, raw=True) == replays[1][-1]
             send("POST", PROJECT + "/grants/hold-control/revoke")
             send("POST", resume_route, body, actor=7, status=404)
             workflow = resume_route.removesuffix("/working-role-resume")
             assert len(send("GET", workflow)["receipts"]) == len(snapshots[-1][1])
         with closing(sqlite3.connect(project_db(state))) as conn:
-            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
             assert conn.execute("SELECT COUNT(*) FROM workflow_working_artifacts").fetchone() == (1,)
             assert conn.execute("SELECT COUNT(*) FROM workflow_working_unconfirmed_holds").fetchone() == (1,)
             assert conn.execute("SELECT COUNT(*) FROM workflow_working_role_events WHERE transition = ?",
-                                (BUILD + "ontology-in-review-hold-resume-unconfirmed-transition",)).fetchone() == (1,)
+                                (BUILD + RESUME_NAME,)).fetchone() == (1,)
+            previous = context["lease"]["generation"]
+            assert conn.execute(
+                "SELECT generation, holder, grant_id FROM workflow_working_role_leases "
+                "WHERE task_id = ? AND role = ? ORDER BY generation",
+                (context["task"], BUILD + "ontology-reviewer"),
+            ).fetchall() == [(generation, ONTOLOGY, context["claim"]["review_grant_id"])
+                             for generation in (previous, previous + 1)]
+        check_resume_schema(state, RESUME_SCHEMA)
         return snapshots
 
     def exercise(send, state, prior):
@@ -661,7 +732,7 @@ def main():
             assert before["receipts"][-1]["event_id"] == prior["review"]["lease_event_id"]
             result = replace_rejected_round(send, prior)
             with closing(sqlite3.connect(project_db(state))) as conn:
-                assert schema_version(conn) == 62
+                assert schema_version(conn) == latest_schema_version()
                 assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
             return result
         previous_pin = check_prior_state(send, state, prior) if prior else None
@@ -671,7 +742,7 @@ def main():
                                                      rework_stage=args.rework_stage)
             if args.rework_stage:
                 with closing(sqlite3.connect(project_db(state))) as conn:
-                    assert schema_version(conn) == 62
+                    assert schema_version(conn) == latest_schema_version()
                     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
             return result
         return stage_working_package(send)
@@ -679,6 +750,9 @@ def main():
     results = []
     with TemporaryDirectory(prefix="workflow-staged-working-roles-") as temp:
         root = Path(temp)
+        os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
+        os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(root / "registry")
+        os.environ["WRANGLER_LOG_PATH"] = str(root / "logs")
         if args.host in ("native", "both"):
             state = root / "sqlite"
             previous = None
@@ -687,8 +761,9 @@ def main():
                     previous = predecessor(request(origin, signer), state)
             options = {"executable": args.native_bin, "workflow_role_preview": True}
             if args.resume_hold:
-                old = {**options, "executable": args.predecessor_native_bin} if args.predecessor_native_bin else None
-                results.append(resume_on_host(native, state, options, old))
+                old = {**options, "executable": args.predecessor_native_bin}
+                default = {"executable": args.default_native_bin} if args.default_native_bin else None
+                results.append(resume_on_host(native, state, options, old, default))
             else:
                 with native(state, **options) as origin:
                     results.append(exercise(request(origin, signer), state, previous))
@@ -701,8 +776,9 @@ def main():
                     previous = predecessor(request(origin, signer), state)
             options = {"config": args.worker_config, "workflow_role_preview": True}
             if args.resume_hold:
-                old = {**options, "config": args.predecessor_worker_config} if args.predecessor_worker_config else None
-                results.append(resume_on_host(worker, state, options, old))
+                old = {**options, "config": args.predecessor_worker_config}
+                default = {"config": args.default_worker_config} if args.default_worker_config else None
+                results.append(resume_on_host(worker, state, options, old, default))
             else:
                 with worker(state, **options) as origin:
                     results.append(exercise(request(origin, signer), state, previous))

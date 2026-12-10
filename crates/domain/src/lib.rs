@@ -123,7 +123,7 @@ const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_tas
 // The disposable fixture applies this SQL outside the production migration ledger.
 #[cfg(feature = "mirror-fixture")]
 pub const MIRROR_FIXTURE_SQL: &str =
-    include_str!("../../../migrations/provisional/0064_rdf_mirror_delivery.sql");
+    include_str!("../../../migrations/provisional/rdf_mirror_delivery_fixture.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
@@ -189,6 +189,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0061_rdf_mirror_capture.sql"),
     include_str!("../../../migrations/0062_workflow_working_rework.sql"),
     include_str!("../../../migrations/0063_linked_claim_context.sql"),
+    include_str!("../../../migrations/0064_workflow_working_ontology_resume.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

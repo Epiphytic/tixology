@@ -15,7 +15,7 @@ fn setup() -> Sqlite {
         db.0.execute_batch(sql).unwrap();
     }
     db.0.execute_batch(include_str!(
-        "../../../../../../migrations/provisional/0064_rdf_mirror_delivery.sql"
+        "../../../../../../migrations/provisional/rdf_mirror_delivery_fixture.sql"
     ))
     .unwrap();
     db.0.execute_batch(
