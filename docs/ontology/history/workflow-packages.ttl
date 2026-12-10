@@ -2983,8 +2983,11 @@ tx:workflowLifecycleBuilderClaimPreviewChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workflowStagedBuilderRoleLedgerChange .
 
-tx:workflowStagedBuilderRoleLedgerChange a tx:Change ;
-    rdfs:label "Claim and start staged lifecycle builds with an append-only role ledger" ;
+tx:workflowStagedBuilderRoleLedgerChange a tx:PullRequest ;
+    tx:number 185 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/185> ;
+    rdfs:label "feat(workflow): claim and start staged lifecycle builds" ;
     rdfs:comment "Add a task-scoped lease and event ledger for the build-qualified predetermined-tree 0.4.0-preview package. It can revisit the claim transition after the selector expires an earlier lease while preserving immutable phase and enrollment receipts.",
         "Bind build start to persisted current lease evidence and the actor's signed request. Keep the pin state, role event and handoff notification in the same transaction. Leave later lifecycle adapters outside this change." ;
     tx:affects tx:workflowLifecycleBuilderClaimPreview,
@@ -2997,7 +3000,8 @@ tx:workflowStagedBuilderRoleLedgerChange a tx:Change ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
     tx:follows tx:workflowLifecycleBuilderClaimPreviewChange,
         tx:workflowLifecycleEnrollmentChange ;
-    tx:verification "Run qa/workflow_staged_builder_claim.py --claim on disposable SQLite and local workerd hosts with the schema 57 predecessors. Check lease expiry and re-claim, start with current lease evidence, exact authorized replay, stale state and lease denial, and rollback after a forced notification failure. Compare preserved earlier staged pins and role leases across the upgrade. Inject a blocked prerequisite in a disposable store and check the absent lease hint and refused claim. Check the active lease event ID and generation in the start step. Attempt a direct pin state change after start and verify the trigger refuses it." ;
+    tx:verification "Run qa/workflow_staged_builder_claim.py --claim on disposable SQLite and local workerd hosts with the schema 57 predecessors. Check lease expiry and re-claim, start with current lease evidence, exact authorized replay, stale state and lease denial, and rollback after a forced notification failure. Compare preserved earlier staged pins and role leases across the upgrade. Inject a blocked prerequisite in a disposable store and check the absent lease hint and refused claim. Check the active lease event ID and generation in the start step. Attempt a direct pin state change after start and verify the trigger refuses it.",
+        "The fresh schema 58 signed run passed in 8.79 seconds on SQLite and 7.48 seconds on local workerd. The upgrade from actual PR 182 schema 57 passed in 14.21 and 14.64 seconds respectively. The earlier 0.3 ready pin and replay of a 2.0 role lease remained available after upgrade." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
     tx:workItem "workflow-handoffs-2a" .
