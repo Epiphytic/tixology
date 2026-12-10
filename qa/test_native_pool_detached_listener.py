@@ -205,6 +205,176 @@ class DetachedListenerTest(unittest.TestCase):
         self.assertEqual(requests, ["acquire", "decision"])
         self.assertEqual(self.current["state"], "accepted")
 
+    def render_feedback_decision(self, *, supported, verdict, decisions, ontology_pending=False,
+                                 cache=None, lose_response=False, receipt_fields=None,
+                                 capability_change=False, trace=None):
+        self.build_checkpoint()
+        if supported:
+            self.current["builder_feedback_supported"] = True
+        home = self.root / "listener"
+        home.mkdir()
+        lease = "2" * 64
+        trace = trace if trace is not None else []
+        receipts = {}
+
+        def signed(_, candidate, args, payload=None):
+            self.assertEqual(candidate["signer"], self.signer)
+            if args[0] == "read":
+                return dict(id=self.ticket, path=self.path, tree="task")
+            action = args[2].split("/")[-1]
+            if args[1] == "GET":
+                if action != "detached-review":
+                    trace.append("read receipt")
+                    return dict(receipts[action])
+                return dict(self.current)
+            trace.append(action)
+            self.assertEqual(payload["handoff_operation_id"], self.operation)
+            if action == "acquire":
+                self.current.update(state="reviewing", reviewer=self.signer, review_generation=lease)
+                if capability_change:
+                    self.current.pop("builder_feedback_supported", None)
+            else:
+                self.assertEqual(action, "decision")
+                self.assertEqual(payload["review_generation"], lease)
+                decisions.append(payload)
+                self.current.update(state="requeued" if payload["decision"] == "changes_requested"
+                                    else "accepted", decision=payload["decision"])
+                if "builder_feedback" in payload:
+                    self.current["builder_feedback"] = payload["builder_feedback"]
+                    self.current["decision_evidence"] = payload["evidence"]
+                receipt = dict(self.current)
+                if receipt_fields is not None:
+                    receipt_fields(receipt)
+                receipts[payload["operation_id"]] = receipt
+                if lose_response:
+                    raise RuntimeError("response lost after commit")
+                return receipt
+            return dict(self.current)
+
+        def result_for(verdict):
+            return dict(detached_operation=self.operation, ticket=self.ticket, claimant=self.owner,
+                        generation=self.generation, head=self.head, ontology_test_exit=0,
+                        ontology_pending=ontology_pending, verdict=verdict)
+
+        if cache:
+            variant, cached = cache
+            self.write(home / f"detached-isolated{variant}-{self.ticket}-{self.operation}.json", result_for(cached))
+
+        def dispatch(slot, ticket, owner, generation, head, branch, marker,
+                     readiness, result, git, *, hosted_tree, detached_operation):
+            variant = "-feedback-v1" if supported else ""
+            self.assertEqual(result.name, f"detached-isolated{variant}-{self.ticket}-{self.operation}.json")
+            trace.append("review")
+            reviewer.save_result(result, result_for(verdict))
+
+        impl = SimpleNamespace(HOME=home, REPO=self.repo, run=self.run_command,
+                               review_local_candidate=dispatch, event=lambda name, **_: trace.append(name))
+        with patch.object(reviewer, "signed", signed):
+            reviewer.review(impl, self.project, self.ticket, self.archives)
+
+    def test_supported_rejection_sends_explicit_builder_feedback(self):
+        decisions = []
+        public = "Withdraw the stale citation when the original source becomes unreadable."
+        private = "Private internal review deliberation."
+        self.render_feedback_decision(supported=True, verdict={"decision": "changes", "reason": private,
+                                      "builder_feedback": public}, decisions=decisions)
+        self.assertEqual(len(decisions), 1)
+        self.assertEqual(decisions[0]["decision"], "changes_requested")
+        self.assertEqual(decisions[0]["builder_feedback"], public)
+        self.assertIn(private, decisions[0]["evidence"])
+        self.assertNotIn(private, decisions[0]["builder_feedback"])
+
+    def test_legacy_rejection_does_not_send_new_field(self):
+        decisions = []
+        self.render_feedback_decision(supported=False,
+                                      verdict={"decision": "changes", "reason": "Private evidence",
+                                               "builder_feedback": "Update the documented example."},
+                                      decisions=decisions)
+        self.assertEqual(len(decisions), 1)
+        self.assertNotIn("builder_feedback", decisions[0])
+
+    def test_supported_rejection_with_only_private_reason_does_not_requeue(self):
+        decisions = []
+        with self.assertRaisesRegex(ValueError, "builder feedback"):
+            self.render_feedback_decision(supported=True,
+                                          verdict={"decision": "changes", "reason": "Private evidence"},
+                                          decisions=decisions)
+        self.assertEqual(decisions, [])
+
+    def test_supported_provisional_ontology_review_sends_public_instructions(self):
+        decisions = []
+        self.render_feedback_decision(supported=True, ontology_pending=True,
+                                      verdict={"decision": "approve", "reason": "Private evidence"},
+                                      decisions=decisions)
+        self.assertEqual(len(decisions), 1)
+        self.assertEqual(decisions[0]["decision"], "changes_requested")
+        self.assertIn("ontology", decisions[0]["builder_feedback"].lower())
+        self.assertNotIn("Private evidence", decisions[0]["builder_feedback"])
+
+    def test_invalid_feedback_cache_defers_before_acquiring(self):
+        invalid = {"decision": "changes", "reason": "private", "builder_feedback": " \t"}
+        requests, decisions = [], []
+        self.render_feedback_decision(supported=True, verdict=invalid, cache=("-feedback-v1", invalid),
+                                      decisions=decisions, trace=requests)
+        self.assertEqual(requests, ["detached_review_feedback_invalid"])
+        self.assertEqual(decisions, [])
+
+    def test_old_cache_is_refreshed_on_feedback_capable_host(self):
+        old = {"decision": "changes", "reason": "private"}
+        fresh = {**old, "builder_feedback": "Add the retry regression."}
+        requests, decisions = [], []
+        self.render_feedback_decision(supported=True, verdict=fresh, cache=("", old),
+                                      decisions=decisions, trace=requests)
+        self.assertEqual(requests.count("review"), 1)
+        self.assertEqual(decisions[0]["builder_feedback"], fresh["builder_feedback"])
+
+    def test_feedback_capable_host_reuses_its_valid_review(self):
+        verdict = {"decision": "changes", "reason": "private", "builder_feedback": "Add the retry regression."}
+        requests, decisions = [], []
+        self.render_feedback_decision(supported=True, verdict=verdict, cache=("-feedback-v1", verdict),
+                                      decisions=decisions, trace=requests)
+        self.assertNotIn("review", requests)
+        self.assertEqual(decisions[0]["builder_feedback"], verdict["builder_feedback"])
+
+    def test_accepted_decision_omits_extraneous_feedback(self):
+        decisions = []
+        self.render_feedback_decision(supported=True, decisions=decisions,
+                                      verdict={"decision": "approve", "reason": "correct",
+                                               "builder_feedback": "do not forward"})
+        self.assertEqual(decisions[0]["decision"], "accepted")
+        self.assertNotIn("builder_feedback", decisions[0])
+
+    def test_lost_decision_response_verifies_exact_builder_feedback(self):
+        verdict = {"decision": "changes", "reason": "private", "builder_feedback": "Add the retry regression."}
+        requests, decisions = [], []
+        self.render_feedback_decision(supported=True, verdict=verdict, decisions=decisions,
+                                      lose_response=True, trace=requests)
+        self.assertIn("read receipt", requests)
+        self.assertIn("detached_review_finished", requests)
+
+    def test_lost_decision_response_refuses_missing_feedback(self):
+        verdict = {"decision": "changes", "reason": "private", "builder_feedback": "Add the retry regression."}
+        with self.assertRaisesRegex(RuntimeError, "receipt differs from.*builder feedback"):
+            self.render_feedback_decision(supported=True, verdict=verdict, decisions=[], lose_response=True,
+                                          receipt_fields=lambda receipt: receipt.pop("builder_feedback", None))
+
+    def test_capability_change_defers_the_decision(self):
+        verdict = {"decision": "changes", "reason": "private", "builder_feedback": "Add the retry regression."}
+        requests, decisions = [], []
+        self.render_feedback_decision(supported=True, verdict=verdict, decisions=decisions,
+                                      capability_change=True, trace=requests)
+        self.assertIn("acquire", requests)
+        self.assertNotIn("decision", requests)
+        self.assertEqual(decisions, [])
+
+    def test_feedback_uses_utf8_byte_limit_and_requires_text(self):
+        at_limit = "é" * 8192
+        verdict = {"decision": "changes", "reason": "private", "builder_feedback": at_limit}
+        self.assertEqual(reviewer.public_builder_feedback({"verdict": verdict}), at_limit)
+        for invalid in (None, 42, " \n", at_limit + "a"):
+            with self.subTest(value_type=type(invalid).__name__), self.assertRaisesRegex(ValueError, "builder feedback"):
+                reviewer.public_builder_feedback({"verdict": {**verdict, "builder_feedback": invalid}})
+
     @unittest.skipUnless(os.environ.get("NATIVE_POOL_DETACHED_TEST_URL")
                          or os.environ.get("NATIVE_POOL_REVIEW_QUALIFICATION"),
                          "requires a disposable signed host")
@@ -230,6 +400,12 @@ class DetachedListenerTest(unittest.TestCase):
             self.assertFalse(image, "select oci when supplying the verification image")
         print(f"Detached signed qualification mode: {mode}", flush=True)
         signer = os.environ["NATIVE_POOL_DETACHED_TEST_SIGNER"]
+        changes = os.environ.get("NATIVE_POOL_DETACHED_TEST_REWORK") == "1"
+        private_reason = "Private reviewer-only qualification result"
+        public_feedback = "Withdraw the stale assertion and run the scoped visibility regression."
+        review_verdict = {"decision": "changes" if changes else "approve", "reason": private_reason}
+        if changes:
+            review_verdict["builder_feedback"] = public_feedback
         self.owner = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
         self.signer = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
         self.path = f"/task/{self.ticket}/"
@@ -279,7 +455,7 @@ class DetachedListenerTest(unittest.TestCase):
             dispatches.append(head)
             reviewer.save_result(result, dict(detached_operation=detached_operation, ticket=ticket,
                                  claimant=owner, generation=generation, head=head, ontology_test_exit=0,
-                                 ontology_pending=False, verdict={"decision": "approve", "reason": "verified"}))
+                                 ontology_pending=False, verdict=review_verdict))
 
         impl = SimpleNamespace(HOME=home, REPO=self.repo, run=self.run_command,
                                review_local_candidate=dispatch, event=lambda *args, **kwargs: None)
@@ -300,7 +476,9 @@ class DetachedListenerTest(unittest.TestCase):
                     self.assertEqual(args[args.index("--tools") + 1], "")
                     self.assertIn("no_host_credentials", kwargs["input"])
                     dispatches.append(self.head)
-                    return json.dumps({"decision": "approve", "reason": "fixture review"})
+                    if changes:
+                        self.assertIn("builder_feedback", kwargs["input"])
+                    return json.dumps(review_verdict)
                 return self.run_command(args, cwd, **kwargs)
 
             namespace = dict(HOME=home, ENV={**os.environ, "REVIEWER_SENTINEL": "fixture",
@@ -335,9 +513,24 @@ class DetachedListenerTest(unittest.TestCase):
         self.assertEqual(dispatches, [self.head])
         final = request(route, key=3)
         self.assertEqual((final["state"], final["reviewer"], final["artifact_head"]),
-                         ("accepted", self.signer, self.head))
+                         ("requeued" if changes else "accepted", self.signer, self.head))
         decision = sha256(f"{self.operation}:{final['review_generation']}:decision".encode()).hexdigest()
-        self.assertEqual(request(route + "/receipts/" + decision, key=3)["decision"], "accepted")
+        receipt = request(route + "/receipts/" + decision, key=3)
+        self.assertEqual(receipt["decision"], "changes_requested" if changes else "accepted")
+        if changes:
+            self.assertEqual(receipt["builder_feedback"], public_feedback)
+            self.assertIn(private_reason, receipt["decision_evidence"])
+            successor = "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13"
+            request("/grants", dict(id="new-worker", parent_id="root-task", recipient=successor,
+                                   branch=self.path, actions=["read", "claim"], delegable=False), status=201)
+            next_claim = request(f"/tasks/{self.ticket}/claim", {"lease_seconds": 900}, key=4)
+            self.assertNotEqual(next_claim["generation"], self.generation)
+            feedback = request(f"/tasks/{self.ticket}/intake", key=4)["detached_review_feedback"]
+            self.assertEqual(feedback["status"], "recorded")
+            self.assertEqual(feedback["artifact_head"], self.head)
+            self.assertEqual(feedback["builder_feedback"], public_feedback)
+            self.assertEqual(feedback["submission_evidence"], self.receipt["evidence"])
+            self.assertNotIn(private_reason, json.dumps(feedback))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ tx:detachedReviewFeedbackIntake a tx:Capability ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntakeChange,
+        tx:nativePoolAutomatedDetachedReviewFeedbackChange,
+        tx:nativePoolDetachedSubmissionReview,
         tx:workflowRoleStartupIntake ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
@@ -21,6 +23,7 @@ tx:detachedReviewFeedbackIntake a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
@@ -337,6 +340,9 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         "Qualification of the isolated test environment requires a digest-pinned image and real Podman execution. A fixture that simulates the test result verifies the signed review sequence only.",
         "The implementation reviewer can acquire a submission in awaiting_review. It checks the exact Git artifact before it requests a review lease. For a checkpoint, the path must be in the configured private archive and must agree with the task, generation and artifact head. The Git bundle must have the SHA-256 digest from the signed evidence. The implementation reviewer restores the submitted commit in a temporary checkout.",
         "The implementation reviewer can use a saved isolated verdict for the same handoff operation and submitted commit. It cannot use a saved verdict from before the isolation change. Before it sends the decision, it checks that the current review generation belongs to its own reviewer identity. It sends accepted only for an approved verdict, a passing ontology test and a change to the history graph. It sends changes_requested for a recorded verdict that fails one of these checks.",
+        "When the signed service reports builder_feedback_supported, the automated reviewer supplies separate actionable instructions for a changes_requested decision. It requires nonblank feedback of at most 16,384 UTF-8 bytes. A provisional approval with pending or failed ontology qualification supplies instructions to reconcile both graphs and rerun the locked ontology tests. A missing or invalid requested-changes message leaves the local review result available and prevents a requeue decision.",
+        "The automated reviewer keeps private reasoning in the signed decision evidence. If the decision response is lost, it reads the signed receipt for the same operation. For a decision with builder feedback, it requires the receipt to contain the exact feedback and decision evidence before it records completion. It rejects a receipt that supplies feedback when the decision omitted it. An accepted decision omits builder feedback.",
+        "The automated reviewer keeps verdicts for services that support feedback in a separate local cache. It can reuse a valid verdict for the same submission. If the cached feedback is invalid, it defers the review before it acquires a lease. If support for feedback changes during review, it defers a changes_requested decision. Older hosts continue to use the legacy signed decision input.",
         "The implementation reviewer compares both route records and checks that the route is active. The implementation reviewer checks the protocol version and source. It uses the independent signer with the read and approve grant for that route generation and task path.",
         "The implementation reviewer finds detached submissions through active project routes. Discovery uses the route for the claim generation, the verified release receipt and the protocol record. It does not need the worker binding.",
         "The implementation reviewer queues at most two detached review jobs. The next scan starts after the last selected task ID and continues from the first task ID after the end of the list.",
@@ -347,7 +353,9 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         "The test process uses a non-root user ID. Network access is disabled. The test environment has no mounts for the reviewer home directory, credential stores or signer sockets. Claude Code receives the Git diff outside the submitted checkout, with tools disabled. Signed reads and transitions occur outside the test environment.",
         "While a review lease is active, a scan does not start a second review. After an interruption, the server can make the submission available again when the review lease expires." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/171/files>,
+        tx:detachedReviewFeedbackIntake,
         tx:detachedReviewRoleEnrollment,
+        tx:nativePoolAutomatedDetachedReviewFeedbackChange,
         tx:nativePoolDetachedReviewInstallerCompatibilityChange,
         tx:nativePoolDetachedReviewTestIsolationChange,
         tx:nativePoolDetachedSubmissionReviewChange,
@@ -506,7 +514,7 @@ tx:nativePoolSubmittedArtifactReview a tx:Capability ;
         "For a retained submission, the retained admission check also verifies the Python bytecode in the managed plugin installation. If the source grant covers an ancestor of the task leaf, the check also requires an enrollment confirmation from the original claimant.",
         "For a structured claim, a marker without a valid turn ID causes local_review_deferred with reason native_readiness_required. If there is no protocol sidecar, a native review fence blocks a legacy marker without a valid turn ID with reason native_readiness_already_bound. The listener writes these events to the local log. This check does not acquire a review, change a receipt or record a signed disposition. For a live claim, only a structured update can select an off-slot commit. A later structured update can start review under its own turn ID.",
         "If a structured claim has no eligible review_ready update, the listener looks for a READY FOR REVIEW marker for the current slot head. The marker must agree with the active claimant, claim and generation. The listener checks the original receipt if the marker has a review-ready turn ID. The receipt must agree with the tix, slot, head, claimant, claim, generation, comment sequence and readiness turn. Its readiness revision must be a positive integer. An exact receipt causes a local_review_reconciled event with reason existing_native_review_receipt. Without an exact receipt, the listener records local_review_deferred with reason signed_artifact_required.",
-        "The detached review procedure uses the route for the claim generation. It checks the submitted files in an isolated test environment. The installer keeps the five-slot identity and roster checks.",
+        "The detached review procedure uses the route for the claim generation. It checks the submitted files in an isolated test environment. When the service supports builder feedback, the automated detached reviewer gives the next builder instructions with a changes_requested decision. The installer keeps the five-slot identity and roster checks.",
         "The listener checks that the readiness is current and has no disposition before it acquires the review and again before it writes the receipt. A replacement or a disposition during review stops the review without a receipt. The receipt name includes the readiness turn, so a receipt for an earlier turn of the same head does not block a new review. When the receipt for the current turn exists, a repeat scan returns before it reads readiness again, so a later disposition does not cause a second review. A structured submission whose head agrees with the slot checkout uses the slot path without hosted_pr. In ordinary slot discovery without a protocol sidecar, the listener uses only the slot checkout head and a READY FOR REVIEW marker that contains that head and the claim generation. If that marker has a review-ready turn ID, the listener checks its readiness and records it in the receipt. Signed review_ready with a different head stops the review. This slot discovery path cannot select a different commit. A legacy submission without a turn ID does not read the readiness record. The operations service keeps its own publication and disposition checks.",
         "The listener confirms the tix ID, task path, claimed status, slot signer and generation from signed status before it reads readiness comments. A routed tix uses its exact project reviewer identity. If the listener finds an eligible comment, it reads status again and checks that these fields still agree. When an unrouted binding has no structured claim record and the pool status read returns HTTP 404 with node not found, the listener records local_review_deferred with reason pool_task_unavailable and continues the scan. This case does not give the reviewer new authority. Other signed read failures remain errors.",
         "The listener keeps only signed comment-feed items from a slot identity for the bound claim in the in-progress state. Each item must have review_ready or a READY FOR REVIEW line. For a structured submission, the latest turn update with review_ready from the current claimant selects the commit. Text in the signed comment cannot supply the commit, a path or a command. The review_ready value must be an object with a 40-character head string and the live claim generation. The update must have an integer revision and a review-ready turn ID. Any other value stops the review with ReviewUnavailable. The signed readiness record for the turn must show the same task, owner, claim, generation, artifact head and revision. A malformed readiness response also stops the review with ReviewUnavailable. The claim protocol record and the slot binding must agree with the signed status for the task, path, signer, generation and claim. The binding must state the signer and generation.",
@@ -522,9 +530,11 @@ tx:nativePoolSubmittedArtifactReview a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-artifact.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-artifact.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-registration.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/review_artifact.py> ;
     tx:partOf tx:claimantArtifactReviewReadiness ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-review-artifact.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_review_artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_reviewer_registration.py> .
 
