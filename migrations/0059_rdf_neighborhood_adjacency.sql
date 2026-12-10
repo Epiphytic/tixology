@@ -117,6 +117,7 @@ CREATE TABLE rdf_neighborhood_sessions (
     source_revisions TEXT NOT NULL CHECK (length(source_revisions)<=18000),
     initial_ranges TEXT NOT NULL CHECK (length(initial_ranges)<=24576),
     result_sha256 TEXT NOT NULL,
+    coverage_complete INTEGER NOT NULL CHECK (coverage_complete IN (0,1)),
     expires_at INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX rdf_neighborhood_sessions_expiry ON rdf_neighborhood_sessions(expires_at,id);

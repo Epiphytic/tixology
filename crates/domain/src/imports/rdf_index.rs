@@ -405,20 +405,28 @@ impl Operation<'_> {
             "INSERT INTO rdf_neighborhood_requirements(partition,node_id)
              SELECT DISTINCT partition.id, requirement.value
              FROM json_each(?2) AS item
-             JOIN rdf_neighborhood_partitions AS partition
+             CROSS JOIN rdf_neighborhood_partitions AS partition
                ON partition.revision=?1 AND partition.fingerprint=item.value->>3
-             JOIN json_each(partition.fingerprint) AS requirement
+             CROSS JOIN json_each(partition.fingerprint) AS requirement
              WHERE true ON CONFLICT(partition,node_id) DO NOTHING",
             &args,
         )?;
         self.query(
-            "UPDATE rdf_assertions AS assertion SET neighborhood_partition=partition.id
-             FROM json_each(?2) AS item
-             JOIN rdf_neighborhood_partitions AS partition
-               ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+            "WITH assignments AS MATERIALIZED (
+                 SELECT item.value->>0 AS subject,item.value->>1 AS predicate,
+                        item.value->>2 AS object,partition.id
+                 FROM json_each(?2) AS item
+                 CROSS JOIN rdf_neighborhood_partitions AS partition
+                   ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+             )
+             UPDATE rdf_assertions AS assertion SET neighborhood_partition=(
+                 SELECT id FROM assignments WHERE subject=assertion.subject
+                   AND predicate=assertion.predicate AND object=assertion.object
+             )
              WHERE assertion.revision=?1 AND assertion.neighborhood_partition IS NULL
-               AND assertion.subject=item.value->>0 AND assertion.predicate=item.value->>1
-               AND assertion.object=item.value->>2",
+               AND (assertion.subject,assertion.predicate,assertion.object) IN (
+                   SELECT subject,predicate,object FROM assignments
+               )",
             &args,
         )?;
         self.query(

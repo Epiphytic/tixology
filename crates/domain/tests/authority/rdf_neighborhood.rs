@@ -519,14 +519,15 @@ fn neighborhood_partition_page_excludes_hidden_metadata_without_reading_assertio
             .unwrap()
             .query_map(
                 rusqlite::params![
-                    "visible-source",
+                    r#"["visible-source"]"#,
                     0,
                     "<urn:root>",
+                    "visible-source",
                     after,
                     r#"[["/task/readable/","/task/readable0"]]"#,
                     bound,
                 ],
-                |row| row.get::<_, i64>(0),
+                |row| row.get::<_, i64>(1),
             )
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
@@ -728,4 +729,320 @@ fn signed_rdf_neighborhood_cursor_expires_and_never_switches_source_version() {
         fresh["entities"][0]["statements"][0]["object"]["value"],
         "urn:fixture:b"
     );
+}
+
+#[test]
+fn signed_rdf_neighborhood_serves_ready_sources_without_claiming_complete_coverage() {
+    let mut host = Host::new();
+    host.bootstrap();
+    import(
+        &mut host,
+        "healthy",
+        "<urn:fixture:root> <urn:fixture:label> \"ready\" .",
+    );
+    import(
+        &mut host,
+        "blocked",
+        "<urn:fixture:missing> <urn:fixture:label> \"incompatible old source\" .",
+    );
+    host.conn.execute(
+        "UPDATE rdf_index_revisions SET adjacency_ready=0,adjacency_blocked=1 WHERE source='blocked'",
+        [],
+    ).unwrap();
+    let mut input = json!({
+        "root":ROOT_ENTITY,"predicates":[RELATION],"direction":"outgoing","depth":0,"page_size":16,
+    });
+    let result = host.invoke(ROOT, "POST", ROUTE, input.clone(), 200);
+    assert_eq!(result["complete"], false);
+    assert!(result["sha256"].is_null());
+    assert_eq!(result["entities"][0]["iri"], ROOT_ENTITY);
+    input["hash_only"] = json!(true);
+    host.invoke(ROOT, "POST", ROUTE, input, 409);
+}
+
+#[test]
+fn signed_rdf_neighborhood_batches_partition_lookups_across_readable_sources() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    for module in 0..32 {
+        import(
+            &mut host,
+            &format!("module-{module:02}"),
+            &format!("<urn:fixture:unrelated:{module:02}> <urn:fixture:label> \"unrelated\" ."),
+        );
+    }
+    import(
+        &mut host,
+        "root",
+        "<urn:fixture:root> <urn:fixture:label> \"found\" .",
+    );
+    let reads = Arc::new(AtomicUsize::new(0));
+    host.conn
+        .authorizer(Some({
+            let reads = Arc::clone(&reads);
+            move |ctx: AuthContext<'_>| {
+                if let AuthAction::Read {
+                    table_name: "rdf_neighborhood_degree",
+                    ..
+                } = ctx.action
+                {
+                    reads.fetch_add(1, Ordering::Relaxed);
+                }
+                Authorization::Allow
+            }
+        }))
+        .unwrap();
+    let result = query(&mut host, 0);
+    assert_eq!(result["entities"].as_array().unwrap().len(), 1);
+    let reads = reads.load(Ordering::Relaxed);
+    eprintln!("33 authorized sources, {reads} degree-column authorization checks");
+    assert!(
+        reads <= 32,
+        "the path must not prepare separately for each source"
+    );
+}
+
+#[test]
+fn signed_rdf_neighborhood_rechecks_pool_membership_and_grant_expiry() {
+    let mut host = Host::new();
+    host.bootstrap();
+    add_oidc_workers(&mut host);
+    let principal = format!("jwt:{CHILD}");
+    let evidence = oidc_workers("https://issuer.example", "api", "alpha-workers");
+    let wrong_evidence = oidc_workers("https://issuer.example", "api", "outside");
+    let mut grant = grant(
+        "pool-neighborhood",
+        "root-spec",
+        "pool:workers",
+        DESTINATION,
+        &["read"],
+    );
+    grant["expires_at"] = json!(13);
+    grant["delegable"] = json!(false);
+    host.invoke(ROOT, "POST", "/grants", grant, 201);
+    grant_pool_read(&mut host, "task-unrelated", "task");
+    import(
+        &mut host,
+        "pool-readable",
+        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n\
+         <urn:fixture:a> <urn:fixture:label> \"pool child\" .",
+    );
+    let mut input = json!({
+        "root":ROOT_ENTITY,"predicates":[RELATION],"direction":"outgoing","depth":1,"page_size":1,
+    });
+    let first = host.invoke_with_evidence(
+        &principal,
+        "POST",
+        ROUTE,
+        input.clone(),
+        200,
+        Some(&evidence),
+    );
+    input["cursor"] = first["cursor"].clone();
+    let expected = host.invoke_with_evidence(
+        &principal,
+        "POST",
+        ROUTE,
+        input.clone(),
+        200,
+        Some(&evidence),
+    );
+    let rejected = host.invoke_with_evidence(
+        &principal,
+        "POST",
+        ROUTE,
+        input.clone(),
+        409,
+        Some(&wrong_evidence),
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/task-unrelated/revoke",
+        json!({}),
+        200,
+    );
+    assert_eq!(
+        host.invoke_with_evidence(
+            &principal,
+            "POST",
+            ROUTE,
+            input.clone(),
+            200,
+            Some(&evidence)
+        ),
+        expected
+    );
+    host.now = 13;
+    assert_eq!(
+        host.invoke_with_evidence(&principal, "POST", ROUTE, input, 409, Some(&evidence)),
+        rejected
+    );
+}
+
+#[test]
+fn signed_rdf_neighborhood_counts_visible_partitions_across_internal_page_boundaries() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, parent_id, branch) in [
+        ("partition-spec", "root-spec", DESTINATION),
+        ("partition-task", "root-task", "/task/readable/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            json!({"id":id,"parent_id":parent_id,"branch":branch,"recipient":CHILD,
+                   "actions":["read"],"delegable":false}),
+            201,
+        );
+    }
+    for (scope, prefix, count) in [
+        ("readable", "a", 17),
+        ("readable", "b", 17),
+        ("hidden", "c", 16),
+        ("hidden", "d", 16),
+    ] {
+        for index in 0..count {
+            let id = format!("{prefix}{index:02}");
+            host.invoke(
+                ROOT,
+                "POST",
+                "/nodes",
+                json!({"id":id,"path":format!("/task/{scope}/{id}/"),"title":id}),
+                201,
+            );
+        }
+    }
+    // Qualify a real 256-statement write with one distinct visibility
+    // group per statement before probing synthetic reader boundaries.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let steps = Arc::new(AtomicUsize::new(0));
+    host.conn
+        .progress_handler(
+            1_000,
+            Some({
+                let steps = Arc::clone(&steps);
+                move || steps.fetch_add(1, Ordering::Relaxed) >= 400
+            }),
+        )
+        .unwrap();
+    let mut graph = String::from(
+        "@prefix n: <urn:tixology:node:alpha:> .
+",
+    );
+    for i in 0..16 {
+        for j in 0..16 {
+            graph.push_str(&format!(
+                "<urn:fixture:write> n:a{i:02} \"visible\"^^n:b{j:02} .
+"
+            ));
+        }
+    }
+    import(&mut host, "writer-boundary", &graph);
+    host.conn.progress_handler(0, None::<fn() -> bool>).unwrap();
+    eprintln!(
+        "Signed 256-partition write, {} SQLite VM steps maximum",
+        (steps.load(Ordering::Relaxed) + 1) * 1_000
+    );
+    import(
+        &mut host,
+        "bound",
+        "<urn:fixture:unrelated> <urn:fixture:label> \"known source\" .",
+    );
+    let revision: String = host
+        .conn
+        .query_row(
+            "SELECT id FROM rdf_index_revisions WHERE source='bound' AND version=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    for i in 0..16 {
+        for j in 0..16 {
+            synthetic_neighborhood_partition(
+                &host.conn,
+                &revision,
+                format!("c{i:02}"),
+                format!("d{j:02}"),
+            );
+        }
+    }
+    let mut populated = 0;
+    for count in [32, 33, 256, 257] {
+        for index in populated..count {
+            synthetic_neighborhood_partition(
+                &host.conn,
+                &revision,
+                format!("a{:02}", index / 17),
+                format!("b{:02}", index % 17),
+            );
+        }
+        populated = count;
+        host.conn
+            .execute(
+                "UPDATE rdf_index_revisions SET adjacency_ready=1 WHERE id=?1",
+                [&revision],
+            )
+            .unwrap();
+        let response = host.invoke(
+            CHILD,"POST",ROUTE,
+            json!({"root":ROOT_ENTITY,"predicates":[],"direction":"outgoing","depth":0,"page_size":1}),
+            if count == 257 {429} else {200},
+        );
+        if count < 257 {
+            assert_eq!(
+                response["entities"][0]["statements"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                count
+            );
+        } else {
+            assert_eq!(
+                response["error"],
+                "RDF neighborhood has too many visible partitions"
+            );
+        }
+    }
+}
+
+fn synthetic_neighborhood_partition(
+    conn: &Connection,
+    revision: &str,
+    first: String,
+    second: String,
+) {
+    let statement = format!(r#""{first}-{second}""#);
+    let fingerprint = json!([first, second]).to_string();
+    let partition: i64 = conn
+        .query_row(
+            "INSERT INTO rdf_neighborhood_partitions(revision,fingerprint,required_count)
+             VALUES(?1,?2,2) RETURNING id",
+            rusqlite::params![revision, fingerprint],
+            |row| row.get(0),
+        )
+        .unwrap();
+    conn.execute(
+        "INSERT INTO rdf_neighborhood_requirements VALUES (?1,?2),(?1,?3)",
+        rusqlite::params![partition, first, second],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO rdf_assertions(revision,subject,predicate,object)
+             VALUES(?1,'<urn:fixture:root>','urn:fixture:label',?2)",
+        rusqlite::params![revision, statement],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE rdf_assertions SET neighborhood_partition=?3
+             WHERE revision=?1 AND subject='<urn:fixture:root>' AND object=?2",
+        rusqlite::params![revision, statement, partition],
+    )
+    .unwrap();
 }

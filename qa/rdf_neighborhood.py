@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 from time import monotonic
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import (
+    OPERATOR, build_signer, manifest, pack, project_db, schema_version, signed_post, validate,
+)
 from run import native, worker
 
 PROJECT = "rdf-neighborhood-qualification"
@@ -168,6 +170,50 @@ def exercise(cli, host, label, state, fixture, old_host=None, combined=False):
     return full
 
 
+def check_archive_limits(host, label, state, signer):
+    with host(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+    with closing(sqlite3.connect(project_db(state))) as db:
+        with db:
+            # Use the ordinary signed fallback when the index has no available space.
+            db.execute(
+                "INSERT INTO rdf_index_revisions(id,destination,source,bytes) VALUES(?,?,?,?)",
+                ("fixture-capacity-sentinel", DESTINATION, "never-activated", 128 * 1024 * 1024),
+            )
+    with host(state) as origin:
+        def post(route, payload, **kwargs):
+            return signed_post(origin, signer, route, payload, **kwargs)
+
+        for degree in (4096, 4097):
+            statements = [
+                f'<{ROOT}> <{RELATION}> <urn:fixture:term:{index:04}> .\n'.encode()
+                for index in range(degree)
+            ]
+            if degree == 4096:
+                statements.append(statements[-1])
+            parts = pack(statements)
+            stage = post("/imports/rdf-stage", {
+                "destination": DESTINATION, "source": f"archive-{degree}",
+                "expected_version": 0, "manifest": manifest(parts),
+            })
+            route = f"/imports/rdf-stage/{stage['id']}"
+            for index, part in enumerate(parts):
+                post(f"{route}/parts/{index}", part)
+            if degree == 4096:
+                validate(post, f"{route}/commit")
+                assert post(f"{route}/commit", {})["version"] == 1
+            else:
+                failure = validate(post, f"{route}/commit", error=413)
+                assert failure["error"] == "RDF adjacency partition exceeds its degree limit"
+    with closing(sqlite3.connect(project_db(state))) as db:
+        assert db.execute("SELECT source FROM import_graphs ORDER BY source").fetchall() == [
+            ("archive-4096",),
+        ]
+        assert db.execute("SELECT count(*) FROM rdf_transfer_payload_parts").fetchone()[0] >= 16
+    print(json.dumps({"host": label, "archive_limit": 4096, "duplicate_accepted": True,
+                      "archive_overage_status": 413}), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -175,6 +221,7 @@ def main():
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--previous-native", type=Path)
     parser.add_argument("--previous-worker-config", type=Path)
+    parser.add_argument("--archive-limits", action="store_true")
     args = parser.parse_args()
     cli = args.cli.resolve()
     os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
@@ -200,6 +247,10 @@ def main():
                 results.append(exercise(cli, host, label, state, fixture,
                                         old_host=previous[label] if not combined else None,
                                         combined=combined))
+        if args.archive_limits:
+            signer = build_signer()
+            for label, host in hosts.items():
+                check_archive_limits(host, label, directory / f"{label}-archive", signer)
     assert all(result == results[0] for result in results[1:])
 
 
