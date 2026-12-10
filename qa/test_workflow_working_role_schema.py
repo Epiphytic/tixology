@@ -3,6 +3,7 @@
 import sqlite3
 import unittest
 from pathlib import Path
+from contextlib import closing
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 WORKING_MIGRATION = MIGRATIONS / "0060_workflow_staged_working_roles.sql"
@@ -76,6 +77,29 @@ class WorkingRoleSchema(unittest.TestCase):
 
     def apply_working_migration(self):
         self.db.executescript(WORKING_MIGRATION.read_text())
+
+    def test_shared_worker_rewind_recreates_working_ledger(self):
+        fixture = Path(__file__).resolve().parent / "fixtures/restore_workflow_schema_25.sql"
+        migrations = sorted(MIGRATIONS.glob("[0-9]*.sql"))
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            for migration in migrations:
+                db.executescript(migration.read_text())
+            before = db.execute(
+                "SELECT type, name, sql FROM sqlite_schema WHERE name LIKE 'workflow_working_%' ORDER BY name"
+            ).fetchall()
+            self.assertTrue(before)
+            db.executescript(fixture.read_text())
+            self.assertEqual(db.execute(
+                "SELECT name FROM sqlite_schema WHERE name LIKE 'workflow_working_%'"
+            ).fetchall(), [])
+            for migration in migrations:
+                if migration.name >= "0026":
+                    db.executescript(migration.read_text())
+            self.assertEqual(db.execute(
+                "SELECT type, name, sql FROM sqlite_schema WHERE name LIKE 'workflow_working_%' ORDER BY name"
+            ).fetchall(), before)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_upgrade_preserves_previous_package_events_and_pin(self):
         self.db.execute(

@@ -1,3 +1,16 @@
+-- Remove working-role adapters before rebuilding their referenced pin tables.
+DROP TRIGGER IF EXISTS workflow_working_pin_guard;
+DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
+DROP TRIGGER IF EXISTS workflow_working_legacy_key_guard;
+DROP VIEW IF EXISTS workflow_working_request_keys;
+DROP VIEW IF EXISTS workflow_working_role_transitions;
+DROP VIEW IF EXISTS workflow_working_effective_leases;
+DROP TABLE IF EXISTS workflow_working_unconfirmed_holds;
+DROP TABLE IF EXISTS workflow_working_reviews;
+DROP TABLE IF EXISTS workflow_working_role_renewals;
+DROP TABLE IF EXISTS workflow_working_role_events;
+DROP TABLE IF EXISTS workflow_working_artifacts;
+DROP TABLE IF EXISTS workflow_working_role_leases;
 -- Drop staged role guards before their ledger and referenced pin tables.
 DROP TRIGGER IF EXISTS workflow_staged_claim_pin_guard;
 DROP TRIGGER IF EXISTS workflow_staged_claim_legacy_key_guard;
