@@ -167,3 +167,40 @@ tx:continuousOntologyReviewChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/32> ;
     tx:workItem "tixology-knf.4",
         "workflow-handoffs-4" .
+
+tx:history tx:includes tx:repositoryOntologySyncClientChange .
+
+tx:repositoryOntologySyncClientChange a tx:PullRequest ;
+    tx:number 183 ;
+    tx:mergeCommit commit:24df021ad0769f1a2168880ba2a540db34000a9e ;
+    tx:mergedAt "2026-12-10T01:09:53Z"^^xsd:dateTime ;
+    tx:state "merged" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/183> ;
+    rdfs:label "feat(ontology): synchronize repository graphs with verified Tix revisions" ;
+    rdfs:comment "Compose the patch planner with the signed committed-part transport and CLI version precondition. Preserve a local agreement for adoption, metadata comparisons and reviewable reverse patches.",
+        "Reuse the immutable history publication layout. A verified stored manifest permits metadata-only checks of its own binding and each referenced shard. The existing publisher remains the source for new history snapshots." ;
+    tx:affects tx:repositoryHistorySnapshots,
+        tx:repositoryOntologyPatchPlanning,
+        tx:repositoryOntologySyncClient,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/repository_ontology_transport.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/sync_repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/repository-ontology-sync.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c4> ;
+    tx:follows tx:committedRdfSourceChecksumChange,
+        tx:explicitRdfSourceVersionPublicationChange,
+        tx:repositoryOntologySyncChange ;
+    tx:verification "Run qa/repository_ontology_sync.py on disposable signed SQLite and local workerd fixtures. Both followed adoption, a conflicting pull, the reviewed reverse patch, the forward publication and its no-upload replay. Both ended at version 3 with identical graph and transport digests.",
+        "The planner initially accepted a push from main before an adopted pull commit reached main. The ancestry regression now checks refusal before any service read or upload and preservation of the agreement bytes.",
+        "The measured check returned 283 bytes of metadata and zero bytes of RDF payload. The reviewable patch was 288 bytes. A repeated sharded history check read three signed bindings and zero RDF payload bytes. Whole-run times were 4.719 seconds on SQLite and 3.418 seconds on workerd." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_repository_ontology_transport.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_sync_repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/repository_ontology_sync.py> ;
+    tx:workItem "rdf-publication-c4" .
+
+tx:bindRepositoryOntologyAgreement a tx:Decision ;
+    rdfs:label "Record a signer-bound Git and Tix agreement" ;
+    rdfs:comment "Keep separate digest profiles for Git files, canonical RDF and committed transport. Use the common Git commit for pull and the verified remote version for a guarded push. A push target must contain the agreed Git commit to preserve an adopted peer edit." ;
+    tx:affects tx:repositoryOntologySyncClient ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/sync_repository_ontology.py> ;
+    tx:recordedIn tx:repositoryOntologySyncClientChange .

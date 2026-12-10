@@ -349,3 +349,53 @@ fn initial_success_can_run_longer_than_the_recovery_window() {
     assert_eq!(result.unwrap(), b"{}");
     eprintln!("initial success after {:?}", start.elapsed());
 }
+
+#[test]
+fn staged_rdf_recovers_an_interrupted_response_at_each_transition() {
+    let id = "a".repeat(64);
+    for route in [
+        "/imports/rdf-stage/version".to_owned(),
+        "/imports/rdf-stage/read".to_owned(),
+        "/imports/rdf-stage".to_owned(),
+        format!("/imports/rdf-stage/{id}/parts/0"),
+        format!("/imports/rdf-stage/{id}/advance"),
+        format!("/imports/rdf-stage/{id}/commit"),
+    ] {
+        let truncated = http::Response::new(ureq::Body::builder().reader(TruncatedBody));
+        let body = run_script(
+            Request::post(&route, json!({"fixture": true})),
+            &credentials(),
+            vec![
+                ("POST", &route, Ok(truncated)),
+                ("POST", &route, Ok(response(200, "{}"))),
+            ],
+        )
+        .unwrap();
+        assert_eq!(body, b"{}");
+    }
+}
+
+#[test]
+fn staged_rdf_recovery_stops_on_denial_and_keeps_the_uncertain_outcome() {
+    let route = format!("/imports/rdf-stage/{}/commit", "a".repeat(64));
+    let error = run_script(
+        Request::new(Method::POST, &route, None),
+        &credentials(),
+        vec![
+            ("POST", &route, Ok(response(503, []))),
+            ("POST", &route, Ok(response(401, []))),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(error.0, 3);
+    assert!(error.1.to_string().contains("503"));
+
+    let route = format!("/imports/rdf-stage/{}/abort", "a".repeat(64));
+    let error = run_script(
+        Request::new(Method::POST, &route, None),
+        &credentials(),
+        vec![("POST", &route, Ok(response(503, [])))],
+    )
+    .unwrap_err();
+    assert_eq!(error.0, 3);
+}

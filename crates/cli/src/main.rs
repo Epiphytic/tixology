@@ -1138,26 +1138,40 @@ fn http_exchange(
     deadline: Option<std::time::Instant>,
     retrying: bool,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
+    http_exchange_inner(request, url, credentials, deadline, retrying, &mut None)
+}
+
+fn http_exchange_inner(
+    request: &Request,
+    url: &Url,
+    credentials: &Credentials,
+    deadline: Option<std::time::Instant>,
+    retrying: bool,
+    signed_headers: &mut Option<http::HeaderMap>,
+) -> std::result::Result<HttpResponse, AttemptFailure> {
     recovery_budget::with_attempt(deadline, |deadline| {
         let tls = if let Credentials::X509(tls) = credentials {
             Some(&tls.http)
         } else {
             None
         };
-        let attempt = |nonce: Option<&str>| {
+        let mut attempt = |nonce: Option<&str>| {
             let clock = Clock::start();
-            let exchange = || {
+            let mut exchange = || {
                 let mut outgoing = http::Request::builder()
                     .method(request.method.clone())
                     .uri(url.as_str());
-                credentials.headers_with_nonce(
-                    request,
-                    url,
-                    outgoing
-                        .headers_mut()
-                        .ok_or_else(|| input_error("invalid HTTP request"))?,
-                    nonce,
-                )?;
+                let headers = outgoing
+                    .headers_mut()
+                    .ok_or_else(|| input_error("invalid HTTP request"))?;
+                if let Some(saved) = signed_headers.as_ref().filter(|_| nonce.is_none()) {
+                    *headers = saved.clone();
+                } else {
+                    credentials.headers_with_nonce(request, url, headers, nonce)?;
+                    if retry::exact_rdf_event(request) {
+                        *signed_headers = Some(headers.clone());
+                    }
+                }
                 let timeout = deadline.map_or(Duration::from_secs(30), |deadline| {
                     deadline.saturating_duration_since(std::time::Instant::now())
                 });
@@ -1204,13 +1218,21 @@ fn response(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<HttpResponse, CliError> {
+    let mut signed_headers = None;
     recover_http(
         &request,
         &url,
         credentials,
         retry::buffered_http,
         &mut |request, url, deadline, retrying| {
-            http_exchange(request, url, credentials, deadline, retrying)
+            http_exchange_inner(
+                request,
+                url,
+                credentials,
+                deadline,
+                retrying,
+                &mut signed_headers,
+            )
         },
     )
 }
@@ -1220,8 +1242,16 @@ fn send(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
+    let mut signed_headers = None;
     let mut exchange = |request: &Request, url: &Url, deadline, retrying| {
-        http_exchange(request, url, credentials, deadline, retrying)
+        http_exchange_inner(
+            request,
+            url,
+            credentials,
+            deadline,
+            retrying,
+            &mut signed_headers,
+        )
     };
     if request.route.starts_with("/exports/") {
         let mut export = recover_http(&request, &url, credentials, spool_export, &mut exchange)?;

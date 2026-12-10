@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing, contextmanager, ExitStack
+import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -38,6 +39,8 @@ class Relay(ThreadingHTTPServer):
         self.upload_id = None
         self.observations = []
         self.legacy_rdf = False
+        self.drop_once = set()
+        self.replays = {}
 
     def hold_next(self, kind):
         self.interrupt = kind
@@ -71,16 +74,36 @@ class Handler(BaseHTTPRequestHandler):
             status, response_headers = response.status, response.getheaders()
         path = self.path
         part = PART_ROUTE.search(path)
-        commit = COMMIT_ROUTE.search(path)
         self.server.observations.append((
             self.command, path, status, len(data), len(result), (time.monotonic() - started) * 1000,
         ))
+        if self.command == "POST" and status == 200 and (
+            path in self.server.drop_once or path in self.server.replays
+        ):
+            self.server.replays.setdefault(path, []).append((
+                hashlib.sha256(data).digest(),
+                hashlib.sha256(self.headers["Authorization"].encode()).digest(),
+                hashlib.sha256(result).digest(),
+            ))
+            if path in self.server.drop_once:
+                self.server.drop_once.remove(path)
+                if not path.endswith("/commit"):
+                    self.close_connection = True
+                    return
+                # Keep the successful headers but interrupt the response body.
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(result)))
+                self.end_headers()
+                self.wfile.write(result[:1])
+                self.close_connection = True
+                return
         if self.command == "POST" and status < 300 and (
-            (part and int(part[2]) == 1 and self.server.interrupt == "part")
-            or (commit and self.server.interrupt == "commit")
+            (path.endswith(ROUTE) and self.server.interrupt == "begin")
+            or (part and int(part[2]) == 1 and self.server.interrupt == "part")
+            or (COMMIT_ROUTE.search(path) and self.server.interrupt == "commit")
         ):
             self.server.interrupt = None
-            self.server.upload_id = (part or commit)[1]
+            self.server.upload_id = json.loads(result)["id"]
             self.server.interrupted.set()
             self.server.continue_response.wait(timeout=30)
             self.close_connection = True
@@ -369,11 +392,12 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
     options = ["--policy", "trust_import"]
 
     @contextmanager
-    def interrupt(kind, source):
+    def interrupt(kind, source, *, stdin):
         proxy.hold_next(kind)
         with source.open("rb") as inp, subprocess.Popen(
-            [*args, "-", *options], cwd=state, env=signers["publisher"],
-            stdin=inp, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            [*args, "-" if stdin else source, *options], cwd=state, env=signers["publisher"],
+            stdin=inp if stdin else subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         ) as child:
             try:
                 assert proxy.interrupted.wait(timeout=45), child.stderr.read(2048) if child.poll() is not None else kind
@@ -383,9 +407,18 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
                 child.wait(timeout=8)
                 proxy.continue_response.set()
 
-    with interrupt("part", specification) as upload_id:
+    with interrupt("begin", specification, stdin=False) as begun_id:
+        begun = command("publisher", "request", "GET", f"{ROUTE}/{begun_id}")
+        assert len(begun["missing"]) > 2
+        assert not any(PART_ROUTE.search(record[1]) and begun_id in record[1]
+                       for record in proxy.observations)
+        assert export("builder", SPECIFICATION, "specification") == initial
+
+    restart()
+    with interrupt("part", specification, stdin=True) as upload_id:
+        assert upload_id == begun_id
         view = command("publisher", "request", "GET", f"{ROUTE}/{upload_id}")
-        assert view["missing"] and 0 not in view["missing"] and 1 not in view["missing"]
+        assert view["missing"] == begun["missing"][2:]
         assert export("builder", SPECIFICATION, "specification") == initial
         for actor in ("builder", "outsider"):
             command(actor, "request", "GET", f"{ROUTE}/{upload_id}", expect=1)
@@ -393,11 +426,33 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
 
     restart()
     assert export("builder", SPECIFICATION, "specification") == initial
-    with interrupt("commit", specification) as resumed_id:
-        assert resumed_id == upload_id
-        visible = export("builder", SPECIFICATION, "specification")
-        assert visible != initial and b"urn:tixology:repo:projectPurpose" in visible
-        assert not command("publisher", "request", "GET", f"{ROUTE}/{upload_id}")["missing"]
+    stage_route = f"/projects/{project}{ROUTE}"
+    upload_route = f"{stage_route}/{upload_id}"
+    retry_part = f"{upload_route}/parts/{view['missing'][0]}"
+    exact_event_paths = {retry_part, f"{upload_route}/commit"}
+    retry_paths = exact_event_paths | {
+        stage_route, f"{stage_route}/version", f"{upload_route}/advance",
+    }
+    proxy.drop_once.update(retry_paths)
+    start = len(proxy.observations)
+    command("publisher", "import", "turtle", SPECIFICATION, "specification",
+            specification, *options, quiet=True)
+    assert not proxy.drop_once
+    for path in retry_paths:
+        first, retry, *_ = proxy.replays[path]
+        assert first[0] == retry[0], path
+        assert (first[1] == retry[1]) == (path in exact_event_paths), path
+        if path.endswith("/commit"):
+            assert len(proxy.replays[path]) == 2 and first[2] == retry[2]
+    resumed_parts = [
+        (part[1], int(part[2]))
+        for record in proxy.observations[start:] if (part := PART_ROUTE.search(record[1]))
+    ]
+    assert resumed_parts == [
+        (upload_id, number) for number in [view["missing"][0], *view["missing"]]
+    ], resumed_parts
+    visible = export("builder", SPECIFICATION, "specification")
+    assert visible != initial and b"urn:tixology:repo:projectPurpose" in visible
 
     transfers = sum("/parts/" in record[1] for record in proxy.observations)
     command("publisher", "import", "turtle", SPECIFICATION, "specification", "-",
@@ -405,7 +460,8 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
     assert transfers == sum("/parts/" in record[1] for record in proxy.observations)
     assert visible == export("builder", SPECIFICATION, "specification")
     source_state = command("publisher", "request", "GET", f"{ROUTE}/{upload_id}")
-    assert source_state["result"] is not None
+    assert source_state["result"] is not None and not source_state["missing"]
+    assert source_state["version"] == begun["version"] + 1
     assert b"urn:tixology:repo:projectPurpose" not in export("outsider", SPECIFICATION, "specification", denied=True)
     (output / "specification.ttl").write_bytes(visible)
     assert read_history() == history_output

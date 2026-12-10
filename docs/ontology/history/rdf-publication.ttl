@@ -844,7 +844,9 @@ tx:history tx:includes tx:explicitRdfSourceVersionPublicationChange .
 
 tx:explicitRdfSourceVersionPublicationChange a tx:PullRequest ;
     tx:number 181 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:a47903da201da2c5de27ac1cf20685a268aaee93 ;
+    tx:mergedAt "2026-12-10T00:57:15Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/181> ;
     rdfs:label "feat(cli): pin the expected version of staged RDF imports" ;
     rdfs:comment "Carry the caller's source revision through the staged import so the signed begin and commit can fence against concurrent publication. A lost successful reply can recover its original receipt by replaying the same operation and version.",
@@ -861,3 +863,42 @@ tx:explicitRdfSourceVersionPublicationChange a tx:PullRequest ;
         "Both broader signed runs transferred 74 successful parts with a largest raw part of 49,146 bytes. Median part requests were 44.1 ms on SQLite and 21.01 ms on workerd. The locked CLI binary tests passed 187 cases with 16 existing cases ignored." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> ;
     tx:workItem "rdf-publication-c4" .
+
+tx:history tx:includes tx:stagedRdfCliRecoveryChange .
+
+tx:stagedRdfCliRecoveryChange a tx:PullRequest ;
+    tx:number 184 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/184> ;
+    rdfs:label "fix(cli): recover interrupted staged RDF uploads" ;
+    rdfs:comment "Use the HTTP recovery deadline for stage requests that can replay safely. Begin rediscovers the scoped upload and advance continues its durable validation. Part and commit reuse exact signed events to recover the previously recorded response.",
+        "Keep the pinned source version, existing history policy, and authorization checks. A fresh process can resupply the same input through a file or standard input and resume the existing upload." ;
+    tx:affects tx:cliHttpRecovery,
+        tx:rdfImports,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c4/turns?after=2124> ;
+    tx:follows tx:explicitRdfSourceVersionPublicationChange,
+        tx:rdfPublicationC3Change,
+        tx:resumableRdfPublicationChange,
+        tx:stagedRdfValidationChange ;
+    tx:verification "Run the locked staged recovery and multipart CLI tests. They exercise truncated response recovery, an uncertain commit followed by denial, abort, and fresh-process resumption when transient replay is disabled.",
+        "Run qa/rdf_stage.py on signed SQLite and local workerd. Kill one CLI process after begin and a second after accepted parts. Restart the host and verify the same upload, missing parts and one new source version. Drop successful responses to begin, version, part, advance and commit. Compare signed event digests and unchanged request bodies.",
+        "The installed CLI failed the deliberate response interruption. The candidate passed both signed host suites with matching specification, scoped specification and history bytes. After integration with PR 183, each paired host run recorded 78 successful part requests with a maximum of 49,151 raw bytes. Median part requests were 26.32 ms on SQLite and 9.71 ms on workerd. The locked CLI suites passed 360 tests with 17 existing cases ignored.",
+        "The signing IPC boundary fixture signed two 49,152-byte parts per host. Each part expanded to 196,595 bytes in the JSON byte array and the exact stored bytes matched on readback." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_multipart.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_lifecycle.py> ;
+    tx:workItem "rdf-publication-c4" .
+
+tx:keepStagedRdfRetryIdentity a tx:Decision ;
+    rdfs:label "Keep the request and stage identity during HTTP recovery" ;
+    rdfs:comment "Use a fresh signed event when the service must accept a begin or advance again. For a part or commit, use the original signed event to retain its receipt identity. Both paths keep the original method, route and body." ;
+    tx:affects tx:cliHttpRecovery,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
+    tx:recordedIn tx:stagedRdfCliRecoveryChange .

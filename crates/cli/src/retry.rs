@@ -38,11 +38,30 @@ impl Replay {
             | ["history", "query"]
             | ["search"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
+            ["imports", "rdf-stage", "version" | "read"] if path == request.route => Self::ReadOnly,
             // These endpoints compare a stored request digest for replay.
             ["tasks", "handoff" | "provision"] | ["tasks", _, "turn"] => Self::Idempotent,
+            // Begin rediscovers the manifest-bound upload. Advance continues
+            // durable validation, and the part and commit routes replay receipts.
+            ["imports", "rdf-stage"]
+            | ["imports", "rdf-stage", _, "advance" | "commit"]
+            | ["imports", "rdf-stage", _, "parts", _]
+                if path == request.route =>
+            {
+                Self::Idempotent
+            }
             _ => Self::PreSendOnly,
         }
     }
+}
+
+pub(super) fn exact_rdf_event(request: &Request) -> bool {
+    request.method == Method::POST
+        && !request.route.contains('?')
+        && matches!(
+            request.route.split('/').collect::<Vec<_>>().as_slice(),
+            ["", "imports", "rdf-stage", _, "parts", _] | ["", "imports", "rdf-stage", _, "commit"]
+        )
 }
 
 pub(crate) struct Transient {

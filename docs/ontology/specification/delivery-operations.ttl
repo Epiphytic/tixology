@@ -22,16 +22,18 @@ tx:cliFederatedProfiles a tx:Capability ;
 
 tx:cliHttpRecovery a tx:Capability ;
     rdfs:label "Bounded HTTP interruption recovery" ;
-    rdfs:comment "The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables transient replay. An explicit OIDC DPoP nonce challenge still permits one protocol continuation. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous writes, authorized generic receipt observation can check current state but cannot prove that the write committed. The CLI preserves exit 3 and does not replay the write. A first retained-work HTTP 409 on a direct tix PUT returns an error. Archived tix revisions do not reconcile ambiguous CLI writes. A native approval can follow its own bounded recovery path." ;
+    rdfs:comment "The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables transient replay. An explicit OIDC DPoP nonce challenge still permits one protocol continuation. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Staged RDF reads and replayable stage mutations use the same recovery deadline. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous writes, authorized generic receipt observation can check current state but cannot prove that the write committed. The CLI preserves exit 3 and does not replay the write. A first retained-work HTTP 409 on a direct tix PUT returns an error. Archived tix revisions do not reconcile ambiguous CLI writes. A native approval can follow its own bounded recovery path." ;
     rdfs:seeAlso tx:claimResume,
         tx:claimedTicketRevisions,
         tx:cliApprovalRecovery,
-        tx:recoveryReports ;
+        tx:recoveryReports,
+        tx:resumableRdfPublication ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/main.rs> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry/scenarios.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry/scenarios.rs>,
         <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/tests/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/recovery_budget.rs> .
 
