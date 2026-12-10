@@ -213,7 +213,8 @@ tx:recoverNativeProviderCapacityHold a tx:Capability ;
         "The recovery supervisor holds the original lease while it waits. A configured account hash is necessary for automatic resumption. If the hash is unavailable, the supervisor keeps a confirmed denial on hold.",
         "The registered Codex app server reads account/rateLimits/read. It must report permission for ordinary usage on the registered account. The applicable Codex limit records must agree and indicate available capacity. Missing, expired or conflicting data keeps the claim on hold.",
         "When the host exits, the supervisor reads signed tix status again. It uses the current lease deadline only if the tix, path, signer and generation still agree and the lease has sufficient time. It then continues the hold and renews the same lease. An expired, released or different claim stops recovery." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/170/files>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
+        <https://github.com/Epiphytic/tixology/pull/170/files>,
         tx:nativePoolProviderCapacityPostHostLeaseChange,
         tx:nativePoolProviderCapacityReadbackRecoveryChange,
         tx:nativePoolProviderDenialCaptureChange,
@@ -469,7 +470,8 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         "The scoped broker, supervisor and host must run in the reserved checkout. The process parent chain must connect the host to the broker. The observer can include a maximum of eight intermediate processes between the supervisor and broker. The observer checks process group, account and start order in the chain. The host must use the exact binding.",
         "Use the monitor patch for the installed layout. Install slot_capacity.py, native_pool.py and supervision.py from the same repository revision. Restore the saved monitor files if you reverse the installation.",
         "With this evidence, the observer and sentry use the reserved supervisor for process checks. The sentry uses the reserved worker output for the silence check. The hourly observer examines work activity in the reserved checkout." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/169/files>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
+        <https://github.com/Epiphytic/tixology/pull/169/files>,
         tx:nativePoolCoordinatorReservationObservationChange,
         tx:observeNativeBoundHostLiveness,
         tx:observeRetainedNativeCheckoutHost ;
@@ -614,7 +616,8 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         "The receipt must match the previous task, signer, claim and generation. It must show a release at the recorded revision, if there is one. The review artifact or the checkpoint in the signed hold evidence must match the worktree head.",
         "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.",
         "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
+        <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>,
         tx:detachedReleaseReceiptByClaim,
         tx:observeRetainedNativeCheckoutHost,
         tx:ordinaryDetachedWorkerHandoff,
