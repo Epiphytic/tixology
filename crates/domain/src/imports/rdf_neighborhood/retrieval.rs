@@ -228,7 +228,8 @@ impl Operation<'_> {
             let initial: ReadRanges =
                 serde_json::from_str(&session.initial_ranges).map_err(|_| Failure::internal())?;
             let ranges = range_intersection(&initial, &current);
-            let sources = self.retained_neighborhood_sources(&session.source_revisions, &ranges)?;
+            let sources =
+                self.retained_neighborhood_sources(&session.source_revisions, &ranges, false)?;
             (
                 sources,
                 ranges,
@@ -236,7 +237,7 @@ impl Operation<'_> {
                 session.position,
             )
         } else {
-            let (sources, complete) = self.active_neighborhood_sources(&current)?;
+            let (sources, complete) = self.active_neighborhood_sources(&current, false)?;
             (sources, current, complete, 0)
         };
 
@@ -274,7 +275,12 @@ impl Operation<'_> {
             let id = match session {
                 Some(session) => session.id,
                 None => self.save_neighborhood_session(
-                    &sources, &ranges, &scope_key, &query_key, &checksum, complete,
+                    &sources,
+                    &ranges,
+                    (&scope_key, &query_key),
+                    &checksum,
+                    complete,
+                    self.req.now.saturating_add(300),
                 )?,
             };
             Some(self.neighborhood_cursor(&id, next)?)

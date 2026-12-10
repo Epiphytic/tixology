@@ -74,6 +74,7 @@ tx:claimResume a tx:Capability ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
         tx:cliHttpRecovery,
         tx:currentOntologyIntake,
+        tx:linkedOntologyIntake,
         tx:workflowQueueWatches ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,

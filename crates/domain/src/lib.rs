@@ -179,6 +179,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0060_workflow_staged_working_roles.sql"),
     include_str!("../../../migrations/0061_rdf_mirror_capture.sql"),
     include_str!("../../../migrations/0062_workflow_working_rework.sql"),
+    include_str!("../../../migrations/0063_linked_claim_context.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -746,6 +747,17 @@ fn dispatch_with_context(
                 .get_work_revision(id, revision)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", "intake-capabilities"]) if req.route == path => {
+            return Ok(Reply {
+                status: 200,
+                body: json!({"linked_intake":"rdf-neighborhood-v1"}),
+            });
+        }
+        ("GET", ["tasks", id, "context", "linked"]) => {
+            return operation
+                .get_linked_claim_context(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, view @ ("context" | "intake")]) => {
             return operation
                 .get_claim_context(id, *view == "intake")
@@ -809,6 +821,11 @@ fn dispatch_with_context(
         ("GET", ["imports", "rdf-stage", id]) if req.route == path => {
             return operation
                 .rdf_stage_status(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", id, "intake", "linked"]) if req.route == path => {
+            return operation
+                .linked_claim_intake(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports", "rdf-neighborhood", "backfill"]) if req.route == path => {

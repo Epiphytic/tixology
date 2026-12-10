@@ -201,6 +201,23 @@ pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Fai
     let obsolete = obsolete_automatic_stage(has_mirror_schema(db)?);
     let has_proposals = super::rdf_index::has_proposal_pins(db)?;
     let unbound_index = super::rdf_index::proposal_index_filter(has_proposals);
+    let has_intake = super::rdf_index::has_neighborhood_sessions(db)?;
+    let unbound_intake = if has_intake {
+        super::rdf_index::UNPINNED_INTAKE_INDEX
+    } else {
+        ""
+    };
+    let intake_deadline = if has_intake {
+        "UNION ALL SELECT min(session.expires_at) FROM rdf_neighborhood_sessions AS session
+         WHERE session.scope_key GLOB 'intake-v1:*' AND session.expires_at>?1
+           AND EXISTS (
+               SELECT 1 FROM json_each(session.source_revisions) AS pin
+               JOIN rdf_index_revisions AS revision ON revision.id=pin.value
+               WHERE revision.retired=1 AND revision.stage_gc=1
+           )"
+    } else {
+        ""
+    };
     let proposal_deadline = if has_proposals {
         "UNION ALL SELECT min(expires_at) FROM proposals
           WHERE outcome='pending' AND expires_at IS NOT NULL"
@@ -227,8 +244,9 @@ pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Fai
                 "SELECT min(deadline) AS deadline FROM (
             SELECT min(expires_at) AS deadline FROM rdf_stages
             {proposal_deadline}
+            {intake_deadline}
             UNION ALL SELECT ?1 WHERE EXISTS (
-                SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 {unbound_index}
+                SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 {unbound_index} {unbound_intake}
             ) OR EXISTS (
                 SELECT 1 FROM rdf_stages stage
                 WHERE stage.expires_at>?1 AND {obsolete}
@@ -313,7 +331,7 @@ pub fn reap_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
         "UPDATE rdf_index_revisions SET stage_gc=1 WHERE stage_id IN ({ready})"
     ))?;
     query(&format!("DELETE FROM rdf_stages WHERE id IN ({ready})"))?;
-    sweep_retired_rdf_index(db, true)
+    sweep_retired_rdf_index(db, now, true)
 }
 
 fn reap_validation_storage(db: &dyn Db, now: i64) -> Result<(), Failure> {

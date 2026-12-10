@@ -1,5 +1,6 @@
 use super::*;
 use clap::Args;
+use http::StatusCode;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
@@ -85,6 +86,26 @@ pub(crate) fn pointer_credentials(pointer: &Pointer) -> std::result::Result<Cred
 
 type Output<T> = std::result::Result<T, CliError>;
 
+const LINKED_INTAKE: &str = "rdf-neighborhood-v1";
+
+fn linked_intake_capability(status: StatusCode, body: &[u8]) -> Output<bool> {
+    if status != StatusCode::OK && status != StatusCode::NOT_FOUND {
+        return Err(failure(format!("HTTP {status}")));
+    }
+    let supplied: Value = serde_json::from_slice(body).map_err(failure)?;
+    if status == StatusCode::NOT_FOUND && supplied["error"] == "route not found" {
+        return Ok(false);
+    }
+    if status != StatusCode::OK || !supplied.is_object() {
+        return Err(failure("invalid linked intake capability response"));
+    }
+    match supplied.get("linked_intake") {
+        None => Ok(false),
+        Some(value) if value.is_string() => Ok(value == LINKED_INTAKE),
+        _ => Err(failure("invalid linked intake capability response")),
+    }
+}
+
 struct Client<'a> {
     origin: &'a str,
     project: &'a str,
@@ -121,6 +142,47 @@ impl Client<'_> {
         let status = response.status();
         let body = http_bytes(&mut response).map_err(as_cli_error)?;
         workflow_integration::parse_receipt_lookup(status, &body, missing)
+    }
+
+    fn linked_intake_supported(&self) -> Output<bool> {
+        let request = Request::new(Method::GET, "/tasks/intake-capabilities", None);
+        let (status, body) = self.read_response(request)?;
+        linked_intake_capability(status, &body)
+    }
+
+    fn read_linked_intake(&self, route: &str) -> Output<Value> {
+        let (status, body) = self.read_response(Request::post(route, json!({})))?;
+        let result: Value = serde_json::from_slice(&body).map_err(failure)?;
+        if status.is_success() {
+            return Ok(result);
+        }
+        if matches!(status.as_u16(), 404 | 409 | 422 | 429 | 503) && result["error"].is_string() {
+            return Ok(json!({
+                "format":LINKED_INTAKE, "status":status.as_u16(), "error":result["error"]
+            }));
+        }
+        Err(failure(format!("HTTP {status}")))
+    }
+
+    fn read_response(&self, request: Request) -> Output<(StatusCode, Vec<u8>)> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        let as_cli_error = |error| match error {
+            AttemptFailure::Terminal { error, .. } => error,
+            AttemptFailure::Transient(error) => error.error,
+        };
+        let mut response = http_exchange(
+            &request,
+            &url,
+            self.credentials,
+            Some(Instant::now() + Duration::from_secs(10)),
+            false,
+        )
+        .map_err(as_cli_error)?;
+        let status = response.status();
+        let body = http_bytes(&mut response).map_err(as_cli_error)?;
+        Ok((status, body))
     }
 
     fn query_until(
@@ -168,10 +230,12 @@ impl Client<'_> {
         }
         let id = field(&claim["task"], "id")?.to_owned();
         validate_id(&id).map_err(failure)?;
+        let linked = claim["intake"]["format"] == LINKED_INTAKE;
+        let context_path = if linked { "context/linked" } else { "context" };
         paginate_context(&mut claim["context"], |cursor| {
             self.query(Request::new(
                 Method::GET,
-                format!("/tasks/{id}/context?cursor={cursor}"),
+                format!("/tasks/{id}/{context_path}?cursor={cursor}"),
                 None,
             ))
         })
@@ -523,6 +587,7 @@ pub(crate) fn dispatch(
             lease_seconds,
             turn_binding,
             capabilities: _,
+            linked_intake,
         } => {
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
                 if turn_binding.is_some() || path == "-" || path.is_empty() {
@@ -536,9 +601,22 @@ pub(crate) fn dispatch(
                 let principal = credentials
                     .working_principal(project)
                     .map_err(input_error)?;
-                let claim = read_bound_claim(&binding, origin, project, &principal, |route| {
-                    c.query(Request::new(Method::GET, route, None))
-                })?;
+                let linked = (linked_intake || binding["intake_format"] == LINKED_INTAKE)
+                    && c.linked_intake_supported()?;
+                let claim = read_bound_claim(
+                    &binding,
+                    origin,
+                    project,
+                    &principal,
+                    linked,
+                    |method, route| {
+                        if method == Method::POST {
+                            c.read_linked_intake(route)
+                        } else {
+                            c.query(Request::new(method, route, None))
+                        }
+                    },
+                )?;
                 execution_trace::task_context(
                     field(&claim["task"], "id")?,
                     claim["claim_id"].as_str(),
@@ -547,17 +625,25 @@ pub(crate) fn dispatch(
                 print_json(&claim)?;
                 return Ok(None);
             }
+            let linked_intake = linked_intake && c.linked_intake_supported()?;
             let binding_owner = turn_binding
                 .as_ref()
                 .map(|_| credentials.working_principal(project))
                 .transpose()
                 .map_err(input_error)?;
             let mut claim = c.wait_for("tasks", wait, true, |deadline| {
-                let value = c.query_until(
+                let request = if linked_intake {
+                    Request::post(
+                        "/tasks/claim-next",
+                        json!({
+                            "lease_seconds": lease_seconds, "linked_intake": true
+                        }),
+                    )
+                } else {
                     Request::lease("/tasks/claim-next", None, Some(lease_seconds))
-                        .map_err(input_error)?,
-                    deadline,
-                )?;
+                        .map_err(input_error)?
+                };
+                let value = c.query_until(request, deadline)?;
                 Ok((!value.is_null()).then_some(value))
             })?;
             execution_trace::claim(&claim);
@@ -577,6 +663,9 @@ pub(crate) fn dispatch(
                     binding["generation"] = json!(generation);
                     binding["origin"] = json!(origin);
                     binding["signer"] = json!(owner);
+                }
+                if claim["intake"]["format"] == LINKED_INTAKE {
+                    binding["intake_format"] = json!(LINKED_INTAKE);
                 }
                 write_reference(&path, &binding).map_err(committed_lease_error)?;
                 claim.as_object_mut().unwrap().remove("token");
@@ -697,7 +786,8 @@ fn read_bound_claim(
     origin: &str,
     project: &str,
     principal: &str,
-    mut read: impl FnMut(&str) -> Output<Value>,
+    linked: bool,
+    mut read: impl FnMut(Method, &str) -> Output<Value>,
 ) -> Output<Value> {
     let ticket = field(binding, "ticket")?;
     let claim = field(binding, "claim")?;
@@ -734,14 +824,17 @@ fn read_bound_claim(
             .ok_or_else(|| failure("missing lease deadline"))?;
         Ok((generation.to_owned(), expires))
     };
-    let (generation, _) = check_status(&read(&status_route)?)?;
-    let intake_route = format!("/tasks/{ticket}/intake");
-    let mut intake = read(&intake_route)?;
-    let revision = intake["revision"]
+    let (generation, _) = check_status(&read(Method::GET, &status_route)?)?;
+    let context_path = if linked { "context/linked" } else { "context" };
+    let intake_path = if linked { "intake/linked" } else { "intake" };
+    let context_route = format!("/tasks/{ticket}/{context_path}");
+    let intake_route = format!("/tasks/{ticket}/{intake_path}");
+    let mut context = read(Method::GET, &context_route)?;
+    let revision = context["revision"]
         .as_u64()
         .filter(|value| *value > 0)
         .ok_or_else(|| failure("missing bound work revision"))?;
-    let scope = field(&intake, "scope_digest")?.to_owned();
+    let scope = field(&context, "scope_digest")?.to_owned();
     let check_page = |page: &Value, intake: bool| {
         if page["project"] != project
             || page["revision"] != revision
@@ -757,26 +850,50 @@ fn read_bound_claim(
         }
         Ok(())
     };
-    check_page(&intake, true)?;
-    let task = read(&format!("/nodes/{ticket}"))?;
+    check_page(&context, false)?;
+
+    let mut intake = read(
+        if linked { Method::POST } else { Method::GET },
+        &intake_route,
+    )?;
+    if linked {
+        let optional_error = matches!(intake["status"].as_u64(), Some(404 | 409 | 422 | 429 | 503))
+            && intake["error"].is_string();
+        if intake["format"] != LINKED_INTAKE
+            || (!optional_error
+                && (intake["project"] != project
+                    || intake["ticket"] != ticket
+                    || intake["claim_id"] != claim
+                    || intake["generation"] != generation
+                    || intake["revision"] != revision
+                    || !intake["neighborhood"].is_object()))
+        {
+            return Err(input_error("claim changed during signed linked intake"));
+        }
+    } else {
+        check_page(&intake, true)?;
+    }
+
+    let task = read(Method::GET, &format!("/nodes/{ticket}"))?;
     if task["id"] != ticket {
         return Err(failure("unexpected task in signed read"));
     }
-    let context_route = format!("/tasks/{ticket}/context");
-    let mut context = read(&context_route)?;
-    check_page(&context, false)?;
-    for (route, data, is_intake) in [
-        (&context_route, &mut context, false),
-        (&intake_route, &mut intake, true),
-    ] {
-        paginate_context(data, |cursor| {
-            let page = read(&format!("{route}?cursor={cursor}"))?;
-            check_page(&page, is_intake)?;
+    paginate_context(&mut context, |cursor| {
+        let page = read(Method::GET, &format!("{context_route}?cursor={cursor}"))?;
+        check_page(&page, false)?;
+        Ok(page)
+    })?;
+    if linked {
+        check_page(&read(Method::GET, &context_route)?, false)?;
+    } else {
+        paginate_context(&mut intake, |cursor| {
+            let page = read(Method::GET, &format!("{intake_route}?cursor={cursor}"))?;
+            check_page(&page, true)?;
             Ok(page)
         })?;
+        check_page(&read(Method::GET, &intake_route)?, true)?;
     }
-    check_page(&read(&intake_route)?, true)?;
-    let (latest_generation, expires) = check_status(&read(&status_route)?)?;
+    let (latest_generation, expires) = check_status(&read(Method::GET, &status_route)?)?;
     if latest_generation != generation {
         return Err(input_error("claim changed during signed context reads"));
     }
@@ -1007,6 +1124,45 @@ fn dashboard_reader_branches(
 mod cleanup_tests {
     use super::*;
     #[test]
+    fn linked_intake_is_explicit_and_only_a_known_legacy_route_falls_back() {
+        let options = Options::try_parse_from(["tix", "claim-next", "--linked-intake"]).unwrap();
+        assert!(matches!(
+            options.command,
+            Command::ClaimNext {
+                linked_intake: true,
+                ..
+            }
+        ));
+        assert!(
+            Options::try_parse_from(["tix", "claim-next", "--linked-intake", "--capabilities"])
+                .is_err()
+        );
+        assert!(
+            linked_intake_capability(
+                StatusCode::OK,
+                br#"{"linked_intake":"rdf-neighborhood-v1"}"#
+            )
+            .unwrap()
+        );
+        assert!(
+            !linked_intake_capability(StatusCode::NOT_FOUND, br#"{"error":"route not found"}"#)
+                .unwrap()
+        );
+        for status in [
+            StatusCode::FORBIDDEN,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert!(linked_intake_capability(status, br#"{"error":"route not found"}"#).is_err());
+        }
+        assert!(
+            linked_intake_capability(StatusCode::NOT_FOUND, br#"{"error":"project not found"}"#)
+                .is_err()
+        );
+        assert!(linked_intake_capability(StatusCode::OK, br#"[]"#).is_err());
+    }
+
+    #[test]
     fn dashboard_reader_scope_needs_only_non_delegable_task_reads_in_the_receipt() {
         let mut receipt = json!({"task":null,"grants":[
             {"recipient":"viewer","actions":["read"],"delegable":false,"tree":"task","branch":"/task/phase/"}
@@ -1195,7 +1351,8 @@ mod bound_claim_tests {
         let generation = "b".repeat(64);
         let binding = json!({"project":"fixture","ticket":"job","claim":claim,
                              "signer":identity,"generation":generation,"origin":"http://localhost:1"});
-        let result = read_bound_claim(&binding, "http://localhost:1", "fixture", identity, |route| {
+        let result = read_bound_claim(&binding, "http://localhost:1", "fixture", identity, false, |method, route| {
+            assert_eq!(method, Method::GET);
             let value = match route {
                 "/tasks/job/status" => json!({"id":"job","status":"claimed","claimant":identity,
                     "generation":generation,"expires_at":900}),
@@ -1229,7 +1386,9 @@ mod bound_claim_tests {
             "http://localhost:1",
             "fixture",
             "scope",
-            |route| {
+            false,
+            |method, route| {
+                assert_eq!(method, Method::GET);
                 assert_eq!(route, "/tasks/job/status");
                 Ok(json!({"id":"job","status":"claimed","claimant":"scope",
                       "generation":"c".repeat(64),"expires_at":900}))

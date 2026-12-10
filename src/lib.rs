@@ -104,15 +104,25 @@ impl Node {
 /// Exact query suffix for including the latest command execution in task status.
 pub const TASK_STATUS_LATEST_COMMAND_QUERY: &str = "?include=latest-command";
 
+/// Match the signed linked intake route without broadening authorization to
+/// neighboring task operations.
+pub fn is_rdf_linked_intake_route(route: &str) -> bool {
+    route
+        .strip_prefix("/tasks/")
+        .and_then(|task| task.split_once('/'))
+        .is_some_and(|(id, rest)| rest == "intake/linked" && validate_id(id).is_ok())
+}
+
 /// Identify RDF queries that can write private continuation metadata.
 pub fn is_rdf_cursor_query(route: &str) -> bool {
-    matches!(
-        route,
-        "/imports/rdf-neighborhood"
-            | "/imports/rdf-retrieval/find"
-            | "/imports/rdf-retrieval/follow"
-            | "/imports/rdf-retrieval/explain"
-    )
+    is_rdf_linked_intake_route(route)
+        || matches!(
+            route,
+            "/imports/rdf-neighborhood"
+                | "/imports/rdf-retrieval/find"
+                | "/imports/rdf-retrieval/follow"
+                | "/imports/rdf-retrieval/explain"
+        )
 }
 
 /// Classify requests before checking credentials that are limited to reads.

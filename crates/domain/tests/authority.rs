@@ -3099,6 +3099,8 @@ fn one_federated_mutation_records_each_grant_check_once() {
 #[path = "authority/phase_acceptance.rs"]
 mod phase_acceptance;
 
+#[path = "authority/rdf_linked_intake.rs"]
+mod rdf_linked_intake;
 #[path = "authority/rdf_neighborhood.rs"]
 mod rdf_neighborhood;
 #[path = "authority/rdf_stage.rs"]

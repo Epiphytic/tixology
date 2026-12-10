@@ -144,7 +144,7 @@ impl Operation<'_> {
 
     pub(super) fn sweep_rdf_index(&self) -> Result<(), Failure> {
         self.prune_rdf_head_history()?;
-        sweep_retired_rdf_index(self.db, false)
+        sweep_retired_rdf_index(self.db, self.req.now, false)
     }
 
     pub(super) fn rdf_index_has_capacity(
@@ -512,8 +512,25 @@ pub(super) fn proposal_index_filter(has_pins: bool) -> &'static str {
     }
 }
 
+pub(super) fn has_neighborhood_sessions(db: &dyn Db) -> Result<bool, Failure> {
+    db.query(
+        "SELECT 1 FROM sqlite_schema WHERE name='rdf_neighborhood_sessions'",
+        &[],
+    )
+    .map(|rows| !rows.is_empty())
+    .map_err(|_| Failure::internal())
+}
+
+pub(super) const UNPINNED_INTAKE_INDEX: &str = "AND NOT EXISTS (
+         SELECT 1 FROM rdf_neighborhood_sessions AS session
+         CROSS JOIN json_each(session.source_revisions) AS pin
+         WHERE session.scope_key GLOB 'intake-v1:*' AND session.expires_at>?1
+           AND pin.value=rdf_index_revisions.id
+     )";
+
 pub(super) fn sweep_retired_rdf_index(
     db: &dyn Db,
+    now: i64,
     only_expired_stages: bool,
 ) -> Result<(), Failure> {
     let query = |sql: &str, args: &[Value]| db.query(sql, args).map_err(|_| Failure::internal());
@@ -523,12 +540,22 @@ pub(super) fn sweep_retired_rdf_index(
         ""
     };
     let unbound = proposal_index_filter(has_proposal_pins(db)?);
+    let intake_filter = if has_neighborhood_sessions(db)? {
+        UNPINNED_INTAKE_INDEX
+    } else {
+        ""
+    };
+    let args = if intake_filter.is_empty() {
+        vec![]
+    } else {
+        vec![json!(now)]
+    };
     let Some(row) = query(
         &format!(
-            "SELECT id FROM rdf_index_revisions WHERE retired=1 {stage_filter} {unbound}
+             "SELECT id FROM rdf_index_revisions WHERE retired=1 {stage_filter} {unbound} {intake_filter}
                   ORDER BY id LIMIT 1"
         ),
-        &[],
+        &args,
     )?
     .pop() else {
         return Ok(());

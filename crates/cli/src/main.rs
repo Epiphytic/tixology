@@ -468,8 +468,11 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake"])]
         capabilities: bool,
+        /// Request bounded indexed project context when the host supports it
+        #[arg(long)]
+        linked_intake: bool,
         /// Write public hook binding and save lease in the native keystore
         #[arg(long)]
         turn_binding: Option<std::path::PathBuf>,

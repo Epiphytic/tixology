@@ -3,21 +3,22 @@
 
 tx:detachedReviewFeedbackIntake a tx:Capability ;
     rdfs:label "Give the current builder the changes requested in detached review" ;
-    rdfs:comment "After a detached changes_requested decision, the first page of claim intake can include detached_review_feedback. Only the current lease owner with tix read and claim access can read this field. The service checks the active lease token and a generation different from the submission generation. The current lease owner can be the signer that made the submission.",
+    rdfs:comment "After a detached changes_requested decision, the first page of legacy claim intake can include detached_review_feedback. In linked intake, the first assignment context page can include this field. Only the current lease owner with tix read and claim access can read this field. The service checks the active lease token and a generation different from the submission generation. The current lease owner can be the signer that made the submission.",
         "GET /tasks/{id}/detached-review gives builder_feedback_supported when the service accepts builder_feedback. If this field is absent, use the legacy decision input. A reviewer can give the successor instructions in builder_feedback for a changes_requested decision. Use 16,384 UTF-8 bytes or fewer. Keep private review evidence in evidence.",
-        "The bound host keeps detached_review_feedback in the private intake snapshot. Bound host startup guidance gives a command to read this field when it is available. If the status is not_recorded, the guidance identifies the coordinator as the source for the requested changes.",
+        "The bound host keeps detached_review_feedback in the applicable section of the private snapshot. Bound host startup guidance gives a command to read this field when it is available. If the status is not_recorded, the guidance identifies the coordinator as the source for the requested changes.",
         "The intake gives status recorded when the receipt has builder_feedback. A receipt without builder_feedback supplies the same artifact identity and gives status not_recorded. The private decision_evidence stays in the decision receipt under the same access rules. An accepted review, a resumed hold or a new submission cannot supply the previous feedback. An exact retry with the legacy decision input returns its initial receipt.",
         "The service uses the exact decision receipt for the current requeued submission and the effective work revision. A pending work revision prevents feedback readback. The intake identifies the submission operation, decision operation, review generation, artifact head and revision. The intake gives submission_evidence separately from builder_feedback." ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntakeChange,
+        tx:linkedOntologyIntake,
         tx:nativePoolAutomatedDetachedReviewFeedbackChange,
         tx:nativePoolDetachedSubmissionReview,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_guidance.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,

@@ -46,8 +46,10 @@ def commands(cli, origin, directory):
         XDG_STATE_HOME=str(directory / "state"),
     )
 
-    def command(actor, *args, payload=None, error=None, text=False):
+    def command(actor, *args, payload=None, error=None, text=False, binding=None):
         env = {**environment, "TIXOLOGY_SECRET_KEY": f"{actor:064x}"}
+        if binding is not None:
+            env["TIXOLOGY_TURN_BINDING"] = str(binding)
         result = subprocess.run(
             [str(cli), *args],
             cwd=directory,

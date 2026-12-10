@@ -2384,7 +2384,9 @@ tx:history tx:includes tx:nativePoolSlotThreeIdleRecoveryDispositionChange .
 
 tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:PullRequest ;
     tx:number 199 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:8b29d019f3dc01faf58924a8d4eecec8030ffebb ;
+    tx:mergedAt "2026-12-10T05:11:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/199> ;
     rdfs:label "docs(native-pool): record Slot 3 terminal idle recovery" ;
     rdfs:comment "The predecessor release named an ancestor of the clean registered checkout. The detached release check requires the same commit. A later signed status read showed completion of the predecessor tix.",
