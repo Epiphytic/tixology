@@ -476,20 +476,19 @@ impl Operation<'_> {
         if !self.mirror_scope_authorized(&binding.publishing_actor, &binding.scope)? {
             return Err(Failure::forbidden());
         }
-        if delivery::installed(self.db)? {
-            if let Some(checkpoint) = self
+        if delivery::installed(self.db)?
+            && let Some(checkpoint) = self
                 .query(
                     "SELECT confirmed_sequence FROM rdf_mirror_delivery WHERE scope=?1",
                     &[json!(input.scope)],
                 )?
                 .first()
-            {
-                after = after.max(
-                    checkpoint["confirmed_sequence"]
-                        .as_i64()
-                        .ok_or_else(Failure::internal)?,
-                );
-            }
+        {
+            after = after.max(
+                checkpoint["confirmed_sequence"]
+                    .as_i64()
+                    .ok_or_else(Failure::internal)?,
+            );
         }
         let mut events = self.query(
             "SELECT sequence,event_id,operation FROM rdf_mirror_events
