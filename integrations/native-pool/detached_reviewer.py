@@ -21,6 +21,7 @@ CHECKPOINT = re.compile(
     r"Verified shared Git checkpoint: (/.+) \(head ([a-f0-9]{40}), SHA-256 ([a-f0-9]{64})\)\."
 )
 MAX_BUNDLE_BYTES = 1024 ** 3
+MAX_BUILDER_FEEDBACK_BYTES = 16_384
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}")
 PODMAN = "/opt/homebrew/bin/podman"
 
@@ -79,6 +80,9 @@ def inspect_diff(run, claude, tree, base, head, prompt):
                cwd=tree, timeout=60, env=clean_git_env())
     if len(diff) > 500_000:
         raise ValueError("detached review diff exceeds the automated review limit")
+    prompt += ("\nWhen decision is changes, include a builder_feedback string with the specific corrections "
+               "that the next builder can act on. Use at most 16,384 UTF-8 bytes. Keep private review "
+               "details, credentials, and internal context in the private reason, outside builder_feedback.")
     with tempfile.TemporaryDirectory(prefix="native-detached-inspection-") as empty:
         return run([claude, "--safe-mode", "--setting-sources", "", "--strict-mcp-config",
                     "-p", "--permission-mode", "auto", "--no-session-persistence", "--tools", ""],
@@ -224,6 +228,16 @@ def checkout(candidate, archive_parent, repository, run, workspace=None):
         yield tree
 
 
+def public_builder_feedback(result):
+    verdict = result["verdict"]
+    if verdict["decision"] == "approve":
+        return "Reconcile both repository ontology graphs for this change and rerun the locked repository ontology tests."
+    feedback = verdict.get("builder_feedback")
+    if not isinstance(feedback, str) or not feedback.strip() or len(feedback.encode("utf-8")) > MAX_BUILDER_FEEDBACK_BYTES:
+        raise ValueError("detached review has no valid public builder feedback")
+    return feedback
+
+
 def review(implementation, project, ticket, archive_parent, workspace=None):
     candidate = registered(project, ticket)
     if candidate is None:
@@ -257,7 +271,15 @@ def review(implementation, project, ticket, archive_parent, workspace=None):
     if not matches(candidate, current) or current["state"] != "awaiting_review":
         return
     head, generation = original["artifact_head"], original["generation"]
-    result = implementation.HOME / f"detached-isolated-{ticket}-{operation}.json"
+    supports_feedback = current.get("builder_feedback_supported") is True
+    variant = "-feedback-v1" if supports_feedback else ""
+    result = implementation.HOME / f"detached-isolated{variant}-{ticket}-{operation}.json"
+    if supports_feedback and result.exists():
+        try:
+            public_builder_feedback(read(result))
+        except ValueError:
+            implementation.event("detached_review_feedback_invalid", ticket=ticket, head=head)
+            return
     with checkout(candidate, archive_parent, implementation.REPO, implementation.run, workspace) as tree:
         if not exact_node():
             return
@@ -300,8 +322,18 @@ def review(implementation, project, ticket, archive_parent, workspace=None):
         decision_id = sha256(f"{operation}:{lease}:decision".encode()).hexdigest()
         if not exact_node():
             return
-        receipt = reconcile("decision", dict(operation_id=decision_id, review_generation=lease,
-                                          decision=decision, evidence=evidence))
+        payload = dict(operation_id=decision_id, review_generation=lease, decision=decision, evidence=evidence)
+        if not accepted:
+            if (latest.get("builder_feedback_supported") is True) != supports_feedback:
+                return
+            if supports_feedback:
+                payload["builder_feedback"] = public_builder_feedback(verdict)
+        receipt = reconcile("decision", payload)
+        if "builder_feedback" in payload:
+            if receipt.get("builder_feedback") != payload["builder_feedback"] or receipt.get("decision_evidence") != evidence:
+                raise RuntimeError("detached decision receipt differs from the submitted builder feedback")
+        elif "builder_feedback" in receipt:
+            raise RuntimeError("detached decision receipt contains unexpected builder feedback")
         if (receipt.get("decision") != decision or receipt.get("review_generation") != lease
                 or receipt.get("state") != ("accepted" if accepted else "requeued")
                 or receipt.get("reviewer") != candidate["signer"]
