@@ -1060,26 +1060,28 @@ tx:rdfMirrorDeliveryChange a tx:PullRequest ;
     rdfs:label "feat(ontology): qualify ordered RDF mirror delivery" ;
     rdfs:comment "Draft PR 203 adds background delivery of the RDF mirror baseline and later queue events. Both hosts use the same GitHub GraphQL requests and project checkpoints. Production stays at schema 63. The paired local tests enable delivery and provisional migration 0064 only in disposable loopback mirror fixtures.",
         "The signed M2 binding accepted Slot 3 artifact 86664bb964a2f6fa38a6b76c9de646832f0edf2e. Signed turn 2201 records product candidate c902952f5c5a6e062117f92a140f52acd7634845. The artifact adds ontology evidence to that candidate. GitHub merge and signed closeout are pending.",
-        "The draft applies the accepted M2 product patch to the actual PR 200 merge. Both M2 product diffs have stable patch ID 5dd9f9e8a6cef38a12141171d3a2764ff51a6b28. The paired qualification uses native SQLite, local workerd and a loopback GitHub fixture. Live deployment, actual GitHub writes and the optional container Git and R2 paths are outside this qualification." ;
+        "The draft applies the accepted M2 product patch after the PR 201 merge. Its base also includes the PR 202 and PR 200 merges. The accepted artifact and the rebased draft have the same M2 product patch. Its stable patch ID is 5dd9f9e8a6cef38a12141171d3a2764ff51a6b28. The paired qualification uses native SQLite, local workerd and a loopback GitHub fixture. Live deployment, actual GitHub writes and the optional container Git and R2 paths are outside this qualification." ;
     tx:affects tx:migrations,
         tx:rdfImports,
         tx:rdfMirrorCapture,
         tx:rdfMirrorDelivery,
         tx:runtime ;
     tx:evidence commit:1883bdc20515529f15ad4a78c7593df26b7832ff,
-        commit:c407ebd059933523e80aa962244b14db7df5d485,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/migrations/provisional/0064_rdf_mirror_delivery.sql>,
+        commit:a8b75c93f4fc32fefd6e64d1bc02173971941684,
+        commit:58b91991a0745cc04ea3bfbae29f09e75e35e590,
+        commit:2917b0ee6fffca8075a3345909ed30726d520566,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
     tx:follows tx:linkedOntologyIntakeChange,
         tx:rdfMirrorCaptureChange ;
     tx:verification "Signed turn 2201 records delivery tests on native SQLite and local workerd. Both hosts recovered from a lost response after restart and reproduced the expected Turtle bytes. Local writes continued while the remote response was pending. Both hosts checked authority again after a delayed head read. A branch change stopped delivery. An unreadable snapshot and its later withdrawal stayed queued. Both hosts confirmed a baseline of 3,934,582 bytes from 64 sources and rejected an oversized baseline. Competing native publishers produced one reachable commit per event.",
-        "The paired composition receipt for product revision 8336d616ba6596fcd21de2e50696365875a7b3a7 records the same product and test files as draft head c407ebd059933523e80aa962244b14db7df5d485. Both hosts passed delivery, capture and schema guards. Ordinary builds stayed at schema 63. Fixture builds did not add delivery storage to an existing schema 63 database. Both hosts preserved a pinned D2 assignment archive during active delivery. Linked intake returned SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4 on both hosts with zero external requests. Ordinary neighborhood reads returned the same digest with and without the M2 change. The domain library run passed 32 tests.",
+        "The paired composition receipt identifies tested product revision 8336d616ba6596fcd21de2e50696365875a7b3a7. Git range-diff confirms the draft product patch stayed the same after the rebase. The 23 M2 product and test files at rebased product revision 2917b0ee6fffca8075a3345909ed30726d520566 match the tested files byte for byte. Both hosts passed delivery, capture and schema guards. Ordinary builds stayed at schema 63. Fixture builds did not add delivery storage to an existing schema 63 database. Both hosts preserved a pinned D2 assignment archive during active delivery. Linked intake returned SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4 on both hosts with zero external requests. Ordinary neighborhood reads returned the same digest with and without the M2 change. The domain library run passed 32 tests.",
         "The composed profile used 20 one-triple writes per mode. Native SQLite p50 and p95 were 44.06 and 47.20 ms with delivery disabled, 37.26 and 41.67 ms with delivery enabled, and 38.69 and 46.17 ms with delivery stalled. Local workerd p50 and p95 were 21.22 and 29.48 ms, 13.28 and 15.72 ms, and 22.27 and 24.89 ms in those modes. After baseline recovery, each host drained 20 events with a one-second fixture interval. Native SQLite drained 5.43 events per second. Local workerd drained 7.70 events per second." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_capture.py>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
     tx:workItem "tixology-pnl" .
 
@@ -1087,8 +1089,8 @@ tx:compareGitHubMirrorBranchHead a tx:Decision ;
     rdfs:label "Compare the GitHub branch head before each mirror commit" ;
     rdfs:comment "Set the expected parent in the GitHub mutation. Store a commit marker before sending the mutation. After an unknown result, check the remote commit's parent and marker before confirming the event or retrying. Require two successive observations of the same unexpected head before stopping delivery. End coverage and bind a new branch at its configured base commit to recover." ;
     tx:affects tx:rdfMirrorDelivery ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs> ;
     tx:follows tx:proposeOutboundGitHubMirror ;
     tx:recordedIn tx:rdfMirrorDeliveryChange .
 
@@ -1097,9 +1099,9 @@ tx:recoverMirrorDeliveryFromDurableQueue a tx:Decision ;
     rdfs:comment "Scan configured project queues on native startup and at intervals. On the Worker, schedule the next Durable Object alarm before sending GitHub requests. Send requests outside the project write transaction. Process up to eight events per binding per pass. Keep later events queued when the next snapshot is unreadable or unavailable." ;
     tx:affects tx:rdfMirrorDelivery,
         tx:runtime ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/mirror.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/mirror.rs> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/native/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/mirror.rs> ;
     tx:follows tx:proposeOutboundGitHubMirror ;
     tx:recordedIn tx:rdfMirrorDeliveryChange .
 

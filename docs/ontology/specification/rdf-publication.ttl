@@ -248,7 +248,7 @@ tx:rdfImports a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
@@ -366,7 +366,7 @@ tx:rdfMirrorCapture a tx:Capability ;
         tx:rdfMirrorDelivery,
         tx:withdrawUnreadableCapturedMirrorSource ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
@@ -411,15 +411,15 @@ tx:rdfMirrorDelivery a tx:Capability ;
     rdfs:seeAlso tx:migrations,
         tx:rdfMirrorDeliveryChange,
         tx:runtime ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_host.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/mirror.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/store.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/mirror.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/migrations/provisional/0064_rdf_mirror_delivery.sql> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_host.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/native/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql> ;
     tx:partOf tx:rdfMirrorCapture ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py> .

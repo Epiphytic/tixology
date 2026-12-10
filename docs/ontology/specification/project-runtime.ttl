@@ -125,12 +125,12 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql>,
         <https://github.com/Epiphytic/tixology/blob/7471b324f99bb91180113eca35f0f8f3b9f1ba4d/migrations/0062_workflow_working_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/migrations/provisional/0064_rdf_mirror_delivery.sql>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/worker/tests/local.py>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/tests/workflow_role_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
@@ -257,5 +257,5 @@ tx:runtime a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
-        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs> .
