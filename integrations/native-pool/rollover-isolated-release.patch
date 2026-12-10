@@ -13,7 +13,7 @@
 +import subprocess
 +import tempfile
  from urllib.parse import quote
- 
+
 @@ -106,2 +112,75 @@
              return False
      return True
@@ -101,21 +101,21 @@
  from builder_roster import admitted_slot
 @@ -95,5 +95,5 @@
              and not git('status', '--porcelain', '--untracked-files=all'))
- 
+
 -def detached_predecessor(previous, head, *, reclaim=False):
 +def detached_predecessor(previous, *, reclaim=False):
      marker=slot/'detached-review-runtime.json'
      chosen=slot/'plugin-runtime.json'
 @@ -116,5 +116,5 @@
- 
+
      receipt = signed_release(previous, fetch)
 -    if receipt and receipt_matches_checkout(receipt, previous, head):
 +    if receipt:
          return receipt
      if reclaim and (found or 'operation_id' in previous):
 @@ -159,8 +159,107 @@
- 
- 
+
+
 +def reclaim_claim_matches(status):
 +    return common.same_generation(status, {
 +        'ticket': ticket, 'owner': bound['signer'], 'generation': bound['generation'],
@@ -223,7 +223,7 @@
 -    }, int(time.time())) or previous.get('signer', bound['signer']) != bound['signer']):
 +    if not reclaim_claim_matches(current) or previous.get('signer', bound['signer']) != bound['signer']:
          raise SystemExit('workspace reclaim requires the current signed claim and prior signer')
- 
+
 @@ -171,10 +270,10 @@
      receipt = None
      if all(key in previous for key in claim_fields):
@@ -252,7 +252,7 @@
 +            release.update(isolated_reclaim(previous, receipt, head), release_head=receipt['artifact_head'])
 +        record['prior_release'] = release
      save(record)
- 
+
 @@ -214,8 +317,6 @@
      if git('status', '--porcelain', '--untracked-files=all'):
          raise SystemExit('workspace rollover requires a clean worktree, preserved for operator review')
