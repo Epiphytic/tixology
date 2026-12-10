@@ -60,7 +60,7 @@ def reject_artifact_notification(host_state):
 
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
                                     expire=False, hints=False, keys=False, rollback_state=None,
-                                    prepare=None, previous_pin=None):
+                                    prepare=None, previous_pin=None, rework_stage=None):
     stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
     if prepare is not None:
         prepare()
@@ -260,10 +260,19 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
                       "review": proof, "idempotency_key": f"approve-{stage}"}
+            if rework_stage == stage:
+                review["transition"] = BUILD + f"request-{stage}-changes-transition"
+                review["idempotency_key"] = f"reject-{stage}"
             send("POST", attempt + "/reviews", {**review, "lease_event_id": "another-lease"}, actor=actor, status=409)
             raw = send("POST", attempt + "/reviews", review, actor=actor, raw=True)
             assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
             previous = json.loads(raw)
+            if rework_stage == stage:
+                state = send("GET", workflow)
+                assert previous["to_state"] == state["workflow"]["state"] == BUILD + "rework-enrollment"
+                assert [event["sequence"] for event in state["receipts"]] == list(range(1, sequence + 2))
+                assert state["receipts"][-1]["event_id"] == previous["event_id"]
+                return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
         state = send("GET", workflow)
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
         assert [event["sequence"] for event in state["receipts"]] == list(range(1, start_sequence + 7))
@@ -318,8 +327,9 @@ def main():
     parser.add_argument("--hints", action="store_true")
     parser.add_argument("--keys", action="store_true")
     parser.add_argument("--rollback", action="store_true")
+    parser.add_argument("--rework-stage", choices=["ontology", "technical"])
     args = parser.parse_args()
-    if args.expire and (args.reclaim or args.renew or args.reviews):
+    if args.expire and (args.reclaim or args.renew or args.reviews or args.rework_stage):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
     if (args.predecessor_native_bin or args.predecessor_worker_config) and not args.working:
@@ -327,9 +337,10 @@ def main():
 
     def exercise(send, state, prior):
         previous_pin = check_prior_state(send, state, prior) if prior else None
-        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
-                                                   rollback_state=state if args.rollback else None, previous_pin=previous_pin)
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback or args.rework_stage:
+            return builder_to_independent_dispatch(send, reviews=args.reviews or args.rework_stage is not None, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
+                                                   rollback_state=state if args.rollback else None, previous_pin=previous_pin,
+                                                   rework_stage=args.rework_stage)
         return stage_working_package(send)
     signer = build_signer()
     results = []
