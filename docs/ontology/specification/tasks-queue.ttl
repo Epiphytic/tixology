@@ -9,7 +9,7 @@ tx:recoverExactClaimBinding a tx:Capability ;
         "The state directory must have a canonical absolute path, private permissions and the current user as owner. The CLI saves operation.json before it sends the signed request to POST /tasks/{id}/claim. It requests only the specified tix. Other eligible tix remain unclaimed by this operation.",
         "The managed broker saves the lease token in the OS credential store. The CLI then creates private binding.json with the origin, project, tix, signer, claim ID and generation. The token stays out of the command output, operation file and binding.",
         "If the reply is lost or local storage fails, run claim-exact again with the saved operation.json, the same directory and the same signer. The exact repeat returns the same active claim and generation without a new acquisition or lease extension. If binding.json exists, the CLI verifies signed claim enrollment and compares the replay receipt with the binding. It keeps the existing file and stops if the evidence differs.",
-        "The existing one-shot launcher can use the binding with the expected signer and record a host receipt. A repeat launch requires a check of signed tix status and the host receipt against the binding. Managed Slot 2 operator start, staging and signed live start evidence remain pending." ;
+        "The one-shot launcher can use the binding with the expected signer and record a host receipt. The local Slot 2 pilot checks the same binding before launch. After an attempt it checks the existing receipts and signed tix status without a second launch. Live deployment and signed start evidence are pending." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/223>,
         tx:boundClaimEnrollmentProof,
         tx:exactClaimBindingChange,
@@ -275,9 +275,11 @@ tx:exactReservedClaimAcquisition a tx:Capability ;
         "The signer must match the authenticated caller. The path and version must match the current tix. The grant must match the grant that the server selects for the claim. This live grant must give both READ and CLAIM on the tix. The existing assignment, dependency and workflow checks apply. The tix must be open and have no pending work revision. A new acquisition requires no live lease.",
         "The server records the operation ID and request digest with the acquisition in the lease transaction. The operation ID is unique for the signer in the project. The response gives the tix ID and path, token, claim ID, generation, grant ID, work revision and lease expiry.",
         "A signed repeat with the same operation ID and request values returns the same lease and its current expiry. The stored acquisition must still be the latest generation. Its lease, owner, grant and effective work revision must still match. The repeat makes no new acquisition and does not extend the lease.",
-        "The server refuses reuse of an operation ID with different request values. It also refuses a repeat after the lease expires, the lease ends, a later generation exists or the tix completes. To acquire an eligible tix again, use a new operation ID and the current preceding generation." ;
+        "The server refuses reuse of an operation ID with different request values. It also refuses a repeat after the lease expires, the lease ends, a later generation exists or the tix completes. To acquire an eligible tix again, use a new operation ID and the current preceding generation.",
+        "The Slot 2 operator checks the signed coordinator comment outside the claim transaction. A server request record that the transaction can check and consume by operation ID remains pending. A signed read-only acquisition receipt by operation ID also remains pending. The signed claim enrollment read checks the live claim and grant. Acquisition recovery uses the exact POST again." ;
     rdfs:seeAlso tx:boundClaimEnrollmentProof,
         tx:exactReservedClaimAcquisitionChange,
+        tx:slotTwoSupervisedExactOperatorChange,
         tx:leaseRecovery,
         tx:qualifySlotTwoReservedAdmission ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/crates/domain/src/tasks.rs>,
