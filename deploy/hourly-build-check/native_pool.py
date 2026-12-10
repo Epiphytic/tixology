@@ -28,6 +28,8 @@ from supervision import (
 QUEUE_CLI = Path.home() / ".local/bin/tix"
 QUEUE_ROUTE = "/tasks/queue-summary"
 QUEUE_TIMEOUT = QUEUE_WINDOW
+# First-page limits of the approvals and detached review endpoints.
+ROLE_QUEUE_LIMITS = {"approvals": 20, "detached_review": 50}
 PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 BUILDER_CAPACITY = 3
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -1531,8 +1533,9 @@ class Pool:
         return hosts
 
     def roles(self):
-        """Read pending approval work using the existing role identities."""
+        """Summarize both signed queue pages for each verified role."""
         role_issues = []
+        role_queues = []
         for role in self.config.get("approval_roles", ["implementation", "operations", "ontology", "tix"]):
             try:
                 if not TICKET.fullmatch(role):
@@ -1540,18 +1543,22 @@ class Pool:
                 path = self.root / "review" / role
                 identity = dict(read_json(path / "identity.json"), pointer=str(path / "identity.json"), detached=True)
                 self.check_signer(identity)
-                page = self.guardian.signed_command(identity, "approvals", "list")
+                approvals = self.guardian.signed_command(identity, "approvals", "list")
                 detached = self.guardian.signed_command(identity, "request", "GET", "/tasks/detached-review/queue")
-                if (not isinstance(page["proposals"], list) or "next" not in page
-                        or not isinstance(detached["reviews"], list) or "next" not in detached):
-                    raise ValueError("invalid role queue")
-                if page["proposals"] or page["next"] is not None or detached["reviews"] or detached["next"] is not None:
-                    # The hourly operator must reconcile eligible proposals and
-                    # their signed decisions. An occupied queue cannot prove idle.
-                    role_issues.append(role)
+                summaries = []
+                for queue, rows, cursor in (
+                    ("approvals", approvals["proposals"], approvals["next"]),
+                    ("detached_review", detached["reviews"], detached["next"]),
+                ):
+                    if (not isinstance(rows, list) or len(rows) > ROLE_QUEUE_LIMITS[queue]
+                            or any(not isinstance(row, dict) for row in rows)
+                            or cursor is not None and (not isinstance(cursor, str) or not cursor)):
+                        raise ValueError("invalid role queue")
+                    summaries.append(dict(role=role, queue=queue, visible_count=len(rows), has_more=cursor is not None))
+                role_queues.extend(summaries)
             except OBSERVATION_ERRORS:
                 role_issues.append(role)
-        return role_issues
+        return role_issues, role_queues
 
     def observe(self):
         capacity = self.config.get("builder_capacity", BUILDER_CAPACITY)
@@ -1567,15 +1574,15 @@ class Pool:
             queue = queue_readback(self.state, reader)
             now = time.time()
             return dict(sampled_at=now, utc=utc(now), configured_slots=roster, slots=[],
-                        role_issues=["pool_process_scan"], queue=queue)
+                        role_issues=["pool_process_scan"], role_queues=[], queue=queue)
         with ThreadPoolExecutor(max_workers=4) as executor:
-            role = executor.submit(self.roles)
+            role_observation = executor.submit(self.roles)
             futures = [executor.submit(
                 self.observe_slot, number, hosts, previous.get(slot, {}),
                 [item["binding"] for item in issues if item["slot"] == slot and exact_binding(item.get("binding"))],
             ) for number, slot in enumerate(roster, 1)]
             rows, receipts = zip(*(future.result() for future in futures))
-            role_issues = role.result()
+            role_issues, role_queues = role_observation.result()
         queue = queue_readback(self.state, reader)
         rows = list(rows)
         if capacity == 5:
@@ -1594,4 +1601,4 @@ class Pool:
                     row["host_state"] = "unknown"
         now = time.time()
         return dict(sampled_at=now, utc=utc(now), configured_slots=roster, slots=rows,
-                    settled=sum(receipts, []), role_issues=role_issues, queue=queue)
+                    settled=sum(receipts, []), role_issues=role_issues, role_queues=role_queues, queue=queue)

@@ -222,7 +222,7 @@ class StrictOccupancyTests(unittest.TestCase):
             pool.state = Path(directory)
             pool.config = {"builder_capacity": 4}
             pool.hosts = lambda: {}
-            pool.roles = lambda: []
+            pool.roles = lambda: ([], [])
             pool.observe_slot = lambda number, *_: (dict(slot=f"slot-{number}"), [])
             observed = pool.observe()
             self.assertEqual([row["slot"] for row in observed["slots"]], [*SLOTS, "slot-4"])
