@@ -43,7 +43,8 @@ tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
     rdfs:label "Recover a stopped worker through its original signer" ;
     rdfs:comment "The product commit is 8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926. Its base is 79b158473c4c88b1519e617ec5f3e9ba6f15ea4a, the PR 230 merge. GitHub merged head d489ea5f955fa2e25b02960b3e4db84a9fcce625 with the same tree. This entry also records the changes to both repository ontology graphs.",
         "Attended recovery prepares the exact reviewed artifact in a separate clean checkout. A different signer gives scoped approval for submission. The original signer submits through the original managed binding. The signed release makes the artifact available for detached review. Review and operations closeout each require their own signed action.",
-        "The original Slot 5 signed readback at 2026-12-10T08:58:23.281690Z shows status claimed, the original claimant, generation c56f2709f49cab4e51042b9525335ffc08133a785f5fea860c1ceb0d81264562 and revision 2. The detached state, release receipt and ordinary review were null. The live claim, original host receipt and dirty checkout remain in custody. Deployed recovery approval, live submission and operations closeout are unverified." ;
+        "The original Slot 5 signed readback at 2026-12-10T08:58:23.281690Z shows status claimed, the original claimant, generation c56f2709f49cab4e51042b9525335ffc08133a785f5fea860c1ceb0d81264562 and revision 2. The detached state, release receipt and ordinary review were null. The readback records custody before the deployment.",
+        "Dev applied the PR 231 squash. A later signed Dev read showed detached review support and a null state. The new CLI received a macOS Keychain denial during no-prompt signer selection. Live recovery approval, submission and closeout for Slot 5 remain unverified." ;
     tx:affects tx:attendedOriginalSignerRecovery,
         tx:ordinaryDetachedWorkerHandoff,
         tx:repositoryOntologies ;
@@ -58,7 +59,9 @@ tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
     tx:verification "The retained implementation log slot5-attended-submit-recovery.jsonl has SHA-256 778234a077444830cedd1878a3e1e591b400df60cd3c1b1d727062bbe2b5832a. It records passing signed installed-plugin fixtures on disposable native SQLite and local workerd with a mocked keystore.",
         "On each local host, the fixture stopped the bound host and kept the claim. Submission with a different signer or changed attendance failed. The fixture lost the response after the service committed and blocked receipt readback. The local lease remained in the broker store. A fresh signing session replayed the exact operation, verified the signed receipt and retired the local lease. The review queue had one entry for the operation. Closeout before the signed review decision failed. The fixture recorded the review decision and closeout and then replayed the original submission receipt. The original binding, host receipt, authored diff and untracked file stayed the same. The task had no new turn updates.",
         "The separate retained signed readback slot5-exact-custody-signed-readback-0857.json has SHA-256 17416ca775448902415920e9c736d58e15a5353b2660bfc859c1b7184fc354a6. It records live custody before the proposed recovery.",
-        "The Dev serving readback dev69-cloudflare-serving-readback.json has SHA-256 14207806800b4d99b3142a676659e6cefeecbbcfb0c8c9a0cb624f61deb43432. At https://tix.dev.epiphytic.org, deployment 2b7b487e-e663-4a2a-9cbe-81825b94bc82 sent 100 percent of traffic to version 144c2516-3ceb-4b1a-bcfe-371567fcd450. That version corresponds to merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47. The readback confirmed the previous detached view fields and vocabulary v1. The default preview route returned HTTP 404." ;
+        "The Dev serving readback dev69-cloudflare-serving-readback.json has SHA-256 14207806800b4d99b3142a676659e6cefeecbbcfb0c8c9a0cb624f61deb43432. At https://tix.dev.epiphytic.org, deployment 2b7b487e-e663-4a2a-9cbe-81825b94bc82 sent 100 percent of traffic to version 144c2516-3ceb-4b1a-bcfe-371567fcd450. That version corresponds to merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47. The readback confirmed the previous detached view fields and vocabulary v1. The default preview route returned HTTP 404.",
+        "The retained deployment result dev69-terraform-result.json has SHA-256 929005d787eef576302c18abf0cadeb1dc27f2502a69356a4723f5fa619404b4. The signed read dev69-slot5-detached-post-signed.json has SHA-256 5eb5d3d7db73fb02dad5da90cc81792fa46f3fbff67c1c98522e326ad9207e15.",
+        "The retained error 231-slot5-new-cli-no-prompt.err has SHA-256 8385eb3c996ca2b40efff59b3c550452d6c0c252272d659f8aea6a29c360b46a. It reports macOS Keychain locked or access denied." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/tests/detached_claim_review.rs> ;
@@ -72,6 +75,50 @@ tx:submitAttendedRecoveryWithOriginalSigner a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/attended-recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery_hosts.py> ;
     tx:recordedIn tx:slot5AttendedOriginalSignerRecoveryChange .
+
+tx:history tx:includes tx:slot5AttendedReviewedTransformationChange .
+
+tx:slot5AttendedReviewedTransformationChange a tx:PullRequest ;
+    tx:number 236 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/236> ;
+    rdfs:label "Verify an original capture and a reviewed transformation for attended recovery" ;
+    rdfs:comment "The product revision is d438a9c2aba7ebb1fb1369de2645d0de513cc6ef. Its base is the PR 234 merge acb3b6a414aa73c407e40ac1a789165a56d47952. The first local product evidence was recorded on the PR 232 merge. It updates both repository ontology graphs.",
+        "The original Slot 5 capture is 6f72efbecfd768672428b09ee69d81e5420f6da1. Its sole parent is 800ecd38692cdc8e5878f238e035db6637a49ac9. The complete capture diff includes both new files and both ontology changes. Its SHA-256 is 1aa3f183aa939d8222f0aa1564c8373c414608b6e002754812e08808996c9dee.",
+        "PR 198 used transformation e1682d72d7187383bbe0848ba35da7e43629a09e and reviewed head b1a9ee25441dfaa4fd11455ff8ff28385c1d5383. The original capture is outside the ancestry of the reviewed head and the squash. Later product changes altered both whole-file additions. The saved diff must be reversible at its original capture in the two-checkpoint proof.",
+        "Git gives d279ba08e59f022cd25603305227498eb68438d7 as the sole parent of the transformation and squash. This is the corrected base for the retained plan. The reviewed head and squash 7471b324f99bb91180113eca35f0f8f3b9f1ba4d have tree 3dc9e2d13cb5017473cfba81d95c0014f3249627.",
+        "Dev applied the earlier PR 231 recovery support. The signed Dev readback and the original signer's no-prompt Keychain denial are separate observations. The two-checkpoint change is pending. The historical preparation gives no signed Slot 5 submission, review or closeout receipt." ;
+    tx:affects tx:attendedOriginalSignerRecovery,
+        tx:attendedRecoveryReviewedTransformation,
+        tx:repositoryOntologies ;
+    tx:evidence commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
+        commit:d438a9c2aba7ebb1fb1369de2645d0de513cc6ef,
+        commit:acb3b6a414aa73c407e40ac1a789165a56d47952,
+        commit:8abd2421afb244e343c17ed20e18ba279b3e33a9,
+        commit:800ecd38692cdc8e5878f238e035db6637a49ac9,
+        commit:6f72efbecfd768672428b09ee69d81e5420f6da1,
+        commit:d279ba08e59f022cd25603305227498eb68438d7,
+        commit:e1682d72d7187383bbe0848ba35da7e43629a09e,
+        commit:b1a9ee25441dfaa4fd11455ff8ff28385c1d5383,
+        commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
+        <https://github.com/Epiphytic/tixology/pull/198> ;
+    tx:follows tx:scopedRdfRetrievalChange,
+        tx:slot5AttendedOriginalSignerRecoveryChange ;
+    tx:verification "The retained product log slot5-reviewed-transform.jsonl has SHA-256 2dfa96e760f5baa5168c9ca887dba1a8fe47521977672907a3d9addd8c31fb54. The retained plan slot5-preservation-proof-operational-plan.md has SHA-256 9438899f93d170268de2594193b2c926685fa36046d189ea6237f0e42cd61326.",
+        "The product log records 8 passing helper tests and 120 passing agent-turn tests. Signed fixtures with a mocked keystore passed in both checkpoint modes on disposable SQLite and local workerd. The fixtures lost the response after commit. Exact replay verified the original signed receipt and retired the fixture lease. Separate signed review and closeout used fixture identities.",
+        "Unsigned prepare used the historical Git objects for the original capture and exact PR 198 head and squash. It reproduced the complete capture digest and the transformation diff SHA-256 f04005847f0238b8184a2dc59d20edc22eb6324077981ee0ed6d27b78e48142d. The run verified the two bundles separately. The original bundle was 4737321 bytes. The reviewed bundle was 4645101 bytes. Repeated preparation produced identical JSON bytes." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> ;
+    tx:workItem "pool-slot5-retained-phase2-custody-c56f2709" .
+
+tx:proveAttendedRecoveryTransformationWithTwoCheckpoints a tx:Decision ;
+    rdfs:label "Keep separate evidence for the original capture and the reviewed head" ;
+    rdfs:comment "Keep the single-checkpoint proof as the default. For a reviewed transformation, verify the saved diff at the original capture. Verify the delivered tree at the exact reviewed head and squash. Record the paths, sizes and SHA-256 values of both verified bundles in the manifest. Bind the manifest to the existing signed approval evidence. Require independent review of the changes between the two checkpoints. Use the existing original-signer submission and exact replay procedure." ;
+    tx:affects tx:attendedOriginalSignerRecovery,
+        tx:attendedRecoveryReviewedTransformation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py> ;
+    tx:recordedIn tx:slot5AttendedReviewedTransformationChange .
 
 tx:history tx:includes tx:nativePoolDetachedReassignmentFenceRecheckChange .
 

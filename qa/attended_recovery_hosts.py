@@ -27,7 +27,7 @@ def artifacts():
         fixture.doCleanups()
 
 
-def exercise(case, origin, cli, signer, offline):
+def exercise(case, origin, cli, signer, offline, proof_flags):
     root = case.root
     project = "attended"
     ticket_path = "/task/test/"
@@ -40,7 +40,7 @@ def exercise(case, origin, cli, signer, offline):
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
     send("POST", "/nodes", {"id": "test", "path": ticket_path, "title": "Test recovery"}, expect=201)
-    for name, owner, actions in (("holder", BUILDER, ["read", "claim"]),
+    for name, owner, actions in (("holder", BUILDER, ["read", "claim", "approve"]),
                                  ("approver", OTHER, ["read", "approve"]),
                                  ("reviewer", SPLIT, ["read", "approve"])):
         send("POST", "/grants", {"id": name, "parent_id": "root-task", "recipient": owner,
@@ -95,28 +95,40 @@ def exercise(case, origin, cli, signer, offline):
     assert json.loads(previous_exit)["exit_status"] == 137
     assert send("GET", task + "/status")["status"] == "claimed"
 
-    report = json.loads(case.invoke(changes={"revision": work["revision"]}).stdout)
+    report = json.loads(case.invoke(changes=proof_flags | {"revision": work["revision"]}).stdout)
     assert report["owner"] == BUILDER and report["generation"] == bound["generation"]
     approval_request = {k: v for k, v in report.items() if k not in ("origin", "project", "task_id", "evidence")}
     approval_request.update(operation_id="approved-recovery", approval="Verified the exact recovered artifact and attendance.")
-    approval = send("POST", detached + "/recovery-approval", approval_request, actor=3)
     arguments = {
         "binding": case.binding, "checkout": case.source, "archive": case.archive, "saved-diff": case.patch,
         "head": case.head, "base": case.base, "preservation": case.preserved, "path": ticket_path,
         "revision": work["revision"], "attendee": "fixture original owner",
         "review-evidence": "Independent review of the fixture head", "approval": "approved-recovery",
-    }
+    } | proof_flags
 
     def submit(*, key=2, **overrides):
         flags = [arg for name, value in (arguments | overrides).items() for arg in ("--" + name, value)]
         return run("/usr/bin/env", f"TIXOLOGY_TURN_BINARY={fixture_cli}", sys.executable, SCRIPT, "submit",
                    *flags, key=key, bound=(key == 2), recovery=(key == 2))
 
+    journal = case.binding.with_suffix(".json.attended-recovery")
+    code, _, stderr = submit()
+    assert code and "tix request failed" in stderr, stderr
+    assert not journal.exists() and len(list(store.iterdir())) == 1
+    send("POST", detached + "/recovery-approval",
+         approval_request | {"operation_id": "stale-generation", "generation": "0" * 64}, actor=3, expect=409)
+    send("POST", detached + "/recovery-approval", approval_request, actor=2, expect=403)
+    approval = send("POST", detached + "/recovery-approval", approval_request, actor=3)
+
     code, _, stderr = submit(key=3)
     assert code and "original claim owner" in stderr, stderr
     code, _, stderr = submit(attendee="different attendee")
     assert code and "does not match the exact artifact and attendance" in stderr, stderr
-    journal = case.binding.with_suffix(".json.attended-recovery")
+    if proof_flags:
+        alternate_landing = case.git("commit-tree", "HEAD^{tree}", "-p", case.product_base,
+                                     "-m", "Unapproved squash").decode().strip()
+        code, _, stderr = submit(landed=alternate_landing)
+        assert code and "does not match the exact artifact and attendance" in stderr, stderr
     assert not journal.exists() and send("GET", task + "/status")["status"] == "claimed"
     offline.touch()
     code, _, stderr = submit()
@@ -125,18 +137,22 @@ def exercise(case, origin, cli, signer, offline):
     # The server committed while the transport dropped its response. The
     # first broker did not retire the lease without a verified receipt.
     assert len(list(store.iterdir())) == 1
+    retained = journal.read_bytes()
+    assert json.loads(retained)["payload"]["evidence"] == report["evidence"]
     offline.unlink()
     code, output, stderr = submit()
     assert code == 0, stderr
     release = json.loads(output)
     assert not list(store.iterdir())
+    assert journal.read_bytes() == retained
     operation = release["operation_id"]
     assert release["recovery_approval"] == approval and release["artifact_head"] == case.head
     assert send("GET", detached + f"/receipts/{operation}", actor=2) == release
     assert [row["handoff_operation_id"] for row in send("GET", "/tasks/detached-review/queue", actor=4)["reviews"]] == [operation]
     target = {"handoff_operation_id": operation}
     review = send("POST", detached + "/acquire", target | {"operation_id": "acquire", "lease_seconds": 900}, actor=4)
-    close = target | {"operation_id": "close", "artifact_head": case.head, "merge_commit": case.head,
+    close = target | {"operation_id": "close", "artifact_head": case.head,
+                      "merge_commit": proof_flags.get("landed", case.head),
                       "evidence": "Operations verified the reviewed tree."}
     send("POST", detached + "/closeout", close, expect=409)
     send("POST", detached + "/decision", target | {"operation_id": "decision",
@@ -144,6 +160,7 @@ def exercise(case, origin, cli, signer, offline):
          "evidence": "Exact independently verified checkpoint."}, actor=4)
     closing = send("POST", detached + "/closeout", close)
     assert closing["state"] == "completed" and closing["reviewer"] == SPLIT
+    assert closing["artifact_head"] == case.head and closing["merge_commit"] == close["merge_commit"]
     code, output, stderr = submit()
     assert code == 0 and json.loads(output) == release, stderr
     assert case.binding.read_bytes() == binding_bytes and receipt_file.read_bytes() == previous_exit
@@ -163,7 +180,14 @@ def main():
     for name in list(os.environ):
         if name.startswith(("TIXOLOGY_", "TIX_TEST_")):
             del os.environ[name]
+    for landed in (False, True):
+        qualify(options, landed)
+    print(f"Attended recovery passed on {options.host} in both checkpoint modes")
+
+
+def qualify(options, landed):
     with artifacts() as fixture:
+        proof_flags = fixture.landed_derivative() if landed else {}
         root = fixture.root
         os.environ.update(XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"),
                           CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"),
@@ -181,8 +205,7 @@ def main():
                     if options.host == "native" else worker(root / "server", config=options.worker_config,
                                                              advertised_origin=origin))
             with host as server.upstream:
-                exercise(fixture, origin, options.cli_test.resolve(), options.signer.resolve(), offline)
-    print(f"Attended recovery passed on {options.host}")
+                exercise(fixture, origin, options.cli_test.resolve(), options.signer.resolve(), offline, proof_flags)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,8 @@ from tix_command import tix_binary
 from turn_binding import own_regular_file, read_binding
 
 CAPABILITY = "attended-detached-recovery-v1"
+DIFF_FLAGS = ("--binary", "--full-index", "--no-ext-diff", "--no-textconv",
+              "--src-prefix=a/", "--dst-prefix=b/")
 
 
 def full_hex(value, length=64):
@@ -35,15 +37,80 @@ def exact_binding(path):
     return binding
 
 
+def transformation_proof(args, git):
+    def sole_parent(commit):
+        parents = git("rev-list", "--parents", "-n", "1", commit).decode().split()
+        if len(parents) != 2 or parents[0] != commit:
+            raise ValueError("the transformation and landed commits must each have one exact parent")
+        return parents[1]
+
+    def ancestor(earlier, later):
+        return git("merge-base", "--is-ancestor", earlier, later, allow_no_match=True) is not None
+
+    def tree(commit):
+        return git("rev-parse", f"{commit}^{{tree}}").decode().strip()
+
+    if args.preservation == args.head:
+        raise ValueError("the original capture and reviewed head must be separate checkpoints")
+    if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+        raise ValueError("use complete Git history to verify the reviewed transformation")
+    product_base = sole_parent(args.transformation)
+    landed_base = sole_parent(args.landed)
+    if not ancestor(args.transformation, args.head):
+        raise ValueError("the transformation commit must be an ancestor of the exact reviewed head")
+    reviewed_tree = tree(args.head)
+    if tree(args.landed) != reviewed_tree:
+        raise ValueError("the exact reviewed head and landed commit must have the same tree")
+    if not ancestor(product_base, landed_base):
+        raise ValueError("the landing base must descend from the transformation base")
+
+    # Git establishes object identity and history. The signed approval covers
+    # the reviewer's judgment about the changes across these exact objects.
+    return {
+        "original": {"base": args.base, "tree": tree(args.preservation),
+                     "saved_diff_sha256": args.saved_diff_sha256},
+        "transformation": {
+            "base": product_base, "head": args.transformation, "tree": tree(args.transformation),
+            "diff_sha256": hashlib.sha256(git("diff", *DIFF_FLAGS, product_base, args.transformation)).hexdigest(),
+            "to_reviewed_diff_sha256": hashlib.sha256(git("diff", *DIFF_FLAGS, args.transformation,
+                                                        args.head)).hexdigest(),
+        },
+        "reviewed": {"tree": reviewed_tree, "review_evidence": args.review_evidence.strip()},
+        "landed": {"base": landed_base, "head": args.landed, "tree": reviewed_tree},
+        "ancestry": {
+            "original_to_transformation": ancestor(args.preservation, args.transformation),
+            "original_to_reviewed": ancestor(args.preservation, args.head),
+            "original_to_landed": ancestor(args.preservation, args.landed),
+            "transformation_to_reviewed": True,
+            "transformation_to_landed": ancestor(args.transformation, args.landed),
+            "reviewed_to_landed": ancestor(args.head, args.landed),
+        },
+    }
+
+
+def checkpoint_record(archive, binding, head, line):
+    bundle = archive / binding["ticket"] / binding["generation"] / f"{head}.bundle"
+    # Use the digest from checkpoint(), which verifies the bundle in isolation.
+    digest = line.rsplit("SHA-256 ", 1)[1].removesuffix(").")
+    return {"bundle": str(bundle), "head": head, "bytes": bundle.stat().st_size, "sha256": digest}
+
+
 def evidence_for(args, binding):
     checkout = args.checkout.resolve(strict=True)
     archive = args.archive.resolve(strict=True)
+    custody = args.binding.parent.resolve(strict=True)
     if (not args.checkout.is_absolute() or not args.archive.is_absolute()
             or archive == checkout or archive.is_relative_to(checkout)
-            or checkout.is_relative_to(args.binding.parent.resolve(strict=True))):
+            or checkout.is_relative_to(custody)):
         raise ValueError("supply a separate absolute artifact checkout and archive")
     if not all(full_hex(value, 40) for value in (args.base, args.preservation, args.head)):
         raise ValueError("supply exact base, preservation and reviewed commit IDs")
+    transformed = any(value is not None for value in (args.transformation, args.landed, args.saved_diff_sha256))
+    if transformed and (not full_hex(args.transformation, 40) or not full_hex(args.landed, 40)
+                        or not full_hex(args.saved_diff_sha256)):
+        raise ValueError("supply exact transformation and landed commit IDs and the capture SHA-256 together")
+    if transformed and archive.is_relative_to(custody):
+        raise ValueError("the checkpoint archive must be outside the original binding directory")
     if (not args.attendee.strip() or not args.review_evidence.strip() or args.revision <= 0
             or len(args.attendee.splitlines()) != 1 or len(args.review_evidence.splitlines()) != 1
             or not args.path.startswith("/task/") or not args.path.endswith("/")
@@ -54,10 +121,14 @@ def evidence_for(args, binding):
     # index selectors inherited from the caller.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+    if transformed:
+        env["GIT_GRAFT_FILE"] = os.devnull
 
-    def git(*argv, input=None):
+    def git(*argv, input=None, allow_no_match=False):
         result = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *argv], cwd=checkout, env=env,
                                 input=input, capture_output=True, timeout=30)
+        if allow_no_match and result.returncode == 1:
+            return None
         if result.returncode:
             raise ValueError(f"Git could not verify the attended artifact ({argv[0]})")
         return result.stdout
@@ -69,31 +140,44 @@ def evidence_for(args, binding):
     parents = git("rev-list", "--parents", "-n", "1", args.preservation).decode().split()
     if parents != [args.preservation, args.base]:
         raise ValueError("the preservation commit must have the exact saved base as its sole parent")
-    git("merge-base", "--is-ancestor", args.preservation, args.head)
+    if not transformed:
+        git("merge-base", "--is-ancestor", args.preservation, args.head)
 
     with args.saved_diff.open("rb") as stream:
         patch = stream.read(16 * 1024 * 1024 + 1)
     if not patch or len(patch) > 16 * 1024 * 1024 or patch != git(
-            "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv",
-            "--src-prefix=a/", "--dst-prefix=b/", args.base, args.preservation):
+            "diff", *DIFF_FLAGS, args.base, args.preservation):
         raise ValueError("the preservation commit must contain the exact saved authored diff")
-    # An ancestor alone does not show that the reviewed head retained its changes.
+    patch_digest = hashlib.sha256(patch).hexdigest()
+    if transformed and patch_digest != args.saved_diff_sha256:
+        raise ValueError("the saved authored diff does not match the SHA-256 confirmed at capture")
+    # Check the saved patch at the original capture for a reviewed transformation.
+    # Direct recovery still requires reversal at the reviewed head.
     with tempfile.TemporaryDirectory(prefix="tix-attended-index-") as scratch:
         env["GIT_INDEX_FILE"] = str(Path(scratch) / "index")
-        git("read-tree", args.head)
+        git("read-tree", args.preservation if transformed else args.head)
         git("apply", "--reverse", "--check", "--cached", "-", input=patch)
     del env["GIT_INDEX_FILE"]
 
+    manifest = transformation_proof(args, git) if transformed else None
     bundle = checkpoint(archive, checkout, binding, args.head, git_env=env)
-    text = "\n".join([
+    lines = [
         f"Attended recovery by {args.attendee.strip()}",
         f"Claim origin {binding['origin']}",
         f"Independent review evidence for {args.head}",
         args.review_evidence.strip(),
-        f"Saved authored diff SHA-256 {hashlib.sha256(patch).hexdigest()}",
+        f"Saved authored diff SHA-256 {patch_digest}",
         f"Preservation commit {args.preservation} with base {args.base}",
         bundle,
-    ])
+    ]
+    if manifest is not None:
+        original = checkpoint(archive, checkout, binding, args.preservation, git_env=env)
+        manifest["original"].update(checkpoint_record(archive, binding, args.preservation, original))
+        manifest["reviewed"].update(checkpoint_record(archive, binding, args.head, bundle))
+        serialized = encoded(manifest)
+        lines.extend((f"Transformation manifest SHA-256 {hashlib.sha256(serialized.encode()).hexdigest()}",
+                      f"Transformation manifest JSON {serialized}"))
+    text = "\n".join(lines)
     if len(text.encode()) > 16_384:
         raise ValueError("attended recovery evidence exceeds the handoff limit")
     return text
@@ -221,6 +305,8 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     for name in ("head", "base", "preservation", "path", "attendee", "review-evidence"):
         parser.add_argument("--" + name, required=True)
+    for name in ("transformation", "landed", "saved-diff-sha256"):
+        parser.add_argument("--" + name)
     parser.add_argument("--revision", required=True, type=int)
     parser.add_argument("--approval")
     args = parser.parse_args()

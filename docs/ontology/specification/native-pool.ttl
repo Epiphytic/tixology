@@ -948,23 +948,39 @@ tx:recoverExpiredReassignedNativeCheckout a tx:Capability ;
 tx:attendedOriginalSignerRecovery a tx:Capability ;
     rdfs:label "Submit an attended recovery with the original signer" ;
     rdfs:comment "Use attended recovery for a stopped host with a current ordinary work lease. Keep the original checkout, binding and host receipt. Prepare the artifact in a separate clean checkout at the exact commit that passed independent review. Use a private archive outside the artifact checkout.",
-        "The preservation commit must have the saved base as its only parent and must be an ancestor of the reviewed commit. The binary full-index diff must match the saved authored diff. The command must be able to reverse the saved diff in a temporary index at the reviewed commit. It makes a verified Git bundle for that commit. The evidence identifies the attendee, review, saved diff digest, preservation commit, and bundle location and digest.",
+        "The single-checkpoint proof is the default. The preservation commit must have the saved base as its only parent. It must be an ancestor of the reviewed commit. The binary full-index diff must match the saved authored diff. The command checks reversal of the saved diff in a temporary index at the reviewed commit. It verifies a Git bundle for that commit. The evidence identifies the attendee, review, saved diff digest, preservation commit, and bundle location and digest.",
+        "An independently reviewed transformation can use the optional two-checkpoint proof. Both proofs use the same signed approval, original binding, submission, receipt replay, and lease retirement.",
         "A different signer with current scoped read and approve authority verifies the attendance and artifact evidence. POST /tasks/{id}/detached-review/recovery-approval records this approval. Its scope includes the task path, original signer, claim ID, generation, work revision, artifact head and evidence SHA-256. Use the selected project and task in the request route. GET /tasks/{id}/detached-review/recovery-approval/{operation} returns the signed record to the original owner or a scoped approver with read access.",
         "Run submit in the original managed signing session with --attended-recovery and the original turn binding. The command checks the retained host receipt under the host lock. It stops for a live bound host or an unresolved or competing delivery in the original outbox. It checks the signed approval and the exact current claim. A pending work revision, a managed workflow pin, an existing detached state or legacy readiness prevents fresh submission. The service checks the current lease and approver authority before release. The command saves the exact operation and approval in the private binding.json.attended-recovery record before submission.",
         "The signed submit releases the original lease and records the artifact as awaiting_review. The receipt includes the exact recovery approval. After a lost response, repeat the same command and arguments. A fresh broker can replay the retained operation after release and verify the original receipt. The CLI retires the matching managed lease after receipt verification. Replay can return the same receipt after review and closeout. Approval authorizes submission only. Independent detached review and operations closeout require separate signed actions." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/README.md#submit-an-attended-recovery>,
         tx:detachedReleaseReceiptByClaim,
-        tx:slot5AttendedOriginalSignerRecoveryChange ;
+        tx:slot5AttendedOriginalSignerRecoveryChange,
+        tx:attendedRecoveryReviewedTransformation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/domain/src/task_detached_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/attended-recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/detached_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/lease_heartbeat.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery_hosts.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/tests/detached_claim_review.rs> .
+
+tx:attendedRecoveryReviewedTransformation a tx:Capability ;
+    rdfs:label "Verify two checkpoints for an independently reviewed transformation" ;
+    rdfs:comment "Supply --saved-diff-sha256, --transformation, and --landed together. Use complete Git history and a clean checkout at the exact reviewed head. Keep the archive outside the original binding directory. The reviewed head and the original capture must be distinct.",
+        "The command checks the original capture's sole parent against the saved base. It compares the complete binary full-index diff with the saved diff bytes. It checks the SHA-256 confirmed at capture. It checks reversal in a temporary index at the original capture.",
+        "The transformation and the landed squash must each have one parent. The transformation must be an ancestor of the reviewed head. The landing base must be the transformation base or one of its descendants. The landed squash must have the same tree as the reviewed head. The manifest records the other ancestry results, which can be false.",
+        "The command verifies a bundle for each checkpoint separately. The manifest records bundle paths, sizes, heads, trees, and SHA-256 values. It also records the Git bases, ancestry results, transformation diff digests, and independent review reference. The evidence contains the deterministic manifest JSON and its SHA-256. The evidence SHA-256 in the signed approval covers both.",
+        "The independent review checks the changes from the original capture through the transformation to the exact reviewed head. The approver records this decision with the manifest SHA-256. Use the exact reviewed head for artifact_head at closeout. Use the verified squash for merge_commit." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
+        tx:slot5AttendedReviewedTransformationChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py> ;
+    tx:partOf tx:attendedOriginalSignerRecovery ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
     rdfs:label "Release the ordinary builder after an acknowledged handoff" ;
