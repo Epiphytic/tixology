@@ -214,6 +214,7 @@ struct Neighborhood<'operation, 'db> {
     query: &'operation Query,
     sources: &'operation [String],
     ranges: Value,
+    neighbor_presence: BTreeMap<String, bool>,
 }
 
 type ReadRanges = Vec<[String; 2]>;
@@ -431,11 +432,12 @@ impl Operation<'_> {
                 "RDF neighborhood coverage incomplete; qualify pending sources",
             ));
         }
-        let reader = Neighborhood {
+        let mut reader = Neighborhood {
             operation: self,
             query: &query,
             sources: &sources,
             ranges: json!(json!(&ranges).to_string()),
+            neighbor_presence: BTreeMap::new(),
         };
         let mut entities = walk(query.root.clone(), query.depth, |key, expand| {
             reader.lookup(key, expand)
@@ -673,7 +675,7 @@ impl Neighborhood<'_, '_> {
         }
     }
 
-    fn lookup(&self, key: &str, expand: bool) -> Result<Adjacent, Failure> {
+    fn lookup(&mut self, key: &str, expand: bool) -> Result<Adjacent, Failure> {
         let (term, owner) = storage_term(key)?;
         let mut lines = BTreeSet::new();
         let mut neighbors = BTreeSet::new();
@@ -742,8 +744,7 @@ impl Neighborhood<'_, '_> {
         for iri in neighbors {
             // References without a known local subject remain in their
             // assertion. Nothing dereferences a remote URL.
-            let (term, owner) = storage_term(&iri)?;
-            if !self.visible_partitions(&term, owner, 0, 1)?.is_empty() {
+            if self.has_visible_subject(&iri)? {
                 local_neighbors.push(iri);
                 if local_neighbors.len() > MAX_ENTITIES {
                     return Err(Failure::new(
@@ -757,6 +758,16 @@ impl Neighborhood<'_, '_> {
             neighbors: local_neighbors,
             assertions: lines.into_iter().collect(),
         })
+    }
+
+    fn has_visible_subject(&mut self, iri: &str) -> Result<bool, Failure> {
+        if let Some(&present) = self.neighbor_presence.get(iri) {
+            return Ok(present);
+        }
+        let (term, owner) = storage_term(iri)?;
+        let present = !self.visible_partitions(&term, owner, 0, 1)?.is_empty();
+        self.neighbor_presence.insert(iri.to_owned(), present);
+        Ok(present)
     }
 
     fn read_partition(

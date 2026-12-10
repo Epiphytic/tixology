@@ -1046,3 +1046,68 @@ fn synthetic_neighborhood_partition(
     )
     .unwrap();
 }
+
+#[test]
+fn signed_rdf_neighborhood_probes_the_same_hidden_candidate_once_across_parents() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"hidden","path":"/task/private/hidden/","title":"Private"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({"id":"candidate-scope","parent_id":"root-spec","branch":DESTINATION,
+               "recipient":CHILD,"actions":["read"],"delegable":false}),
+        201,
+    );
+    let mut graph = String::new();
+    for i in 0..16 {
+        graph.push_str(&format!(
+            "<{ROOT_ENTITY}> <{RELATION}> <urn:parent:{i:02}> .\n\
+             <urn:parent:{i:02}> <{RELATION}> <urn:candidate:private> .\n"
+        ));
+    }
+    import(&mut host, "many-parents", &graph);
+    host.conn
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1000) UNION ALL SELECT i+1 FROM n WHERE i<8999)
+         INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count)
+         SELECT n.i,revision.id,printf('seeded-private-%d',n.i),1
+         FROM n CROSS JOIN rdf_index_revisions AS revision WHERE source='many-parents';
+         INSERT INTO rdf_neighborhood_requirements
+         SELECT id,'hidden' FROM rdf_neighborhood_partitions WHERE id>=1000;
+         INSERT INTO rdf_neighborhood_degree
+         SELECT revision,0,'<urn:candidate:private>',id,1
+         FROM rdf_neighborhood_partitions WHERE id>=1000;",
+        )
+        .unwrap();
+    let steps = Arc::new(AtomicUsize::new(0));
+    host.conn
+        .progress_handler(
+            1000,
+            Some({
+                let steps = Arc::clone(&steps);
+                move || steps.fetch_add(1, Ordering::Relaxed) >= 800
+            }),
+        )
+        .unwrap();
+    let result = host.invoke(
+        CHILD, "POST", ROUTE,
+        json!({"root":ROOT_ENTITY,"predicates":[RELATION],"direction":"outgoing","depth":2,"page_size":32}),
+        200,
+    );
+    assert_eq!(result["entities"].as_array().unwrap().len(), 17);
+    eprintln!(
+        "16 parents, 8,000 hidden candidate partitions, <= {} SQLite VM steps",
+        (steps.load(Ordering::Relaxed) + 1) * 1000
+    );
+}
