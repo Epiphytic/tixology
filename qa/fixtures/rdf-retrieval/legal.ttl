@@ -1,0 +1,7 @@
+@prefix company: <urn:company:> .
+
+company:decision company:label "Release decision" ;
+    company:status "Approved" ;
+    company:cites <urn:legal:memo> .
+<urn:legal:memo> company:label "Legal approval memo" ;
+    company:cites company:decision .

@@ -1100,3 +1100,51 @@ tx:withdrawUnreadableCapturedMirrorSource a tx:Decision ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2171> ;
     tx:recordedIn tx:rdfMirrorCaptureChange ;
     tx:supersedes tx:stopMirrorCaptureOnSourceVisibilityLoss .
+
+tx:history tx:includes tx:scopedRdfRetrievalChange .
+
+tx:scopedRdfRetrievalChange a tx:PullRequest ;
+    tx:number 198 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/198> ;
+    rdfs:label "feat(rdf): qualify scoped knowledge retrieval and linked assertions" ;
+    rdfs:comment "Add signed find, follow and explain requests and CLI commands. Identify the readable source revision for each row. Return a named target that the caller can follow into other readable files. Use the neighborhood read permissions and cursor storage.",
+        "The original native Slot 5 worker authored the product candidate. The first commit in this pull request preserves that work. The provider quota prevented handoff. The signed product tix remains claimed by its original Slot 5 worker." ;
+    tx:affects tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:scopedRdfRetrieval ;
+    tx:evidence commit:51d7264d1407a5d96aee4acd8428fb992552ffb6,
+        commit:e1682d72d7187383bbe0848ba35da7e43629a09e,
+        commit:5f6c8d7055bec87020808ea3028140fcbccb9f0e,
+        commit:4ab1c68713343867564ca5e67a7b6b2a5af12a5b,
+        commit:b2bf6c2b99c025d3264d16966b6d8b81435864b3,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#core-phase-contracts>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/fixtures/geas-fluoridation.json> ;
+    tx:follows tx:rdfNeighborhoodChange,
+        tx:externalRecordReferencesChange ;
+    tx:verification "The final signed fixture run used the product and test files at 5018b7db. Fresh native SQLite and local workerd returned the same results for the Engineering and Legal fixture and the pinned Geas fixture. The Engineering reader used the stored external reference target to find the decision. Incoming and outgoing follow returned named targets. Explain returned a citation target that led to a separate memo file. The visible results were unchanged when the Legal source was added or removed. The reader could not find or follow the unreadable node.",
+        "Both hosts read 256 of 257 staged edges in four pages of 64 rows and reported truncation. Replaying a cursor returned the same page. Cursors failed after a relevant source replacement or read grant revocation.",
+        "The pinned 549-triple Geas graph linked the competing positions to exact passages and source digests. After retraction, explain omitted the retracted assertion and follow reported source version 2. A signed read of the exact original destination, source and version returned a graph equivalent to the original. For 20 warm CLI find samples per host, p50 and p95 were 23.80 ms and 43.37 ms on native SQLite and 11.05 ms and 40.00 ms on local workerd.",
+        "The release CLI, native server and Worker builds passed. The final checks passed 19 RDF neighborhood authority tests and the CLI request shape test. The authority tests confirmed that explain selects the exact RDF term returned by follow. The shared route classifier test confirmed that the three POST retrieval routes qualify as reads for federated read-only credentials. It rejected unknown routes and extra path segments.",
+        "The earlier broad locked domain run passed 146 authority tests and ignored two benchmarks. The workflow integration storage test process received SIGTERM before that suite finished." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/rdf_retrieval.py> ;
+    tx:workItem "tixology-epk" .
+
+tx:explainRdfAssertionsFromTheirSourceRevisions a tx:Decision ;
+    rdfs:label "Read citation edges from the source revisions of the assertion" ;
+    rdfs:comment "Include a citation edge on the subject only if its readable source revision also contains the selected assertion. Check read authority for each citation edge. Use its named target to read evidence from another readable source." ;
+    tx:affects tx:scopedRdfRetrieval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/rdf_retrieval.py> ;
+    tx:recordedIn tx:scopedRdfRetrievalChange .
+
+tx:matchRdfRetrievalTermsInTheAssertionIndex a tx:Decision ;
+    rdfs:label "Match exact RDF terms in their stored form" ;
+    rdfs:comment "Parse the object argument as an RDF term. Compare its stored index representation. Keep the separate transport encoding for staged transfers." ;
+    tx:affects tx:scopedRdfRetrieval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs> ;
+    tx:recordedIn tx:scopedRdfRetrievalChange .

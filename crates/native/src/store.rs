@@ -256,10 +256,10 @@ impl Store {
         self.migrate_project(&mut connection, &path)?;
 
         let read_only = request.is_read_only();
-        let neighborhood_metadata_write =
-            request.method == "POST" && request.route == "/imports/rdf-neighborhood";
+        let cursor_metadata_write =
+            request.method == "POST" && tixology::is_rdf_cursor_query(&request.route);
         let behavior = if read_only
-            && !neighborhood_metadata_write
+            && !cursor_metadata_write
             && self.cold_root.is_none()
             && evidence.is_none()
         {

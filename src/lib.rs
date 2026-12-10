@@ -104,23 +104,34 @@ impl Node {
 /// Exact query suffix for including the latest command execution in task status.
 pub const TASK_STATUS_LATEST_COMMAND_QUERY: &str = "?include=latest-command";
 
+/// Identify RDF queries that can write private continuation metadata.
+pub fn is_rdf_cursor_query(route: &str) -> bool {
+    matches!(
+        route,
+        "/imports/rdf-neighborhood"
+            | "/imports/rdf-retrieval/find"
+            | "/imports/rdf-retrieval/follow"
+            | "/imports/rdf-retrieval/explain"
+    )
+}
+
 /// Classify requests before checking credentials that are limited to reads.
 pub fn is_read_only(method: &str, route: &str) -> bool {
     let route = route.split('?').next().unwrap_or_default();
     method == "GET"
         || (method == "POST"
-            && matches!(
-                route,
-                "/exports/jsonld"
-                    | "/exports/yaml"
-                    | "/exports/turtle"
-                    | "/search"
-                    | "/imports/rdf-neighborhood"
-                    | "/history/query"
-                    | "/imports/rdf-mirror/pending"
-                    | "/imports/rdf-stage/read"
-                    | "/imports/rdf-stage/checksum"
-                    | "/imports/rdf-stage/checksum/part"
-                    | "/imports/rdf-stage/version"
-            ))
+            && (is_rdf_cursor_query(route)
+                || matches!(
+                    route,
+                    "/exports/jsonld"
+                        | "/exports/yaml"
+                        | "/exports/turtle"
+                        | "/search"
+                        | "/history/query"
+                        | "/imports/rdf-mirror/pending"
+                        | "/imports/rdf-stage/read"
+                        | "/imports/rdf-stage/checksum"
+                        | "/imports/rdf-stage/checksum/part"
+                        | "/imports/rdf-stage/version"
+                )))
 }

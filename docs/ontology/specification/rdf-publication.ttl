@@ -326,6 +326,7 @@ tx:rdfNeighborhood a tx:Capability ;
     rdfs:seeAlso tx:immutableRdfRevisionIndex,
         tx:committedRdfSourceChecksum,
         tx:externalRecordReferences,
+        tx:scopedRdfRetrieval,
         tx:rdfNeighborhoodChange,
         tx:rdfNeighborhoodReferenceReconciliation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
@@ -367,3 +368,25 @@ tx:rdfMirrorCapture a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql> ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py> .
+
+tx:scopedRdfRetrieval a tx:Capability ;
+    rdfs:label "Find, follow and explain scoped RDF assertions" ;
+    rdfs:comment "Use tix rdf-find or signed POST /imports/rdf-retrieval/find to find named entities by exact IRI or by text in a literal. The text comparison ignores ASCII letter case. Each result identifies its source destination, name and version.",
+        "Use tix rdf-follow or signed POST /imports/rdf-retrieval/follow to read assertions in the selected direction at an entity. You can specify a predicate. Each assertion identifies its source destination, name and version.",
+        "Use tix rdf-explain or signed POST /imports/rdf-retrieval/explain to find the readable source revisions for an exact assertion. Specify the subject IRI, predicate IRI and an N-Triples IRI or literal object. Supply up to 16 citation predicates to select evidence assertions on the same subject from those revisions. The default predicates are http://www.w3.org/ns/prov#wasDerivedFrom and urn:tixology:repo:evidence.",
+        "A follow or explain row includes a target field. It contains the named subject for incoming follow and the named object for outgoing follow or explain. The field is null for a literal or blank node. Use a citation target to follow the evidence into other readable sources. The service does not fetch targets. Query text, IRI arguments and the explain object each have a limit of 4,096 UTF-8 bytes.",
+        "The service accepts read-only credentials on these routes. The routes can write private continuation metadata.",
+        "The service checks source paths and local references before it includes a row in a page. Unreadable assertions do not change the visible rows or the page limits. Each page has up to 64 rows. The response reports truncation if the visible result exceeds 256 rows or 128 KiB of row data. It reports incomplete coverage if readable sources need index work.",
+        "The cursor identifies the query, caller scope and source snapshot. The service checks current read authority on each page. Start a new query if the cursor expires or the service cannot reproduce its visible result after a replacement or revocation." ;
+    rdfs:seeAlso tx:externalRecordReferences,
+        tx:immutableRdfRevisionIndex,
+        tx:scopedRdfRetrievalChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/src/lib.rs> ;
+    tx:partOf tx:rdfNeighborhood ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/rdf_retrieval.py> .

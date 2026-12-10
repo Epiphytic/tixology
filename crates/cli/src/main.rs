@@ -267,6 +267,25 @@ enum WorkflowPackageCommand {
     },
 }
 
+#[derive(clap::Args)]
+struct RdfRetrievalPage {
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
+    page_size: u8,
+    /// Resume the query with the same arguments
+    #[arg(long)]
+    cursor: Option<String>,
+}
+
+impl RdfRetrievalPage {
+    fn request(self, operation: &str, mut body: Value) -> Request {
+        body["page_size"] = json!(self.page_size);
+        if let Some(cursor) = self.cursor {
+            body["cursor"] = json!(cursor);
+        }
+        Request::post(format!("/imports/rdf-retrieval/{operation}"), body)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     #[command(hide = true)]
@@ -347,6 +366,34 @@ enum Command {
         /// Verify this SHA-256 against the current authorized result
         #[arg(long, requires = "hash_only")]
         expected_sha256: Option<String>,
+    },
+    /// Find readable RDF entities by IRI or text
+    RdfFind {
+        query: String,
+        #[command(flatten)]
+        page: RdfRetrievalPage,
+    },
+    /// Follow readable RDF links from an IRI
+    RdfFollow {
+        iri: String,
+        #[arg(long)]
+        predicate: Option<String>,
+        #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing"])]
+        direction: String,
+        #[command(flatten)]
+        page: RdfRetrievalPage,
+    },
+    /// Show readable origins and citations for an RDF assertion
+    RdfExplain {
+        subject: String,
+        predicate: String,
+        /// An N-Triples object term
+        object: String,
+        /// A predicate that links the subject to citation evidence
+        #[arg(long = "citation-predicate")]
+        citation_predicates: Vec<String>,
+        #[command(flatten)]
+        page: RdfRetrievalPage,
     },
     /// Import a source file (- for standard input) at a hierarchy path
     Import {
@@ -874,6 +921,32 @@ impl Command {
                 }
                 Request::post("/imports/rdf-neighborhood", body)
             }
+            Self::RdfFind { query, page } => page.request("find", json!({"query":query})),
+            Self::RdfFollow {
+                iri,
+                predicate,
+                direction,
+                page,
+            } => {
+                let mut body = json!({"iri":iri,"direction":direction});
+                if let Some(predicate) = predicate {
+                    body["predicate"] = json!(predicate);
+                }
+                page.request("follow", body)
+            }
+            Self::RdfExplain {
+                subject,
+                predicate,
+                object,
+                citation_predicates,
+                page,
+            } => page.request(
+                "explain",
+                json!({
+                    "subject":subject,"predicate":predicate,"object":object,
+                    "citation_predicates":citation_predicates,
+                }),
+            ),
             Self::Import { .. } => {
                 unreachable!("imports are prepared before selecting credentials")
             }
@@ -2061,6 +2134,68 @@ mod keychain_interaction_tests {
             let options = Options::try_parse_from(arguments).unwrap();
             assert_eq!(allows_keychain_ui(&options.command, terminal), allowed);
         }
+    }
+}
+
+#[cfg(test)]
+mod rdf_retrieval_tests {
+    use super::*;
+
+    fn request(args: &[&str], route: &str, expected: serde_json::Value) {
+        let options = Options::try_parse_from(["tix"].into_iter().chain(args.iter().copied()))
+            .expect("parse RDF retrieval arguments");
+        let request = options
+            .command
+            .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+            .expect("build RDF retrieval request");
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(request.route, route);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(
+                request.body.as_deref().expect("JSON body")
+            )
+            .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn rdf_retrieval_request_shapes() {
+        request(
+            &["rdf-find", "release readiness"],
+            "/imports/rdf-retrieval/find",
+            json!({"query":"release readiness","page_size":16}),
+        );
+        request(
+            &[
+                "rdf-follow",
+                "urn:example:decision",
+                "--direction",
+                "incoming",
+                "--predicate",
+                "urn:example:requires",
+                "--page-size",
+                "2",
+                "--cursor",
+                "next",
+            ],
+            "/imports/rdf-retrieval/follow",
+            json!({"iri":"urn:example:decision","direction":"incoming","predicate":"urn:example:requires","page_size":2,"cursor":"next"}),
+        );
+        request(
+            &[
+                "rdf-explain",
+                "urn:example:decision",
+                "urn:example:status",
+                "\"approved\"@en",
+                "--citation-predicate",
+                "urn:example:cites",
+                "--citation-predicate",
+                "urn:example:evidence",
+            ],
+            "/imports/rdf-retrieval/explain",
+            json!({"subject":"urn:example:decision","predicate":"urn:example:status","object":"\"approved\"@en","citation_predicates":["urn:example:cites","urn:example:evidence"],"page_size":16}),
+        );
     }
 }
 
