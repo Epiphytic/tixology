@@ -16,6 +16,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualification,
+        tx:dashboardManagedB2LocalQualification,
         tx:dashboardScopedCommandActionResponseLoss,
         tx:dashboardStandaloneReaderQualificationChange,
         tx:localAgentActivityDashboard,
@@ -38,8 +39,31 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard-command-qualification.md>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/b2_managed_startup.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
+
+tx:dashboardManagedB2LocalQualification a tx:Capability ;
+    rdfs:label "Check managed Codex startup and detached review on local hosts" ;
+    rdfs:comment "Use the pinned marketplace and service builds in an isolated credential store with a synthetic provider and loopback traffic. Compare the installed plugin bytes with the pinned source. Use hooks/list and config/batchWrite to trust the exact reported hashes. Check the installed source and trust again in a fresh app-server.",
+        "Run seven scenarios on SQLite and local workerd. Untrusted hooks and disabled plugins stop the launcher before it claims. An unreadable required signed intake stops it after claim and before host launch. Removal of the startup input at exec prevents a valid startup record even when Codex exits with status 0. An interruption before arming retains the original claim and the unarmed request. Each control has zero detached submissions and an empty review queue.",
+        "Before the provider sends a command in a successful launch, check the private startup marker and SessionStart receipt. Match the receipt to the fresh Codex thread, project, tix, claim ID and intake digest. Compare the signed acquisition, current signer and claim generation, and effective work revision with the local binding and snapshot.",
+        "Check one signed informational Stop, one signed command projection and one acknowledged detached release. Hold the committed release response before it reaches the worker in the interruption scenario. Restart the supervisor with the same profile and private loop directory. Verify exact replay of the armed request and receipt, retirement of the local binding and no new host launch.",
+        "Give separate signers nondelegable read and claim, read and approve, or read and write access to the fixture tix. Deny sibling reads and check revocation. The worker verifies the actor-scoped submit receipt. The reviewer receives HTTP 404 on that receipt and verifies the exact release through the signed queue and detached state. Check the checkpoint digest, the exact review lease and decision, and independent writer closeout. Check replay, stale generations, role denials, terminal completion on the original work revision and empty queues.",
+        "Record gaps in Git activity attribution with the command, Stop and detached lifecycle evidence. Live Dev managed qualification remains open." ;
+    rdfs:seeAlso tx:boundCodexCommandActivity,
+        tx:boundGitActivity,
+        tx:boundHostIntake,
+        tx:dashboardLiveQualification,
+        tx:dashboardManagedB2LocalQualificationChange,
+        tx:detachedReviewRoleEnrollment,
+        tx:managedCodexHookPreflight,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:supervisedWorkerLoop ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/b2_managed_startup.py> ;
+    tx:partOf tx:agentActivityDashboardQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/b2_managed_startup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_b2_managed_startup.py> .
 
 tx:dashboardScopedCommandActionResponseLoss a tx:Capability ;
     rdfs:label "Check recovery after loss of a scoped command action response" ;
