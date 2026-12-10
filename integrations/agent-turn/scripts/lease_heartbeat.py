@@ -1,10 +1,12 @@
 """Renew one signed lease for the lifetime of its attached agent process."""
 
+from contextlib import contextmanager
 import fcntl
 import json
 import os
 from pathlib import Path
 import select
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,43 @@ def exec_ready(env):
 
 def exit_receipt(path):
     return path.with_suffix(path.suffix + ".exit.json")
+
+
+@contextmanager
+def lock_host(path):
+    lock_path = path.with_suffix(path.suffix + ".host.lock")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    descriptor = os.open(lock_path, flags, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("host lock must be a private, user-owned regular file")
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("this binding already has a bound host launcher") from error
+        yield lock_path
+    finally:
+        os.close(descriptor)
+
+
+def require_idle_host(path):
+    try:
+        descriptor = os.open(exit_receipt(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    with os.fdopen(descriptor, encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("host receipt must be a private, user-owned regular file")
+        receipt = json.load(stream)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid bound host receipt")
+    if receipt.get("state") == "running":
+        identity = process_start(receipt.get("pid"))
+        expected = receipt.get("process_start")
+        if identity is None or (identity and (not expected or identity == expected)):
+            raise ValueError("this binding already has a bound host launcher or live host")
 
 
 class LeaseHeartbeat:
@@ -77,6 +116,8 @@ class LeaseHeartbeat:
                     temporary.unlink(missing_ok=True)
         except OSError:
             print("Could not save the tix host receipt. Check signed tix status.", file=sys.stderr)
+            return False
+        return True
 
     def renew(self, child, snapshot):
         env = {**self.env, "TIXOLOGY_TURN_BINDING": str(snapshot)}

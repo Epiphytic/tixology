@@ -2379,3 +2379,40 @@ tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
         "pool-observer-provider-lease-e2a94435-221155-checkpoint",
         "pool-slot1-coordination-hold-host-exit-3e9f93ec",
         "pool-slot2-provider-capacity-lease-stopped-e2a94435" .
+
+tx:history tx:includes tx:nativePoolOverlappingBoundHostReceiptsChange .
+
+tx:nativePoolOverlappingBoundHostReceiptsChange a tx:PullRequest ;
+    tx:number 176 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/176> ;
+    rdfs:label "fix(pool): give each signed binding one receipt owner" ;
+    rdfs:comment "The DEV incident showed overlapping reports for one binding. The original signed claim still belonged to its original signer and generation.",
+        "The initial candidate passed its lock descriptor through the attachment wrapper. Review reproduced a detached descendant retaining it and a leftover lock preventing claim-directory cleanup. The revised launcher fences attachment on an atomically saved process receipt and retains its lock without passing it to the host." ;
+    tx:affects tx:exclusiveBoundHostLaunch,
+        tx:observeNativeBoundHostLiveness,
+        tx:supervisedWorkerLoop ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/lease_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-overlapping-host-receipts-1ab4babca7ec> ;
+    tx:follows tx:nativeBoundHostReceiptIdentityChange ;
+    tx:verification "Run python3 -B qa/test_bound_host_launch.py. It runs the real attachment wrapper with a stubbed credential command and checks the attached PID against the receipt. The six launcher cases cover competing launches, launcher exit with a surviving host, a detached descendant, cleanup, a nonregular lock path, and death before the receipt. The initial descriptor candidate produced three failures and one timeout. The corrected native plugin run passed all 68 tests, including the six launcher cases." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bound_host_launch.py> ;
+    tx:workItem "pool-slot3-overlapping-host-receipts-1ab4babca7ec" .
+
+tx:inheritExclusiveBoundHostLock a tx:Decision ;
+    rdfs:label "Initial candidate gave the lock descriptor to the attached host" ;
+    rdfs:comment "Inheriting the descriptor kept custody after launcher death, but a surviving descendant could retain the lock after the host exited." ;
+    tx:affects tx:exclusiveBoundHostLaunch ;
+    tx:evidence commit:c3d92798e4d20cc6fd11f78f4f5a285b92477675 ;
+    tx:recordedIn tx:nativePoolOverlappingBoundHostReceiptsChange .
+
+tx:fenceBoundHostWithProcessReceipt a tx:Decision ;
+    rdfs:label "Fence attachment with a running receipt and keep the lock in the launcher" ;
+    rdfs:comment "A verified process identity protects an orphaned running host. A startup gate prevents attachment before the identity is saved. A detached descendant cannot retain the launch lock." ;
+    tx:affects tx:exclusiveBoundHostLaunch ;
+    tx:evidence commit:24246ec34c21895905bb0937c479f297492768e1,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_bound_host_launch.py> ;
+    tx:recordedIn tx:nativePoolOverlappingBoundHostReceiptsChange ;
+    tx:supersedes tx:inheritExclusiveBoundHostLock .
