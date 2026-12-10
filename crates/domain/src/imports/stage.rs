@@ -197,7 +197,11 @@ pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Fai
         format!(
             "OR EXISTS (
                 SELECT 1 FROM rdf_stages stage
-                WHERE stage.version IS NOT NULL AND ({LEGACY_PAYLOAD} OR ({UNPUBLISHED_PAYLOAD}))
+                WHERE stage.version IS NOT NULL AND (
+                    {LEGACY_PAYLOAD} OR ({UNPUBLISHED_PAYLOAD})
+                    OR EXISTS(SELECT 1 FROM rdf_validation_named WHERE stage_id=stage.id)
+                    OR EXISTS(SELECT 1 FROM rdf_validation_blank WHERE stage_id=stage.id)
+                )
             )"
         )
     } else {
@@ -307,7 +311,8 @@ fn reap_validation_storage(db: &dyn Db, now: i64) -> Result<(), Failure> {
             SELECT expired.id,
                    coalesce((SELECT min(slice) FROM rdf_validation_named WHERE stage_id=expired.id),2147483647) AS named,
                    coalesce((SELECT min(slice) FROM rdf_validation_blank WHERE stage_id=expired.id),2147483647) AS blank
-              FROM rdf_stages expired WHERE expired.expires_at<=?1
+              FROM rdf_stages expired
+              WHERE expired.expires_at<=?1 OR expired.version IS NOT NULL
               ORDER BY expired.expires_at,expired.id
          ) WHERE min(named,blank)<2147483647 LIMIT 1",
     )?.pop() {

@@ -54,6 +54,8 @@ pub(super) struct Validation {
     #[serde(default)]
     pub(super) archive: bool,
     #[serde(default)]
+    adjacency_proof: bool,
+    #[serde(default)]
     pub(super) proposal_references: BTreeMap<String, String>,
     #[serde(default)]
     pub(super) proposal_subjects: BTreeSet<String>,
@@ -128,6 +130,9 @@ impl Operation<'_> {
             || self.req.now >= progress.deadline
             || progress.evidence != self.validation_evidence()?
             || (matches!(progress.phase, Phase::Ready) && !progress.prepared)
+            || (!progress.adjacency_proof
+                && (progress.archive || matches!(progress.phase, Phase::Archive))
+                && self.has_rdf_adjacency()?)
         {
             return Ok(None);
         }
@@ -182,6 +187,7 @@ impl Operation<'_> {
                 prepared: false,
                 index: None,
                 archive: false,
+                adjacency_proof: self.has_rdf_adjacency()?,
                 proposal_references: BTreeMap::new(),
                 proposal_subjects: BTreeSet::new(),
             },
@@ -397,6 +403,10 @@ impl Operation<'_> {
     ) -> Result<(), Failure> {
         let turtle = self.validation_incoming_part(stage, part)?;
         verify_rdf_transport_part(&stage.source, turtle.as_bytes(), descriptor)?;
+        if self.has_rdf_adjacency()? {
+            let triples = parse_rdf_part(&turtle, descriptor.statements as usize)?;
+            self.prove_archived_rdf_adjacency(&stage.id, part, &triples)?;
+        }
         self.query(
             "INSERT INTO rdf_transfer_payload_parts(stage_id,part,turtle) VALUES(?1,?2,?3)
              ON CONFLICT(stage_id,part) DO NOTHING",

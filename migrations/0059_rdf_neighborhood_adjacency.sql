@@ -128,3 +128,12 @@ CREATE TABLE rdf_neighborhood_cursors (
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 255),
     UNIQUE(session,position)
 ) STRICT, WITHOUT ROWID;
+
+-- Archive fallback reuses the validation table's statement deduplication
+-- and bounded slice cleanup. Hash keys keep temporary proof rows compact.
+ALTER TABLE rdf_validation_named ADD COLUMN adjacency_forward TEXT;
+ALTER TABLE rdf_validation_named ADD COLUMN adjacency_reverse TEXT;
+CREATE INDEX rdf_validation_adjacency_forward
+    ON rdf_validation_named(stage_id,adjacency_forward) WHERE adjacency_forward IS NOT NULL;
+CREATE INDEX rdf_validation_adjacency_reverse
+    ON rdf_validation_named(stage_id,adjacency_reverse) WHERE adjacency_reverse IS NOT NULL;
