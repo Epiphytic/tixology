@@ -2,8 +2,9 @@
 
 Use the preview build values from workflow_lifecycle_first_event. Enable
 working roles, set PYTHONPATH to crates/native/scripts and use a fixture signer.
-Use schema 71 hosts for qualification. Supply schema 70 predecessor paths to
-test upgrade. Use schema 70 as the candidate to reproduce the approval failure.
+Use schema 72 hosts for qualification. Supply schema 71 successor predecessor
+paths to test the expired lease upgrade. The approval predecessor paths use
+schema 70. Use --successor-only with schema 71 to reproduce the successor failure.
 """
 
 import argparse
@@ -16,7 +17,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import sleep, time
 
-from rdf_revision_index import project_db
+from rdf_revision_index import project_db, schema_version
 from run import native, worker
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
@@ -26,40 +27,191 @@ from workflow_staged_integration import (
 )
 
 
-def expired_integration(host, options, state, signer):
-    with host(state, **options) as origin:
+OTHER_INTEGRATOR = "a0434d9e47f3c86235477c7b1ae6ae5d3442d49b1943c2b752a68e2a47e247c7"
+
+
+def expired_integration(host, options, state, signer, *, predecessor=None, race_expiry=False):
+    with host(state, **(predecessor or options), crash_on_exit=True) as origin:
         send = request(origin, signer)
         case = prepare(send)
         task, workflow, *_ = case
         successor = designate(send, task, "integrator", DELEGATOR, "independent-successor")
-        integration = approve_and_claim(send, case, state, lease_seconds=2)
+        alternate = designate(send, task, "integrator", INTEGRATOR, "alternate-former-grant")
+        rival = designate(send, task, "integrator", OTHER_INTEGRATOR, "competing-successor")
+        integration = approve_and_claim(send, case, state, lease_seconds=3)
         claim_route, claim, former, receipt = integration["claim"]
         lease = json.loads(receipt)
-        invalidation = observation(integration)
+        next_claim = {
+            **claim, "grant_id": successor, "expected_sequence": lease["sequence"] + 1,
+            "expected_generation": lease["generation"], "lease_seconds": 60,
+            "idempotency_key": "claim-expired-integration",
+        }
+        send("POST", claim_route, next_claim, actor=9, status=409)
+        assert not has_successor(send, workflow, 9)
         before = send("GET", workflow)
+        if predecessor:
+            check_schema(state, 71)
+
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        invalidation = observation(integration)
+        invalidation_route = workflow + "/attempts/1/integration-invalidations"
         sleep(max(0, lease["expires_at"] / 1_000_000 - time() + 0.02))
         assert "route" not in step(send, workflow, "integrate", former)
         assert "route" not in step(send, workflow, "invalidate-integration-head", 7)
         merge = integration["merge"]
         merge["proof"]["reported_merged_at"] = int(time())
         send("POST", integration["merge_route"], merge, actor=former, status=409)
-        send("POST", workflow + "/attempts/1/integration-invalidations", invalidation, actor=7, status=409)
+        send("POST", invalidation_route, invalidation, actor=7, status=409)
         context_route = workflow + "/attempts/1/integration-context/integrator/" + successor
-        assert send("GET", context_route, actor=9)["authorization"] == json.loads(integration["approval"][-1])
-        send("POST", claim_route, {
-            **claim, "grant_id": successor, "expected_sequence": lease["sequence"] + 1,
-            "expected_generation": lease["generation"], "idempotency_key": "claim-expired-integration",
-        }, actor=9, status=409)
+        approval = json.loads(integration["approval"][-1])
+        assert send("GET", context_route, actor=9)["authorization"] == approval
+        for field, value in (
+            ("expected_sequence", lease["sequence"] + 2), ("expected_generation", 0),
+            ("expected_revision", claim["expected_revision"] + 1),
+            ("authorization_event_id", "0" * 64), ("approval_digest", "0" * 64),
+        ):
+            send("POST", claim_route, {**next_claim, field: value}, actor=9, status=409)
         assert send("POST", claim_route, claim, actor=former, raw=True) == receipt
-        assert before["workflow"]["state"] == BUILD + "integrating"
-        after = send("GET", workflow)
-        assert after["workflow"]["state"] == BUILD + "integrating"
-        assert after["work_revision"] == before["work_revision"]
-        assert after["receipts"] == before["receipts"]
+        assert send("GET", workflow)["receipts"] == before["receipts"]
+
         with closing(sqlite3.connect(project_db(state))) as db:
-            assert db.execute("SELECT generation FROM workflow_working_role_leases WHERE task_id = ? "
-                              "AND role = ?", (task, BUILD + "integrator")).fetchall() == [(1,)]
-    print(f"{host.__name__}: ordinary expiry fences the old lease; exact approval has no successor edge", flush=True)
+            supports_successor = schema_version(db) >= 72
+        if supports_successor:
+            send("POST", claim_route, {**next_claim, "grant_id": alternate}, actor=former, status=403)
+            send("POST", claim_route, {**next_claim, "grant_id": claim["grant_id"]}, actor=former, status=403)
+        hints = [step for step in send("GET", workflow, actor=9)["steps"]
+                 if step["transition"] == BUILD + "claim-integration-transition" and "route" in step]
+        assert not has_successor(send, workflow, former)
+        competing = {**next_claim, "grant_id": rival, "idempotency_key": "competing-successor"}
+        submissions = [(next_claim, 9), (competing, 10)]
+        expiry = {
+            **{key: next_claim[key] for key in ("workflow_digest", "expected_revision", "expected_sequence")},
+            "expected_state": BUILD + "integrating", "lease_generation": lease["generation"],
+            "lease_event_id": lease["event_id"],
+        }
+        expiry_route = workflow + "/working-role-expiry"
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            stale = pool.submit(send, "POST", integration["merge_route"], merge, actor=former, status=409)
+            requests = [
+                pool.submit(signed, origin, signer, "POST", claim_route, body, actor=actor,
+                            expect=(200, 409), raw=True)
+                for body, actor in submissions
+            ]
+            expiry_result = pool.submit(signed, origin, signer, "POST", expiry_route, expiry,
+                                        expect=(200, 409)) if race_expiry else None
+            stale.result()
+            results = [future.result() for future in requests]
+            expired = expiry_result.result() if expiry_result else {}
+        winners = [(body, actor, raw) for (body, actor), raw in zip(submissions, results)
+                   if "event_id" in json.loads(raw)]
+        assert len(winners) + ("event_id" in expired) == 1, (results, expired)
+        if not winners:
+            assert send("GET", workflow)["workflow"]["state"] == BUILD + "integrating-hold-unconfirmed"
+            assert not has_successor(send, workflow, 9)
+            send("POST", claim_route, next_claim, actor=9, status=409)
+            assert send("POST", claim_route, claim, actor=former, raw=True) == receipt
+            print(f"{host.__name__}: explicit expiry won the race and fenced the successor", flush=True)
+            return
+
+        winner, actor, successor_raw = winners[0]
+        assert len(hints) == 1
+        hint = hints[0]
+        assert hint["route"] == claim_route.removeprefix(PROJECT)
+        for key in ("grant_id", "expected_sequence", "expected_generation", "authorization_event_id", "approval_digest"):
+            assert hint[key] == next_claim[key]
+        check_schema(state, 72)
+        fresh = json.loads(successor_raw)
+        assert fresh["generation"] == lease["generation"] + 1
+        assert fresh["sequence"] == lease["sequence"] + 1
+        assert fresh["state"] == BUILD + "integrating"
+        send("POST", expiry_route, expiry, status=409)
+        assert not has_successor(send, workflow, 9)
+        assert not has_successor(send, workflow, 10)
+        assert send("POST", claim_route, winner, actor=actor, raw=True) == successor_raw
+        assert send("POST", claim_route, claim, actor=former, raw=True) == receipt
+        send("POST", claim_route, {**claim, "lease_seconds": 4}, actor=former, status=409)
+        send("POST", integration["merge_route"], {**merge, "expected_sequence": fresh["sequence"] + 1},
+             actor=former, status=409)
+        send("POST", invalidation_route, {**invalidation, "expected_sequence": fresh["sequence"] + 1},
+             actor=7, status=409)
+        after = send("GET", workflow)
+        assert after["work_revision"] == before["work_revision"]
+        assert after["receipts"][:-1] == before["receipts"]
+        assert after["receipts"][-1]["event_id"] == fresh["event_id"]
+        hint = step(send, workflow, "integrate", actor)
+        assert hint["lease_event_id"] == fresh["event_id"]
+        assert hint["authorization_event_id"] == approval["event_id"]
+        assert hint["approval_digest"] == approval["approval_digest"]
+        final = {
+            **merge, "grant_id": winner["grant_id"], "expected_sequence": fresh["sequence"] + 1,
+            "lease_generation": fresh["generation"], "lease_event_id": fresh["event_id"],
+        }
+        if race_expiry or predecessor:
+            current = observation({"approval": [integration["approval"][-1]], "claim": [successor_raw]})
+            invalidated = send("POST", invalidation_route, current, actor=7)
+            assert invalidated["lease_event_id"] == fresh["event_id"]
+            assert send("GET", workflow)["workflow"]["state"] == BUILD + "rework-enrollment"
+            denied_claim = {**next_claim, "expected_generation": fresh["generation"],
+                            "expected_sequence": fresh["sequence"] + 2}
+            send("POST", claim_route, denied_claim, actor=9, status=409)
+            assert not has_successor(send, workflow, 9)
+            assert send("POST", claim_route, claim, actor=former, raw=True) == receipt
+            assert send("POST", claim_route, winner, actor=actor, raw=True) == successor_raw
+            check_successor_ledger(state, task, lease, fresh)
+            print(f"{host.__name__}: successor bound changed-head invalidation"
+                  f"{' after schema 71 upgrade' if predecessor else ' after the expiry race'}", flush=True)
+            return
+
+        result = send("POST", integration["merge_route"], final, actor=actor)
+        assert result["state"] == BUILD + "closeout-ready"
+        closer, closer_grant = (10, rival) if actor == 9 else (9, successor)
+        denied_claim = {**next_claim, "grant_id": closer_grant, "idempotency_key": "claim-after-reconciliation",
+                        "expected_generation": fresh["generation"], "expected_sequence": result["sequence"] + 1}
+        send("POST", claim_route, denied_claim, actor=closer, status=409)
+        closeout = step(send, workflow, "closeout", closer)
+        closeout_body = {
+            key: closeout[key] for key in (
+                "grant_id", "integration_event_id", "approval_digest", "integration_target",
+                "lease_event_id", "lease_generation", "merge_commit", "reviewed_head", "expected_sequence",
+            )
+        }
+        closed = send("POST", workflow + "/attempts/1/closeout", {
+            **closeout_body, "workflow_digest": claim["workflow_digest"], "expected_revision": claim["expected_revision"],
+            "idempotency_key": "closeout-successor-integration",
+        }, actor=closer)
+        assert closed["state"] == BUILD + "done"
+        assert not has_successor(send, workflow, closer)
+        send("POST", claim_route, {**denied_claim, "expected_sequence": closed["sequence"] + 1},
+             actor=closer, status=409)
+        assert send("POST", claim_route, claim, actor=former, raw=True) == receipt
+        assert send("POST", claim_route, winner, actor=actor, raw=True) == successor_raw
+        send("POST", PROJECT + f"/grants/{claim['grant_id']}/revoke")
+        send("POST", claim_route, claim, actor=former, status=403)
+        check_successor_ledger(state, task, lease, fresh)
+    print(f"{host.__name__}: expired integrator fenced; one successor claimed and reconciled the same approval",
+          flush=True)
+
+
+def check_successor_ledger(state, task, old, new):
+    with closing(sqlite3.connect(project_db(state))) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT generation, event_id FROM workflow_working_role_leases WHERE task_id = ? "
+                          "AND role = ? ORDER BY generation", (task, BUILD + "integrator")).fetchall() == [
+            (1, old["event_id"]), (2, new["event_id"]),
+        ]
+        assert db.execute("SELECT COUNT(*) FROM workflow_working_integration_authorizations").fetchone() == (1,)
+        assert db.execute("SELECT event_id, from_state, to_state FROM workflow_handoff_notifications "
+                          "WHERE task_id = ? AND transition = ? ORDER BY sequence",
+                          (task, BUILD + "claim-integration-transition")).fetchall() == [
+            (old["event_id"], BUILD + "ready-to-push", BUILD + "integrating"),
+            (new["event_id"], BUILD + "integrating", BUILD + "integrating"),
+        ]
+
+
+def has_successor(send, workflow, actor):
+    return any(row["transition"] == BUILD + "claim-integration-transition" and "route" in row
+               for row in send("GET", workflow, actor=actor)["steps"])
 
 
 def historical_integrator(host, options, state, signer, *, predecessor=None):
@@ -98,7 +250,7 @@ def historical_integrator(host, options, state, signer, *, predecessor=None):
             send("POST", invalidation_route, blocked, actor=former, status=403)
             assert "route" not in step(send, workflow, "invalidate-integration-head", former)
             raise AssertionError("historical integrator approved the replacement but cannot invalidate it")
-        check_schema(state, 71)
+        check_schema(state, 72)
         assert send("GET", workflow) == before
         assert "route" not in step(send, workflow, "claim-integration", 9)
         reject_historical_approval_insert(state, json.loads(approval_receipt), conflicting, patch)
@@ -182,6 +334,9 @@ def main():
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--predecessor-native-bin", type=Path)
     parser.add_argument("--predecessor-worker-config", type=Path)
+    parser.add_argument("--successor-predecessor-native-bin", type=Path)
+    parser.add_argument("--successor-predecessor-worker-config", type=Path)
+    parser.add_argument("--successor-only", action="store_true")
     parser.add_argument("--signer", type=Path, required=True)
     args = parser.parse_args()
     if not (args.native_bin or args.worker_config):
@@ -191,17 +346,23 @@ def main():
         os.environ.update(CLOUDFLARE_CF_FETCH_ENABLED="false",
                           CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"),
                           WRANGLER_LOG_PATH=str(root / "wrangler.log"))
-        for host, key, candidate, predecessor in (
-            (native, "executable", args.native_bin, args.predecessor_native_bin),
-            (worker, "config", args.worker_config, args.predecessor_worker_config),
+        for host, key, candidate, predecessor, successor_predecessor in (
+            (native, "executable", args.native_bin, args.predecessor_native_bin, args.successor_predecessor_native_bin),
+            (worker, "config", args.worker_config, args.predecessor_worker_config, args.successor_predecessor_worker_config),
         ):
             if candidate:
                 options = {key: candidate}
                 expired_integration(host, options, root / (host.__name__ + "-expiry"), args.signer)
-                historical_integrator(host, options, root / host.__name__, args.signer)
-                if predecessor:
-                    historical_integrator(host, options, root / (host.__name__ + "-upgrade"),
-                                          args.signer, predecessor={key: predecessor})
+                expired_integration(host, options, root / (host.__name__ + "-expiry-race"),
+                                    args.signer, race_expiry=True)
+                if successor_predecessor:
+                    expired_integration(host, options, root / (host.__name__ + "-expiry-upgrade"),
+                                        args.signer, predecessor={key: successor_predecessor})
+                if not args.successor_only:
+                    historical_integrator(host, options, root / host.__name__, args.signer)
+                    if predecessor:
+                        historical_integrator(host, options, root / (host.__name__ + "-approval-upgrade"),
+                                              args.signer, predecessor={key: predecessor})
 
 
 if __name__ == "__main__":

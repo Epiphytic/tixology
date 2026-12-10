@@ -352,6 +352,49 @@ impl Operation<'_> {
         .ok_or_else(stale)
     }
 
+    fn expired_working_integrator(
+        &self,
+        binding: &EnrollmentBinding,
+        authorization: &Value,
+    ) -> Result<Option<Value>, Failure> {
+        if self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'view' AND name = 'workflow_working_integrator_predecessors'",
+            &[],
+        )?.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .query(
+                "SELECT holder, grant_id, generation, sequence + 1 AS expected_sequence
+             FROM workflow_working_integrator_predecessors
+             WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3
+               AND authorization_event_id = ?4 AND approval_digest = ?5
+               AND effective_expires_at <= ?6",
+                &[
+                    json!(binding.task),
+                    json!(binding.digest),
+                    json!(binding.revision),
+                    authorization["event_id"].clone(),
+                    authorization["approval_digest"].clone(),
+                    json!(self.now_micros),
+                ],
+            )?
+            .pop())
+    }
+
+    fn require_independent_successor(&self, grant: &str, prior: &Value) -> Result<(), Failure> {
+        let prior_grant = text(prior, "grant_id")?;
+        if grant == prior_grant {
+            return Err(Failure::forbidden());
+        }
+        independent_of(
+            &self.req.principal,
+            &self.claim_lineage(grant)?,
+            text(prior, "holder")?,
+            Some(self.claim_lineage(prior_grant)?),
+        )
+    }
+
     pub(crate) fn claim_working_integration(
         &self,
         node: &StoredNode,
@@ -392,6 +435,21 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        let from = match context["state"].as_str() {
+            Some(READY) => READY,
+            Some(ACTIVE) => {
+                let prior = self
+                    .expired_working_integrator(&binding, &authorization)?
+                    .filter(|prior| {
+                        prior["expected_sequence"] == input.expected_sequence
+                            && prior["generation"] == input.expected_generation
+                    })
+                    .ok_or_else(stale)?;
+                self.require_independent_successor(&grant.id, &prior)?;
+                ACTIVE
+            }
+            _ => return Err(stale()),
+        };
         let generation = input.expected_generation.checked_add(1).ok_or_else(stale)?;
         let expiration = self
             .now_micros
@@ -412,7 +470,7 @@ impl Operation<'_> {
         };
         let event = WorkingEvent {
             name: "claim-integration",
-            from: READY,
+            from,
             to: ACTIVE,
             role: ROLE,
             lease_generation: Some(generation),
@@ -422,7 +480,11 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[], integration_facts())?;
+        // The digest-pinned package defines the initial claim. The successor
+        // keeps that approval and uses the expired predecessor ledger as its fence.
+        if from == READY {
+            self.select_working(&binding, &event, Some(&lease), &[], integration_facts())?;
+        }
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
@@ -640,16 +702,30 @@ impl Operation<'_> {
         &self,
         node: &StoredNode,
         binding: &EnrollmentBinding,
+        stage: &str,
         claim: bool,
     ) -> Result<Option<Value>, Failure> {
         let Some(auth) = self.live_working_integration_approval(binding)? else {
             return Ok(None);
+        };
+        let predecessor = if claim && stage == ACTIVE {
+            let Some(prior) = self.expired_working_integrator(binding, &auth)? else {
+                return Ok(None);
+            };
+            Some(prior)
+        } else {
+            None
         };
         for candidate in self.working_integrator_candidates(node)? {
             let grant = text(&candidate, "grant_id")?;
             if let Err(error) = self
                 .integration_grant(node, Kind::Integrator, grant, &self.req.principal)
                 .and_then(|_| self.working_integration_scope(node, binding, grant, &auth))
+                .and_then(|_| {
+                    predecessor.as_ref().map_or(Ok(()), |prior| {
+                        self.require_independent_successor(grant, prior)
+                    })
+                })
             {
                 if matches!(error.status, 403 | 409) {
                     continue;
@@ -661,7 +737,9 @@ impl Operation<'_> {
                 "artifact_event_id": auth["artifact_event_id"], "ontology_event_id": auth["ontology_event_id"],
                 "technical_event_id": auth["technical_event_id"],
             });
-            if claim {
+            if let Some(prior) = predecessor.as_ref() {
+                hints["expected_generation"] = prior["generation"].clone();
+            } else if claim {
                 let previous = self.working_claim_lease(&node.id, ROLE)?;
                 let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
                 if previous

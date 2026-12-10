@@ -10,6 +10,7 @@ use crate::{
 
 use super::{
     BUILDER, NS, STAGED_INVALIDATING_ROLE,
+    integration::ROLE as INTEGRATOR,
     invalidation::NAME as INVALIDATION,
     resume::{HELD_STAGE, RESUME_NAME},
     reviews::{ReviewWitness, Stage},
@@ -126,8 +127,12 @@ impl Operation<'_> {
                     .extend(witness);
             } else if name == entry.0 && matches!(name.as_str(), "claim-integration" | "integrate")
             {
-                let Some(witness) =
-                    self.working_integration_step(node, &binding, name == "claim-integration")?
+                let Some(witness) = self.working_integration_step(
+                    node,
+                    &binding,
+                    stage,
+                    name == "claim-integration",
+                )?
                 else {
                     step["unavailable"] = json!("eligible_integration_grant_or_lease_required");
                     continue;
@@ -275,6 +280,28 @@ impl Operation<'_> {
             step["route"] = json!(format!("/tasks/{}/workflow/{route}", node.id));
             step["expected_sequence"] = json!(sequence);
             step["unavailable"] = Value::Null;
+        }
+        if entry.0 == "integrate"
+            && let Some(witness) = self.working_integration_step(node, &binding, stage, true)?
+        {
+            let mut successor = json!({
+                "transition": format!("{NS}claim-integration-transition"),
+                "role": INTEGRATOR,
+                "event": format!("{NS}claim-integration"),
+                "operation": null,
+                "required_evidence": [],
+                "unavailable": null,
+                "route": format!("/tasks/{}/workflow/attempts/1/integration-leases", node.id),
+                "expected_sequence": sequence,
+            });
+            successor
+                .as_object_mut()
+                .ok_or_else(Failure::internal)?
+                .extend(witness.as_object().ok_or_else(Failure::internal)?.clone());
+            steps
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(successor);
         }
         Ok(())
     }
