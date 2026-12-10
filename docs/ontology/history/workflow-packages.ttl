@@ -2951,6 +2951,6 @@ tx:workflowLifecycleEnrollmentChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
     tx:follows tx:workflowLifecycleFirstPhaseEventChange ;
-    tx:verification "Run qa/workflow_lifecycle_first_event.py on disposable SQLite and local workerd. Compare the two sequence receipts and handoff notifications. Check restart replay, wrong actor, unsigned provisioning, stale revision, wrong sequence, reuse of the phase reviewer request key string by the enrolled builder, and ordinary claim denial." ;
+    tx:verification "Run qa/workflow_lifecycle_first_event.py on disposable SQLite and local workerd. Compare the two sequence receipts and handoff notifications. Check restart replay, wrong actor, unauthorized provisioning issuer, stale revision, wrong sequence, reuse of the phase reviewer request key string by the enrolled builder, and ordinary claim denial." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py> ;
     tx:workItem "workflow-handoffs-2a" .
