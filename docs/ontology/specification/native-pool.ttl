@@ -275,7 +275,7 @@ tx:rejectedDetachedReviewRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/detached-recovery-upgrade.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/detached_recovery_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_detached_recovery_upgrade.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs#L508>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs#L512-L520>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_receipt_incident.rs> .
 
 tx:detachedReleaseReceiptByClaim a tx:Capability ;
