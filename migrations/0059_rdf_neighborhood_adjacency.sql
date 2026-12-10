@@ -108,3 +108,23 @@ BEGIN
           SELECT 1 FROM rdf_neighborhood_degree WHERE partition=OLD.neighborhood_partition
       );
 END;
+
+CREATE TABLE rdf_neighborhood_sessions (
+    id TEXT NOT NULL PRIMARY KEY,
+    actor TEXT NOT NULL,
+    scope_key TEXT NOT NULL,
+    query_key TEXT NOT NULL,
+    source_revisions TEXT NOT NULL CHECK (length(source_revisions)<=18000),
+    initial_ranges TEXT NOT NULL CHECK (length(initial_ranges)<=24576),
+    result_sha256 TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX rdf_neighborhood_sessions_expiry ON rdf_neighborhood_sessions(expires_at,id);
+CREATE INDEX rdf_neighborhood_sessions_actor ON rdf_neighborhood_sessions(actor,expires_at);
+
+CREATE TABLE rdf_neighborhood_cursors (
+    token TEXT NOT NULL PRIMARY KEY,
+    session TEXT NOT NULL REFERENCES rdf_neighborhood_sessions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 255),
+    UNIQUE(session,position)
+) STRICT, WITHOUT ROWID;

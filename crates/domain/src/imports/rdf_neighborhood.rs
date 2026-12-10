@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, Operation, forest::not_found};
+use crate::{Failure, Operation, PoolEvidence, forest::not_found};
 
 const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
@@ -207,25 +207,197 @@ struct Neighborhood<'operation, 'db> {
     ranges: Value,
 }
 
+type ReadRanges = Vec<[String; 2]>;
+
+struct TraversalRequest {
+    query: Query,
+    cursor: Option<String>,
+    hash_only: bool,
+    expected: Option<String>,
+}
+
+impl TraversalRequest {
+    fn parse(mut body: Value) -> Result<Self, Failure> {
+        let invalid = || Failure::bad_request("invalid RDF neighborhood query");
+        let fields = body.as_object_mut().ok_or_else(invalid)?;
+        let field = |value: Value| serde_json::from_value::<String>(value).map_err(|_| invalid());
+        let cursor = fields.remove("cursor").map(field).transpose()?;
+        let hash_only = fields
+            .remove("hash_only")
+            .map_or(Ok(false), |value| value.as_bool().ok_or_else(invalid))?;
+        let expected = fields.remove("expected_sha256").map(field).transpose()?;
+        if (hash_only && cursor.is_some())
+            || (!hash_only && expected.is_some())
+            || expected
+                .as_deref()
+                .is_some_and(|digest| !valid_sha256(digest))
+        {
+            return Err(invalid());
+        }
+        let query = Query::parse(body)?;
+        Ok(Self {
+            query,
+            cursor,
+            hash_only,
+            expected,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct TraversalSession {
+    id: String,
+    source_revisions: String,
+    initial_ranges: String,
+    result_sha256: String,
+    position: usize,
+}
+
+fn traversal_restart() -> Failure {
+    Failure::new(
+        409,
+        "RDF neighborhood snapshot unavailable; restart the query",
+    )
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn range_intersection(left: &ReadRanges, right: &ReadRanges) -> ReadRanges {
+    let (mut left_index, mut right_index) = (0, 0);
+    let mut result = Vec::new();
+    while let (Some([left_start, left_end]), Some([right_start, right_end])) =
+        (left.get(left_index), right.get(right_index))
+    {
+        let start = left_start.max(right_start);
+        let end = left_end.min(right_end);
+        if start < end {
+            result.push([start.clone(), end.clone()]);
+        }
+        match left_end.cmp(right_end) {
+            std::cmp::Ordering::Less => left_index += 1,
+            std::cmp::Ordering::Greater => right_index += 1,
+            std::cmp::Ordering::Equal => {
+                left_index += 1;
+                right_index += 1;
+            }
+        }
+    }
+    result
+}
+
+fn stable_key(value: &impl Serialize) -> Result<String, Failure> {
+    let encoded = serde_json::to_vec(value).map_err(|_| Failure::internal())?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
+}
+
 impl Operation<'_> {
     pub(crate) fn rdf_neighborhood(&self) -> Result<Value, Failure> {
-        let query = Query::parse(self.parse()?)?;
-        let ranges = json!(read_ranges(self.read_branches()?)?.as_slice());
-        let sources = self
-            .query(
-                "SELECT revision.id,revision.ready,revision.adjacency_ready
-                 FROM import_graphs AS head
-                 LEFT JOIN rdf_index_revisions AS revision
-                   ON revision.destination=head.destination AND revision.source=head.source
-                  AND revision.version=head.version AND revision.retired=0
-                 WHERE EXISTS (
-                     SELECT 1 FROM json_each(?1) AS branch
-                     WHERE head.destination>=branch.value->>0 AND head.destination<branch.value->>1
-                 )
-                 ORDER BY head.destination,head.source LIMIT ?2",
-                &[json!(ranges.to_string()), json!(MAX_SOURCE_BINDINGS + 1)],
-            )?
+        let TraversalRequest {
+            query,
+            cursor,
+            hash_only,
+            expected,
+        } = TraversalRequest::parse(self.parse()?)?;
+        let current = read_ranges(self.read_branches()?)?;
+        let mut scope = self.evidence.cloned();
+        if let Some(PoolEvidence::Oidc { groups, .. }) = &mut scope {
+            for values in groups.values_mut() {
+                values.sort_unstable();
+                values.dedup();
+            }
+        }
+        let scope_key = stable_key(&(self.project, self.mechanism, scope))?;
+        let query_key = stable_key(&query)?;
+        let session = cursor
+            .map(|token| self.load_neighborhood_cursor(&token, &scope_key, &query_key))
+            .transpose()?;
+        let (sources, ranges, start) = if let Some(session) = &session {
+            let initial: ReadRanges =
+                serde_json::from_str(&session.initial_ranges).map_err(|_| Failure::internal())?;
+            let ranges = range_intersection(&initial, &current);
+            let sources = self.retained_neighborhood_sources(&session.source_revisions, &ranges)?;
+            (sources, ranges, session.position)
+        } else {
+            (self.active_neighborhood_sources(&current)?, current, 0)
+        };
+        let reader = Neighborhood {
+            operation: self,
+            query: &query,
+            sources: &sources,
+            ranges: json!(json!(&ranges).to_string()),
+        };
+        let entities = walk(query.root.clone(), query.depth, |key, expand| {
+            reader.lookup(key, expand)
+        })
+        .map_err(|error| {
+            if session.is_some() && matches!(error.status, 404 | 429 | 503) {
+                traversal_restart()
+            } else {
+                error
+            }
+        })?;
+        let sha256 = digest(&entities);
+        if session
+            .as_ref()
+            .is_some_and(|session| session.result_sha256 != sha256 || start >= entities.len())
+        {
+            return Err(traversal_restart());
+        }
+        if hash_only {
+            return Ok(if let Some(expected) = expected {
+                json!({"sha256":sha256,"matches":expected==sha256})
+            } else {
+                json!({"sha256":sha256})
+            });
+        }
+        let next = start + query.page_size;
+        let more = next < entities.len();
+        let next_cursor = if more {
+            let id = match session {
+                Some(session) => session.id,
+                None => self.save_neighborhood_session(
+                    &sources, &ranges, &scope_key, &query_key, &sha256,
+                )?,
+            };
+            Some(self.neighborhood_cursor(&id, next)?)
+        } else {
+            None
+        };
+        let entities = entities
             .into_iter()
+            .skip(start)
+            .take(query.page_size)
+            .map(entity_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({"entities":entities,"sha256":(!more).then_some(sha256),"cursor":next_cursor}))
+    }
+
+    fn active_neighborhood_sources(&self, current: &ReadRanges) -> Result<Vec<String>, Failure> {
+        let rows = self.query(
+            "SELECT revision.id,revision.ready,revision.adjacency_ready
+             FROM import_graphs AS head
+             LEFT JOIN rdf_index_revisions AS revision
+               ON revision.destination=head.destination AND revision.source=head.source
+              AND revision.version=head.version AND revision.retired=0
+             WHERE EXISTS (
+                 SELECT 1 FROM json_each(?1) AS branch
+                 WHERE head.destination>=branch.value->>0 AND head.destination<branch.value->>1
+             )
+             ORDER BY head.destination,head.source LIMIT ?2",
+            &[
+                json!(json!(current).to_string()),
+                json!(MAX_SOURCE_BINDINGS + 1),
+            ],
+        )?;
+        if rows.len() > MAX_SOURCE_BINDINGS {
+            return Err(Failure::new(429, "RDF neighborhood source limit reached"));
+        }
+        rows.into_iter()
             .map(|row| {
                 let source: SourceRevision =
                     serde_json::from_value(row).map_err(|_| Failure::internal())?;
@@ -237,28 +409,93 @@ impl Operation<'_> {
                 }
                 source.id.ok_or_else(Failure::internal)
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        if sources.len() > MAX_SOURCE_BINDINGS {
-            return Err(Failure::new(429, "RDF neighborhood source limit reached"));
+            .collect()
+    }
+
+    fn retained_neighborhood_sources(
+        &self,
+        sources: &str,
+        ranges: &ReadRanges,
+    ) -> Result<Vec<String>, Failure> {
+        self.query(
+            "SELECT revision.id FROM json_each(?1) AS snapshots
+             JOIN rdf_index_revisions AS revision ON revision.id=snapshots.value
+             WHERE revision.ready=1 AND revision.adjacency_ready=1 AND revision.retired=0
+               AND EXISTS (
+                 SELECT 1 FROM json_each(?2) AS branch
+                 WHERE revision.destination>=branch.value->>0 AND revision.destination<branch.value->>1
+               )
+             ORDER BY snapshots.key",
+            &[json!(sources), json!(json!(ranges).to_string())],
+        )?.into_iter().map(|row| {
+            row["id"].as_str().map(str::to_owned).ok_or_else(Failure::internal)
+        }).collect()
+    }
+
+    fn save_neighborhood_session(
+        &self,
+        sources: &[String],
+        ranges: &ReadRanges,
+        scope: &str,
+        query: &str,
+        digest: &str,
+    ) -> Result<String, Failure> {
+        let sources = json!(sources).to_string();
+        let ranges = json!(ranges).to_string();
+        let full = || Failure::new(429, "RDF neighborhood cursor capacity exhausted");
+        if sources.len() > 18_000 || ranges.len() > 24_576 {
+            return Err(full());
         }
-        let reader = Neighborhood {
-            operation: self,
-            query: &query,
-            sources: &sources,
-            ranges: json!(ranges.to_string()),
-        };
-        let entities = walk(query.root.clone(), query.depth, |key, expand| {
-            reader.lookup(key, expand)
-        })?;
-        let sha256 = digest(&entities);
-        if entities.len() > query.page_size {
-            return Err(Failure::new(429, "RDF neighborhood page limit reached"));
+        self.query(
+            "DELETE FROM rdf_neighborhood_sessions WHERE id IN (
+                SELECT id FROM rdf_neighborhood_sessions WHERE expires_at<=?1
+                ORDER BY expires_at,id LIMIT 8
+             )",
+            &[json!(self.req.now)],
+        )?;
+        self.query(
+            "INSERT INTO rdf_neighborhood_sessions (
+                id,actor,scope_key,query_key,source_revisions,initial_ranges,result_sha256,expires_at
+             )
+             SELECT lower(hex(randomblob(32))),?1,?2,?3,?4,?5,?6,?7
+             WHERE (SELECT count(*) FROM rdf_neighborhood_sessions)<64
+               AND (SELECT count(*) FROM rdf_neighborhood_sessions WHERE actor=?1)<8
+             RETURNING id",
+            &[json!(self.req.principal),json!(scope),json!(query),json!(sources),json!(ranges),
+              json!(digest),json!(self.req.now.saturating_add(300))],
+        )?.pop().and_then(|row| row["id"].as_str().map(str::to_owned)).ok_or_else(full)
+    }
+
+    fn neighborhood_cursor(&self, id: &str, position: usize) -> Result<String, Failure> {
+        // The session secret never leaves the database. An immutable page
+        // offset gets the same scoped opaque token on an exact retry.
+        let token = stable_key(&("rdf-neighborhood-cursor", id, position))?;
+        self.query(
+            "INSERT INTO rdf_neighborhood_cursors(token,session,position)
+             VALUES(?1,?2,?3) ON CONFLICT(session,position) DO NOTHING",
+            &[json!(token), json!(id), json!(position)],
+        )?;
+        Ok(token)
+    }
+
+    fn load_neighborhood_cursor(
+        &self,
+        token: &str,
+        scope: &str,
+        query: &str,
+    ) -> Result<TraversalSession, Failure> {
+        if !valid_sha256(token) {
+            return Err(traversal_restart());
         }
-        let entities = entities
-            .into_iter()
-            .map(entity_json)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(json!({"entities": entities, "sha256": sha256, "cursor": null}))
+        let session = self.query(
+            "SELECT session.id,session.source_revisions,session.initial_ranges,session.result_sha256,cursor.position
+             FROM rdf_neighborhood_cursors AS cursor
+             JOIN rdf_neighborhood_sessions AS session ON session.id=cursor.session
+             WHERE cursor.token=?1 AND session.actor=?2 AND session.scope_key=?3
+               AND session.query_key=?4 AND session.expires_at>?5",
+            &[json!(token),json!(self.req.principal),json!(scope),json!(query),json!(self.req.now)],
+        )?.pop().ok_or_else(traversal_restart)?;
+        serde_json::from_value(session).map_err(|_| Failure::internal())
     }
 }
 

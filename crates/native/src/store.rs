@@ -256,11 +256,13 @@ impl Store {
         self.migrate_project(&mut connection, &path)?;
 
         let read_only = request.is_read_only();
-        let behavior = if read_only && self.cold_root.is_none() && evidence.is_none() {
-            TransactionBehavior::Deferred
-        } else {
-            TransactionBehavior::Immediate
-        };
+        let cursor_write = request.method == "POST" && request.route == "/imports/rdf-neighborhood";
+        let behavior =
+            if read_only && !cursor_write && self.cold_root.is_none() && evidence.is_none() {
+                TransactionBehavior::Deferred
+            } else {
+                TransactionBehavior::Immediate
+            };
         let mut transaction = connection.transaction_with_behavior(behavior)?;
         let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
             Ok(Projection::Pending) => {
@@ -874,7 +876,10 @@ mod scheduler_tests {
             .execute_batch("DROP INDEX task_detached_release_receipts_by_claim")
             .unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), MIGRATIONS.len() as u32);
+        assert_eq!(
+            schema_version(&connection).unwrap(),
+            MIGRATIONS.len() as u32
+        );
         let index: String = connection.query_row(
             "SELECT sql FROM sqlite_schema WHERE name = 'task_detached_release_receipts_by_claim'",
             [], |row| row.get(0),

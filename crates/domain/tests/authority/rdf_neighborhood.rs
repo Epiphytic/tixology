@@ -549,3 +549,61 @@ fn neighborhood_partition_page_excludes_hidden_metadata_without_reading_assertio
         .unwrap();
     assert_eq!(page(0, 257), [3]);
 }
+
+#[test]
+fn signed_neighborhood_rechecks_scope_on_pages_and_validates_hash_without_payload() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({"id":"page-read","parent_id":"root-spec","branch":DESTINATION,
+               "recipient":CHILD,"actions":["read"],"delegable":false}),
+        201,
+    );
+    import(
+        &mut host,
+        "paged-source",
+        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n\
+         <urn:fixture:a> <urn:fixture:label> \"child\" .\n",
+    );
+    let mut input = json!({
+        "root": ROOT_ENTITY, "predicates": [RELATION], "direction": "outgoing", "depth": 1,
+        "page_size": 2,
+    });
+    let full = host.invoke(CHILD, "POST", ROUTE, input.clone(), 200);
+    let mut hash_query = input.clone();
+    hash_query["hash_only"] = json!(true);
+    hash_query["expected_sha256"] = full["sha256"].clone();
+    assert_eq!(
+        host.invoke(CHILD, "POST", ROUTE, hash_query, 200),
+        json!({"sha256":full["sha256"],"matches":true}),
+    );
+    input["page_size"] = json!(1);
+    let first = host.invoke(CHILD, "POST", ROUTE, input.clone(), 200);
+    assert_eq!(first["entities"], json!([full["entities"][0]]));
+    assert!(first["sha256"].is_null());
+    let cursor = first["cursor"].as_str().unwrap().to_owned();
+    input["cursor"] = json!(cursor);
+    let last = host.invoke(CHILD, "POST", ROUTE, input.clone(), 200);
+    assert_eq!(last["entities"], json!([full["entities"][1]]));
+    assert_eq!(last["sha256"], full["sha256"]);
+    assert!(last["cursor"].is_null());
+    assert_eq!(host.invoke(CHILD, "POST", ROUTE, input.clone(), 200), last);
+    let mut wrong_query = input.clone();
+    wrong_query["depth"] = json!(0);
+    let restart = host.invoke(CHILD, "POST", ROUTE, wrong_query, 409);
+    assert_eq!(
+        host.invoke(ROOT, "POST", ROUTE, input.clone(), 409),
+        restart
+    );
+    let mut wrong_cursor = input.clone();
+    wrong_cursor["cursor"] = json!("0".repeat(64));
+    assert_eq!(
+        host.invoke(CHILD, "POST", ROUTE, wrong_cursor, 409),
+        restart
+    );
+    host.invoke(ROOT, "POST", "/grants/page-read/revoke", json!({}), 200);
+    assert_eq!(host.invoke(CHILD, "POST", ROUTE, input, 409), restart);
+}
