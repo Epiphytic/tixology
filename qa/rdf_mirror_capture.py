@@ -255,6 +255,12 @@ def exercise_visibility_loss(host, state, signer):
             ),
         }
         before = pending(post)
+        hidden_source = {**GRAPH, "source": "private-reference"}
+        post("/imports", {**private_graph, "source": hidden_source["source"],
+                          "content": private_graph["content"].replace("urn:subject", "urn:other")})
+        assert pending(post) == before
+        assert post(MIRROR + "/delete", {**hidden_source, "expected_version": 2})["version"] == 3
+        assert pending(post) == before
         post("/imports", private_graph)
         after = pending(post)
         assert after["coverage"] == "interrupted", after
@@ -288,6 +294,9 @@ def exercise_delete_after_visibility_loss(host, state, signer):
         assert len(pending(post)["events"][0]["snapshots"]) == 1
         post("/grants/mirror-private/revoke", {})
         assert post(MIRROR + "/delete", {**GRAPH, "expected_version": 1})["version"] == 2
+        post(MIRROR + "/pending", {"scope": SCOPE}, status=403, secret=PUBLISHER_SECRET)
+        metadata = pending(post, after_sequence=0)
+        assert metadata["coverage"] == "interrupted" and metadata["events"] == []
     with closing(sqlite3.connect(project_db(state))) as db:
         assert db.execute("SELECT interrupted, last_sequence FROM rdf_mirror_bindings WHERE scope=?",
                           (SCOPE,)).fetchone() == (1, 0)
@@ -348,6 +357,49 @@ def exercise_equivalent_proposal(host, state, signer):
         assert post(STAGE + "/version", GRAPH)["version"] == 2
 
 
+def profile_revisions(host, state, signer):
+    snapshots = 40
+    payload_bytes = 24 * 1024
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+
+        def measure(mode):
+            samples = []
+            for index in range(snapshots):
+                prefix = f"{mode}-{index}-"
+                value = prefix + "x" * (payload_bytes - len(content(prefix).encode()))
+                assert len(content(value).encode()) == payload_bytes
+                start = monotonic()
+                write(post, value)
+                samples.append((monotonic() - start) * 1000)
+            print(f"{snapshots} writes of {payload_bytes} Turtle bytes, mirror {mode}: "
+                  f"p50={median(samples):.2f} ms p95={sorted(samples)[37]:.2f} ms")
+
+        measure("disabled")
+        post(MIRROR + "/bind", binding(OPERATOR))
+        measure("active")
+        first = post(MIRROR + "/pending", {"scope": SCOPE})
+        assert first["last_sequence"] == snapshots
+        assert all(
+            event["snapshots"][0]["bytes"] == payload_bytes for event in first["events"]
+        )
+        with closing(sqlite3.connect(project_db(state))) as db:
+            entries, retained_bytes = db.execute(
+                "SELECT count(*), sum(bytes) FROM rdf_mirror_snapshots WHERE scope=?", (SCOPE,)
+            ).fetchone()
+            assert (entries, retained_bytes) == (snapshots + 1, (snapshots + 1) * payload_bytes)
+        print(f"Mirror retained {entries} revisions and {retained_bytes} Turtle bytes")
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        db.execute("UPDATE rdf_mirror_bindings SET used_bytes=? WHERE scope=?", (QUOTA_BYTES, SCOPE))
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        measure("stalled")
+        pending_state = post(MIRROR + "/pending", {"scope": SCOPE, "after_sequence": snapshots})
+        assert pending_state["coverage"] == "interrupted"
+        assert pending_state["events"] == []
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "workerd"))
@@ -356,7 +408,7 @@ if __name__ == "__main__":
     parser.add_argument("--signer", type=Path)
     parser.add_argument("--previous-native", type=Path)
     parser.add_argument("--previous-worker-config", type=Path)
-    parser.add_argument("--case", choices=("full", "visibility-loss", "delete-after-visibility-loss", "equivalent-proposal", "upgrade"))
+    parser.add_argument("--case", choices=("full", "visibility-loss", "delete-after-visibility-loss", "equivalent-proposal", "upgrade", "profile"))
     args = parser.parse_args()
 
     def open_host(state):
@@ -370,6 +422,8 @@ if __name__ == "__main__":
         "delete-after-visibility-loss": exercise_delete_after_visibility_loss,
         "equivalent-proposal": exercise_equivalent_proposal,
     }
+    if args.case == "profile":
+        cases["profile"] = profile_revisions
     previous = args.previous_native if args.host == "native" else args.previous_worker_config
     if previous:
         predecessor = partial(native, executable=previous) if args.host == "native" else partial(worker, config=previous)

@@ -1,3 +1,11 @@
+-- Remove mirror queue rows before the retained RDF publications they pin.
+DROP TABLE IF EXISTS rdf_mirror_snapshots;
+DROP TABLE IF EXISTS rdf_mirror_events;
+DROP TABLE IF EXISTS rdf_mirror_bindings;
+DROP TABLE IF EXISTS rdf_mirror_managers;
+DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
+DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
+
 -- Remove working-role adapters before rebuilding their referenced pin tables.
 DROP TRIGGER IF EXISTS workflow_working_pin_guard;
 DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
