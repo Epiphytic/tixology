@@ -653,3 +653,21 @@ tx:isolatedHostTelemetryChange a tx:PullRequest ;
     tx:verification "The a599e31 record gives one run of five off and inline Claude samples at 187 to 205 ms with a 202 ms median and 193 to 253 ms with a 247 ms median. Each inline sample accepted 26,507 OTLP wire bytes and encoded 3,065 projected bytes. The Codex sample accepted 63,480 wire bytes and encoded 6,287 projected bytes. These samples replace the 794d89b timings and do not establish an overhead limit.",
         "The ontology maintainer exported the a599e31 tree and ran python3 -B -m unittest discover -s qa -p test_host_telemetry_probe.py -v without the opt-in variables. The 12 synthetic tests passed and the 7 installed-host tests were skipped. The test*probe.py pattern ran 25 tests with 8 skipped, and the test*delivery*.py pattern ran 17 tests with 1 skipped. Full discovery with rdflib ran 100 tests with 8 skipped. The Geas fixture could not start without GEAS_CHECKOUT, and the trace archive module could not load without TIX_ARCHIVE_TEST_CLI. The ontology maintainer did not run the installed hosts." ;
     tx:workItem "phase-p-host-delivery-contract" .
+
+tx:history tx:includes tx:sharedRepositoryReaderLintRepairChange .
+
+tx:sharedRepositoryReaderLintRepairChange a tx:PullRequest ;
+    tx:number 193 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/193> ;
+    rdfs:label "test(ontology): restore the shared repository reader lint gate" ;
+    rdfs:comment "Name the shared test reader's existing byte and triple tuple OntologyDocument. The helper keeps the same input, output and traversal behavior." ;
+    tx:affects tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence commit:b0912c9596cec1efde3181ad6710da1192f9fc86,
+        <https://github.com/Epiphytic/tixology/blob/b0912c9596cec1efde3181ad6710da1192f9fc86/qa/support/repository_ontology.rs> ;
+    tx:follows tx:rustFormattingGateRepairChange ;
+    tx:verification "On actual PR 190 merge 928259c9c03a17d7018e8af04c2ad40e5b281715, the CLI rdf_packing test build under all-target Clippy with warnings denied failed on type_complexity in the shared reader. At b0912c9596cec1efde3181ad6710da1192f9fc86, all-target Clippy with warnings denied passed for the CLI and QA manifests. Both locked repository ontology tests passed. The source-equivalent retarget after PR 195 merge 800ecd38692cdc8e5878f238e035db6637a49ac9 repeated the local lint and ontology checks. The serial native HTTP retest after PR 192 passed all 33 cases." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b0912c9596cec1efde3181ad6710da1192f9fc86/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/b0912c9596cec1efde3181ad6710da1192f9fc86/crates/cli/tests/rdf_packing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0912c9596cec1efde3181ad6710da1192f9fc86/qa/tests/repository_ontology.rs> .

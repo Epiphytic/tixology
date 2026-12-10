@@ -11,11 +11,13 @@ use oxrdf::{BlankNode, NamedOrBlankNode, Term, Triple};
 const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const IMPORTS: &str = "http://www.w3.org/2002/07/owl#imports";
 
+type OntologyDocument = (Vec<u8>, Vec<Triple>);
+
 pub fn documents<E: std::fmt::Display>(
     root: &Path,
     family: &str,
     parse: impl Fn(&[u8]) -> Result<Vec<Triple>, E>,
-) -> Result<Vec<(Vec<u8>, Vec<Triple>)>, String> {
+) -> Result<Vec<OntologyDocument>, String> {
     let prefix = format!("docs/ontology/{family}");
     let mut pending = vec![format!("{prefix}.ttl")];
     let mut seen = HashSet::new();
