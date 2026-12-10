@@ -907,16 +907,18 @@ tx:keepStagedRdfRetryIdentity a tx:Decision ;
 
 tx:history tx:includes tx:rdfRevisionIndexRestartFixtureChange .
 
-tx:rdfRevisionIndexRestartFixtureChange a tx:Change ;
-    rdfs:label "Restore the partial backfill restart check in the RDF revision index fixture" ;
-    rdfs:comment "Remove the extra staged upload from the upgrade fixture. One staged upload advances the legacy source by one batch before the fixture stops the host.",
-        "This change corrects the verification fixture. The immutable revision index contract and its verification links still apply." ;
+tx:rdfRevisionIndexRestartFixtureChange a tx:PullRequest ;
+    tx:number 188 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/188> ;
+    rdfs:label "test(rdf): restore the partial index backfill restart check" ;
+    rdfs:comment "Remove the extra staged upload from the upgrade fixture. The fixture starts with a schema 44 host and commits the retained upload on the upgraded host. One scratch upload then leaves the legacy source index incomplete when the host stops." ;
     tx:affects tx:immutableRdfRevisionIndex ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/d8f9b7956b4ab35002228b499741f00ef99c2960/qa/rdf_revision_index.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        commit:51f5222b1439f1876970bf20ed31f03ac6b75814,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-c17e1de225c327f686da583186b76d8c1ae649d85cad35df68a03d1974eaff12> ;
     tx:follows tx:immutableRdfRevisionIndexChange,
         tx:stagedRdfValidationChange ;
-    tx:verification "The previous SQLite upgrade fixture found all 300 assertions before restart. With the correction, SQLite and local workerd both passed the upgrade from schema 44 to schema 57. Both hosts stopped at 256 assertions and reached 300 after restart. The explicit index rebuild also restored all 300 assertions and preserved the ordered part digests." ;
+    tx:verification "The previous SQLite upgrade fixture found all 300 assertions before restart. The signed task records the original builder's result for artifact 51f5222b1439f1876970bf20ed31f03ac6b75814. Native SQLite and local workerd each had 256 of 300 assertions in the incomplete index before restart. After restart, each host had all 300 assertions in the completed index. The rebuild also restored all 300 assertions and preserved the ordered part digests. On merged schema 58 the old fixture still failed at the same check. The corrected schema 44 to 58 restart passed on both hosts, including atomic replacement and preservation of an independent write during damaged-part recovery." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py> ;
     tx:workItem "tixology-50l" .
