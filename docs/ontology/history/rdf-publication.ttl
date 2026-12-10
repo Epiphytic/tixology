@@ -4,8 +4,24 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 tx:history tx:includes tx:rdfPublicationE1Change,
+    tx:rdfMirrorInspectionClippyChange,
     tx:repositoryOntologyChecksumPublicationChange,
     tx:repositoryLegacyVocabularyChecksumChange .
+
+tx:rdfMirrorInspectionClippyChange a tx:Change ;
+    rdfs:label "Fix the RDF mirror inspection Clippy error" ;
+    rdfs:comment "Use a Rust let chain in pending_rdf_mirror to check for the delivery schema before reading the checkpoint for the requested binding scope. If the delivery schema or checkpoint is absent, use the request cursor. If the checkpoint is present, use the greater of the request cursor and the confirmed sequence. The existing RDF mirror capture contract and its verification links still apply." ;
+    tx:affects tx:rdfMirrorCapture,
+        tx:verification ;
+    tx:evidence commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
+        commit:284134fb6cf1e528145a5038f3e0e4c35af5d0f2,
+        <https://github.com/Epiphytic/tixology/blob/284134fb6cf1e528145a5038f3e0e4c35af5d0f2/crates/domain/src/imports/rdf_mirror.rs#L479-L492>,
+        <https://github.com/Epiphytic/tixology/blob/983aac37c3907fcb54fcfd7ff4b4913abf88e682/Makefile#L3-L24> ;
+    tx:follows tx:rdfPublicationE1Change ;
+    tx:verification "RED at 983aac37c3907fcb54fcfd7ff4b4913abf88e682. Cargo Clippy reported clippy::collapsible_if at src/imports/rdf_mirror.rs:479:9 with -D warnings. The tixology-domain library and library test did not compile. The local e1-rdf-mirror-exact-clippy-red.log has SHA-256 31a15202481fdede0ad220764e5c16163ce216d39fe0d75ff7c1415381e42ef7.",
+        "GREEN at 284134fb6cf1e528145a5038f3e0e4c35af5d0f2. Cargo Clippy checked tixology-domain and finished the dev profile in 4.05 s. The local e1-rdf-mirror-exact-clippy-green.log has SHA-256 56135afe132c898efa856fa2eb5038f0c196c0f5bd3be6ecef6c1d24e03e1e74.",
+        "This evidence covers the Clippy failure that blocked make check for E1. A full make check run requires the other unit and runtime checks." ;
+    tx:workItem "rdf-publication-e1" .
 
 tx:repositoryLegacyVocabularyChecksumChange a tx:PullRequest ;
     tx:number 230 ;
