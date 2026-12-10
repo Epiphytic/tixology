@@ -4,7 +4,39 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 tx:history tx:includes tx:rdfPublicationE1Change,
-    tx:repositoryOntologyChecksumPublicationChange .
+    tx:repositoryOntologyChecksumPublicationChange,
+    tx:repositoryLegacyVocabularyChecksumChange .
+
+tx:repositoryLegacyVocabularyChecksumChange a tx:PullRequest ;
+    tx:number 230 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/230> ;
+    rdfs:label "Verify the legacy repository vocabulary commitment" ;
+    rdfs:comment "The product commit is f9c5add9f1ae72b70afdd25119ca2db8a4ef7101. Its base is the PR 228 merge e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e. This entry also records the edits to both repository ontology graphs.",
+        "The legacy inline import stored one part of sorted N-Triples. The staged pack for the same vocabulary has a different commitment. The service skips a staged import of the same RDF graph. The previous publisher then reported a checksum mismatch.",
+        "The publisher calculates the legacy part digest from the reviewed vocabulary. A match with the verified signed part digest gives a read-only result. This check applies only to vocabulary at /spec/repository/." ;
+    tx:affects tx:repositoryOntologies,
+        tx:repositoryOntologyChecksumPublication ;
+    tx:evidence commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
+        commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
+        commit:f9c5add9f1ae72b70afdd25119ca2db8a4ef7101,
+        commit:e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e ;
+    tx:follows tx:repositoryOntologyChecksumPublicationChange ;
+    tx:verification "The local e1-legacy-vocabulary-checksum.jsonl log records a regression failure before the fix. The publisher reported a vocabulary checksum mismatch. The corrected regression passed on signed native SQLite and local workerd fixtures.",
+        "The local e1-legacy-vocabulary-checksum-qualification.json receipt records the signed upgrade fixtures. Both hosts reproduced vocabulary version 1 from the pinned PR 215 Git input. The 60 statements gave 7,078 bytes of sorted N-Triples. The signed commitment was 82497b23520f75b372180731785a4f770a6571f449db12bf2a33d66b50c5f63c. The staged commitment was 653d4eecb62269c03c4da373f463411a66a95168d4d6ec0d2ccfe09a037b501a.",
+        "On both hosts, publication and replay after restart kept version 1. Both runs sent zero publication writes and read zero RDF payload bytes. In the regression fixture, a change to vocabulary produced version 2. The publisher repaired it at version 3. Replay kept that version and sent zero writes. A separate case refused a legacy history checksum mismatch.",
+        "The patched signed qualification used the PR 227 merge with the product patch. The same patch SHA-256 identifies the E1 product diff on the PR 228 base. The qualification applies to disposable local fixtures. Live Dev publication and signed live readback are pending." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/qa/repository_history_publication.py> ;
+    tx:workItem "rdf-publication-e1" .
+
+tx:verifyLegacyRepositoryVocabularyPart a tx:Decision ;
+    rdfs:label "Check the legacy vocabulary digest before a staged write" ;
+    rdfs:comment "Use sorted N-Triples from the reviewed vocabulary to calculate the legacy part digest. Check that the signed commitment has exactly one part. Accept the legacy representation only for the vocabulary binding and only when the digest matches." ;
+    tx:affects tx:repositoryOntologyChecksumPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/deploy/cloudflare/publish_ontology.py#L317-L326> ;
+    tx:follows tx:verifyRepositoryPublicationWithCommittedParts ;
+    tx:recordedIn tx:repositoryLegacyVocabularyChecksumChange .
 
 tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:number 204 ;
