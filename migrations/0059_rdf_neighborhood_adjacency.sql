@@ -53,6 +53,13 @@ BEGIN
     SELECT RAISE(ABORT, 'assign RDF adjacency after assertion insertion');
 END;
 
+CREATE TRIGGER rdf_neighborhood_unqualified_insert
+AFTER INSERT ON rdf_assertions WHEN NEW.neighborhood_partition IS NULL
+BEGIN
+    UPDATE rdf_index_revisions SET adjacency_ready=0
+    WHERE id=NEW.revision AND adjacency_ready=1;
+END;
+
 CREATE TRIGGER rdf_neighborhood_assign_once
 BEFORE UPDATE OF neighborhood_partition ON rdf_assertions
 WHEN NEW.neighborhood_partition IS NOT OLD.neighborhood_partition

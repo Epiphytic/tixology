@@ -184,22 +184,102 @@ fn adjacency_sidecar_keeps_schema57_revisions_unqualified_until_rebuilt() {
         )
         .unwrap();
     assert_eq!(ready, 0);
-    import(
-        &mut host,
-        "old-writer-after-upgrade",
-        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:b> .\n",
-    );
+    // Exercise the pre-D1 assertion insertion shape after the upgrade.
+    host.conn
+        .execute(
+            "INSERT INTO rdf_assertions(revision,subject,predicate,object)
+             SELECT id,'<urn:fixture:root>','urn:fixture:link','<urn:fixture:b>'
+             FROM rdf_index_revisions WHERE source='legacy-neighborhood' AND version=1",
+            [],
+        )
+        .unwrap();
     let outstanding: i64 = host
         .conn
         .query_row(
             "SELECT count(*) FROM rdf_assertions a JOIN rdf_index_revisions r ON r.id=a.revision
-         WHERE r.source IN ('legacy-neighborhood','old-writer-after-upgrade')
+         WHERE r.source='legacy-neighborhood'
            AND a.neighborhood_partition IS NULL AND r.adjacency_ready=0",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(outstanding, 2);
+}
+
+#[test]
+fn signed_inline_index_writer_groups_complete_local_reference_sets() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for id in ["local-owner", "local-relation", "local-datatype"] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"title":id,"path":format!("{DESTINATION}{id}/")}),
+            201,
+        );
+    }
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+    import(
+        &mut host,
+        "indexed-neighborhood",
+        "@prefix local: <urn:tixology:node:alpha:> .
+         local:local-owner local:local-relation \"first\"^^local:local-datatype .
+         local:local-owner local:local-relation \"second\"^^local:local-datatype .
+         <urn:external:subject> <urn:external:relation> <urn:external:object> .
+",
+    );
+    let indexed: (i64, i64, i64) = host
+        .conn
+        .query_row(
+            "SELECT r.adjacency_ready,count(DISTINCT a.neighborhood_partition),
+                    count(a.neighborhood_partition)
+             FROM rdf_index_revisions r JOIN rdf_assertions a ON a.revision=r.id
+             WHERE r.source='indexed-neighborhood' AND r.version=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(indexed, (1, 2, 3));
+    let requirements = host
+        .conn
+        .prepare(
+            "SELECT req.node_id FROM rdf_neighborhood_requirements req
+         JOIN rdf_neighborhood_partitions p ON p.id=req.partition
+         JOIN rdf_index_revisions r ON r.id=p.revision
+         WHERE r.source='indexed-neighborhood' ORDER BY req.node_id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        requirements,
+        ["local-datatype", "local-owner", "local-relation"]
+    );
+    host.conn
+        .execute(
+            "INSERT INTO rdf_assertions(revision,subject,predicate,object)
+         SELECT id,'<urn:legacy:subject>','urn:legacy:predicate','<urn:legacy:object>'
+         FROM rdf_index_revisions WHERE source='indexed-neighborhood' AND version=1",
+            [],
+        )
+        .unwrap();
+    let readiness_after_unqualified_write: i64 = host
+        .conn
+        .query_row(
+            "SELECT adjacency_ready FROM rdf_index_revisions
+         WHERE source='indexed-neighborhood' AND version=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(readiness_after_unqualified_write, 0);
 }
 
 #[test]

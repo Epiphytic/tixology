@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::rdf::iris;
 use crate::{Db, Failure, Operation};
 use tixology::rdf::packing::MAX_PART_STATEMENTS;
 
@@ -296,6 +297,76 @@ impl Operation<'_> {
              ON CONFLICT(revision,subject,predicate,object) DO UPDATE SET first_part=excluded.first_part
              WHERE excluded.first_part<rdf_assertions.first_part",
             &[json!(revision), json!(rows.to_string()), json!(part)],
+        )?;
+        if !self
+            .query(
+                "SELECT 1 FROM sqlite_schema WHERE name='rdf_neighborhood_partitions'",
+                &[],
+            )?
+            .is_empty()
+        {
+            self.assign_rdf_adjacency(revision, triples)?;
+        }
+        Ok(())
+    }
+
+    fn assign_rdf_adjacency(&self, revision: &str, triples: &[Triple]) -> Result<(), Failure> {
+        let prefix = format!("urn:tixology:node:{}:", self.project);
+        let mut jobs = Vec::with_capacity(triples.len());
+        for triple in triples {
+            let mut references = std::collections::BTreeSet::new();
+            for (iri, _) in iris(triple.as_ref()) {
+                if iri.starts_with("urn:tixology:node:") {
+                    let Some(id) = iri.strip_prefix(&prefix) else {
+                        // Stage bytes can be indexed before validation. Keep
+                        // malformed candidates unqualified for the existing
+                        // validator to reject using its normal diagnostics.
+                        return Ok(());
+                    };
+                    references.insert(id);
+                }
+            }
+            jobs.push(json!([
+                triple.subject.to_string(),
+                triple.predicate.as_str(),
+                triple.object.to_string(),
+                json!(references).to_string()
+            ]));
+        }
+        let args = [json!(revision), json!(json!(jobs).to_string())];
+        self.query(
+            "INSERT INTO rdf_neighborhood_partitions(revision,fingerprint,required_count)
+             SELECT DISTINCT ?1, value->>3, json_array_length(value->>3)
+             FROM json_each(?2) WHERE true
+             ON CONFLICT(revision,fingerprint) DO NOTHING",
+            &args,
+        )?;
+        self.query(
+            "INSERT INTO rdf_neighborhood_requirements(partition,node_id)
+             SELECT DISTINCT partition.id, requirement.value
+             FROM json_each(?2) AS item
+             JOIN rdf_neighborhood_partitions AS partition
+               ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+             JOIN json_each(partition.fingerprint) AS requirement
+             WHERE true ON CONFLICT(partition,node_id) DO NOTHING",
+            &args,
+        )?;
+        self.query(
+            "UPDATE rdf_assertions AS assertion SET neighborhood_partition=partition.id
+             FROM json_each(?2) AS item
+             JOIN rdf_neighborhood_partitions AS partition
+               ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+             WHERE assertion.revision=?1 AND assertion.neighborhood_partition IS NULL
+               AND assertion.subject=item.value->>0 AND assertion.predicate=item.value->>1
+               AND assertion.object=item.value->>2",
+            &args,
+        )?;
+        self.query(
+            "UPDATE rdf_index_revisions
+             SET adjacency_ready=NOT EXISTS (
+                 SELECT 1 FROM rdf_assertions WHERE revision=?1 AND neighborhood_partition IS NULL
+             ) WHERE id=?1",
+            &[json!(revision)],
         )?;
         Ok(())
     }
