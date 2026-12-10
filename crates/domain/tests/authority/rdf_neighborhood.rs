@@ -690,3 +690,37 @@ fn signed_schema58_neighborhood_backfill_advances_one_current_readable_source() 
     stale["version"] = json!(2);
     host.invoke(ROOT, "POST", route, stale, 409);
 }
+
+#[test]
+fn signed_rdf_neighborhood_cursor_expires_and_never_switches_source_version() {
+    let mut host = Host::new();
+    host.bootstrap();
+    import(
+        &mut host,
+        "moving",
+        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n\
+         <urn:fixture:a> <urn:fixture:label> \"original\" .",
+    );
+    let input = json!({
+        "root": ROOT_ENTITY, "predicates":[RELATION], "direction":"outgoing", "depth":1,
+        "page_size":1,
+    });
+    let cursor = host.invoke(ROOT, "POST", ROUTE, input.clone(), 200)["cursor"].clone();
+    let mut continuation = input.clone();
+    continuation["cursor"] = cursor;
+    host.now += 301;
+    let expired = host.invoke(ROOT, "POST", ROUTE, continuation.clone(), 409);
+    continuation["cursor"] = host.invoke(ROOT, "POST", ROUTE, input.clone(), 200)["cursor"].clone();
+    host.invoke(
+        ROOT, "POST", "/imports",
+        json!({"destination":DESTINATION,"source":"moving","format":"turtle","policy":"trust_import",
+               "content":"<urn:fixture:root> <urn:fixture:link> <urn:fixture:b> .\n<urn:fixture:b> <urn:fixture:label> \"replacement\" ."}),
+        200,
+    );
+    assert_eq!(host.invoke(ROOT, "POST", ROUTE, continuation, 409), expired);
+    let fresh = host.invoke(ROOT, "POST", ROUTE, input, 200);
+    assert_eq!(
+        fresh["entities"][0]["statements"][0]["object"]["value"],
+        "urn:fixture:b"
+    );
+}
