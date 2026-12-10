@@ -562,7 +562,12 @@ impl Operation<'_> {
             let id = match session {
                 Some(session) => session.id,
                 None => self.save_neighborhood_session(
-                    &sources, &ranges, &scope_key, &query_key, &sha256, complete, expires_at,
+                    &sources,
+                    &ranges,
+                    (&scope_key, &query_key),
+                    &sha256,
+                    complete,
+                    expires_at,
                 )?,
             };
             Some(self.neighborhood_cursor(&id, next)?)
@@ -664,8 +669,7 @@ impl Operation<'_> {
         &self,
         sources: &[String],
         ranges: &ReadRanges,
-        scope: &str,
-        query: &str,
+        (scope, query): (&str, &str),
         digest: &str,
         complete: bool,
         expires_at: i64,

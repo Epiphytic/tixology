@@ -20,6 +20,7 @@ ROUTE = f"/tasks/{TASK}/intake/linked"
 REPOSITORY = "/spec/repository/"
 PROJECT_SPEC = "/spec/project/"
 EXPECTED = [ROOT, "urn:fixture:a", "urn:fixture:b", "urn:fixture:c"]
+EXPECTED_SHA256 = "cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4"
 
 
 def fixture(cli, origin, directory):
@@ -69,6 +70,30 @@ def check_legacy(cli, origin, directory):
     assert len(claim["intake"]["project_ontologies"]) == 2
 
 
+def verify_schema_upgrade(cli, host, predecessor, state, directory):
+    with predecessor(state) as origin:
+        command, _, _ = fixture(cli, origin, directory)
+        legacy = command(2, "claim-next", "--lease-seconds", "120")
+        revision = legacy["revision"]
+        archive_route = f"/tasks/{TASK}/revision/{revision}"
+        archive = command(2, "request", "GET", archive_route)["context"]["project_ontologies"]
+        assert len(archive) == 2
+    check_schema(state, 62)
+
+    with host(state) as origin:
+        command, post, _ = commands(cli, origin, directory)
+        assert command(2, "request", "GET", archive_route)["context"]["project_ontologies"] == archive
+        post(1, "/nodes", {"id": "after-upgrade", "path": "/task/after-upgrade/", "title": "Upgrade"})
+        claim = post(1, "/tasks/after-upgrade/claim", {"lease_seconds": 90, "linked_intake": True})
+        assert claim["context"]["links_complete"] is True
+    check_schema(state, 63)
+
+    with predecessor(state) as origin:
+        command, _, _ = commands(cli, origin, directory)
+        command(2, "request", "GET", archive_route, error="500")
+    check_schema(state, 63)
+
+
 def verify_no_external_fetch(publish, intake, query):
     requests = []
 
@@ -94,6 +119,38 @@ def verify_no_external_fetch(publish, intake, query):
             server.shutdown()
             thread.join()
     assert requests == [], requests
+
+
+def verify_inline_assignment_vintages(command, post, publish, first_claim):
+    source = "repositories"
+
+    def archive(actor, ticket, revision):
+        result = command(actor, "request", "GET", f"/tasks/{ticket}/revision/{revision}")
+        return next(item for item in result["context"]["project_ontologies"]
+                    if item["destination"] == REPOSITORY and item["source"] == source)
+
+    def claim(ticket):
+        post(1, "/nodes", {"id": ticket, "path": f"/task/{ticket}/", "title": ticket})
+        return post(1, f"/tasks/{ticket}/claim", {"lease_seconds": 90, "linked_intake": True})
+
+    original = archive(2, TASK, first_claim["revision"])
+    assert original["version"] == 1
+    replacement = '<urn:fixture:replacement> <urn:fixture:title> "replacement" .'
+    publish(REPOSITORY, source, [replacement])
+    second = claim("archive-replaced")
+    assert archive(2, TASK, first_claim["revision"]) == original
+
+    removed = post(1, "/imports/rdf-mirror/delete", {
+        "destination": REPOSITORY, "source": source, "expected_version": 2,
+    })
+    assert removed["version"] == 3
+    recreated = '<urn:fixture:recreated> <urn:fixture:title> "recreated" .'
+    publish(REPOSITORY, source, [recreated])
+    third = claim("archive-recreated")
+    assert archive(1, "archive-replaced", second["revision"])["turtle"] == replacement + "\n"
+    newest = archive(1, "archive-recreated", third["revision"])
+    assert newest["version"] == 4 and newest["turtle"] == recreated + "\n"
+    assert archive(2, TASK, first_claim["revision"]) == original
 
 
 def exercise(cli, origin, directory):
@@ -132,6 +189,7 @@ def exercise(cli, origin, directory):
         started = monotonic()
         complete = intake(**exact)
         times.append((monotonic() - started) * 1_000)
+        assert complete["sha256"] == EXPECTED_SHA256
     assert entities(complete) == EXPECTED
     assert [entity["depth"] for entity in complete["entities"]] == [0, 1, 1, 2]
     parity = command(2, "neighborhood", ROOT, "--predicate", RELATION, "--depth", "2")
@@ -196,8 +254,10 @@ def exercise(cli, origin, directory):
     assert len(first["entities"]) == 16 and first["cursor"]
     assert first["sha256"] is None
     verify_no_external_fetch(publish, intake, exact)
+    verify_inline_assignment_vintages(command, post, publish, claim)
     return {"sha256": complete["sha256"], "entities": len(complete["entities"]),
             "fanout": 120, "page_size": 16, "staged_replacement_pinned": True,
+            "inline_vintages_verified": True,
             "external_requests": 0,
             "p50_ms": round(median(times), 2)}
 
@@ -209,7 +269,9 @@ def main():
     parser.add_argument("--worker-config", type=Path, required=True)
     parser.add_argument("--legacy-native", type=Path)
     parser.add_argument("--legacy-worker-config", type=Path)
-    parser.add_argument("--schema", type=int, default=60)
+    parser.add_argument("--schema-62-native", type=Path)
+    parser.add_argument("--schema-62-worker-config", type=Path)
+    parser.add_argument("--schema", type=int, default=63)
     args = parser.parse_args()
     cli = args.cli.resolve()
     os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
@@ -217,11 +279,13 @@ def main():
         directory = Path(temporary)
         os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(directory / "registry")
         hashes = []
-        for name, host, legacy in (
+        for name, host, legacy, predecessor in (
             ("sqlite", partial(native, executable=args.native.resolve()),
-             partial(native, executable=args.legacy_native.resolve()) if args.legacy_native else None),
+             partial(native, executable=args.legacy_native.resolve()) if args.legacy_native else None,
+             partial(native, executable=args.schema_62_native.resolve()) if args.schema_62_native else None),
             ("workerd", partial(worker, config=args.worker_config.resolve()),
-             partial(worker, config=args.legacy_worker_config.resolve()) if args.legacy_worker_config else None),
+             partial(worker, config=args.legacy_worker_config.resolve()) if args.legacy_worker_config else None,
+             partial(worker, config=args.schema_62_worker_config.resolve()) if args.schema_62_worker_config else None),
         ):
             fixture_dir, state = directory / f"{name}-cli", directory / f"{name}-db"
             fixture_dir.mkdir()
@@ -231,8 +295,11 @@ def main():
             if legacy:
                 with legacy(directory / f"{name}-legacy-db") as origin:
                     check_legacy(cli, origin, fixture_dir)
+            if predecessor:
+                verify_schema_upgrade(cli, host, predecessor, directory / f"{name}-upgrade-db", fixture_dir)
             hashes.append(result["sha256"])
             print(json.dumps({"host": name, "schema": args.schema, "legacy_fallback": legacy is not None,
+                              "upgrade_and_rewind_guard": predecessor is not None,
                               **result}), flush=True)
         assert len(set(hashes)) == 1
 

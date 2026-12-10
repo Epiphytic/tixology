@@ -447,7 +447,7 @@ impl Operation<'_> {
             let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
             if self.permitted("task", path, READ)? && self.permitted("task", path, CLAIM)? {
                 let node = self.load_node(id)?;
-                self.ensure_work_revision(&node)?;
+                self.ensure_claim_work_revision(&node, input.linked_intake)?;
                 let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
                 let mut reply = lease_response(task, &lease);
                 self.attach_claim_context(id, &mut reply, true, input.linked_intake)?;
@@ -458,7 +458,7 @@ impl Operation<'_> {
             return Ok(Value::Null);
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-        let mut reply = self.claim(id, deadline, false)?;
+        let mut reply = self.claim(id, deadline, false, input.linked_intake)?;
         self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         Ok(reply)
     }
@@ -510,7 +510,12 @@ impl Operation<'_> {
 
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
-        let mut reply = self.claim(id, self.lease_deadline(input.lease_seconds)?, false)?;
+        let mut reply = self.claim(
+            id,
+            self.lease_deadline(input.lease_seconds)?,
+            false,
+            input.linked_intake,
+        )?;
         if reply["task"]["path"].is_string() {
             self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         }
@@ -519,12 +524,17 @@ impl Operation<'_> {
 
     pub(super) fn force_claim(&self, id: &str) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
-        let mut reply = self.claim(id, self.lease_deadline(input.lease_seconds)?, true)?;
+        let mut reply = self.claim(
+            id,
+            self.lease_deadline(input.lease_seconds)?,
+            true,
+            input.linked_intake,
+        )?;
         self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
         Ok(reply)
     }
 
-    fn claim(&self, id: &str, deadline: i64, force: bool) -> Result<Value, Failure> {
+    fn claim(&self, id: &str, deadline: i64, force: bool, linked: bool) -> Result<Value, Failure> {
         let node = self.claimable_node(id)?;
         if self.detached_review_blocks_claim(id)? {
             return Err(not_ready());
@@ -544,7 +554,7 @@ impl Operation<'_> {
                 .is_some_and(|assignee| assignee != &self.req.principal)
             {
                 self.require_reassignment(&node, &state)?;
-                self.ensure_work_revision(&node)?;
+                self.ensure_claim_work_revision(&node, linked)?;
                 self.assign(id, &self.req.principal)?;
                 self.revoke_handoff_grants(id)?;
                 for action in [READ, WRITE, CLAIM] {
@@ -605,7 +615,7 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(not_ready)?;
-        self.ensure_work_revision(&node)?;
+        self.ensure_claim_work_revision(&node, linked)?;
         let acquired_revision = self
             .effective_work_revision(id)?
             .ok_or_else(Failure::internal)?;

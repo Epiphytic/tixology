@@ -255,6 +255,14 @@ impl Operation<'_> {
     }
 
     pub(crate) fn visible_rdf_snapshot(&self, document: &str) -> Result<String, Failure> {
+        self.visible_rdf_snapshot_with_scope(document, None)
+    }
+
+    pub(crate) fn visible_rdf_snapshot_with_scope(
+        &self,
+        document: &str,
+        pinned_branches: Option<&[String]>,
+    ) -> Result<String, Failure> {
         let graph = read_graph(document)?;
         let mut visible = Vec::new();
         let mut terms = HashMap::new();
@@ -262,6 +270,13 @@ impl Operation<'_> {
             let mut allowed = true;
             for (iri, _) in iris(triple.as_ref()) {
                 match self.rdf_reference(iri, &mut terms) {
+                    Ok(Some(path))
+                        if pinned_branches.is_some_and(|branches| {
+                            !branches.iter().any(|branch| path.starts_with(branch))
+                        }) =>
+                    {
+                        allowed = false
+                    }
                     Ok(_) => {}
                     Err(error) if error.status == 404 => allowed = false,
                     Err(error) => return Err(error),

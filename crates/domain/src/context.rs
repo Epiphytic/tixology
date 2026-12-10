@@ -11,6 +11,7 @@ const PAGE_SIZE: usize = 20;
 const PAGE_BYTES: usize = crate::MAX_BODY_BYTES;
 const MAX_SPECIFICATIONS: usize = 2048;
 const MAX_PROJECT_ONTOLOGIES: usize = 16;
+const MAX_CLAIM_LINKS_PER_SOURCE: usize = 64;
 
 // Project specification roots and task references are the only traversal
 // entry points. A spec reachable through an unreadable hop never joins specs.
@@ -69,19 +70,19 @@ WITH RECURSIVE grants(index_id) AS (
     SELECT 0 WHERE ?4 > 0
     UNION ALL SELECT index_id + 1 FROM grants WHERE index_id + 1 < ?4
 ),
-entries(kind, id, content) AS (
-    SELECT 'effective_grants', CAST(index_id AS TEXT), NULL FROM grants
+entries(kind, id, content, inline_archive_id) AS (
+    SELECT 'effective_grants', CAST(index_id AS TEXT), NULL, NULL FROM grants
     UNION ALL
-    SELECT 'notes', CAST(rowid AS TEXT), NULL FROM task_turn_updates WHERE task_id = ?1
+    SELECT 'notes', CAST(rowid AS TEXT), NULL, NULL FROM task_turn_updates WHERE task_id = ?1
     UNION ALL
-    SELECT kind, item_id, content FROM task_revision_context snapshot
+    SELECT kind, item_id, content, inline_archive_id FROM task_revision_context snapshot
     WHERE task_id = ?1 AND revision = ?2
       AND (?7=1 OR kind<>'project_ontologies') AND EXISTS (
         SELECT 1 FROM json_each(?3)
         WHERE substr(snapshot.path, 1, length(value)) = value
     )
 )
-SELECT kind, id, content FROM entries
+SELECT kind, id, content, inline_archive_id FROM entries
 ORDER BY kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC, id
 LIMIT ?5 OFFSET ?6";
 
@@ -236,13 +237,32 @@ impl Operation<'_> {
             .map(|edge| &edge["to_id"])
             .collect();
         let branches = json!(self.read_branches()?).to_string();
-        let entries = self.live_context_entries(id, &branches, &json!(references).to_string())?;
+        let linked = !self
+            .query(
+                "SELECT 1 FROM rdf_linked_claim_context WHERE task_id=?1",
+                &[json!(id)],
+            )?
+            .is_empty();
+        let entries = self.context_entries(
+            id,
+            &branches,
+            &json!(references).to_string(),
+            linked.then_some(revision),
+        )?;
         for row in entries {
             self.query(
-                "INSERT INTO task_revision_context (task_id, revision, kind, item_id, path, content)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                &[json!(id), json!(revision), row["kind"].clone(), row["id"].clone(),
-                  row["path"].clone(), row["content"].clone()],
+                "INSERT INTO task_revision_context
+                    (task_id, revision, kind, item_id, path, content, inline_archive_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                &[
+                    json!(id),
+                    json!(revision),
+                    row["kind"].clone(),
+                    row["id"].clone(),
+                    row["path"].clone(),
+                    row["content"].clone(),
+                    row["inline_archive_id"].clone(),
+                ],
             )?;
         }
         Ok(())
@@ -388,6 +408,18 @@ impl Operation<'_> {
         });
         let branches = serde_json::to_string(&branches).map_err(|_| Failure::internal())?;
         let rows = if let Some(revision) = pinned_revision {
+            if !include_ontologies {
+                let gaps = self.query(
+                    "SELECT destination,source,version,reason FROM rdf_linked_claim_link_gaps gap
+                     WHERE task_id=?1 AND revision=?2 AND EXISTS (
+                         SELECT 1 FROM json_each(?3) WHERE substr(gap.destination,1,length(value))=value
+                     )
+                     ORDER BY destination,source",
+                    &[json!(id), json!(revision), json!(branches)],
+                )?;
+                response["links_complete"] = json!(gaps.is_empty());
+                response["incomplete_link_sources"] = json!(gaps);
+            }
             self.query(
                 PINNED_CONTEXT,
                 &[
@@ -405,7 +437,7 @@ impl Operation<'_> {
             // their holder resumes them through the transactional claim path.
             let references: Vec<_> = task_references.iter().map(|row| &row["to_id"]).collect();
             let mut entries =
-                self.live_context_entries(id, &branches, &json!(references).to_string())?;
+                self.context_entries(id, &branches, &json!(references).to_string(), None)?;
             entries.extend(
                 scopes
                     .iter()
@@ -436,7 +468,7 @@ impl Operation<'_> {
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
             let index_of = || item_id.parse::<usize>().map_err(|_| Failure::internal());
             let item = if let Some(content) = row["content"].as_str() {
-                self.visible_context_entry(kind, content)?
+                self.visible_context_entry(kind, content, row["inline_archive_id"].as_i64())?
             } else {
                 match kind {
                 "effective_grants" => scopes
@@ -489,7 +521,7 @@ impl Operation<'_> {
         };
         let offset = context_offset(context_cursor_parameter(&self.req.route)?, &cursor_for)?;
         let rows = self.query(
-            "SELECT kind, content FROM task_revision_context snapshot
+            "SELECT kind, content, inline_archive_id FROM task_revision_context snapshot
              WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
                  SELECT 1 FROM json_each(?3) WHERE substr(snapshot.path, 1, length(value)) = value
              ) ORDER BY kind, item_id LIMIT ?4 OFFSET ?5",
@@ -508,7 +540,8 @@ impl Operation<'_> {
         for (index, row) in rows.iter().enumerate() {
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
             let content = row["content"].as_str().ok_or_else(Failure::internal)?;
-            let item = self.visible_context_entry(kind, content)?;
+            let item =
+                self.visible_context_entry(kind, content, row["inline_archive_id"].as_i64())?;
             bytes += item.to_string().len();
             if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
                 context["next_cursor"] = json!(cursor_for(offset + index));
@@ -522,12 +555,41 @@ impl Operation<'_> {
         Ok(context)
     }
 
-    pub(super) fn visible_context_entry(
+    fn visible_context_entry(
         &self,
         kind: &str,
         content: &str,
+        inline_archive_id: Option<i64>,
     ) -> Result<Value, Failure> {
         let mut item: Value = serde_json::from_str(content).map_err(|_| Failure::internal())?;
+        if kind == "project_ontologies" && item["storage"] == "linked-inline-v1" {
+            let archive_id = inline_archive_id.ok_or_else(Failure::internal)?;
+            let branches: Vec<String> = serde_json::from_value(item["pinned_branches"].take())
+                .map_err(|_| Failure::internal())?;
+            let rows = self.query(
+                "SELECT coalesce(archive.document, head.document) AS document
+                 FROM rdf_inline_claim_archive archive
+                 LEFT JOIN import_graphs head ON archive.current=1
+                   AND head.destination=archive.destination
+                   AND head.source=archive.source AND head.version=archive.version AND head.staged=0
+                 WHERE archive.id=?1 AND archive.destination=?2
+                   AND archive.source=?3 AND archive.version=?4",
+                &[
+                    json!(archive_id),
+                    item["destination"].clone(),
+                    item["source"].clone(),
+                    item["version"].clone(),
+                ],
+            )?;
+            let document = rows
+                .first()
+                .and_then(|row| row["document"].as_str())
+                .ok_or_else(Failure::internal)?;
+            return Ok(json!({
+                "destination":item["destination"], "source":item["source"], "version":item["version"],
+                "turtle":self.visible_rdf_snapshot_with_scope(document, Some(&branches))?,
+            }));
+        }
         if kind == "project_ontologies" && item.get("delivery").is_none() {
             let turtle = item["turtle"].as_str().ok_or_else(Failure::internal)?;
             item["turtle"] = json!(self.visible_rdf_snapshot(turtle)?);
@@ -535,21 +597,24 @@ impl Operation<'_> {
         Ok(item)
     }
 
-    fn live_context_entries(
+    fn context_entries(
         &self,
         id: &str,
         branches: &str,
         references: &str,
+        linked_revision: Option<i64>,
     ) -> Result<Vec<Value>, Failure> {
         let mut entries = Vec::new();
         let graph_bindings = self.query(
-            "SELECT destination, source, version, staged FROM import_graphs g
-             WHERE (destination = '/spec/' OR destination GLOB '/spec/project/*'
-                OR destination GLOB '/spec/repository/*' OR destination GLOB '/spec/rules/*')
+            "SELECT g.destination, g.source, g.version, g.staged, r.id AS indexed_revision
+             FROM import_graphs g LEFT JOIN rdf_index_revisions r
+               ON r.destination=g.destination AND r.source=g.source AND r.version=g.version AND r.ready=1
+             WHERE (g.destination = '/spec/' OR g.destination GLOB '/spec/project/*'
+                OR g.destination GLOB '/spec/repository/*' OR g.destination GLOB '/spec/rules/*')
                AND EXISTS (
                  SELECT 1 FROM json_each(?1) WHERE substr(g.destination, 1, length(value)) = value
                )
-             ORDER BY destination, source LIMIT ?2",
+             ORDER BY g.destination, g.source LIMIT ?2",
             &[json!(branches), json!(MAX_PROJECT_ONTOLOGIES + 1)],
         )?;
         if graph_bindings.len() > MAX_PROJECT_ONTOLOGIES {
@@ -565,12 +630,61 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?;
             let source = graph["source"].as_str().ok_or_else(Failure::internal)?;
             let version = graph["version"].as_i64().ok_or_else(Failure::internal)?;
+            if let Some(revision) = linked_revision {
+                let gap = if let Some(indexed_revision) = graph["indexed_revision"].as_str() {
+                    let (links, truncated) =
+                        self.indexed_claim_spec_links(indexed_revision, branches)?;
+                    rdf_links.extend(links);
+                    truncated.then_some("link_limit")
+                } else {
+                    Some("index_unavailable")
+                };
+                if let Some(reason) = gap {
+                    self.query(
+                        "INSERT INTO rdf_linked_claim_link_gaps
+                            (task_id,revision,destination,source,version,reason)
+                         VALUES (?1,?2,?3,?4,?5,?6)",
+                        &[
+                            json!(id),
+                            json!(revision),
+                            json!(destination),
+                            json!(source),
+                            json!(version),
+                            json!(reason),
+                        ],
+                    )?;
+                }
+            }
+            let mut inline_archive_id = Value::Null;
             let mut export = if graph["staged"] == 1 {
                 let metadata = self
                     .staged_rdf_context(destination, source, version)?
                     .ok_or_else(Failure::internal)?;
-                rdf_links.extend(metadata.links);
+                if linked_revision.is_none() {
+                    rdf_links.extend(metadata.links);
+                }
                 metadata.item
+            } else if linked_revision.is_some() {
+                let binding = [json!(destination), json!(source), json!(version)];
+                self.query(
+                    "INSERT INTO rdf_inline_claim_archive(destination,source,version)
+                     SELECT destination,source,version FROM import_graphs
+                     WHERE destination=?1 AND source=?2 AND version=?3 AND staged=0
+                     ON CONFLICT(destination,source) WHERE current=1 DO NOTHING",
+                    &binding,
+                )?;
+                inline_archive_id = self
+                    .query(
+                        "SELECT id FROM rdf_inline_claim_archive
+                         WHERE destination=?1 AND source=?2 AND version=?3 AND current=1",
+                        &binding,
+                    )?
+                    .pop()
+                    .ok_or_else(|| Failure::new(409, "ontology source changed during claim"))?["id"]
+                    .clone();
+                let pinned_branches: Value =
+                    serde_json::from_str(branches).map_err(|_| Failure::internal())?;
+                json!({"version":version,"storage":"linked-inline-v1","pinned_branches":pinned_branches})
             } else {
                 let export = self.export_rdf(destination, source)?;
                 let turtle = export["turtle"].as_str().ok_or_else(Failure::internal)?;
@@ -581,7 +695,7 @@ impl Operation<'_> {
             export["source"] = json!(source);
             entries.push(json!({"kind":"project_ontologies",
                 "id":json!([destination, source]).to_string(), "path":destination,
-                "content":export.to_string()}));
+                "content":export.to_string(), "inline_archive_id":inline_archive_id}));
         }
         let rows = self.query(
             CONTEXT,
@@ -610,6 +724,55 @@ impl Operation<'_> {
                 "content":node.response()?.to_string()}));
         }
         Ok(entries)
+    }
+
+    fn indexed_claim_spec_links(
+        &self,
+        revision: &str,
+        branches: &str,
+    ) -> Result<(Vec<(String, String)>, bool), Failure> {
+        let prefix = format!("<urn:tixology:node:{}:", self.project);
+        let end = format!("<urn:tixology:node:{};", self.project);
+        // Inline imports and staged validation each cap these local links at
+        // 2048 per source. Filter the endpoints before counting the lookahead.
+        let rows = self.query(
+            "SELECT src.id AS source,dest.id AS target
+             FROM rdf_assertions INDEXED BY rdf_linked_claim_reference_index
+             CROSS JOIN nodes src
+               ON src.id=substr(subject,length(?2)+1,length(subject)-length(?2)-1)
+             CROSS JOIN nodes dest
+               ON dest.id=substr(object,length(?2)+1,length(object)-length(?2)-1)
+               AND dest.path GLOB '/spec/*'
+             WHERE revision=?1 AND predicate='urn:tixology:relation:references'
+               AND subject GLOB '<urn:tixology:node:*>' AND object GLOB '<urn:tixology:node:*>'
+               AND subject>=?2 AND subject<?3 AND object>=?2 AND object<?3
+               AND EXISTS (
+                   SELECT 1 FROM json_each(?4) WHERE substr(src.path,1,length(value))=value
+               )
+               AND EXISTS (
+                   SELECT 1 FROM json_each(?4) WHERE substr(dest.path,1,length(value))=value
+               )
+             ORDER BY subject,object LIMIT ?5",
+            &[
+                json!(revision),
+                json!(prefix),
+                json!(end),
+                json!(branches),
+                json!(MAX_CLAIM_LINKS_PER_SOURCE + 1),
+            ],
+        )?;
+        let truncated = rows.len() > MAX_CLAIM_LINKS_PER_SOURCE;
+        let links = rows
+            .iter()
+            .take(MAX_CLAIM_LINKS_PER_SOURCE)
+            .filter_map(|row| {
+                Some((
+                    row["source"].as_str()?.to_owned(),
+                    row["target"].as_str()?.to_owned(),
+                ))
+            })
+            .collect();
+        Ok((links, truncated))
     }
 }
 

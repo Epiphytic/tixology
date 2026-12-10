@@ -215,6 +215,14 @@ impl Operation<'_> {
     }
 
     pub(super) fn ensure_work_revision(&self, node: &StoredNode) -> Result<(), Failure> {
+        self.ensure_claim_work_revision(node, false)
+    }
+
+    pub(super) fn ensure_claim_work_revision(
+        &self,
+        node: &StoredNode,
+        linked: bool,
+    ) -> Result<(), Failure> {
         if self.work_state(&node.id)?.is_some() {
             return Ok(());
         }
@@ -224,6 +232,12 @@ impl Operation<'_> {
             &self.current_work_content(node)?,
             None,
         )?;
+        if linked {
+            self.query(
+                "INSERT INTO rdf_linked_claim_context(task_id) VALUES (?1)",
+                &[json!(node.id)],
+            )?;
+        }
         self.pin_revision_context(&node.id, node.version)?;
         self.query(
             "INSERT INTO task_work_state (task_id, effective_revision) VALUES (?1, ?2)",

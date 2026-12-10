@@ -75,7 +75,7 @@ fn signed_linked_intake_negotiates_scoped_indexed_pages_without_changing_legacy_
     host.conn
         .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
             AuthAction::Read {
-                table_name: "import_graphs",
+                table_name: "import_graphs" | "rdf_inline_claim_archive",
                 column_name: "document",
                 ..
             }
@@ -404,7 +404,7 @@ fn claim_next_negotiates_linked_live_intake_without_reloading_graph_bytes() {
     host.conn
         .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
             AuthAction::Read {
-                table_name: "import_graphs",
+                table_name: "import_graphs" | "rdf_inline_claim_archive",
                 column_name: "document",
                 ..
             }
@@ -506,3 +506,500 @@ fn linked_default_rechecks_at_most_64_candidates_in_each_source() {
     );
 }
 
+#[test]
+fn negotiated_fresh_claim_pins_rules_without_loading_rdf_payloads() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("pinned-rule", "/spec/rules/pinned/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"kind":"references","from_id":TASK,"to_id":"pinned-rule"}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/project/",
+        "fresh-linked",
+        "<urn:fixture:fresh> <urn:fixture:label> \"indexed RDF\" .",
+    );
+
+    host.conn
+        .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read {
+                table_name: "import_graphs" | "rdf_inline_claim_archive",
+                column_name: "document",
+                ..
+            }
+            | AuthAction::Read {
+                table_name:
+                    "rdf_part_content"
+                    | "rdf_stage_parts"
+                    | "rdf_publication_parts"
+                    | "rdf_transfer_payload_parts",
+                column_name: "turtle",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+
+    let fresh = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+    assert_eq!(fresh["resumed"], false);
+    assert_eq!(fresh["context"]["rules"][0]["id"], "pinned-rule");
+    assert_eq!(fresh["context"]["links_complete"], true);
+    assert_eq!(fresh["intake"]["format"], "rdf-neighborhood-v1");
+    assert_eq!(
+        fresh["intake"]["neighborhood"]["entities"][0]["iri"],
+        "urn:fixture:fresh"
+    );
+}
+
+#[test]
+fn linked_claim_archives_keep_distinct_vintages_across_head_changes() {
+    const SOURCE: &str = "recreated";
+    const DESTINATION: &str = "/spec/project/";
+    const ORIGINAL: &str = "<urn:fixture:original> <urn:fixture:label> \"original\" .\n";
+    const REPLACEMENT: &str = "<urn:fixture:replacement> <urn:fixture:label> \"replacement\" .\n";
+    const RECREATED: &str = "<urn:fixture:recreated> <urn:fixture:label> \"recreated\" .\n";
+    let mut host = Host::new();
+    host.bootstrap();
+    publish(&mut host, DESTINATION, SOURCE, ORIGINAL);
+
+    let claim = |host: &mut Host, id: &str| {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":format!("/task/{id}/"),"title":id}),
+            201,
+        );
+        host.invoke(
+            ROOT,
+            "POST",
+            &format!("/tasks/{id}/claim"),
+            json!({"lease_seconds":90,"linked_intake":true}),
+            200,
+        );
+    };
+    let context = |host: &mut Host, id: &str| {
+        host.invoke(
+            ROOT,
+            "GET",
+            &format!("/tasks/{id}/context"),
+            Value::Null,
+            200,
+        )["project_ontologies"][0]
+            .clone()
+    };
+    claim(&mut host, "vintage-original");
+    claim(&mut host, "vintage-shared");
+    assert_eq!(context(&mut host, "vintage-original")["turtle"], ORIGINAL);
+
+    publish(&mut host, DESTINATION, SOURCE, REPLACEMENT);
+    claim(&mut host, "vintage-replaced");
+    assert_eq!(context(&mut host, "vintage-original")["turtle"], ORIGINAL);
+    assert_eq!(context(&mut host, "vintage-shared")["turtle"], ORIGINAL);
+
+    host.conn
+        .execute(
+            "DELETE FROM import_graphs WHERE destination=?1 AND source=?2",
+            [DESTINATION, SOURCE],
+        )
+        .unwrap();
+    publish(&mut host, DESTINATION, SOURCE, RECREATED);
+    claim(&mut host, "vintage-recreated");
+
+    assert_eq!(
+        context(&mut host, "vintage-replaced")["turtle"],
+        REPLACEMENT
+    );
+    let recreated = context(&mut host, "vintage-recreated");
+    assert_eq!(recreated["version"], 1);
+    assert_eq!(recreated["turtle"], RECREATED);
+    assert_eq!(context(&mut host, "vintage-original")["turtle"], ORIGINAL);
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT count(*) FROM rdf_inline_claim_archive WHERE source=?1",
+                [SOURCE],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        3
+    );
+    for (id, remaining) in [("vintage-shared", 3), ("vintage-original", 2)] {
+        host.conn
+            .execute(
+                "DELETE FROM task_revision_context WHERE task_id=?1 AND kind='project_ontologies'",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(
+            host.conn
+                .query_row(
+                    "SELECT count(*) FROM rdf_inline_claim_archive WHERE source=?1",
+                    [SOURCE],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            remaining
+        );
+    }
+}
+
+#[test]
+fn negotiated_claim_reports_unindexed_links_and_keeps_direct_rules() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("rule-unindexed", "/spec/rules/direct/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"kind":"references","from_id":TASK,"to_id":"rule-unindexed"}),
+        201,
+    );
+    host.conn.execute(
+        "INSERT INTO import_graphs(destination,source,document) VALUES('/spec/project/','unindexed',?1)",
+        ["<urn:fixture:old> <urn:fixture:label> \"pending backfill\" .\n"],
+    ).unwrap();
+
+    let claim = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+    assert_eq!(claim["context"]["rules"][0]["id"], "rule-unindexed");
+    assert_eq!(claim["context"]["links_complete"], false);
+    assert_eq!(
+        claim["context"]["incomplete_link_sources"],
+        json!([{
+            "destination":"/spec/project/", "source":"unindexed", "version":1,
+            "reason":"index_unavailable"
+        }])
+    );
+    let page = host.invoke(
+        ROOT,
+        "GET",
+        &format!("/tasks/{TASK}/context/linked"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(
+        page["incomplete_link_sources"],
+        claim["context"]["incomplete_link_sources"]
+    );
+}
+
+#[test]
+fn negotiated_claim_marks_only_sources_above_the_link_budget_incomplete() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":TASK}),
+        201,
+    );
+    for index in 0..65 {
+        let id = format!("bounded-rule-{index:02}");
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":format!("/spec/rules/{id}/"),"title":id}),
+            201,
+        );
+    }
+    let lines: Vec<_> = (0..65).map(|index| format!(
+        "<urn:tixology:node:alpha:bounded-rule-00> <urn:tixology:relation:references> <urn:tixology:node:alpha:bounded-rule-{index:02}> ."
+    )).collect();
+    let at_cap = lines[..64].join("\n");
+    for index in 0..15 {
+        publish(
+            &mut host,
+            "/spec/rules/",
+            &format!("cap-{index:02}"),
+            &at_cap,
+        );
+    }
+    publish(&mut host, "/spec/rules/", "over-cap", &lines.join("\n"));
+
+    let claim = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+    assert_eq!(claim["context"]["links_complete"], false);
+    assert_eq!(
+        claim["context"]["incomplete_link_sources"],
+        json!([{
+            "destination":"/spec/rules/", "source":"over-cap","version":1,"reason":"link_limit"
+        }])
+    );
+}
+
+#[test]
+fn linked_claim_archive_changes_roll_back_with_failed_claims_and_writes() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":TASK,"path":format!("/task/{TASK}/"),"title":TASK}),
+        201,
+    );
+    publish(
+        &mut host,
+        "/spec/project/",
+        "rollback",
+        "<urn:fixture:old> <urn:p> <urn:o> .",
+    );
+    let input = json!({"lease_seconds":90,"linked_intake":true});
+    host.conn
+        .execute_batch(
+            "CREATE TRIGGER fail_pin AFTER INSERT ON task_revision_context
+         BEGIN SELECT RAISE(ABORT, 'injected failed pin'); END;",
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", "/tasks/claim-next", input.clone(), 500);
+    let count_archives = |host: &Host| {
+        host.conn
+            .query_row("SELECT count(*) FROM rdf_inline_claim_archive", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count_archives(&host), 0);
+    host.conn.execute_batch("DROP TRIGGER fail_pin").unwrap();
+    host.invoke(ROOT, "POST", "/tasks/claim-next", input, 200);
+    assert_eq!(count_archives(&host), 1);
+
+    host.conn
+        .execute_batch(
+            "CREATE TRIGGER fail_import AFTER UPDATE OF document ON import_graphs
+         BEGIN SELECT RAISE(ABORT, 'injected failed import'); END;",
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", "/imports", json!({
+        "destination":"/spec/project/","source":"rollback","format":"turtle","policy":"trust_import",
+        "content":"<urn:fixture:new> <urn:p> <urn:o> ."
+    }), 500);
+    let raw: Option<String> = host
+        .conn
+        .query_row(
+            "SELECT document FROM rdf_inline_claim_archive WHERE source='rollback'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(raw.is_none());
+    let context = host.invoke(
+        ROOT,
+        "GET",
+        &format!("/tasks/{TASK}/context"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(
+        context["project_ontologies"][0]["turtle"],
+        "<urn:fixture:old> <urn:p> <urn:o> .\n"
+    );
+}
+
+#[test]
+fn linked_archive_legacy_render_intersects_pinned_and_current_read_scope() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("late-visible", "/spec/private/late/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    for (id, parent, path, actions) in [
+        (
+            "archive-task",
+            "root-task",
+            format!("/task/{TASK}/"),
+            vec!["read", "claim"],
+        ),
+        (
+            "archive-project",
+            "root-spec",
+            "/spec/project/".into(),
+            vec!["read"],
+        ),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(id, parent, CHILD, &path, &actions),
+            201,
+        );
+    }
+    publish(
+        &mut host,
+        "/spec/project/",
+        "scoped-archive",
+        "<urn:fixture:scope> <urn:p> <urn:public> .\n\
+         <urn:fixture:scope> <urn:p> <urn:tixology:node:alpha:late-visible> .",
+    );
+    let claim = host.invoke(
+        CHILD,
+        "POST",
+        &format!("/tasks/{TASK}/claim"),
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "archive-late",
+            "root-spec",
+            CHILD,
+            "/spec/private/",
+            &["read"],
+        ),
+        201,
+    );
+    let revision = claim["revision"].as_i64().unwrap();
+    for route in [
+        format!("/tasks/{TASK}/context"),
+        format!("/tasks/{TASK}/revision/{revision}"),
+    ] {
+        let result = host.invoke(CHILD, "GET", &route, Value::Null, 200);
+        let context = result.get("context").unwrap_or(&result);
+        assert_eq!(
+            context["project_ontologies"][0]["turtle"],
+            "<urn:fixture:scope> <urn:p> <urn:public> .\n"
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/archive-project/revoke",
+        json!({}),
+        200,
+    );
+    let result = host.invoke(
+        CHILD,
+        "GET",
+        &format!("/tasks/{TASK}/revision/{revision}"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(result["context"]["project_ontologies"], json!([]));
+}
+
+#[test]
+fn unreadable_links_do_not_exhaust_the_link_budget() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("source-rule", "/spec/rules/source/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    for (id, parent, path, actions) in [
+        (
+            "hidden-task",
+            "root-task",
+            format!("/task/{TASK}/"),
+            vec!["read", "claim"],
+        ),
+        (
+            "hidden-rules",
+            "root-spec",
+            "/spec/rules/".into(),
+            vec!["read"],
+        ),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(id, parent, CHILD, &path, &actions),
+            201,
+        );
+    }
+    let mut links = Vec::new();
+    for index in 0..65 {
+        let id = format!("private-{index:02}");
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":format!("/spec/private/{id}/"),"title":id}),
+            201,
+        );
+        links.push(format!(
+            "<urn:tixology:node:alpha:source-rule> <urn:tixology:relation:references> <urn:tixology:node:alpha:{id}> ."
+        ));
+    }
+    publish(&mut host, "/spec/rules/", "hidden-links", &links.join("\n"));
+    let claim = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90,"linked_intake":true}),
+        200,
+    );
+    assert_eq!(claim["context"]["links_complete"], true);
+    assert_eq!(claim["context"]["incomplete_link_sources"], json!([]));
+}
