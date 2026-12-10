@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Failure, Operation,
     workflow_artifacts::valid_sha256,
-    workflow_registry::{LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, staged_lifecycle_digest},
+    workflow_registry::{LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, LIFECYCLE_WORKING_DIGEST},
 };
 
 // These values configure a qualification build. They do not attest its provenance.
@@ -68,6 +68,12 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
             include_str!("../../workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl"),
             "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641",
         ),
+        LIFECYCLE_WORKING_DIGEST => (
+            include_str!(
+                "../../workflow/packages/predetermined-tree-lifecycle-working-preview.ttl"
+            ),
+            "16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2",
+        ),
         "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4" => (
             include_str!("../../workflow/packages/suggestion-pool-lifecycle-preview.ttl"),
             "040d8076639e248fc37fd98c52edc7819a27a3bcb9731e6b9387ee15dd6ac992",
@@ -80,7 +86,7 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
 impl Operation<'_> {
     /// Only the predetermined tree has a lifecycle intake adapter.
     pub(super) fn lifecycle_pin_digest(&self, digest: &str) -> Result<bool, Failure> {
-        if !staged_lifecycle_digest(digest) {
+        if !matches!(digest, LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST) {
             return Ok(false);
         }
         let staged = self
