@@ -116,6 +116,7 @@ tx:immutableRdfRevisionIndex a tx:Capability ;
         tx:immutableRdfRevisionIndexChange,
         tx:migrations,
         tx:rdfMirrorCapture,
+        tx:rdfMirrorDelivery,
         tx:resumableRdfPublication,
         tx:semanticRdfRevisionComparisonChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
@@ -231,6 +232,7 @@ tx:rdfImports a tx:Capability ;
         tx:committedRdfSourceChecksum,
         tx:rdfNeighborhood,
         tx:rdfMirrorCapture,
+        tx:rdfMirrorDelivery,
         tx:resumableRdfPublication,
         tx:scopedKnowledgePlan,
         tx:semanticRdfRevisionComparisonChange,
@@ -246,7 +248,7 @@ tx:rdfImports a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
-        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
@@ -349,21 +351,22 @@ tx:rdfMirrorCapture a tx:Capability ;
         "Use POST /imports/rdf-mirror/authority with a live project-local tree root grant to give mirror-manage authority for a subtree. The authority record identifies the issuing root grant. A whole-project binding requires live project-local roots for the specification and history trees.",
         "The service checks mirror-manage and read authority. A graph snapshot enters the queue only if the publishing identity can read its destination and each local RDF reference.",
         "An accepted RDF write and its queue event use the same transaction. An approval stores all captured changes, including withdrawals, in one queue event per binding. Inline snapshots keep their Turtle bytes. Staged snapshots keep a pin on the stored publication.",
-        "POST /imports/rdf-mirror/pending returns event and snapshot metadata for up to 20 queue events in binding sequence order. Each page requires current scope authority for the caller and the publishing identity. A readable snapshot requires both identities to read its destination and local RDF references. A withdrawn snapshot requires the publishing identity to hold current binding scope authority. Other callers also need read authority for its destination. A page that includes an unauthorized historical snapshot returns HTTP 403. A caller with scope authority can request a later page with after_sequence to read a withdrawal without reading the earlier graph snapshot.",
+        "POST /imports/rdf-mirror/pending returns event and snapshot metadata for up to 20 pending events in binding sequence order. When the delivery schema is present, the page starts after the later of after_sequence and the confirmed sequence. Each page requires current scope authority for the caller and the publishing identity. A readable snapshot requires both identities to read its destination and local RDF references. A withdrawn snapshot requires the publishing identity to hold current binding scope authority. Other callers also need read authority for its destination. A page with an unauthorized snapshot returns HTTP 403. A caller with scope authority can use after_sequence to read a withdrawal in a later page.",
         "POST /imports/rdf-mirror/unbind removes the queue and releases its pins. It records the end of the coverage interval. A later bind at the same scope starts a new baseline. The bind and pending responses set previous_coverage_ended to true for that scope.",
         "POST /imports/rdf-mirror/delete requires mirror scope authority and mutation authority for a specification destination. It checks the expected source version and the RDF terms of the current graph before deletion. The deletion marker has a new source version. An active binding with sufficient storage records one delete event at the next queue sequence if the publishing identity can read the source before deletion. The next revision of the same source has a higher version.",
-        "The project can have up to eight bindings. The baseline can contain up to 1,024 sources. The binding quota is 16 MiB of charged bytes.",
+        "The project can have up to eight bindings. The baseline can contain up to 1,024 sources. The binding quota is 16 MiB of charged bytes. When the delivery schema is present, each event, including the baseline, also has a 4 MiB charge limit.",
         "If a new event exceeds the quota, the RDF write continues. The service sets the coverage state to interrupted and keeps the last captured sequence. An accepted write in the binding scope also stops capture if the publishing identity loses mirror-manage or scope read authority.",
-        "If the publishing identity cannot read a replacement graph or the graph before deletion, the service checks the latest queued entry for that source. If that entry is a graph snapshot, an active and authorized binding queues one withdrawal with the destination, source and version of that snapshot. The marker reports bytes 0 and withdrawn 1. It contains no Turtle bytes and has no publication pin. The marker and its event count toward the storage quota. The service adds no withdrawal if there is no queued entry or if the latest entry is a deletion or withdrawal. A later readable revision can enter the queue and can itself be withdrawn.",
+        "If the publishing identity cannot read a replacement graph or the graph before deletion, the service checks the latest retained entry for that source. If that entry is a graph snapshot or a confirmed presence marker, an active and authorized binding queues one withdrawal with the destination, source and version of that entry. The marker reports bytes 0 and withdrawn 1. It contains no Turtle bytes and has no publication pin. The marker and its event count toward the storage quota. The service adds no withdrawal if there is no retained entry or if the latest entry is a deletion or withdrawal. A later readable revision can enter the queue and can itself be withdrawn.",
         "An event containing only withdrawals reports operation withdraw. An event containing both readable snapshots and withdrawals reports operation upsert and marks each withdrawal individually." ;
     rdfs:seeAlso tx:explicitRdfSourceVersionPublication,
         tx:immutableRdfRevisionIndex,
         tx:migrations,
         tx:proposeOutboundGitHubMirror,
         tx:rdfMirrorCaptureChange,
+        tx:rdfMirrorDelivery,
         tx:withdrawUnreadableCapturedMirrorSource ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
-        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
@@ -393,3 +396,30 @@ tx:scopedRdfRetrieval a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/rdf_retrieval.py> .
+
+tx:rdfMirrorDelivery a tx:Capability ;
+    rdfs:label "Ordered delivery of RDF mirror revisions to GitHub" ;
+    rdfs:comment "The background publisher starts with the binding's baseline. It then sends one Git commit per queue event in sequence order. Each commit applies all file changes for the event together.",
+        "The publisher derives a stable Turtle file path from the destination and source names. A deletion or withdrawal removes a file that an earlier confirmed event added. The receipt identifies the queue event, sequence, operation and source versions. It gives the SHA-256 digest of each added Turtle file and records the accepting identity when that information is available.",
+        "Before sending a commit, the publisher records the commit marker in the project database. The GitHub mutation requires the last confirmed SHA as its expected parent. If the result is unknown, the publisher reads the remote branch head. It confirms the event if the parent and commit marker match the recorded values. Two successive observations of the same unexpected head stop delivery for that binding. An observation of the expected state clears the first unexpected observation.",
+        "After branch divergence, use signed unbind to end coverage. Configure a new dedicated branch and its initial commit as branch and base_sha. The tixology path must be absent at that commit. Bind the scope to the new branch to start a new baseline. Earlier commits stay on the old branch.",
+        "Confirmation releases the event charge, the RDF bytes and the publication pins. The quota still includes the charge for the current source markers in the confirmed tree.",
+        "The publisher refreshes deployment authority and checks the publishing identity's current binding scope and graph read authority before sending RDF bytes. If scope authority is absent or a queued snapshot is unreadable or unavailable, the publisher records a diagnostic. The diagnostic excludes credentials and RDF content. The blocked event and each later event stay in the queue, including a later withdrawal. Restore access to retry the event. RDF reads and writes can continue while a GitHub request is pending.",
+        "The native host scans configured project databases at startup and at intervals. On the Worker, the Durable Object schedules its next alarm before sending GitHub requests. Both hosts send requests outside the project write transaction. Each pass processes up to eight events per binding. Both hosts resume delivery from the project database after restart.",
+        "A baseline uses one mutation for up to 1,024 sources. Each event has a 4 MiB charge limit. The binding quota for retained data is 16 MiB. If a baseline exceeds the event limit, bind returns HTTP 429. If a later event exceeds the limit, the RDF write continues and capture stops at the last captured sequence. The request uses base64 for new files. Each request has a 10-second timeout. If a request fails, the event stays queued and the publisher checks the branch head before it retries.",
+        "Delivery is available only in disposable mirror-fixture builds. Provisional migration 0064 applies only to a fresh project database with an explicit TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL of the form http://127.0.0.1:PORT/graphql. Set TIXOLOGY_GITHUB_MIRROR_TARGETS to supply the fixture targets. Both hosts use fixture tokens. A target must match the binding project, repository and branch. The ordinary migration sequence ends at schema 63. The fixture retains that schema version." ;
+    rdfs:seeAlso tx:migrations,
+        tx:rdfMirrorDeliveryChange,
+        tx:runtime ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_host.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/migrations/provisional/0064_rdf_mirror_delivery.sql> ;
+    tx:partOf tx:rdfMirrorCapture ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py> .

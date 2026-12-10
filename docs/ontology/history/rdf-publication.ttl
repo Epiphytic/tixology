@@ -1051,6 +1051,58 @@ tx:rdfMirrorCaptureChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
     tx:workItem "tixology-9xx" .
 
+tx:history tx:includes tx:rdfMirrorDeliveryChange .
+
+tx:rdfMirrorDeliveryChange a tx:PullRequest ;
+    tx:number 203 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/203> ;
+    rdfs:label "feat(ontology): qualify ordered RDF mirror delivery" ;
+    rdfs:comment "Draft PR 203 adds background delivery of the RDF mirror baseline and later queue events. Both hosts use the same GitHub GraphQL requests and project checkpoints. Production stays at schema 63. The paired local tests enable delivery and provisional migration 0064 only in disposable loopback mirror fixtures.",
+        "The signed M2 binding accepted Slot 3 artifact 86664bb964a2f6fa38a6b76c9de646832f0edf2e. Signed turn 2201 records product candidate c902952f5c5a6e062117f92a140f52acd7634845. The artifact adds ontology evidence to that candidate. GitHub merge and signed closeout are pending.",
+        "The draft applies the accepted M2 product patch to the actual PR 200 merge. Both M2 product diffs have stable patch ID 5dd9f9e8a6cef38a12141171d3a2764ff51a6b28. The paired qualification uses native SQLite, local workerd and a loopback GitHub fixture. Live deployment, actual GitHub writes and the optional container Git and R2 paths are outside this qualification." ;
+    tx:affects tx:migrations,
+        tx:rdfImports,
+        tx:rdfMirrorCapture,
+        tx:rdfMirrorDelivery,
+        tx:runtime ;
+    tx:evidence commit:1883bdc20515529f15ad4a78c7593df26b7832ff,
+        commit:c407ebd059933523e80aa962244b14db7df5d485,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/migrations/provisional/0064_rdf_mirror_delivery.sql>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
+    tx:follows tx:linkedOntologyIntakeChange,
+        tx:rdfMirrorCaptureChange ;
+    tx:verification "Signed turn 2201 records delivery tests on native SQLite and local workerd. Both hosts recovered from a lost response after restart and reproduced the expected Turtle bytes. Local writes continued while the remote response was pending. Both hosts checked authority again after a delayed head read. A branch change stopped delivery. An unreadable snapshot and its later withdrawal stayed queued. Both hosts confirmed a baseline of 3,934,582 bytes from 64 sources and rejected an oversized baseline. Competing native publishers produced one reachable commit per event.",
+        "The paired composition receipt for product revision 8336d616ba6596fcd21de2e50696365875a7b3a7 records the same product and test files as draft head c407ebd059933523e80aa962244b14db7df5d485. Both hosts passed delivery, capture and schema guards. Ordinary builds stayed at schema 63. Fixture builds did not add delivery storage to an existing schema 63 database. Both hosts preserved a pinned D2 assignment archive during active delivery. Linked intake returned SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4 on both hosts with zero external requests. Ordinary neighborhood reads returned the same digest with and without the M2 change. The domain library run passed 32 tests.",
+        "The composed profile used 20 one-triple writes per mode. Native SQLite p50 and p95 were 44.06 and 47.20 ms with delivery disabled, 37.26 and 41.67 ms with delivery enabled, and 38.69 and 46.17 ms with delivery stalled. Local workerd p50 and p95 were 21.22 and 29.48 ms, 13.28 and 15.72 ms, and 22.27 and 24.89 ms in those modes. After baseline recovery, each host drained 20 events with a one-second fixture interval. Native SQLite drained 5.43 events per second. Local workerd drained 7.70 events per second." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/qa/rdf_mirror_delivery.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
+    tx:workItem "tixology-pnl" .
+
+tx:compareGitHubMirrorBranchHead a tx:Decision ;
+    rdfs:label "Compare the GitHub branch head before each mirror commit" ;
+    rdfs:comment "Set the expected parent in the GitHub mutation. Store a commit marker before sending the mutation. After an unknown result, check the remote commit's parent and marker before confirming the event or retrying. Require two successive observations of the same unexpected head before stopping delivery. End coverage and bind a new branch at its configured base commit to recover." ;
+    tx:affects tx:rdfMirrorDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/imports/rdf_mirror/delivery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/domain/src/mirror_github.rs> ;
+    tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorDeliveryChange .
+
+tx:recoverMirrorDeliveryFromDurableQueue a tx:Decision ;
+    rdfs:label "Recover mirror delivery from the project database" ;
+    rdfs:comment "Scan configured project queues on native startup and at intervals. On the Worker, schedule the next Durable Object alarm before sending GitHub requests. Send requests outside the project write transaction. Process up to eight events per binding per pass. Keep later events queued when the next snapshot is unreadable or unavailable." ;
+    tx:affects tx:rdfMirrorDelivery,
+        tx:runtime ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/native/src/mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c407ebd059933523e80aa962244b14db7df5d485/crates/worker/src/mirror.rs> ;
+    tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorDeliveryChange .
+
 tx:storeMirrorCaptureWithSourceWrite a tx:Decision ;
     rdfs:label "Store each RDF mirror event in the source transaction" ;
     rdfs:comment "Use the source transaction for each queue event. Retain inline Turtle bytes with their queue entry. Use a publication pin for staged bytes. Use a deletion marker to prevent reuse of a source version." ;
@@ -1111,7 +1163,7 @@ tx:scopedRdfRetrievalChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/198> ;
     rdfs:label "feat(rdf): qualify scoped knowledge retrieval and linked assertions" ;
     rdfs:comment "Add signed find, follow and explain requests and CLI commands. Identify the readable source revision for each row. Return a named target that the caller can follow into other readable files. Use the neighborhood read permissions and cursor storage.",
-        "The original native Slot 5 worker authored the product candidate. The first commit in this pull request preserves that work. The provider quota prevented handoff. The signed product tix remains claimed by its original Slot 5 worker." ;
+        "The original native Slot 5 worker authored the product candidate. The first commit in this pull request preserves that work. The provider quota prevented handoff. Signed turn 2194 records the GitHub merge and preserves the original Slot 5 claim. Native completion requires separate custody reconciliation." ;
     tx:affects tx:rdfImports,
         tx:rdfNeighborhood,
         tx:scopedRdfRetrieval ;
@@ -1121,7 +1173,8 @@ tx:scopedRdfRetrievalChange a tx:PullRequest ;
         commit:4ab1c68713343867564ca5e67a7b6b2a5af12a5b,
         commit:b2bf6c2b99c025d3264d16966b6d8b81435864b3,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#core-phase-contracts>,
-        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/fixtures/geas-fluoridation.json> ;
+        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/qa/fixtures/geas-fluoridation.json>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-2f200b0f146a2b0af4985012215802e6be69fff255bd3783910ca452ea3c81e2/turns?after=2193> ;
     tx:follows tx:rdfNeighborhoodChange,
         tx:externalRecordReferencesChange ;
     tx:verification "The final signed fixture run used the product and test files at 5018b7db. Fresh native SQLite and local workerd returned the same results for the Engineering and Legal fixture and the pinned Geas fixture. The Engineering reader used the stored external reference target to find the decision. Incoming and outgoing follow returned named targets. Explain returned a citation target that led to a separate memo file. The visible results were unchanged when the Legal source was added or removed. The reader could not find or follow the unreadable node.",
@@ -1162,7 +1215,7 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
     rdfs:label "feat(rdf): negotiate checksum-verified linked claim intake" ;
     rdfs:comment "D2 adds a negotiated indexed RDF view for a live claim. The effective work revision supplies the pinned assignment and rules. Legacy clients can still use the paginated RDF context.",
         "The product revision 99295da19e2da7dfb878cab9241759ed5d1f1b17 preserves the ordinary retrieval cursor behavior from PR 198. The branch starts at the PR 199 merge 8b29d019f3dc01faf58924a8d4eecec8030ffebb. This base also includes schema 62 from PR 197.",
-        "The original signed D2 tix remains open. The schema-aware intake work in tixology-q18 still requires Phase 3, tixology-49j, to publish and activate versioned schemas. Phase 3 requires Phase 2 scoped retrieval, tixology-epk." ;
+        "Signed turn 2211 records the merge milestone. The signed D2 tix stays open pending the signed Phase 3 prerequisite and installed dev verification. The schema-aware intake work in tixology-q18 requires Phase 3, tixology-49j, to publish and activate versioned schemas. Phase 3 requires Phase 2 scoped retrieval, tixology-epk. The Phase 2 merge leaves Slot 5 custody reconciliation pending." ;
     tx:affects tx:boundHostIntake,
         tx:claimContext,
         tx:claimResume,
@@ -1173,7 +1226,8 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
         tx:rdfNeighborhood,
         tx:scopedRdfRetrieval,
         tx:workflowRoleStartupIntake ;
-    tx:evidence commit:cc36487f2267c82cefb9f589fce07187532c7a63,
+    tx:evidence commit:1883bdc20515529f15ad4a78c7593df26b7832ff,
+        commit:cc36487f2267c82cefb9f589fce07187532c7a63,
         commit:99295da19e2da7dfb878cab9241759ed5d1f1b17,
         commit:0b15cfc86474dd512b91eba53209df89b131b789,
         commit:85e58b9631386667a2e1599d7117fdc7ff2e46c9,
@@ -1181,13 +1235,15 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
         commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
         commit:d279ba08e59f022cd25603305227498eb68438d7,
         <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d2> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d2>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d2/turns?after=2210> ;
     tx:follows tx:freshTixIntakeChange,
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:rdfNeighborhoodChange,
         tx:scopedRdfRetrievalChange,
         tx:workflowStagedWorkingReworkChange ;
-    tx:verification "The integration handoff records 15 passing SQLite authority tests on an earlier schema 63 snapshot. The tests deny SQL reads of graph documents, archive documents and Turtle parts during a negotiated fresh claim. They also cover visible link limits, incomplete sources, and exact inline archive reads after replacement and deletion. One test recreates a source with the original version number and checks both vintages. The workerd fixture checks observable behavior without a SQL authorizer.",
+    tx:verification "Claude Code with Opus approved exact PR head cc36487f2267c82cefb9f589fce07187532c7a63. The merge at 1883bdc20515529f15ad4a78c7593df26b7832ff has the same Git tree. The review confirmed that the earlier paired host and plugin evidence applies to the unchanged product and test files.",
+        "The integration handoff records 15 passing SQLite authority tests on an earlier schema 63 snapshot. The tests deny SQL reads of graph documents, archive documents and Turtle parts during a negotiated fresh claim. They also cover visible link limits, incomplete sources, and exact inline archive reads after replacement and deletion. One test recreates a source with the original version number and checks both vintages. The workerd fixture checks observable behavior without a SQL authorizer.",
         "The pre-Phase 2 signed run records native SQLite and local workerd on the actual schema 62 base and schema 63 candidate. Both hosts preserved the schema 62 inline pins through upgrade. The schema 62 host gave HTTP 500 after upgrade. The run checked this rewind guard. To rewind, restore the schema 62 backup with its corresponding host.",
         "The signed fixture checks older-host fallback, unnegotiated legacy reads, legacy Turtle parity with the source export, exact inline assignment vintages, staged replacement, heartbeat, cursor tampering and revocation. Both pre-Phase 2 hosts reported zero external requests. Both returned 16 entities on the first page of the 120-neighbor fixture.",
         "Both pre-Phase 2 hosts reported four entities and SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. The fixture compares this result with tix neighborhood. It also checks the same digest on the last page of the original traversal after replacement. The reviewed product tree before the rebase passed the same signed 62-to-63 checks on both hosts. The digest and zero external requests matched the earlier result. The 120-neighbor traversal used 16 entries per page. Its measured median was 14.46 ms on native and 14.99 ms on workerd. Signed ordinary retrieval also passed the pinned Geas and the scoped Engineering and Legal fixtures on the composed hosts. SQLite passed all 15 linked-intake and all 19 neighborhood authority tests." ;
