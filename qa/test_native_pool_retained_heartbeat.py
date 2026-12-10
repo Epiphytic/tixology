@@ -64,6 +64,7 @@ class RetainedHeartbeat(unittest.TestCase):
         self.db.commit()
         self.now = 1000
         self.calls = []
+        self.claim_calls = 0
         self.events = io.StringIO()
 
     def command(self, *args, succeeds=True):
@@ -86,15 +87,20 @@ class RetainedHeartbeat(unittest.TestCase):
     def exercise(self, *, heartbeat="unknown", commit=True, changes=None,
                  reads=(), resume_marker=False, prior=1500, complete=False,
                  binding_changes=None, elapsed=0, after_success=None,
-                 prior_path="/task/fixture/"):
+                 prior_path="/task/fixture/", pathless=False, lookups=(),
+                 original_changes=None, resumed_changes=None):
         if not BASELINE:
             self.command()
         self.store_status({"expires_at": prior, "path": prior_path})
+        if pathless:
+            self.exact.pop("path")
+            (self.slot / "guardian-recovery.json").write_text(json.dumps(self.exact))
         if resume_marker:
             (self.slot / "resume-host").touch()
-        if binding_changes:
-            self.binding.write_text(json.dumps({**self.bound, **binding_changes}))
+        if original_changes:
+            self.binding.write_text(json.dumps({**self.bound, **original_changes}))
         reads = iter(reads)
+        lookups = iter(lookups)
         writes = 0
         after_write = False
 
@@ -105,11 +111,13 @@ class RetainedHeartbeat(unittest.TestCase):
             if action == "pubkey":
                 return self.bound["signer"]
             if action == "claim-next":
+                self.claim_calls += 1
                 Path(command[3]).write_text(
-                    json.dumps({**self.bound, **(binding_changes or {})}))
+                    json.dumps({**self.bound, **(resumed_changes or {})}))
                 return json.dumps({"resumed": True, "revision": 1})
             if action == "status":
                 self.assertEqual(command[2:], ["fixture"])
+                failure = None
                 if after_write:
                     self.calls.append("status")
                     if not BASELINE:
@@ -124,7 +132,16 @@ class RetainedHeartbeat(unittest.TestCase):
                         self.now = prior
                     if failure == "null":
                         return "null"
-                return json.dumps(self.service_status())
+                status = self.service_status()
+                if failure == "missing-path":
+                    status.pop("path")
+                if not after_write:
+                    for key, value in next(lookups, {}).items():
+                        if value is None:
+                            status.pop(key, None)
+                        else:
+                            status[key] = value
+                return json.dumps(status)
             self.assertEqual(action, "heartbeat")
             self.assertEqual(command[2:], ["fixture", "--lease-seconds", "900"])
             self.assertEqual(kwargs["env"]["TIXOLOGY_TURN_BINDING"], str(self.binding))
@@ -145,6 +162,8 @@ class RetainedHeartbeat(unittest.TestCase):
                 self.store_status({"expires_at": max(prior, self.now + 900)})
             if changes:
                 self.store_status(changes)
+            if binding_changes:
+                self.binding.write_text(json.dumps({**self.bound, **binding_changes}))
             self.now += elapsed
             if heartbeat == "timeout":
                 self.now += 12
@@ -187,6 +206,70 @@ class RetainedHeartbeat(unittest.TestCase):
         self.assertEqual(self.calls, ["heartbeat", "status", ("sleep", 40), "status", "heartbeat"])
         self.assertIn("held_heartbeat_renewal_verified", self.events.getvalue())
 
+    def test_pathless_ledger_pins_path_on_lookup_and_recovers_committed_heartbeat(self):
+        result = self.exercise(pathless=True, prior_path="/task/team/retained-work_2/")
+        self.assertEqual(self.service_status()["expires_at"], 1900)
+        self.assertEqual(str(result), "next scheduled heartbeat")
+        self.assertEqual(self.claim_calls, 1)
+        self.assertEqual(self.calls, ["heartbeat", "status", ("sleep", 40), "status", "heartbeat"])
+        self.assertNotIn("path", json.loads((self.slot / "guardian-recovery.json").read_text()))
+
+    def test_pathless_ledger_cannot_recover_a_stale_initial_lease(self):
+        result = self.exercise(pathless=True, prior=1025)
+        self.assertIn("exact live lease not verified", str(result))
+        self.assertEqual(self.claim_calls, 0)
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_cannot_adopt_a_new_generation_at_the_same_path(self):
+        result = self.exercise(pathless=True, lookups=({"generation": "d" * 64},))
+        self.assertIn("exact live lease not verified", str(result))
+        self.assertEqual(self.claim_calls, 0)
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_refuses_changed_path_during_claim_recovery(self):
+        result = self.exercise(pathless=True, lookups=({}, {"path": "/task/moved/"}))
+        self.assertIn("claim recovery response did not match", str(result))
+        self.assertEqual(self.claim_calls, 1)
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_refuses_changed_path_before_heartbeat(self):
+        result = self.exercise(pathless=True, lookups=({}, {}, {"path": "/task/moved/"}))
+        self.assertIn("signed claim ceased to match", str(result))
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_refuses_foreign_original_signer_before_claim(self):
+        result = self.exercise(pathless=True, original_changes={"signer": "d" * 64})
+        self.assertIn("exact live lease not verified", str(result))
+        self.assertEqual(self.claim_calls, 0)
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_refuses_mismatched_recovered_generation(self):
+        result = self.exercise(pathless=True, resumed_changes={"generation": "d" * 64})
+        self.assertIn("claim recovery response did not match", str(result))
+        self.assertEqual(self.calls, [])
+
+    def test_pathless_ledger_refuses_changed_path_after_ambiguous_heartbeat(self):
+        result = self.exercise(pathless=True, changes={"path": "/task/moved/"})
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(self.calls, ["heartbeat", "status"])
+
+    def test_pathless_ledger_refuses_missing_path_after_verified_renewal(self):
+        result = self.exercise(pathless=True, reads=(None, "missing-path"))
+        self.assertIn("signed claim ceased to match", str(result))
+        self.assertEqual(self.calls, ["heartbeat", "status", ("sleep", 40), "status"])
+
+    def test_pathless_ledger_refuses_moved_completion_with_settled_outbox(self):
+        result = self.exercise(pathless=True, heartbeat="success", complete=True,
+                               after_success={"status": "completed", "path": "/task/moved/"})
+        self.assertIn("signed claim ceased to match", str(result))
+        self.assertEqual(self.calls, ["heartbeat", ("sleep", 40), "status"])
+
+    def test_pathless_ledger_preserves_completion_with_settled_outbox(self):
+        result = self.exercise(pathless=True, heartbeat="success", complete=True,
+                               after_success={"status": "completed"})
+        self.assertEqual(str(result), "successor launched")
+        self.assertEqual(self.calls, ["heartbeat", ("sleep", 40), "status", "launch"])
+
     def test_transport_error_before_commit_preserves_original_failure(self):
         result = self.exercise(commit=False, resume_marker=True)
         self.assertEqual(result.returncode, 3)
@@ -228,6 +311,7 @@ class RetainedHeartbeat(unittest.TestCase):
     def test_changed_path_before_heartbeat_stops_custody(self):
         result = self.exercise(prior_path="/task/moved/")
         self.assertIn("signed claim ceased to match", str(result))
+        self.assertEqual(self.claim_calls, 0)
         self.assertEqual(self.calls, [])
 
     def test_changed_path_after_success_does_not_open_the_successor_gate(self):
@@ -333,6 +417,28 @@ def reject_readback(changes):
         self.assertEqual(self.calls, ["heartbeat", "status"])
         self.assertTrue((self.slot / "resume-host").exists())
     return test
+
+
+def reject_initial_path(value):
+    def test(self):
+        result = self.exercise(pathless=True, lookups=({"path": value},))
+        self.assertIn("signed claim ceased to match", str(result))
+        self.assertEqual(self.claim_calls, 0)
+        self.assertEqual(self.calls, [])
+    return test
+
+
+for case, value in {
+    "missing": None,
+    "non_string": 4,
+    "dot_segment": "/task/../fixture/",
+    "uppercase": "/task/Fixture/",
+    "missing_trailing_slash": "/task/fixture",
+    "wrong_tree": "/spec/fixture/",
+    "overlong": "/task/" + "x" * 1018 + "/",
+}.items():
+    setattr(RetainedHeartbeat, f"test_pathless_ledger_rejects_{case}_initial_path",
+            reject_initial_path(value))
 
 
 for case, changes in {

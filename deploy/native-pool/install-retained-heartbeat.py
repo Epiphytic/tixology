@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PATCH = Path(__file__).resolve().parents[2] / "integrations/native-pool/retained-heartbeat.patch"
 BEFORE = "e157ce0971178bef4f8378adc69e6613b44f3dc38d19408bd3742d487307bf6a"
-AFTER = "bedfd6048b05761cb52812c9ba2c5f99e38b43a9828a530c70c74fc244d81338"
+AFTER = "7d72d133bcaaeca6310e78db466e3561da9d5c7682f0307ed2632be48b8b191d"
 TARGET = "recover-slot.py"
 
 
