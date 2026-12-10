@@ -373,6 +373,15 @@ class WorkingRoleSchema(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("DELETE FROM workflow_working_rework_bindings")
 
+        for sql in (
+            "UPDATE task_handoffs SET response = '{}' WHERE principal = 'issuer'",
+            "DELETE FROM task_handoffs WHERE principal = 'issuer'",
+            "INSERT OR REPLACE INTO task_handoffs (principal, idempotency_key, request_digest, response) "
+            "SELECT principal, idempotency_key, 'other', '{}' FROM task_handoffs WHERE principal = 'issuer'",
+        ):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "working rework provision receipts are immutable"):
+                self.db.execute(sql)
+
         def enrollment(grant="new-replacement", generation=1):
             self.db.execute(
                 "INSERT INTO workflow_working_rework_enrollments VALUES "

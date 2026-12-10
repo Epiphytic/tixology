@@ -98,6 +98,21 @@ BEGIN SELECT RAISE(ABORT, 'working rework bindings are immutable'); END;
 CREATE TRIGGER workflow_working_rework_binding_no_delete BEFORE DELETE ON workflow_working_rework_bindings
 BEGIN SELECT RAISE(ABORT, 'working rework bindings are immutable'); END;
 
+CREATE TRIGGER workflow_working_rework_provision_no_insert BEFORE INSERT ON task_handoffs
+WHEN EXISTS (SELECT 1 FROM workflow_working_rework_bindings
+    WHERE issuer = NEW.principal AND provision_key = NEW.idempotency_key)
+BEGIN SELECT RAISE(ABORT, 'working rework provision receipts are immutable'); END;
+
+CREATE TRIGGER workflow_working_rework_provision_no_update BEFORE UPDATE ON task_handoffs
+WHEN EXISTS (SELECT 1 FROM workflow_working_rework_bindings
+    WHERE issuer = OLD.principal AND provision_key = OLD.idempotency_key)
+BEGIN SELECT RAISE(ABORT, 'working rework provision receipts are immutable'); END;
+
+CREATE TRIGGER workflow_working_rework_provision_no_delete BEFORE DELETE ON task_handoffs
+WHEN EXISTS (SELECT 1 FROM workflow_working_rework_bindings
+    WHERE issuer = OLD.principal AND provision_key = OLD.idempotency_key)
+BEGIN SELECT RAISE(ABORT, 'working rework provision receipts are immutable'); END;
+
 CREATE TABLE workflow_working_rework_enrollments (
     task_id TEXT NOT NULL,
     round INTEGER NOT NULL,
