@@ -881,10 +881,13 @@ tx:stagedRdfCliRecoveryChange a tx:Change ;
         tx:resumableRdfPublicationChange,
         tx:stagedRdfValidationChange ;
     tx:verification "Run the locked staged recovery and multipart CLI tests. They exercise truncated response recovery, an uncertain commit followed by denial, abort, and fresh-process resumption when transient replay is disabled.",
-        "Run qa/rdf_stage.py on signed SQLite and local workerd. Kill one CLI process after begin and a second after accepted parts. Restart the host and verify the same upload, missing parts and one new source version. Drop successful responses to begin, version, part, advance and commit. Compare signed event digests and unchanged request bodies." ;
+        "Run qa/rdf_stage.py on signed SQLite and local workerd. Kill one CLI process after begin and a second after accepted parts. Restart the host and verify the same upload, missing parts and one new source version. Drop successful responses to begin, version, part, advance and commit. Compare signed event digests and unchanged request bodies.",
+        "The installed CLI failed the deliberate response interruption. The candidate passed both signed host suites with matching specification, scoped specification and history bytes. Each run recorded 77 successful part requests with a maximum of 49,148 raw bytes. Median part requests were 47.35 ms on SQLite and 11.07 ms on workerd.",
+        "The signing IPC boundary fixture signed two 49,152-byte parts per host. Each part expanded to 196,595 bytes in the JSON byte array and the exact stored bytes matched on readback." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_multipart.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_lifecycle.py> ;
     tx:workItem "rdf-publication-c4" .
 
 tx:keepStagedRdfRetryIdentity a tx:Decision ;
