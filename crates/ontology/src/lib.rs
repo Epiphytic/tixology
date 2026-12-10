@@ -2,11 +2,13 @@
 
 use std::{collections::BTreeMap, fmt, fmt::Write as _};
 
+use oxrdf::NamedNode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const VOCAB: &str = "urn:tixology:vocab:";
 const RELATION: &str = "urn:tixology:relation:";
+const EXTERNAL_REFERENCE: &str = "urn:tixology:external-reference:";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
@@ -113,23 +115,155 @@ pub fn render(format: &str, project: &str, graph: &Value) -> Result<(String, Str
     Ok((mime.into(), body))
 }
 
-enum Term {
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+enum Resource {
     Iri(String),
+    Blank(usize),
+}
+
+impl Resource {
+    fn json_ld(self) -> String {
+        match self {
+            Self::Iri(iri) => iri,
+            Self::Blank(index) => format!("_:ref{index}"),
+        }
+    }
+
+    fn turtle(&self) -> String {
+        match self {
+            Self::Iri(iri) => format!("<{iri}>"),
+            Self::Blank(index) => format!("_:ref{index}"),
+        }
+    }
+}
+
+enum Term {
+    Resource(Resource),
     Text(String),
     Typed(String, &'static str),
 }
 
+impl Term {
+    fn iri(value: String) -> Self {
+        Self::Resource(Resource::Iri(value))
+    }
+}
+
 #[derive(Default)]
-struct Rdf(BTreeMap<String, BTreeMap<String, Vec<Term>>>);
+struct Rdf {
+    subjects: BTreeMap<Resource, BTreeMap<String, Vec<Term>>>,
+    blank_count: usize,
+}
 
 impl Rdf {
     fn add(&mut self, subject: &str, predicate: impl Into<String>, object: Term) {
-        self.0
-            .entry(subject.into())
+        self.add_to(Resource::Iri(subject.into()), predicate, object);
+    }
+
+    fn add_to(&mut self, subject: Resource, predicate: impl Into<String>, object: Term) {
+        self.subjects
+            .entry(subject)
             .or_default()
             .entry(predicate.into())
             .or_default()
             .push(object);
+    }
+
+    fn blank(&mut self, subject: Resource, property: &str) -> Resource {
+        let blank = Resource::Blank(self.blank_count);
+        self.blank_count += 1;
+        self.add_to(
+            subject,
+            format!("{EXTERNAL_REFERENCE}{property}"),
+            Term::Resource(blank.clone()),
+        );
+        blank
+    }
+
+    fn external_properties(
+        &mut self,
+        subject: Resource,
+        properties: impl IntoIterator<Item = (&'static str, Term)>,
+    ) {
+        for (property, value) in properties {
+            self.add_to(
+                subject.clone(),
+                format!("{EXTERNAL_REFERENCE}{property}"),
+                value,
+            );
+        }
+    }
+
+    fn external_references(&mut self, origin: &str, document: &Value) {
+        let Some(references) = document["externalReferences"].as_array() else {
+            return;
+        };
+        for reference in references {
+            let Some(relation @ ("references" | "cites" | "trackedAs" | "relatedTo")) =
+                reference["relation"].as_str()
+            else {
+                continue;
+            };
+            let Some(label) = reference["label"]
+                .as_str()
+                .filter(|label| !label.trim().is_empty())
+            else {
+                continue;
+            };
+            let Some(target) = external_iri(&reference["target"]) else {
+                continue;
+            };
+            let node = self.blank(Resource::Iri(origin.into()), "externalReference");
+            self.external_properties(
+                node.clone(),
+                [
+                    ("relation", Term::Text(relation.into())),
+                    ("target", target),
+                    ("label", Term::Text(label.into())),
+                ],
+            );
+            if let Some(version) = external_iri(&reference["versionUri"]) {
+                self.external_properties(node.clone(), [("versionUri", version)]);
+            }
+            let selector = &reference["selector"];
+            if let (Some(kind), Some(convention), Some(version), Some(value)) = (
+                selector["type"].as_str(),
+                selector["rangeConvention"].as_str(),
+                external_iri(&selector["sourceVersion"]),
+                selector["value"].as_str(),
+            ) {
+                let selector = self.blank(node.clone(), "selector");
+                self.external_properties(
+                    selector,
+                    [
+                        ("type", Term::Text(kind.into())),
+                        ("rangeConvention", Term::Text(convention.into())),
+                        ("sourceVersion", version),
+                        ("value", Term::Text(value.into())),
+                    ],
+                );
+            }
+            let digest = &reference["digest"];
+            if let (
+                Some(algorithm),
+                Some(covers @ ("sourceBytes" | "selectedPassage")),
+                Some(value),
+            ) = (
+                digest["algorithm"].as_str(),
+                digest["covers"].as_str(),
+                digest["value"].as_str(),
+            ) {
+                let digest = self.blank(node, "digest");
+                self.external_properties(
+                    digest,
+                    [
+                        ("algorithm", Term::Text(algorithm.into())),
+                        ("covers", Term::Text(covers.into())),
+                        ("value", Term::Text(value.into())),
+                    ],
+                );
+            }
+        }
     }
 
     fn text(&mut self, subject: &str, property: &str, value: String) {
@@ -138,16 +272,16 @@ impl Rdf {
 
     fn json_ld(self) -> String {
         let graph: Vec<_> = self
-            .0
+            .subjects
             .into_iter()
             .map(|(id, properties)| {
                 let mut node = serde_json::Map::new();
-                node.insert("@id".into(), json!(id));
+                node.insert("@id".into(), json!(id.json_ld()));
                 for (predicate, terms) in properties {
                     let values = terms
                         .into_iter()
                         .map(|term| match term {
-                            Term::Iri(iri) => json!({ "@id": iri }),
+                            Term::Resource(resource) => json!({ "@id": resource.json_ld() }),
                             Term::Text(text) => json!(text),
                             Term::Typed(text, datatype) => {
                                 json!({ "@value": text, "@type": datatype })
@@ -165,15 +299,16 @@ impl Rdf {
 
     fn turtle(self) -> String {
         let mut output = String::new();
-        for (subject, properties) in self.0 {
+        for (subject, properties) in self.subjects {
+            let subject = subject.turtle();
             for (predicate, terms) in properties {
                 for term in terms {
                     let object = match term {
-                        Term::Iri(iri) => format!("<{iri}>"),
+                        Term::Resource(resource) => resource.turtle(),
                         Term::Text(text) => json!(text).to_string(),
                         Term::Typed(text, datatype) => format!("{}^^<{datatype}>", json!(text)),
                     };
-                    writeln!(output, "<{subject}> <{predicate}> {object} .")
+                    writeln!(output, "{subject} <{predicate}> {object} .")
                         .expect("writing to a String is infallible");
                 }
             }
@@ -182,13 +317,18 @@ impl Rdf {
     }
 }
 
+fn external_iri(value: &Value) -> Option<Term> {
+    let node = NamedNode::new(value.as_str()?).ok()?;
+    Some(Term::iri(node.into_string()))
+}
+
 fn rdf(project: &str, graph: Graph) -> Rdf {
     let mut rdf = Rdf::default();
     let project_segment = iri_segment(project);
     let project_iri = format!("urn:tixology:project:{project_segment}");
     let node_iri = |id: &str| format!("urn:tixology:node:{project_segment}:{}", iri_segment(id));
 
-    rdf.add(&project_iri, RDF_TYPE, Term::Iri(format!("{VOCAB}Project")));
+    rdf.add(&project_iri, RDF_TYPE, Term::iri(format!("{VOCAB}Project")));
     rdf.text(&project_iri, "projectKey", project.into());
     if !graph.metadata.is_empty() {
         rdf.add(
@@ -200,12 +340,13 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
 
     for node in graph.nodes {
         let iri = node_iri(&node.id);
-        rdf.add(&project_iri, format!("{VOCAB}node"), Term::Iri(iri.clone()));
-        rdf.add(&iri, RDF_TYPE, Term::Iri(format!("{VOCAB}Node")));
+        rdf.add(&project_iri, format!("{VOCAB}node"), Term::iri(iri.clone()));
+        rdf.add(&iri, RDF_TYPE, Term::iri(format!("{VOCAB}Node")));
         rdf.text(&iri, "id", node.id);
         rdf.text(&iri, "path", node.path);
         rdf.text(&iri, "title", node.title);
         rdf.text(&iri, "tree", node.tree);
+        rdf.external_references(&iri, &node.document);
         rdf.add(
             &iri,
             format!("{VOCAB}document"),
@@ -221,7 +362,7 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
         rdf.add(
             &node_iri(&edge.from_id),
             format!("{RELATION}{}", iri_segment(&edge.kind)),
-            Term::Iri(node_iri(&edge.to_id)),
+            Term::iri(node_iri(&edge.to_id)),
         );
     }
     for boundary in graph.boundaries {
@@ -241,16 +382,16 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
         rdf.add(
             &project_iri,
             format!("{VOCAB}boundary"),
-            Term::Iri(iri.clone()),
+            Term::iri(iri.clone()),
         );
-        rdf.add(&iri, RDF_TYPE, Term::Iri(format!("{VOCAB}Boundary")));
+        rdf.add(&iri, RDF_TYPE, Term::iri(format!("{VOCAB}Boundary")));
         rdf.text(&iri, "id", boundary.id);
         rdf.text(&iri, "boundaryKind", boundary.kind);
         if let Some(direction) = boundary.direction {
             rdf.text(&iri, "boundaryDirection", direction.as_str().into());
         }
         if let Some(anchor) = boundary.from_id {
-            rdf.add(&iri, format!("{VOCAB}anchor"), Term::Iri(node_iri(&anchor)));
+            rdf.add(&iri, format!("{VOCAB}anchor"), Term::iri(node_iri(&anchor)));
         }
     }
 

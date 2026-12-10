@@ -17,6 +17,7 @@ pub use deployment::{
     require_legacy_authority,
 };
 mod export;
+mod external_references;
 mod forest;
 mod history;
 mod imports;
@@ -417,6 +418,11 @@ fn dispatch_with_context(
         ("GET", ["proposals", id]) => {
             return operation
                 .inspect_proposal(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["nodes", id, "external-references"]) => {
+            return operation
+                .list_external_references(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["nodes", id]) => {
@@ -840,7 +846,9 @@ fn dispatch_with_context(
             | ["imports", "rdf-stage", _, "advance" | "commit" | "abort"]
             | ["imports", "rdf-stage", _, "parts", _],
         ) if req.route == path => false,
-        ("POST", ["imports"] | ["search", "rebuild"]) => false,
+        ("POST", ["imports"] | ["search", "rebuild"] | ["nodes", _, "external-references"]) => {
+            false
+        }
         ("POST", ["tasks", "handoff" | "provision"] | ["proposals"]) => true,
         ("POST", ["tasks", "provision", _, "revoke"]) => false,
         ("POST", ["proposals", _, "approve" | "reject"]) => false,
@@ -887,6 +895,7 @@ fn dispatch_with_context(
         ["nodes"] => operation.create_node(),
         ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
+        ["nodes", id, "external-references"] => operation.attach_external_reference(id),
         ["edges"] => operation.create_edge(),
         ["imports"] => operation.import(),
         ["imports", "rdf-stage", "checksum", "backfill"] => operation.backfill_rdf_checksum(),

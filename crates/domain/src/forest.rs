@@ -5,6 +5,7 @@ use tixology::Node;
 use crate::{
     Failure, Operation,
     authority::{APPEND, READ, WRITE},
+    external_references::validate_document,
     validate_id,
 };
 
@@ -182,6 +183,7 @@ impl Operation<'_> {
         task_id: Option<String>,
         lease_token: Option<String>,
     ) -> Result<Value, Failure> {
+        validate_document(&document)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
 
         let rows = self.query(
@@ -252,6 +254,11 @@ impl Operation<'_> {
                         content["title"] = json!(title);
                     }
                     if let Some(mut document) = input.document {
+                        if document.get("externalReferences")
+                            != content["document"].get("externalReferences")
+                        {
+                            validate_document(&document)?;
+                        }
                         self.strip_task_dependency_fields(id, &current.path, &mut document)?;
                         content["document"] = document;
                     }
@@ -296,6 +303,13 @@ impl Operation<'_> {
 
         let document = match input.document {
             Some(mut document) => {
+                if let Some(references) = document.get("externalReferences") {
+                    let previous: Value =
+                        serde_json::from_str(&current.document).map_err(|_| Failure::internal())?;
+                    if previous.get("externalReferences") != Some(references) {
+                        validate_document(&document)?;
+                    }
+                }
                 self.strip_task_dependency_fields(id, &node.path, &mut document)?;
                 document.to_string()
             }

@@ -385,6 +385,9 @@ enum Command {
     },
     /// Read a node by ID
     Read { id: String },
+    /// Attach or list references owned by a record
+    #[command(subcommand)]
+    Reference(claim_commands::ReferenceCommand),
     /// Delegate a capability using JSON from a file or standard input (-)
     Delegate { file: std::path::PathBuf },
     /// Atomically create, assign, and delegate access to a child task
@@ -808,6 +811,7 @@ impl Command {
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Ticket(_)
+            | Self::Reference(_)
             | Self::Credentials(_)
             | Self::Subagent(_)
             | Self::Approvals { .. }

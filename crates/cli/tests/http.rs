@@ -170,6 +170,133 @@ fn exchange_with_auth(
 
 const OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
 
+fn external_reference_cli(directory: &tempfile::TempDir) -> Command {
+    let mut command = cli();
+    command.current_dir(directory.path());
+    for key in [
+        "TIXOLOGY_IDENTITY_FILE",
+        "TIXOLOGY_PROFILE",
+        "TIXOLOGY_SESSION_CAPABILITY",
+        "TIXOLOGY_SESSION_INVENTORY",
+        "TIXOLOGY_SESSION_SOCKET",
+        "TIXOLOGY_SITE",
+        "TIXOLOGY_TURN_BINDING",
+    ] {
+        command.env_remove(key);
+    }
+    command
+}
+
+#[test]
+fn external_references_use_signed_record_routes_and_preserve_metadata() {
+    let directory = tempfile::tempdir().unwrap();
+    let reference = serde_json::json!({
+        "relation": "cites",
+        "target": "https://example.invalid/source",
+        "label": "Selected passage",
+        "versionUri": "urn:source:7",
+        "selector": {
+            "type": "text",
+            "rangeConvention": "zero-based-half-open",
+            "sourceVersion": "urn:source:7",
+            "value": "10:30"
+        },
+        "digest": {
+            "algorithm": "sha256",
+            "covers": "selectedPassage",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+    });
+    let result = serde_json::json!({
+        "version": 8,
+        "externalReferences": [reference]
+    });
+    let response_body = result.to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{response_body}",
+        response_body.len()
+    );
+    let input = serde_json::to_vec(&reference).unwrap();
+    let attach = serde_json::to_vec(&serde_json::json!({
+        "expectedVersion": 7,
+        "reference": reference
+    }))
+    .unwrap();
+    let output = exchange_with(
+        external_reference_cli(&directory),
+        &[
+            "reference",
+            "attach",
+            "task-1",
+            "--expected-version",
+            "7",
+            "-",
+        ],
+        &input,
+        "POST /projects/sample/nodes/task-1/external-references HTTP/1.1",
+        &attach,
+        &response,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        result
+    );
+
+    let output = exchange_with(
+        external_reference_cli(&directory),
+        &["reference", "list", "task-1"],
+        b"",
+        "GET /projects/sample/nodes/task-1/external-references HTTP/1.1",
+        b"",
+        &response,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        result
+    );
+}
+
+#[test]
+fn external_reference_attach_accepts_the_claim_revision_and_lease() {
+    let directory = tempfile::tempdir().unwrap();
+    let reference = serde_json::json!({
+        "relation": "relatedTo",
+        "target": "javascript:alert(1)",
+        "label": "Inert identifier"
+    });
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "leaseToken": "current-token",
+        "reference": reference,
+        "revision": 4
+    }))
+    .unwrap();
+    let mut command = external_reference_cli(&directory);
+    command.env("TIXOLOGY_LEASE_TOKEN", "  current-token\n");
+    let output = exchange_with(
+        command,
+        &["reference", "attach", "task-1", "--revision", "4", "-"],
+        &serde_json::to_vec(&reference).unwrap(),
+        "POST /projects/sample/nodes/task-1/external-references HTTP/1.1",
+        &payload,
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn public_key_needs_no_server() {
     let output = cli().arg("pubkey").output().unwrap();

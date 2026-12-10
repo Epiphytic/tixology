@@ -330,6 +330,7 @@ dependencies = [
 name = "tixology-ontology"
 version = "0.1.0"
 dependencies = [
+ "oxrdf",
  "oxrdfio",
  "serde",
  "serde_json",

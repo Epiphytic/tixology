@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use super::*;
+use crate::imports::rdf::EXTERNAL_REFERENCE_VOCAB;
 use crate::proposals::{Scopes, proposal_not_found};
 
 const REVIEW_TTL: i64 = 14 * 24 * 60 * 60;
@@ -176,6 +177,28 @@ impl Operation<'_> {
             || !self.proposal_paths_current(&pin)?
         {
             return Err(Failure::new(409, "proposal base revision conflict"));
+        }
+        // A pending proposal can predate the ownership check on submission.
+        // Use the local-reference set to bound the named subject lookups.
+        let attached = self.query(
+            "SELECT 1 FROM json_each(?1) node
+             CROSS JOIN rdf_assertions a
+             WHERE a.revision=?2 AND a.subject='<urn:tixology:node:' || ?3 || ':' || node.key || '>'
+             AND a.predicate >= ?4 AND a.predicate < ?5
+             UNION ALL
+             SELECT 1 FROM rdf_assertions a WHERE a.revision=?2
+             AND a.subject >= '<urn:tixology:project:' AND a.subject < '<urn:tixology:project;'
+             AND a.predicate >= ?4 AND a.predicate < ?5 LIMIT 1",
+            &[
+                json!(pin.references_by_id),
+                json!(pin.after_revision),
+                json!(self.project),
+                json!(EXTERNAL_REFERENCE_VOCAB),
+                json!("urn:tixology:external-reference;"),
+            ],
+        )?;
+        if !attached.is_empty() {
+            return Err(Failure::forbidden());
         }
         Ok(())
     }

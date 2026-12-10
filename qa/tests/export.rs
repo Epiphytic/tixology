@@ -233,3 +233,99 @@ fn formats_agree_on_selected_graph_and_directional_boundaries() {
         assert_eq!(actual, expected, "{format}");
     }
 }
+
+#[test]
+fn external_references_have_distinct_rdf_nodes_for_passages_and_origins() {
+    let p = Project::new();
+    p.bootstrap();
+    let target = "https://example.invalid/source";
+    for (id, start) in [("record-one", "17"), ("record-two", "41")] {
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({"id": id, "path": format!("/spec/{id}/"), "title": id, "document": {
+                "externalReferences": [{
+                    "relation": "cites", "target": target, "label": "Passage",
+                    "versionUri": "https://example.invalid/source/v1",
+                    "selector": {"type": "lines", "rangeConvention": "one-based-inclusive",
+                                 "sourceVersion": "https://example.invalid/source/v1", "value": start},
+                    "digest": {"algorithm": "sha-256", "covers": "selectedPassage", "value": "abcdef"}
+                }]
+            }})),
+            201,
+        );
+    }
+    let body = json!({"mode":"forest"}).to_string();
+    for (route, format) in [
+        ("/exports/turtle", RdfFormat::Turtle),
+        (
+            "/exports/jsonld",
+            RdfFormat::JsonLd {
+                profile: Default::default(),
+            },
+        ),
+    ] {
+        let header = p.signed(1, "POST", route, body.as_bytes());
+        let (status, output) = p.send("POST", route, body.as_bytes(), Some(&header));
+        assert_eq!(status, 200, "{output}");
+        let quads: Vec<Quad> = RdfParser::from_format(format)
+            .for_slice(output.as_bytes())
+            .collect::<Result<_, _>>()
+            .expect("failed to parse external references");
+        let property = |subject: &Term, name: &str| {
+            let predicate = format!("urn:tixology:external-reference:{name}");
+            quads
+                .iter()
+                .find(|quad| {
+                    Term::from(quad.subject.clone()) == *subject
+                        && quad.predicate.as_str() == predicate
+                })
+                .unwrap_or_else(|| panic!("missing external reference property {name}"))
+                .object
+                .clone()
+        };
+        let attached: Vec<_> = quads
+            .iter()
+            .filter(|quad| {
+                quad.predicate.as_str() == "urn:tixology:external-reference:externalReference"
+            })
+            .collect();
+        assert_eq!(attached.len(), 2, "{output}");
+        assert_ne!(attached[0].object, attached[1].object);
+        for attachment in attached {
+            let reference = &attachment.object;
+            let origin = named_subject(&attachment.subject);
+            assert!(matches!(reference, Term::BlankNode(_)));
+            assert_eq!(iri(&property(reference, "target")), target);
+            assert_eq!(literal(&property(reference, "relation")), "cites");
+            assert_eq!(literal(&property(reference, "label")), "Passage");
+            assert_eq!(
+                iri(&property(reference, "versionUri")),
+                "https://example.invalid/source/v1"
+            );
+            let selector = property(reference, "selector");
+            assert_eq!(literal(&property(&selector, "type")), "lines");
+            assert_eq!(
+                literal(&property(&selector, "rangeConvention")),
+                "one-based-inclusive"
+            );
+            assert_eq!(
+                iri(&property(&selector, "sourceVersion")),
+                "https://example.invalid/source/v1"
+            );
+            assert_eq!(
+                literal(&property(&selector, "value")),
+                if origin.ends_with(":record-one") {
+                    "17"
+                } else {
+                    "41"
+                }
+            );
+            let digest = property(reference, "digest");
+            assert_eq!(literal(&property(&digest, "algorithm")), "sha-256");
+            assert_eq!(literal(&property(&digest, "covers")), "selectedPassage");
+            assert_eq!(literal(&property(&digest, "value")), "abcdef");
+        }
+    }
+}

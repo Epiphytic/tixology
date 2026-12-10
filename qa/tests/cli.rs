@@ -349,3 +349,45 @@ fn cli_legacy_turtle_accepts_a_statement_above_the_part_limit() {
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["created"], 1);
 }
+
+#[test]
+fn cli_external_references_attach_and_list_before_import() {
+    let project = format!(
+        "cli-refs-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let run = |args: &[&str], input: &[u8]| rdf_cli(&project, args, input, 0).stdout;
+    run(&["bootstrap"], b"");
+    run(
+        &["request", "POST", "/nodes", "--json", "-"],
+        br#"{"id":"cli","path":"/task/cli/","title":"CLI work"}"#,
+    );
+    let references = [
+        json!({"relation":"trackedAs", "target":"https://issues.example.invalid/browse/OPS-42","label":"Jira"}),
+        json!({"relation":"relatedTo", "target":"https://app.asana.com/0/1/2","label":"Asana"}),
+        json!({"relation":"cites", "target":"urn:example:source","label":"Passage",
+            "versionUri":"urn:example:source:v1",
+            "selector":{"type":"line","rangeConvention":"inclusive","sourceVersion":"urn:example:source:v1","value":"4-7"}}),
+        json!({"relation":"references", "target":"javascript:example()", "label":"Literal identifier"}),
+    ];
+    for (index, reference) in references.iter().enumerate() {
+        let version = (index + 1).to_string();
+        run(
+            &[
+                "reference",
+                "attach",
+                "cli",
+                "--expected-version",
+                &version,
+                "-",
+            ],
+            reference.to_string().as_bytes(),
+        );
+    }
+    let listed: Value = serde_json::from_slice(&run(&["reference", "list", "cli"], b"")).unwrap();
+    assert_eq!(listed["externalReferences"], json!(references));
+    assert_eq!(listed["version"], 5);
+}

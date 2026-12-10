@@ -1698,3 +1698,99 @@ fn history_sources_reject_change_under_every_policy() {
         1
     );
 }
+
+#[test]
+fn external_references_round_trip_from_sources_and_cannot_be_attached_to_native_records() {
+    use sha2::{Digest, Sha256};
+    use std::{io::ErrorKind, net::TcpListener};
+
+    let sink = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_nonblocking(true).unwrap();
+    let target = format!("http://{}/source", sink.local_addr().unwrap());
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/spec/evidence/";
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"native", "path":"/spec/evidence/native/", "title":"Native ADR"})),
+        201,
+    );
+    let author_owned = r#"
+        @prefix ref: <urn:tixology:external-reference:> .
+        <urn:document> ref:externalReference [
+            ref:relation "cites" ;
+            ref:target <https://example.invalid/source> ;
+            ref:label "Passage" ;
+            ref:versionUri <https://example.invalid/v1> ;
+            ref:selector [ ref:type "lines" ; ref:rangeConvention "one-based-inclusive" ;
+                           ref:sourceVersion <https://example.invalid/v1> ; ref:value "17-22" ] ;
+            ref:digest [ ref:algorithm "sha-256" ; ref:covers "selectedPassage" ; ref:value "abcdef" ]
+        ] .
+    "#
+    .replace("https://example.invalid/source", &target);
+    let source = "bibliography";
+    let publish = |content, status| {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(envelope("turtle", destination, source, content)),
+            status,
+        )
+    };
+    publish(&author_owned, 200);
+    let project = p.0.rsplit('/').next().unwrap();
+    let attempted_change = author_owned.replace(
+        "<urn:document>",
+        &format!("<urn:tixology:node:{project}:native>"),
+    );
+    publish(&attempted_change, 403);
+
+    let part = format!(
+        "<urn:tixology:node:{project}:native> <urn:tixology:external-reference:externalReference> _:b0 .\n"
+    );
+    let mut manifest = b"TIXRDF11".to_vec();
+    manifest.extend(0u32.to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend((part.len() as u32).to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend(Sha256::digest(part.as_bytes()));
+    let manifest = manifest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let route = "/imports/rdf-stage";
+    let stage = p.check(
+        1,
+        "POST",
+        route,
+        Some(json!({
+            "destination": destination, "source": "attempt", "expected_version": 0,
+            "manifest": manifest
+        })),
+        200,
+    );
+    let stage = format!("{route}/{}", stage["id"].as_str().unwrap());
+    let upload = format!("{stage}/parts/0");
+    let header = p.signed(1, "POST", &upload, part.as_bytes());
+    let (status, output) = p.send("POST", &upload, part.as_bytes(), Some(&header));
+    assert_eq!(status, 200, "{output}");
+    validate_staged_rdf(&p, &stage, 403);
+
+    let route = "/exports/turtle";
+    let body = json!({"mode":"import", "destination":destination, "source":source}).to_string();
+    let header = p.signed(1, "POST", route, body.as_bytes());
+    let (status, output) = p.send("POST", route, body.as_bytes(), Some(&header));
+    assert_eq!(status, 200, "{output}");
+    assert_graph_eq(
+        parse(author_owned.as_bytes())
+            .unwrap()
+            .into_iter()
+            .collect(),
+        parse(output.as_bytes()).unwrap().into_iter().collect(),
+        "source-owned reference",
+    );
+    assert_eq!(sink.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}

@@ -57,7 +57,9 @@ tx:search a tx:Capability ;
 
 tx:serialization a tx:Capability ;
     rdfs:label "Equivalent YAML and RDF representations" ;
-    rdfs:comment "YAML carries flat nodes, edges and boundaries alongside the project key and optional metadata. JSON-LD and Turtle encode the same graph with stable project and node IRIs, directed predicates under urn:tixology:relation:, document values as rdf:JSON and versions as xsd:integer. Relative structural containment is materialized as contains. IRI components percent-encode UTF-8 bytes outside the ASCII unreserved set. Empty exports retain the project identity." ;
+    rdfs:comment "YAML carries flat nodes, edges and boundaries alongside the project key and optional metadata. JSON-LD and Turtle encode the same graph with stable project and node IRIs, directed predicates under urn:tixology:relation:, document values as rdf:JSON and versions as xsd:integer. Relative structural containment is materialized as contains. IRI components percent-encode UTF-8 bytes outside the ASCII unreserved set. Empty exports retain the project identity.",
+        "Turtle and JSON-LD use the urn:tixology:external-reference: vocabulary for external references. The externalReference predicate connects a record to one blank node for each reference. Each selector and digest has its own blank node. The target, versionUri and sourceVersion values are IRIs. The other field values are literals." ;
+    rdfs:seeAlso tx:externalRecordReferences ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs> ;
     tx:partOf tx:context ;
