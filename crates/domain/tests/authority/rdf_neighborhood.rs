@@ -281,3 +281,110 @@ fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
         .unwrap();
     assert_eq!(degree, 4096);
 }
+
+#[test]
+fn neighborhood_partition_page_excludes_hidden_metadata_without_reading_assertions() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("readable-a", "/task/readable/a/"),
+        ("readable-b", "/task/readable/b/"),
+        ("hidden", "/task/readable-sibling/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+    host.conn
+        .execute_batch(
+            "INSERT INTO rdf_index_revisions(id,destination,source)
+            VALUES('visible-source','/spec/repository/','module');
+         INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count)
+            VALUES(1,'visible-source','mixed',2),(2,'visible-source','allowed',2),
+                  (3,'visible-source','zero',0);
+         INSERT INTO rdf_neighborhood_requirements VALUES
+            (1,'readable-a'),(1,'hidden'),(2,'readable-a'),(2,'readable-b');
+         WITH RECURSIVE n(id) AS (VALUES(4) UNION ALL SELECT id+1 FROM n WHERE id<504)
+         INSERT INTO rdf_neighborhood_partitions
+            SELECT id,'visible-source',printf('hidden-%d',id),1 FROM n;
+         INSERT INTO rdf_neighborhood_requirements
+            SELECT id,'hidden' FROM rdf_neighborhood_partitions WHERE id>3;
+         INSERT INTO rdf_neighborhood_degree
+            SELECT 'visible-source',0,'<urn:root>',id,1 FROM rdf_neighborhood_partitions;
+         WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<20000)
+         INSERT INTO nodes(id,path,title)
+         SELECT printf('unrelated-%d',id),printf('/task/readable/unrelated-%d/',id),'Unrelated'
+         FROM n;",
+        )
+        .unwrap();
+    host.conn
+        .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read {
+                table_name: "rdf_assertions",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    let steps = Arc::new(AtomicUsize::new(0));
+    host.conn
+        .progress_handler(
+            1000,
+            Some({
+                let steps = Arc::clone(&steps);
+                move || steps.fetch_add(1, Ordering::Relaxed) >= 100
+            }),
+        )
+        .unwrap();
+    let page = |after: i64, bound: i64| {
+        steps.store(0, Ordering::Relaxed);
+        host.conn
+            .prepare(include_str!(
+                "../../src/imports/rdf_neighborhood_partitions.sql"
+            ))
+            .unwrap()
+            .query_map(
+                rusqlite::params![
+                    "visible-source",
+                    0,
+                    "<urn:root>",
+                    after,
+                    r#"[["/task/readable/","/task/readable0"]]"#,
+                    bound,
+                ],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    assert_eq!(page(0, 1), [2]);
+    assert_eq!(page(2, 1), [3]);
+    assert!(page(3, 1).is_empty());
+    assert_eq!(page(0, 257), [2, 3]);
+    let cost = steps.load(Ordering::Relaxed);
+    eprintln!(
+        "504 partitions, 20,000 unrelated readable nodes, {} SQLite VM steps maximum",
+        (cost + 1) * 1000,
+    );
+    host.conn
+        .execute(
+            "UPDATE nodes SET path='/task/outside/b/' WHERE id='readable-b'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(page(0, 257), [3]);
+}
