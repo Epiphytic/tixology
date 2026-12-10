@@ -48,17 +48,19 @@ tx:repositoryOntologyChecksumPublication a tx:Capability ;
         "Run the CLI preflight on the exact publication bytes. Check the raw SHA-256 and the packing manifest. Calculate the tix-rdf-committed-parts-v1 SHA-256 from the ordered part digests. Check the signed response for the destination, source, version, profile and verified state. The profile requires whole-project read authority.",
         "First publication writes missing sources and checks the signed commitments. For sharded history, build and verify the manifest and shards locally. Check each shard before publishing the manifest. For replay, check the locally generated manifest and each shard against the signed commitments. First publication and replay use neither Turtle export nor checksum part downloads. A matching source returns verified without a write.",
         "Use --expected-version 0 for an absent source. For mutable vocabulary and specification, pass the exact version from the signed checksum lookup as --expected-version. Use trust_import and an operation ID that includes the reviewed commit and that version. Accept a write only when signed metadata shows a newer version with the expected commitment. After a failed import, the same check can confirm a write whose response was lost.",
-        "Reject an immutable history checksum mismatch and keep the existing source. A legacy representation can have the same RDF graph and a different commitment. If the service keeps such a mutable source at its old version, report a checksum mismatch and require separate reconciliation. An unsupported checksum profile or an unverified binding stops publication for that source." ;
+        "If the packed commitment differs for /spec/repository/ source vocabulary, check the signed part list for the legacy inline format. Calculate the SHA-256 of the sorted N-Triples bytes from the reviewed vocabulary. If the single signed part digest equals this SHA-256, return verified. This check keeps the source version and transfers no graph payload.",
+        "If neither vocabulary commitment matches, use the mutable publication procedure. Reject an immutable history checksum mismatch. Keep the existing immutable source. An unsupported checksum profile or an unverified binding stops publication for that source." ;
     rdfs:seeAlso tx:committedRdfSourceChecksum,
         tx:explicitRdfSourceVersionPublication,
         tx:rdfPublicationPreflightV1,
         tx:repositoryHistorySnapshots,
-        tx:repositoryOntologyChecksumPublicationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/publish_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/repository_ontology_transport.py> ;
+        tx:repositoryOntologyChecksumPublicationChange,
+        tx:repositoryLegacyVocabularyChecksumChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/repository_ontology_transport.py>,
+        <https://github.com/Epiphytic/tixology/blob/f20aab96eeab4630584191f23e668e565bcd8fb7/deploy/cloudflare/publish_ontology.py#L305-L341> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/tests/test_publish_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/qa/repository_history_publication.py> .
+        <https://github.com/Epiphytic/tixology/blob/f20aab96eeab4630584191f23e668e565bcd8fb7/qa/repository_history_publication.py> .
 
 tx:repositoryOntologyModules a tx:Capability ;
     rdfs:label "Resolve repository ontology modules" ;
@@ -95,6 +97,7 @@ tx:repositoryOntologies a tx:Capability ;
     rdfs:label "Repository specification and history ontologies" ;
     rdfs:comment "Ontology work follows the repository cleanup instructions. Remove temporary worktrees and scratch artifacts when their last user finishes. Check them for uncommitted work and current or scheduled users, keep required evidence, and record any paths still in use together with their cleanup owners.",
         "The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. The publisher checks signed commitments. Compare the exported and checked-in graphs in a separate readback. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.",
+        "The publisher also checks the signed single-part commitment of legacy inline vocabulary. A matching commitment keeps the original vocabulary version.",
         "Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs." ;
     rdfs:seeAlso tx:concurrentOntologyMergePreview,
         tx:repositoryHistorySnapshots,
