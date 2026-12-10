@@ -379,6 +379,57 @@ fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
 }
 
 #[test]
+fn rdf_adjacent_retirement_batches_do_not_scan_the_rest_of_a_partition() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+    host.conn
+        .execute_batch(
+            "INSERT INTO rdf_index_revisions(id,destination,source)
+         VALUES('retired','/spec/repository/','retired');
+         INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count)
+         VALUES(1,'retired','[]',0);
+         WITH RECURSIVE terms(n) AS (
+             VALUES(1) UNION ALL SELECT n+1 FROM terms WHERE n<4096
+         )
+         INSERT INTO rdf_assertions(revision,subject,predicate,object)
+         SELECT 'retired',printf('<urn:subject:%04d>',n),'urn:link',printf('<urn:object:%04d>',n)
+         FROM terms;
+         UPDATE rdf_assertions SET neighborhood_partition=1 WHERE revision='retired';",
+        )
+        .unwrap();
+    let steps = Arc::new(AtomicUsize::new(0));
+    host.conn
+        .progress_handler(
+            1000,
+            Some({
+                let steps = Arc::clone(&steps);
+                move || steps.fetch_add(1, Ordering::Relaxed) >= 35
+            }),
+        )
+        .unwrap();
+    let count = host.conn.execute(
+        "DELETE FROM rdf_assertions WHERE revision='retired' AND (subject,predicate,object) IN (
+            SELECT subject,predicate,object FROM rdf_assertions WHERE revision='retired'
+            ORDER BY subject,predicate,object LIMIT 24
+         )",
+        [],
+    ).unwrap();
+    assert_eq!(count, 24);
+    eprintln!(
+        "24-row retirement from 4,096-row partition, {} SQLite VM steps maximum",
+        (steps.load(Ordering::Relaxed) + 1) * 1000
+    );
+}
+
+#[test]
 fn adjacency_sidecar_never_charges_hidden_partition_count_to_an_authorized_write() {
     let mut host = Host::new();
     host.bootstrap();

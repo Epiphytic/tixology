@@ -88,11 +88,17 @@ CREATE TRIGGER rdf_neighborhood_remove_assertion
 AFTER DELETE ON rdf_assertions WHEN OLD.neighborhood_partition IS NOT NULL
 BEGIN
     DELETE FROM rdf_neighborhood_degree
-    WHERE revision=OLD.revision AND partition=OLD.neighborhood_partition AND degree=1
-      AND ((direction=0 AND entity=OLD.subject) OR (direction=1 AND entity=OLD.object));
+    WHERE revision=OLD.revision AND direction=0 AND entity=OLD.subject
+      AND partition=OLD.neighborhood_partition AND degree=1;
+    DELETE FROM rdf_neighborhood_degree
+    WHERE revision=OLD.revision AND direction=1 AND entity=OLD.object
+      AND partition=OLD.neighborhood_partition AND degree=1;
     UPDATE rdf_neighborhood_degree SET degree=degree-1
-    WHERE revision=OLD.revision AND partition=OLD.neighborhood_partition
-      AND ((direction=0 AND entity=OLD.subject) OR (direction=1 AND entity=OLD.object));
+    WHERE revision=OLD.revision AND direction=0 AND entity=OLD.subject
+      AND partition=OLD.neighborhood_partition;
+    UPDATE rdf_neighborhood_degree SET degree=degree-1
+    WHERE revision=OLD.revision AND direction=1 AND entity=OLD.object
+      AND partition=OLD.neighborhood_partition;
     -- At most one partition and its three requirements are collected
     -- per assertion deleted by the existing bounded retired-index sweep.
     DELETE FROM rdf_neighborhood_partitions WHERE id=OLD.neighborhood_partition
