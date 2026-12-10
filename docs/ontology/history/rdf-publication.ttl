@@ -1150,8 +1150,8 @@ tx:rdfMirrorOperationsChange a tx:PullRequest ;
         commit:8570be75672e686ca5ccd60a111c30c210bdcc9b,
         commit:91f41399f373cd8f05e41aca6b64b108220af67f,
         commit:d264cea1486d651b657f8c26c585348ca2a0b2e2,
-        commit:91f41399f373cd8f05e41aca6b64b108220af67f,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-73931e5d1c314a996d076f935dba682c91374a0f9b247ce54f6e42838b90915b> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-73931e5d1c314a996d076f935dba682c91374a0f9b247ce54f6e42838b90915b>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-73931e5d1c314a996d076f935dba682c91374a0f9b247ce54f6e42838b90915b/detached-review> ;
     tx:follows tx:rdfMirrorDeliveryChange,
         tx:workflowStagedOntologyHoldResumeChange ;
     tx:verification "The GitHub merge receipt identifies head 91f41399f373cd8f05e41aca6b64b108220af67f. The head and merge commit have the same Git tree.",

@@ -7,7 +7,7 @@ tx:history tx:includes tx:dashboardCommandHistoryQualificationChange .
 
 tx:dashboardCommandHistoryQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): qualify signed command history across reconnect" ;
-    rdfs:comment "Draft PR 209 adds command history tests for Codex PTY launches, HTTP response loss, two successive tix and Chrome. The existing single-tix harness uses Dev by default.",
+    rdfs:comment "PR 209 adds command history tests for Codex PTY launches, HTTP response loss, two successive tix and Chrome. The existing single-tix harness uses Dev by default.",
         "The signed acceptance receipt for revision 2 identifies archive source 74060cb7b45dff6754fb12bf9986cb8b0cf6c793. The original harness has Git blob 6db06582fbfee85e4efbaecd120a59a135527f81. The archive bundle has SHA-256 696c91089178cfa662550cf0f55a73866248c9cce0422b9d73dbf8a7aaf91885.",
         "The draft product revision is efabfc831cd03717925b02a6b4e110869ecbac24 on PR base 488b6ba63c4d9ccf803e703968d31fd07490fa30. The loopback service uses revision d264cea1486d651b657f8c26c585348ca2a0b2e2. The fixture uses agent-turn 0.13.6 from the accepted source." ;
     tx:affects tx:agentActivityDashboardQualification,
@@ -26,7 +26,9 @@ tx:dashboardCommandHistoryQualificationChange a tx:PullRequest ;
     tx:follows tx:boundCodexCommandActivityChange,
         tx:dashboardCommandHistoryDisplayChange ;
     tx:number 209 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4e1172eab2eb8df560ec99c9819a328816bed795 ;
+    tx:mergedAt "2026-12-10T06:48:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/209> ;
     tx:verification "The disposable SQLite matrix added 4, 0, 1 and 4 command records for the enabled, disabled, SIGKILL and reconnect cases. The first tix kept nine records. The second tix received one record. Each tix used its own run IDs, event IDs and claim generation. The signed access checks denied six reads outside the permitted scope.",
         "The relay discarded three HTTP responses after commit. The outbox recovered the original receipt in 125 ms without duplicate event IDs. Tests with the socket close disabled or with records from the wrong tix failed as expected.",

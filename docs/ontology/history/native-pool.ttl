@@ -2412,6 +2412,46 @@ tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
         "pool-slot1-coordination-hold-host-exit-3e9f93ec",
         "pool-slot2-provider-capacity-lease-stopped-e2a94435" .
 
+tx:history tx:includes tx:nativePoolTerminalActivityReattachmentChange .
+
+tx:nativePoolTerminalActivityReattachmentChange a tx:PullRequest ;
+    tx:number 207 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/207> ;
+    rdfs:label "fix(pool): preserve terminal activity during held reattachment" ;
+    rdfs:comment "Draft PR 207 extends the isolated detached reassignment command. The first product commit 15dc4cd9a704650c5d0c67a7c4057042fd4699d4 has the PR 209 merge as its parent. The latest product content for the complete proof is at 2b8aece527c0aa492929222bdf5b7fdbd1dac2bb.",
+        "Signed incident turn 2236 records two undelivered run_end records at sequences 1640 and 2101 with reason action_stale_claim. These were the only nonaccepted records and there was no overflow. The two historical tix had signed completed status. The retained checkout was clean at the PR 199 merge. The installed prior binding and turn journal checks passed. The ordinary activity check failed. Signed turn 2231 records verification of the immutable hold receipt under the successor signer. The incident signer received HTTP 404 for that receipt.",
+        "The earlier candidate proposed a special immutable receipt check for historical accepted journal references. The signed cache continuity closeout shows completion. The exact product uses the installed ordinary turn journal settlement check for both recovery paths. The held path separately requires the immutable successor hold receipt and matching current views from both signers." ;
+    tx:affects tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor,
+        tx:repositoryOntologies ;
+    tx:evidence commit:4e1172eab2eb8df560ec99c9819a328816bed795,
+        commit:15dc4cd9a704650c5d0c67a7c4057042fd4699d4,
+        commit:0eb42eac58040811fc9e17ab72c660e5e48b5226,
+        commit:2b8aece527c0aa492929222bdf5b7fdbd1dac2bb,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/detached-review>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2230> ;
+    tx:follows tx:nativePoolDetachedSuccessorRecoveryChange,
+        tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
+        tx:rdfMirrorOperationsChange ;
+    tx:verification "The targeted test for different hold evidence in the retired signer's current view failed before the comparison was added. The final product patch against the PR 209 merge, excluding ontology files, has SHA-256 b8e017ca1cd1217bb163d1c938a66b4c67a692cbff5525441b9ac2e858a8dd1a.",
+        "The disposable native SQLite and CLI run passed 9 terminal activity tests and 12 detached reassignment tests. The tests include signed run history, receipt access by the successor, rejection after an evidence change, launch authorization and replay. The staged launcher consumed the authorization once, removed it from the worker environment and held the launch lock across exec. The native harness reported its stdout ResourceWarning.",
+        "The earlier staged runtime matched the rollback from the base installer. A second regression showed that this removed the previously installed detached operator and changed three other sources. The final installer saves a private checksummed source snapshot before changing files. The first-install and preinstalled-source fixtures restored all 12 and 13 original sources respectively, including modes and file presence. The suite also tested interrupted install and rollback, repeated installation, reservations and source drift. The ordinary guardian gate still rejects the undelivered records. Live keeper launch and operational qualification remain pending.",
+        "An independent review reproduced the first-page proof gap. Four new regressions failed before the fix. The final proof rejects incomplete pages and matches the complete local accepted event sequence to the signed page, including bindings and payloads. The disposable native test denied recovery after the server accepted a terminal write whose response was lost. The read-only live check matched 27 and 37 accepted actions and independently proved stale rows 1640 and 2101 absent from their signed histories." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_detached_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_terminal_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_detached_reassignment_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
+
+tx:keepTerminalActivityDuringDetachedHoldRecovery a tx:Decision ;
+    rdfs:label "Preserve terminal activity during isolated held recovery" ;
+    rdfs:comment "Keep the original checkout, journal and activity records. Use approved digests and signed completion and run-start evidence for every undelivered record in the held operator path. Use the ordinary turn journal settlement check. Keep the ordinary activity gate in force. Require launch authorization after the evidence recheck and allow the launcher to consume it once." ;
+    tx:affects tx:recoverNativeSlotAfterDetachedHold ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/integrations/native-pool/detached_reassignment.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2235> ;
+    tx:recordedIn tx:nativePoolTerminalActivityReattachmentChange .
+
 tx:history tx:includes tx:nativePoolSlotThreeIdleRecoveryDispositionChange .
 
 tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:PullRequest ;
