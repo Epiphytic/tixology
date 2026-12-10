@@ -12,6 +12,7 @@ use crate::{
 use super::build_dispatch::BuildStart;
 
 mod expiry;
+mod readback;
 mod renewals;
 mod reviews;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
@@ -581,18 +582,9 @@ impl Operation<'_> {
         if self.restricted_dispatch_grant(&grant)? {
             return Err(Failure::forbidden());
         }
-        let artifact = self.query(
-            "SELECT artifact.actor, artifact.sha256, artifact.event_id, enrollment.authority_lineage AS lineage
-             FROM workflow_working_artifacts artifact
-             JOIN workflow_working_role_events event ON event.task_id = artifact.task_id AND event.event_id = artifact.event_id
-             JOIN workflow_transition_receipts enrollment ON enrollment.task_id = artifact.task_id
-                  AND enrollment.work_revision = artifact.work_revision AND enrollment.digest = event.digest
-                  AND enrollment.transition = ?3 AND enrollment.actor = artifact.actor
-                  AND enrollment.authority_grant = event.grant_id
-             WHERE artifact.task_id = ?1 AND artifact.work_revision = ?2
-             ORDER BY event.sequence DESC LIMIT 1",
-            &[json!(binding.task), json!(binding.revision), json!(format!("{NS}enroll-transition"))],
-        )?.pop().ok_or_else(stale)?;
+        let artifact = self
+            .working_dispatch_artifact(&binding)?
+            .ok_or_else(stale)?;
         if artifact["event_id"] != input.artifact_event_id
             || artifact["sha256"] != input.artifact_sha256
         {
@@ -619,5 +611,22 @@ impl Operation<'_> {
         };
         self.select_working(&binding, &event, None, &[Evidence::CommittedArtifact], true)?;
         self.record_working(&binding, &event, false)
+    }
+    fn working_dispatch_artifact(
+        &self,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        Ok(self.query(
+            "SELECT artifact.actor, artifact.sha256, artifact.event_id, enrollment.authority_lineage AS lineage
+             FROM workflow_working_artifacts artifact
+             JOIN workflow_working_role_events event ON event.task_id = artifact.task_id AND event.event_id = artifact.event_id
+             JOIN workflow_transition_receipts enrollment ON enrollment.task_id = artifact.task_id
+                  AND enrollment.work_revision = artifact.work_revision AND enrollment.digest = event.digest
+                  AND enrollment.transition = ?3 AND enrollment.actor = artifact.actor
+                  AND enrollment.authority_grant = event.grant_id
+             WHERE artifact.task_id = ?1 AND artifact.work_revision = ?2
+             ORDER BY event.sequence DESC LIMIT 1",
+            &[json!(binding.task), json!(binding.revision), json!(format!("{NS}enroll-transition"))],
+        )?.pop())
     }
 }

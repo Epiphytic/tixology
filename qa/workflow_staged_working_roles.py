@@ -39,7 +39,7 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, prepare=None):
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, hints=False, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -62,6 +62,18 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2, "enrollment_grant_id": grant,
     }, actor=3)
+    def check_route(name, actor, route, sequence):
+        steps = send("GET", workflow, actor=actor)["steps"]
+        row = next(step for step in steps if step["transition"] == BUILD + f"{name}-transition")
+        assert row["unavailable"] is None and row["route"] == route.removeprefix(PROJECT), row
+        assert row["expected_sequence"] == sequence, row
+        return row
+
+    if hints:
+        claim_step = check_route("claim-build", 3, workflow + "/leases", 3)
+        assert claim_step["grant_id"] == grant and claim_step["expected_generation"] == 0
+        phase_steps = send("GET", workflow, actor=2)["steps"]
+        assert all("route" not in step for step in phase_steps)
     claim = {
         "idempotency_key": "builder-claim", "workflow_digest": DIGEST, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
@@ -79,6 +91,9 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         assert lease["sequence"] == 5 and lease["generation"] == 2
         assert send("POST", workflow + "/leases", claim, actor=3, raw=True) == claim_raw
     start_sequence = lease["sequence"] + 1
+    if hints:
+        start_step = check_route("start-build", 3, attempt + "/start", start_sequence)
+        assert start_step["lease_event_id"] == lease["event_id"] and start_step["lease_generation"] == lease["generation"]
     start = {**start_body(DIGEST, revision, grant, lease, "start"),
              "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
@@ -119,6 +134,9 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         assert send("POST", renewal_route, renewal, actor=3, raw=True) == renewed_raw
         send("POST", renewal_route, {**renewal, "lease_seconds": 190}, actor=3, status=409)
         send("POST", renewal_route, {**renewal, "idempotency_key": "old-expiration"}, actor=3, status=409)
+    if hints:
+        submit_step = check_route("submit", 3, attempt + "/events", start_sequence + 1)
+        assert submit_step["start_event_id"] == started["event_id"]
     patch = artifact(1)
     submit = {**commit_body(DIGEST, revision, grant, lease, patch, "commit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
@@ -129,6 +147,9 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     committed_raw = send("POST", attempt + "/events", submit, actor=3, raw=True)
     committed = json.loads(committed_raw)
     assert send("GET", workflow)["workflow"]["state"] == BUILD + "committed"
+    if hints:
+        step = check_route("dispatch-artifact", 2, attempt + "/dispatch", start_sequence + 2)
+        assert step["artifact_event_id"] == committed["event_id"] and step["artifact_sha256"] == patch["sha256"]
     dispatch = {**dispatch_body(DIGEST, revision, committed, patch, "dispatch"),
                 "expected_state": BUILD + "committed", "expected_sequence": start_sequence + 2}
     send("POST", attempt + "/dispatch", dispatch, actor=3, status=403)
@@ -193,13 +214,14 @@ def main():
     parser.add_argument("--reclaim", action="store_true")
     parser.add_argument("--renew", action="store_true")
     parser.add_argument("--expire", action="store_true")
+    parser.add_argument("--hints", action="store_true")
     args = parser.parse_args()
     if args.expire and (args.reclaim or args.renew or args.reviews):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
     def exercise(send):
-        if args.working or args.reviews or args.reclaim or args.renew or args.expire:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire)
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints)
         return stage_working_package(send)
     signer = build_signer()
     results = []
