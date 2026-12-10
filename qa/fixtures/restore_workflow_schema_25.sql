@@ -1,3 +1,8 @@
+-- Drop staged role guards before their ledger and referenced pin tables.
+DROP TRIGGER IF EXISTS workflow_staged_claim_pin_guard;
+DROP TRIGGER IF EXISTS workflow_staged_claim_legacy_key_guard;
+DROP TABLE IF EXISTS workflow_staged_role_events;
+DROP TABLE IF EXISTS workflow_staged_builder_leases;
 -- Remove committed RDF proofs before restoring the older source tables.
 DROP TRIGGER IF EXISTS rdf_indexed_bytes_inserted;
 DROP TRIGGER IF EXISTS rdf_indexed_part_removed;
