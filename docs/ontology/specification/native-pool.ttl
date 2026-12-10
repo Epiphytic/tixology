@@ -608,11 +608,11 @@ tx:nativePoolImplementationReviewerRegistration a tx:Capability ;
 
 tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
     rdfs:label "Verify the previous release before native pool checkout rollover" ;
-    rdfs:comment "A change of claim requires a clean checkout with no active Git operation. Before rollover to a different task, the launcher saves the operation ID, revision and checkout commit. A Git ref for the previous generation keeps the checkout commit.",
-        "A change of claim requires a clean worktree with no active Git operation. The launcher stops if the required evidence does not identify the worktree head.",
+    rdfs:comment "A change of claim requires a clean checkout with no active Git operation. The launcher stops if the required release and checkout evidence is missing or inconsistent.",
+        "A detached release can identify the current checkout commit or an independently verified isolated archive. The archive path has additional checks for the saved initial checkout, the incoming claim and the local journals.",
         "A new claim of the same task can keep the checkout commit. Signed status must show the new generation and the same signer. If there is a verified release receipt, the launcher saves the previous release in the new active record. If there is no release receipt, the launcher checks one retained binding, the saved checkout commit and the settled task journals. An incorrect release receipt stops the launcher.",
         "A saved expiry and reassignment checkpoint requires the signed reassignment checks. A detached release receipt cannot satisfy these checks. The launcher stops a new claim of the same task if this checkpoint applies.",
-        "For a different task, the launcher saves the verified operation ID, revision and worktree head before it fetches reviewed main. The rollover log records these values. A Git ref in refs/native-pool-releases for the previous generation keeps the checkout commit.",
+        "For a different task with an exact checkout release, the launcher saves the verified operation ID, revision and worktree head before it fetches reviewed main. The rollover log records these values. A Git ref in refs/native-pool-releases for the previous generation keeps the checkout commit.",
         "For a fresh installation on the earlier runtime, apply the expiry and reassignment patch first. Then apply the release receipt patch. An installation with the expiry and reassignment patch can apply the release receipt patch directly.",
         "For a new claim of the same task, the launcher keeps the checkout at its current commit. The signed task status must match the new claim generation and the previous signer. If the release receipt matches the checkout commit, the launcher saves its operation ID, revision, commit and generation under prior_release in active.json. A Git ref for the previous generation keeps the commit.",
         "If only the generic receipt patch is installed, the generic guardian can still start and use the existing signed completion checks. It refuses a detached restart before the receipt read if the regulated receipt module is missing.",
@@ -625,13 +625,13 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         "The launcher reads the signed release receipt for the saved operation ID. If there is no saved operation ID, it can read the receipt for the previous claim and generation. It then reads the receipt for that operation ID. The two receipt reads must give the same values.",
         "The native pool rollover patch reads a saved operation ID to get the exact release receipt. If there is no saved operation ID, it can find the release for the previous claim and generation. It then reads the receipt by operation ID and compares the two responses.",
         "The normal rollover installer also accepts the registered five-slot guardian after detached-reassignment and provider-capacity support have been installed. Forward installation and restoration preserve the reviewed source bytes and private file modes.",
-        "The receipt must match the previous task, signer, claim and generation. It must show a release at the recorded revision, if there is one. The review artifact or the checkpoint in the signed hold evidence must match the worktree head.",
-        "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.",
+        "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. For an exact checkout release, the review artifact or the checkpoint in the signed hold evidence must match the checkout commit.",
         "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
-        <https://github.com/Epiphytic/tixology/blob/d705e70f7135e3443afd5ada382b3065156d0508/docs/slot-3-idle-recovery.md>,
+        <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/slot-3-idle-recovery.md>,
         <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>,
         tx:detachedReleaseReceiptByClaim,
+        tx:nativePoolIsolatedReleaseRollover,
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeRetainedNativeCheckoutHost,
         tx:ordinaryDetachedWorkerHandoff,
@@ -645,6 +645,20 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_checkout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_rollover.py> .
+
+tx:nativePoolIsolatedReleaseRollover a tx:Capability ;
+    rdfs:label "Verify an isolated release before using a native pool checkout again" ;
+    rdfs:comment "When the signed review artifact is separate from the managed checkout, the launcher requires the exact awaiting_review release for the previous claim. The complete previous binding and saved initial HEAD must be available. The managed checkout must still be clean at that HEAD. The launcher checks for ignored and untracked files, submodule changes, Git index entries marked skip-worktree or assume-unchanged, and active Git operations.",
+        "One entry in the signed evidence must identify the expected Git bundle in the registered private archive, the reviewed commit and the SHA-256 digest. The launcher checks the bundle path, ownership, permissions, size and digest. It uses a temporary Git repository to verify that the bundle restores the exact reviewed commit and its objects. The managed repository receives no archived objects or release ref.",
+        "For a new claim of the same task, the signed intake for that claim must report recorded feedback for the same release operation, work revision, artifact head and submission evidence. The launcher keeps the managed checkout at its initial HEAD and records the verified archive in prior_release in the new active record.",
+        "For a different task, the incoming claim must already be assigned. The signed status must show the exact task, signer and live generation in its binding. The current signer must match both bindings. The incoming claim ID and generation must each differ from the previous claim. If the predecessor task is claimed, signed status must show a live claim with a different signer and generation from the previous claim. This path verifies the archive and claim evidence independently of intake feedback.",
+        "Both paths require settled claim and activity journals. Before rollover to a different task, the launcher checks these journals again and verifies that the signed claim, predecessor status, binding, active record and checkout still meet the requirements. Insufficient evidence stops the launcher before it changes the checkout.",
+        "Rollover to a different task preserves the previous managed HEAD under refs/native-pool and switches the checkout to reviewed main. The rollover log records the previous managed HEAD, the next task and the reviewed main commit. The log records the release operation, revision, generation, artifact head, bundle path and digest separately." ;
+    rdfs:seeAlso tx:detachedReviewFeedbackIntake,
+        tx:nativePoolIsolatedReleaseRolloverChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-isolated-release.patch> ;
+    tx:partOf tx:nativePoolRolloverReleaseReceipt ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_rollover.py> .
 
 tx:observeRetainedNativeCheckoutHost a tx:Capability ;
     rdfs:label "Verify a live native host in a retained checkout" ;

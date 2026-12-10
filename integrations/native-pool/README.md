@@ -484,6 +484,23 @@ is still claimed.
 The launcher stops if it cannot verify the checkout. It stops if the
 worktree has changes or if a Git operation is in progress.
 
+## Recover a release from an isolated checkout
+
+Install `rollover-isolated-release.patch` after the regulated receipt
+patch. For the generic runtime, also install the generic receipt patch.
+Check the isolated release patch on a private copy of the source files.
+Use the procedure below to stop the processes that use the runtime
+before you replace these files. Keep the original runtime files for
+rollback. Keep all existing slot records and checkpoint bundles.
+
+A worker can submit a review artifact from an isolated checkout. If the
+managed checkout is clean at its recorded initial commit, rollover can
+verify the exact signed artifact from the registered private archive.
+The launcher verifies the archive SHA-256 and Git commit in a temporary
+repository. It verifies the live successor claim and the delivery queues
+before it changes the managed checkout. A same-tix reclaim also requires
+signed review feedback for that artifact.
+
 ## Check the patches
 
 Put copies of the operator files in a private staging directory. Use
