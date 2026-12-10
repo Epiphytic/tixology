@@ -2,7 +2,7 @@ import transcript from "./geas-requests.json";
 
 export default {
   async test(_controller, env) {
-    for (const vector of transcript.requests) {
+    async function send(vector) {
       const request = new Request(transcript.origin + vector.target, {
         method: "POST",
         headers: {
@@ -22,6 +22,13 @@ export default {
         body,
         elapsed_ms: performance.now() - start,
       }));
+    }
+    if (transcript.parallel) {
+      await Promise.all(transcript.requests.map(send));
+    } else {
+      for (const vector of transcript.requests) {
+        await send(vector);
+      }
     }
   },
 };

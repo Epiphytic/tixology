@@ -1717,6 +1717,14 @@ fn staged_rdf_proposal_survives_receipt_gc_then_approves_once() {
     );
     assert_eq!(first["outcome"], "approved");
     assert_eq!(first["resulting_revisions"][0]["version"], 1);
+    let selector = json!({"destination":DEST,"source":"independent-pin","version":1});
+    let proof = host.invoke(ROOT, "POST", CHECKSUM, selector.clone(), 200);
+    assert_eq!(proof["state"], "verified");
+    let mut part = selector;
+    part["part"] = json!(0);
+    let payload = host.invoke(ROOT, "POST", CHECKSUM_PART, part, 200);
+    assert_eq!(payload["sha256"], proof["parts"][0]);
+    assert_eq!(payload["turtle"], "<urn:new> <urn:p> <urn:o> .\n");
     host.event = before_event;
     raw(
         &mut host,
@@ -1880,4 +1888,470 @@ fn staged_rdf_proposal_keeps_a_retired_inline_base_until_decision() {
             .unwrap(),
         0
     );
+}
+
+const CHECKSUM: &str = "/imports/rdf-stage/checksum";
+const CHECKSUM_PROFILE: &str = "tix-rdf-committed-parts-v1";
+const CHECKSUM_PART: &str = "/imports/rdf-stage/checksum/part";
+const CHECKSUM_BACKFILL: &str = "/imports/rdf-stage/checksum/backfill";
+const GRAPH: &str = "<urn:s> <urn:p> <urn:o> .\n";
+const GRAPH_PART: &str = "e10810789d82e674d8aa3bb4448aaaf3398ff7e93a37a39eec78eaa36b1fd719";
+const GRAPH_DIGEST: &str = "daece7a36caf0acd757453a9e2bf51319e2dfaae8749e98480df9c146e129e34";
+
+#[test]
+fn committed_checksum_is_available_only_after_publish_and_reads_no_payload_columns() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let mut host = Host::new();
+    host.bootstrap();
+    let binding = json!({"destination":DEST,"source":"checksum"});
+    assert_eq!(
+        host.invoke(ROOT, "GET", BASE, Value::Null, 200)["source_checksum"]["profile"],
+        CHECKSUM_PROFILE
+    );
+    assert!(tixology::is_read_only("POST", CHECKSUM));
+    assert!(tixology::is_read_only("POST", CHECKSUM_PART));
+    assert!(!tixology::is_read_only("POST", CHECKSUM_BACKFILL));
+
+    let (manifest, parts) = packed(GRAPH);
+    let mut begin = binding.clone();
+    begin["expected_version"] = json!(0);
+    begin["manifest"] = json!(manifest);
+    let stage = upload(&mut host, ROOT, begin, parts);
+    host.invoke(ROOT, "POST", CHECKSUM, binding.clone(), 404);
+    validate(&mut host, ROOT, &stage);
+    host.invoke(ROOT, "POST", CHECKSUM, binding.clone(), 404);
+    let commit = format!("{stage}/commit");
+    let first = host.invoke(ROOT, "POST", &commit, Value::Null, 200);
+    assert_eq!(host.invoke(ROOT, "POST", &commit, Value::Null, 200), first);
+
+    let deny_payload = |ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Read {
+            table_name: "rdf_assertions",
+            ..
+        }
+        | AuthAction::Read {
+            table_name: "import_graphs",
+            column_name: "document",
+        }
+        | AuthAction::Read {
+            table_name:
+                "rdf_part_content"
+                | "rdf_publication_parts"
+                | "rdf_transfer_payload_parts"
+                | "rdf_stage_parts",
+            column_name: "turtle",
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    host.conn.authorizer(Some(deny_payload)).unwrap();
+    let request = Request {
+        method: "POST".into(),
+        route: CHECKSUM.into(),
+        body: serde_json::to_vec(&binding).unwrap(),
+        principal: ROOT.into(),
+        operator: OP.into(),
+        event_id: "0".repeat(64),
+        valid_until: host.now + 60,
+        now: host.now,
+    };
+    let profile = Cell::new((0, 0));
+    let started = std::time::Instant::now();
+    let db = Sql(&host.conn, Some(&profile));
+    let proof = dispatch(&db, &request).unwrap().body;
+    for _ in 1..12 {
+        assert_eq!(dispatch(&db, &request).unwrap().body, proof);
+    }
+    let (queries, steps) = profile.get();
+    eprintln!(
+        "checksum lookup: {} response bytes, 0 RDF payload reads, {} SQL statements, {} SQLite VM steps, {:.3} ms average (12 checks)",
+        serde_json::to_vec(&proof).unwrap().len(),
+        queries / 12,
+        steps / 12,
+        started.elapsed().as_secs_f64() * 1_000.0 / 12.0
+    );
+
+    assert_eq!(
+        proof,
+        json!({"destination":DEST,"source":"checksum","version":1,"profile":CHECKSUM_PROFILE,
+               "state":"verified","sha256":GRAPH_DIGEST,"parts":[GRAPH_PART]})
+    );
+    let mut selector = proof;
+    selector
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| matches!(key.as_str(), "destination" | "source" | "version"));
+    selector["part"] = json!(0);
+    host.conn
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    let part = host.invoke(ROOT, "POST", CHECKSUM_PART, selector, 200);
+    assert_eq!(part["turtle"], GRAPH);
+    assert_eq!(part["sha256"], GRAPH_PART);
+}
+
+#[test]
+fn checksum_backfill_is_pinned_and_legacy_writer_can_replace_the_head() {
+    let mut host = Host::version_three();
+    for migration in &MIGRATIONS[3..55] {
+        host.conn.execute_batch(migration).unwrap();
+    }
+    host.conn.execute(
+        "INSERT INTO import_graphs(destination,source,document,staged) VALUES (?1,'legacy-checksum',?2,0)",
+        [DEST, GRAPH],
+    ).unwrap();
+    for migration in &MIGRATIONS[55..] {
+        host.conn.execute_batch(migration).unwrap();
+    }
+    host.bootstrap();
+    let first = json!({"destination":DEST,"source":"legacy-checksum","version":1});
+    let pending = host.invoke(ROOT, "POST", CHECKSUM, first.clone(), 200);
+    assert_eq!(pending["state"], "unverified");
+    assert!(pending.get("sha256").is_none());
+    let ready = host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, first.clone(), 200);
+    assert_eq!(ready["sha256"], GRAPH_DIGEST);
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, first.clone(), 200),
+        ready
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":DEST,"source":"legacy-checksum","format":"turtle","policy":"trust_import",
+            "content":"<urn:s> <urn:p> <urn:new> .\n",
+        }),
+        200,
+    );
+    host.invoke(ROOT, "POST", CHECKSUM, first.clone(), 404);
+    host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, first, 404);
+    let head = host.invoke(
+        ROOT,
+        "POST",
+        CHECKSUM,
+        json!({"destination":DEST,"source":"legacy-checksum"}),
+        200,
+    );
+    assert_eq!(head["version"], 2);
+    assert_eq!(
+        head["sha256"],
+        "21ab50673609fd742a27871cc1aa3709963c985b0ef79aca6b9830544185b077"
+    );
+}
+
+#[test]
+fn checksum_scope_denies_existence_queries_before_and_after_a_hidden_change() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("checksum-reader", "root-spec", CHILD, DEST, &["read"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"hidden","path":"/task/hidden/","title":"Hidden"}),
+        201,
+    );
+    let selector = json!({"destination":DEST,"source":"private-checksum"});
+    let missing = host.invoke(CHILD, "POST", CHECKSUM, selector.clone(), 404);
+    for content in [
+        GRAPH,
+        "<urn:s> <urn:p> <urn:tixology:node:alpha:hidden> .\n",
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/imports",
+            json!({
+                "destination":DEST,"source":"private-checksum","format":"turtle",
+                "content":content,"policy":"trust_import",
+            }),
+            200,
+        );
+        assert_eq!(
+            host.invoke(CHILD, "POST", CHECKSUM, selector.clone(), 404),
+            missing
+        );
+        assert_eq!(
+            host.invoke(ROOT, "POST", CHECKSUM, selector.clone(), 200)["state"],
+            "verified"
+        );
+    }
+    host.conn
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF; DELETE FROM nodes WHERE id='hidden'; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", CHECKSUM, selector, 404);
+}
+
+#[test]
+fn tampered_durable_stage_part_cannot_become_a_committed_checksum() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed(GRAPH);
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":"tampered-checksum","expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    host.conn
+        .execute(
+            "UPDATE rdf_part_content SET turtle=?1 WHERE digest=?2",
+            ["<urn:s> <urn:p> <urn:x> .\n", GRAPH_PART],
+        )
+        .unwrap();
+    validation_failure(&mut host, &stage, 409);
+    host.invoke(
+        ROOT,
+        "POST",
+        CHECKSUM,
+        json!({"destination":DEST,"source":"tampered-checksum"}),
+        404,
+    );
+}
+
+#[test]
+fn stage_transport_change_after_validation_requires_revalidation() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed(GRAPH);
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":"late-tamper","expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    validate(&mut host, ROOT, &stage);
+    host.conn
+        .execute(
+            "UPDATE rdf_part_content SET turtle=?1 WHERE digest=?2",
+            ["<urn:s> <urn:p> <urn:x> .\n", GRAPH_PART],
+        )
+        .unwrap();
+    host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 409);
+    host.invoke(
+        ROOT,
+        "POST",
+        CHECKSUM,
+        json!({"destination":DEST,"source":"late-tamper"}),
+        404,
+    );
+}
+
+#[test]
+fn legacy_archives_advance_one_part_and_detect_corruption_after_backfill() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn.execute(
+        "INSERT INTO rdf_publications(destination,source,version,bytes,parts,links,published_at)
+         VALUES(?1,'old-archive',1,?2,2,'[]',0)",
+        rusqlite::params![DEST, (GRAPH.len() * 2) as i64],
+    ).unwrap();
+    for part in 0..2 {
+        host.conn
+            .execute(
+                "INSERT INTO rdf_publication_parts VALUES(?1,'old-archive',1,?2,?3)",
+                rusqlite::params![DEST, part, GRAPH],
+            )
+            .unwrap();
+    }
+    let selector = json!({"destination":DEST,"source":"old-archive","version":1});
+    let unverified = host.invoke(ROOT, "POST", CHECKSUM, selector.clone(), 200);
+    assert_eq!(unverified["state"], "unverified");
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, selector.clone(), 200),
+        unverified
+    );
+    let proof = host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, selector.clone(), 200);
+    assert_eq!(proof["parts"], json!([GRAPH_PART, GRAPH_PART]));
+    let mut second_part = selector.clone();
+    second_part["part"] = json!(1);
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM_PART, second_part.clone(), 200)["turtle"],
+        GRAPH
+    );
+    host.conn
+        .execute(
+            "UPDATE rdf_publication_parts SET turtle=?1 WHERE source='old-archive' AND part=1",
+            ["<urn:s> <urn:p> <urn:x> .\n"],
+        )
+        .unwrap();
+    assert_eq!(host.invoke(ROOT, "POST", CHECKSUM, selector, 200), proof);
+    host.invoke(ROOT, "POST", CHECKSUM_PART, second_part, 409);
+}
+
+#[test]
+fn staged_checksum_is_committed_when_the_index_quota_forces_prepared_payloads() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute(
+            "INSERT INTO rdf_index_revisions(id,destination,source,bytes,assertions)
+         VALUES('full',?1,'quota',134217728,262144)",
+            [DEST],
+        )
+        .unwrap();
+    let (manifest, parts) = packed(GRAPH);
+    let mut selector = json!({"destination":DEST,"source":"prepared"});
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":"prepared","expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    validate(&mut host, ROOT, &stage);
+    host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 200);
+    assert_eq!(host.conn.query_row(
+        "SELECT count(*) FROM rdf_publications WHERE source='prepared' AND payload_stage IS NOT NULL",
+        [], |row| row.get::<_, i64>(0),
+    ).unwrap(), 1);
+    let proof = host.invoke(ROOT, "POST", CHECKSUM, selector.clone(), 200);
+    assert_eq!(proof["sha256"], GRAPH_DIGEST);
+    selector["version"] = json!(1);
+    selector["part"] = json!(0);
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM_PART, selector, 200)["turtle"],
+        GRAPH
+    );
+}
+
+#[test]
+fn inline_checksum_cannot_be_reissued_for_different_bytes_at_the_same_version() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":DEST,"source":"inline-tamper","format":"turtle","content":GRAPH,
+        }),
+        200,
+    );
+    let selector = json!({"destination":DEST,"source":"inline-tamper","version":1});
+    let committed = host.invoke(ROOT, "POST", CHECKSUM, selector.clone(), 200);
+    host.conn
+        .execute(
+            "UPDATE import_graphs SET document=?1 WHERE source='inline-tamper'",
+            ["<urn:s> <urn:p> <urn:x> .\n"],
+        )
+        .unwrap();
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, selector.clone(), 200),
+        committed
+    );
+    let mut part = selector;
+    part["part"] = json!(0);
+    host.invoke(ROOT, "POST", CHECKSUM_PART, part, 409);
+}
+
+#[test]
+fn inline_legacy_checksum_cannot_bypass_a_verified_index() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":DEST,"source":"legacy-index","format":"turtle","content":GRAPH,
+        }),
+        200,
+    );
+    // Keep the verified index, but remove the checksum to simulate an old
+    // installation whose inline document has diverged from that index.
+    host.conn
+        .execute_batch(
+            "DELETE FROM rdf_committed_proofs WHERE source='legacy-index';
+         UPDATE import_graphs SET document='<urn:s> <urn:p> <urn:x> .' || char(10)
+         WHERE source='legacy-index';",
+        )
+        .unwrap();
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT count(*) FROM rdf_index_revisions WHERE source='legacy-index' AND ready=1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        1
+    );
+    let selector = json!({"destination":DEST,"source":"legacy-index","version":1});
+    host.invoke(ROOT, "POST", CHECKSUM_BACKFILL, selector.clone(), 409);
+    assert_eq!(
+        host.invoke(ROOT, "POST", CHECKSUM, selector, 200)["state"],
+        "unverified"
+    );
+}
+
+#[test]
+fn prepared_payload_replacement_fences_a_ready_stage() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute(
+            "INSERT INTO rdf_index_revisions(id,destination,source,bytes,assertions)
+         VALUES('full',?1,'quota',134217728,262144)",
+            [DEST],
+        )
+        .unwrap();
+    let (manifest, parts) = packed(GRAPH);
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":"replace-prepared","expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    validate(&mut host, ROOT, &stage);
+    host.conn.execute(
+        "INSERT OR REPLACE INTO rdf_transfer_payload_parts(stage_id,part,turtle) VALUES(?1,0,?2)",
+        [stage.strip_prefix("/imports/rdf-stage/").unwrap(), "<urn:s> <urn:p> <urn:x> .\n"],
+    ).unwrap();
+    host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 409);
+}
+
+#[test]
+fn indexed_part_replacement_fences_an_in_progress_stage() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed(GRAPH);
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({
+            "destination":DEST,"source":"replace-indexed","expected_version":0,"manifest":manifest,
+        }),
+        parts,
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            host.invoke(ROOT, "POST", &format!("{stage}/advance"), Value::Null, 200)["validated"],
+            false
+        );
+    }
+    host.conn
+        .execute(
+            "INSERT OR REPLACE INTO rdf_part_content(digest,turtle) VALUES(?1,?2)",
+            [GRAPH_PART, "<urn:s> <urn:p> <urn:x> .\n"],
+        )
+        .unwrap();
+    validation_failure(&mut host, &stage, 409);
+    host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 409);
 }

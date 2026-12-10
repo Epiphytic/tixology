@@ -172,6 +172,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0054_workflow_lifecycle_staged_admissions.sql"),
     include_str!("../../../migrations/0055_rdf_validation_generation.sql"),
     include_str!("../../../migrations/0056_rdf_proposal_pins.sql"),
+    include_str!("../../../migrations/0057_rdf_committed_proofs.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -799,6 +800,17 @@ fn dispatch_with_context(
                 .rdf_stage_version()
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["imports", "rdf-stage", "checksum"]) if req.route == path => {
+            return operation
+                .rdf_checksum()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["imports", "rdf-stage", "checksum", "part"]) if req.route == path => {
+            return operation
+                .rdf_checksum_part()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["imports", "rdf-stage", "checksum", "backfill"]) if req.route == path => false,
         ("POST", ["imports", "rdf-stage", "read"]) if req.route == path => {
             return operation
                 .read_rdf_publication_part()
@@ -859,6 +871,7 @@ fn dispatch_with_context(
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
         ["imports"] => operation.import(),
+        ["imports", "rdf-stage", "checksum", "backfill"] => operation.backfill_rdf_checksum(),
         ["imports", "rdf-stage"] => operation.begin_rdf_stage(),
         ["imports", "rdf-stage", id, "parts", part] => operation.put_rdf_stage_part(id, part),
         ["imports", "rdf-stage", id, "advance"] => operation.advance_rdf_stage(id),

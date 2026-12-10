@@ -206,20 +206,9 @@ impl Operation<'_> {
                 .ok_or_else(invalid)?;
             let chunk =
                 decode_chunk(row["chunk"].as_str().ok_or_else(invalid)?).ok_or_else(invalid)?;
-            let end = chunk
-                .iter()
-                .enumerate()
-                .filter(|(_, byte)| **byte == b'\n')
-                .take(MAX_PART_STATEMENTS)
-                .last()
-                .map_or(0, |(index, _)| index + 1);
-            if end == 0 && !chunk.is_empty() {
-                return Err(Failure::new(
-                    413,
-                    "RDF backfill statement exceeds part limit",
-                ));
-            }
-            let content = String::from_utf8(chunk[..end].to_vec()).map_err(|_| invalid())?;
+            let part = inline_backfill_part(&chunk)?;
+            let end = part.len();
+            let content = String::from_utf8(part.to_vec()).map_err(|_| invalid())?;
             (
                 content,
                 row["bytes"].as_u64() == Some((work.byte_offset + end) as u64),
@@ -275,7 +264,25 @@ impl Operation<'_> {
     }
 }
 
-fn decode_chunk(encoded: &str) -> Option<Vec<u8>> {
+pub(super) fn inline_backfill_part(remaining: &[u8]) -> Result<&[u8], Failure> {
+    let window = &remaining[..remaining.len().min(MAX_PART_BYTES)];
+    let end = window
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'\n')
+        .take(MAX_PART_STATEMENTS)
+        .last()
+        .map_or(0, |(index, _)| index + 1);
+    if end == 0 && !window.is_empty() {
+        return Err(Failure::new(
+            413,
+            "RDF backfill statement exceeds part limit",
+        ));
+    }
+    Ok(&window[..end])
+}
+
+pub(super) fn decode_chunk(encoded: &str) -> Option<Vec<u8>> {
     encoded
         .as_bytes()
         .chunks(2)
