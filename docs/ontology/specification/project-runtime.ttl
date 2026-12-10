@@ -49,7 +49,8 @@ tx:migrations a tx:Capability ;
         "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots, deletion markers and withdrawal markers after the staged working-role ledger. The schema pins staged snapshots and requires each withdrawal marker to have zero bytes and no publication pin.",
         "Version 62 adds staged working-role rework after RDF mirror capture. The migration adds immutable replacement bindings and enrollment records. It calculates the current enrollment, rejection round and lease retirement from recorded evidence. It adds guards for the exact grant, rejection and artifact. The migration retains the earlier pin, review, lease and artifact records.",
         "Version 63 adds linked claim context, exact inline RDF archive pins and link coverage records. Both hosts install it after schema 62. The upgrade keeps existing inline revision pins readable. A schema 62 host rejects a schema 63 database. To rewind, restore a schema 62 backup and use its corresponding host.",
-        "The production migration sequence ends at version 63. A disposable mirror-fixture build applies provisional migration 0064 outside that sequence. It requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The migration adds delivery checkpoints and a field for the accepting identity. It leaves the recorded schema version at 63." ;
+        "Version 64 adds the staged ontology review resume edge and its insert guard. It uses a view to join the recorded expiry to the original review lease and artifact. Both hosts install version 64 in default builds. The upgrade preserves the existing hold, pin, work revision, receipts and artifact. The signed resume route requires the workflow-role-preview build.",
+        "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. It requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. It leaves the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
         tx:linkedOntologyIntake,
@@ -69,6 +70,7 @@ tx:migrations a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowRuntimePinning,
+        tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
@@ -125,10 +127,13 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql>,
         <https://github.com/Epiphytic/tixology/blob/7471b324f99bb91180113eca35f0f8f3b9f1ba4d/migrations/0062_workflow_working_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql>,
-        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/0064_workflow_working_ontology_resume.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/provisional/rdf_mirror_delivery_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/fixtures/restore_workflow_schema_25.sql>,

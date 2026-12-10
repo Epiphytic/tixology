@@ -413,7 +413,7 @@ tx:rdfMirrorDelivery a tx:Capability ;
         "The publisher refreshes deployment authority and checks the publishing identity's current binding scope and graph read authority before sending RDF bytes. If scope authority is absent or a queued snapshot is unreadable or unavailable, the publisher records a diagnostic. The diagnostic excludes credentials and RDF content. The blocked event and each later event stay in the queue, including a later withdrawal. Restore access to retry the event. RDF reads and writes can continue while a GitHub request is pending.",
         "The native host scans configured project databases at startup and at intervals. On the Worker, the Durable Object schedules its next alarm before sending GitHub requests. Both hosts send requests outside the project write transaction. Each pass processes up to eight events per binding. Both hosts resume delivery from the project database after restart.",
         "A baseline uses one mutation for up to 1,024 sources. Each event has a 4 MiB charge limit. The binding quota for retained data is 16 MiB. If a baseline exceeds the event limit, bind returns HTTP 429. If a later event exceeds the limit, the RDF write continues and capture stops at the last captured sequence. The request uses base64 for new files. Each request has a 10-second timeout. If a request fails, the event stays queued and the publisher checks the branch head before it retries.",
-        "Delivery is available only in disposable mirror-fixture builds. Provisional migration 0064 applies only to a fresh project database with an explicit TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL of the form http://127.0.0.1:PORT/graphql. Set TIXOLOGY_GITHUB_MIRROR_TARGETS to supply the fixture targets. Both hosts use fixture tokens. A target must match the binding project, repository and branch. The ordinary migration sequence ends at schema 63. The fixture retains that schema version." ;
+        "Delivery is available only in disposable mirror-fixture builds. The fixture applies rdf_mirror_delivery_fixture.sql only to a fresh project database with an explicit TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL of the form http://127.0.0.1:PORT/graphql. Set TIXOLOGY_GITHUB_MIRROR_TARGETS to supply the fixture targets. Both hosts use fixture tokens. A target must match the binding project, repository and branch. The fixture SQL is outside the production migration sequence and leaves the installed schema version unchanged." ;
     rdfs:seeAlso tx:migrations,
         tx:rdfMirrorDeliveryChange,
         tx:runtime ;
@@ -424,8 +424,8 @@ tx:rdfMirrorDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/worker/src/mirror.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/provisional/rdf_mirror_delivery_fixture.sql> ;
     tx:partOf tx:rdfMirrorCapture ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/qa/rdf_mirror_delivery.py> .

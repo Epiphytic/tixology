@@ -238,14 +238,14 @@ def resume_due_without_prior_alarm(host, options, signer, digest):
         assert resolution[:3] == ("expired_unconfirmed", lease["generation"], lease["expires_at"])
 
 
-def cli_hold(cli, origin, directory, actor, *args):
+def cli_hold(cli, origin, directory, actor, *args, project=PROJECT):
     env = {
         **os.environ, "TIXOLOGY_SECRET_KEY": f"{actor:064x}",
         "XDG_CONFIG_HOME": str(directory / "cli-config"),
         "XDG_STATE_HOME": str(directory / "cli-state"),
     }
     proc = subprocess.run(
-        [str(cli), "--origin", origin, "--project", PROJECT.rsplit("/", 1)[-1], "workflow", *args],
+        [str(cli), "--origin", origin, "--project", project.rsplit("/", 1)[-1], "workflow", *args],
         env=env, cwd=directory, capture_output=True, text=True, timeout=20,
     )
     assert proc.returncode == 0, proc

@@ -10,6 +10,7 @@ use crate::{
 
 use super::{
     BUILDER, NS,
+    resume::{HELD_STAGE, RESUME_NAME},
     reviews::{ReviewWitness, Stage},
 };
 
@@ -32,6 +33,9 @@ impl Operation<'_> {
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
             Some("rework-enrollment") if self.working_rework_schema()? => {
                 ("enroll-rework", "attempts/1/enroll")
+            }
+            Some(HELD_STAGE) if self.working_ontology_resume_schema()? => {
+                (RESUME_NAME, "working-role-resume")
             }
             _ => return Ok(()),
         };
@@ -89,7 +93,16 @@ impl Operation<'_> {
             else {
                 continue;
             };
-            if name == "enroll-rework" {
+            if name == RESUME_NAME {
+                let Some(witness) = self.working_resume_step_witness(node, &binding, sequence)?
+                else {
+                    step["unavailable"] = json!("independent_hold_controller_required");
+                    continue;
+                };
+                step.as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .extend(witness);
+            } else if name == "enroll-rework" {
                 let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
                     step["unavailable"] = json!("replacement_enrollment_required");
                     continue;

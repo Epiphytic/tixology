@@ -10,6 +10,9 @@ use serde::Deserialize;
 use crate::{Method, Request, Result, json, validate_id};
 
 pub(super) const DIGEST: &str = "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582";
+const WORKING_DIGEST: &str = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
+const ONTOLOGY_UNCONFIRMED: &str =
+    "https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-unconfirmed";
 const MAX_CHECKPOINT_JSON_BYTES: u64 = 6 * 32 * 1024 + 4096;
 
 #[derive(Args)]
@@ -105,6 +108,21 @@ pub(super) enum Command {
         hold: Hold,
         #[command(flatten)]
         controller: Controller,
+    },
+    /// Resume an unconfirmed ontology review hold using the scoped workflow status fields
+    ResumeOntology {
+        #[arg(long)]
+        task: String,
+        #[command(flatten)]
+        controller: Controller,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+        expected_sequence: u64,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+        lease_generation: u64,
+        #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
+        hold_event: String,
+        #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
+        artifact_event: String,
     },
     /// Read a stored checkpoint from the project
     Checkpoint {
@@ -203,6 +221,24 @@ impl Command {
                 hold.route("resume")?,
                 body(controller.mutation, "hold_grant_id", controller.hold_grant)?,
             ),
+            Self::ResumeOntology {
+                task,
+                controller,
+                expected_sequence,
+                lease_generation,
+                hold_event,
+                artifact_event,
+            } => {
+                validate_id(&task)?;
+                let mut body = body(controller.mutation, "hold_grant_id", controller.hold_grant)?;
+                body["workflow_digest"] = json!(WORKING_DIGEST);
+                body["expected_state"] = json!(ONTOLOGY_UNCONFIRMED);
+                body["expected_sequence"] = json!(expected_sequence);
+                body["lease_generation"] = json!(lease_generation);
+                body["hold_event_id"] = json!(hold_event);
+                body["artifact_event_id"] = json!(artifact_event);
+                post(format!("/tasks/{task}/workflow/working-role-resume"), body)
+            }
             Self::Checkpoint { hold } => {
                 Ok(Request::new(Method::GET, hold.route("checkpoint")?, None))
             }
