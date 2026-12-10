@@ -226,6 +226,134 @@ mod preview {
     }
 
     #[test]
+    fn staged_unconfirmed_builder_hold_resumes_to_a_fresh_claim() {
+        let package = Package::parse_turtle(WORKING_PREVIEW).unwrap();
+        let held = iri("builder-hold-unconfirmed");
+        let ready = iri("ready");
+        let controller = iri("hold-controller");
+        let resume = iri("resume-builder-hold");
+        let claim = iri("claim-build");
+        let proof = [Evidence::ResolvedHold].into();
+        let requests = BTreeSet::new();
+        let no_evidence = BTreeSet::new();
+        let state = SelectionState {
+            stage: &held,
+            revision: 4,
+            now: 121,
+            last_event_at: 120,
+            last_sequence: 7,
+            lease: Some(lease()),
+            accepted_requests: &requests,
+        };
+        let event = SelectionEvent {
+            role: &controller,
+            event: &resume,
+            kind: EventKind::Signed,
+            revision: 4,
+            sequence: 8,
+            request_id: "resume-8",
+            lease_generation: None,
+        };
+        assert_eq!(
+            package
+                .evaluate_event(state, event, facts(), &no_evidence)
+                .unwrap_err(),
+            Denied::Evidence
+        );
+        assert_eq!(
+            package
+                .evaluate_event(
+                    state,
+                    SelectionEvent {
+                        lease_generation: Some(lease().generation),
+                        ..event
+                    },
+                    facts(),
+                    &proof,
+                )
+                .unwrap_err(),
+            Denied::Guard
+        );
+        assert_eq!(
+            package
+                .evaluate_event(state, event, facts(), &proof)
+                .unwrap()
+                .next_state(),
+            ready
+        );
+
+        let accepted = [event.request_id.to_owned()].into();
+        let released = SelectionState {
+            stage: &ready,
+            now: 122,
+            last_event_at: state.now,
+            last_sequence: event.sequence,
+            lease: None,
+            accepted_requests: &accepted,
+            ..state
+        };
+        // A delivered resume cannot select a second transition.
+        assert_eq!(
+            package
+                .evaluate_event(released, event, facts(), &proof)
+                .unwrap_err(),
+            Denied::Unavailable
+        );
+        let replacement = LeaseWindow {
+            generation: "generation-3",
+            issued_at: released.now,
+            expires_at: 150,
+        };
+        let claiming = SelectionState {
+            lease: Some(replacement),
+            ..released
+        };
+        let fresh_claim = SelectionEvent {
+            role: BUILDER,
+            event: &claim,
+            sequence: 9,
+            request_id: "claim-9",
+            lease_generation: Some(replacement.generation),
+            ..event
+        };
+        assert_eq!(
+            package
+                .evaluate_event(
+                    claiming,
+                    SelectionEvent {
+                        lease_generation: Some(lease().generation),
+                        ..fresh_claim
+                    },
+                    facts(),
+                    &no_evidence,
+                )
+                .unwrap_err(),
+            Denied::Guard
+        );
+        assert_eq!(
+            package
+                .evaluate_event(
+                    claiming,
+                    SelectionEvent {
+                        request_id: event.request_id,
+                        ..fresh_claim
+                    },
+                    facts(),
+                    &no_evidence,
+                )
+                .unwrap_err(),
+            Denied::Guard
+        );
+        assert_eq!(
+            package
+                .evaluate_event(claiming, fresh_claim, facts(), &no_evidence)
+                .unwrap()
+                .next_state(),
+            iri("claimed")
+        );
+    }
+
+    #[test]
     fn start_build_leaves_the_claimed_state() {
         for source in [PREVIEW, CLAIM_PREVIEW, WORKING_PREVIEW] {
             assert_start_build_requires_current_lease_and_evidence(

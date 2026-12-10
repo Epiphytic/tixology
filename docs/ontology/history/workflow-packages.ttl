@@ -3140,3 +3140,27 @@ tx:bindStagedWorkingReplacementToSignedRejection a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs> ;
     tx:follows tx:bindStagedWorkingRolesToExactWitnesses ;
     tx:recordedIn tx:workflowStagedWorkingReworkChange .
+
+tx:history tx:includes tx:workflowW2aQualificationMatrixChange .
+
+tx:workflowW2aQualificationMatrixChange a tx:Change ;
+    rdfs:label "Check staged builder resume and record lifecycle qualification evidence" ;
+    rdfs:comment "The qualification matrix identifies the package, host and review evidence for each lifecycle stage. It records the signed build-start receipt replay separately from the staged working-role ledger. It records the outstanding cases for the full lifecycle qualification.",
+        "The pure test uses the shipped 0.5.0-preview Turtle package to select resume from an unconfirmed builder hold. It selects a fresh builder claim from the resulting ready state. It denies the prior lease generation and duplicate resume selection. The signed resume adapter, host receipt replay and lease settlement remain open." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/w2a-qualification.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=2048>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=2161>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=2192>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=2199> ;
+    tx:follows tx:workflowBuildStartSequenceChange,
+        tx:workflowLifecycleQualificationChange,
+        tx:workflowStagedWorkingReworkChange ;
+    tx:verification "Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. Run cargo test --locked --offline --manifest-path qa/Cargo.toml --test repository_ontology." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "workflow-handoffs-2a" .
