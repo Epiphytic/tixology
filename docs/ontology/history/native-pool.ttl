@@ -3,24 +3,84 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:nativePoolRetainedHeartbeatReadbackChange .
+
+tx:nativePoolRetainedHeartbeatReadbackChange a tx:PullRequest ;
+    tx:number 242 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/242> ;
+    rdfs:label "fix(pool): reconcile uncertain retained heartbeat with signed readback" ;
+    rdfs:comment "GitHub shows draft head 1e35d46e20667af77b0a933634235539059970c9. Its initial product commit 9347c882a492cae4b533e6e3c24eeb6b893e0d1c has parent db701717215a9af2eb8ebeae78627d841d80f127, the PR 238 merge. The initial source qualification used the earlier PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. The local path correction is 0c116343b49df5e3f5b02be0924c25498c17dbc7 on the PR 241 merge 6a56c3bd458c558d4893a7ea6e9f487a39545c34. This entry also records the edits to both repository ontology graphs.",
+        "The saved signed operations queue read 1031-operations-pending.json contains pending proposal 1f2746118e8253c5bc0c738c77cafa404ae334feb09099baea0532dccd6fb4eb. It records the lost heartbeat response, CLI exit 3 and guardian stop at 19:44:21 UTC. It records a signed status read under the original dashboard signer with generation 69109bc0 and expiry 19:59:17 UTC. That read shows the original lease was still live at the time of the read.",
+        "Use the existing Slot 2 checkpoint incident for custody evidence. Signed comment 1910 records quarantine of the original dashboard checkout, ledger, outbox and RDF A3 row. Comment 1930 records the verified Git checkpoint for the incident hold. Later signed status and detached reads show the checkpoint incident held and the dashboard tix completed under generation a5014859. The old generation remains retired. The pending proposal and this source change give no authority to renew or restart it.",
+        "The initial patch could not confirm renewal for a guardian recovery record without a path. The correction takes the canonical path from the initial signed status for the exact tix. It keeps that path in memory after the original binding, live claim and exact claim resumption checks pass. A path already in the record must agree. Later signed reads reject a missing or changed path or a different tix. The completion check still requires accepted and settled outbox evidence. A path kept only in memory gives no authority to start a provider host.",
+        "The installer uses the exclusive guardian lock and exact source digests. It backs up only recover-slot.py in a private directory outside the pool. Guarded restore checks the original bytes and mode in the backup and refuses a busy guardian or a later source change. The tests and installer copy no credentials. The installed source SHA-256 before and after qualification was e157ce0971178bef4f8378adc69e6613b44f3dc38d19408bd3742d487307bf6a. The initial patch produced bedfd6048b05761cb52812c9ba2c5f99e38b43a9828a530c70c74fc244d81338. The corrected installer expects patched source SHA-256 7d72d133bcaaeca6310e78db466e3561da9d5c7682f0307ed2632be48b8b191d. Qualification used source copies without live installation." ;
+    tx:affects tx:repositoryOntologies,
+        tx:supervisedWorkerLoop,
+        tx:verifyRetainedNativeHeartbeat ;
+    tx:evidence commit:0c116343b49df5e3f5b02be0924c25498c17dbc7,
+        commit:1e35d46e20667af77b0a933634235539059970c9,
+        commit:6a56c3bd458c558d4893a7ea6e9f487a39545c34,
+        commit:9347c882a492cae4b533e6e3c24eeb6b893e0d1c,
+        commit:db701717215a9af2eb8ebeae78627d841d80f127,
+        <https://github.com/Epiphytic/tixology/blob/0c116343b49df5e3f5b02be0924c25498c17dbc7/deploy/native-pool/install-retained-heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/0c116343b49df5e3f5b02be0924c25498c17dbc7/integrations/native-pool/retained-heartbeat.patch>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1909>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-detached-release-checkpoint-69109bc0/turns?after=1929> ;
+    tx:follows tx:nativePoolProviderCapacityPostHostLeaseChange,
+        tx:slotTwoReservedAdmissionQualificationChange ;
+    tx:verification "The private unsigned retained-heartbeat-readback-verification.md records source-only RED and GREEN on Python 3.14.5. The fixture copies six operator source files. It uses a private SQLite database for the simulated CLI. It commits the expiry before it reports the lost response. A separate SQLite connection reads the state. The predecessor failed both RED tests. It stopped on exit 3 without a signed read. After a timeout it tried a second heartbeat before a signed read.",
+        "The initial patch passed 31 focused tests. The agy transcript retained-heartbeat-readback.jsonl records approval from Gemini 4 Neon Low after 31 tests on a source-only copy. The earlier Neon High attempt timed out before a verdict. The PR 242 review transcript 242-initial-opus.jsonl identifies the missing path case on draft head 1e35d46e20667af77b0a933634235539059970c9.",
+        "The private 242-pathless-heartbeat-verification.md and the RED output in retained-heartbeat-legacy-path.jsonl record 13 failures in 16 pathless-ledger tests against the initial PR patch on a copy of the installed predecessor. The fixture committed the new expiry before exit 3, but recovery stopped. In a separate test, a successful heartbeat followed by completed status at a moved path and a settled outbox started a successor.",
+        "The corrected source passed 49 focused tests, 48 adjacent tests and two repository ontology tests. The adjacent counts were 14 Slot 2 operator tests, 19 Slot 2 qualification tests and 15 slot capacity tests. The focused tests check path and binding mismatches, stale claims, the completion check and installer upgrade, retry, rollback and source preservation. They simulate the CLI boundary with a private SQLite database. The test scope excludes live SQLite and workerd services.",
+        "The agy review transcript retained-heartbeat-legacy-path.jsonl records approval from Gemini 4 Neon Low in auto mode for the corrected source-only copy. The reviewer ran all 49 focused tests and reported no findings. This review covers the three product files whose SHA-256 digests are in 242-pathless-heartbeat-verification.md. The GitHub PR remains a draft." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0c116343b49df5e3f5b02be0924c25498c17dbc7/qa/test_native_pool_retained_heartbeat.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot2_operator.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-slot2-detached-release-checkpoint-69109bc0" .
+
+tx:readSignedStatusBeforeRepeatingRetainedHeartbeat a tx:Decision ;
+    rdfs:label "Read signed status before another retained heartbeat" ;
+    rdfs:comment "After an uncertain heartbeat, use the original signed scope and the prior expiry to check the result of the write. Check that both binding snapshots still match. Accept only an exact live claim with an expiry that increased within the request time bounds. Retry only the status read after a timeout. Stop when the evidence is insufficient." ;
+    tx:affects tx:verifyRetainedNativeHeartbeat ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained-heartbeat.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_heartbeat.py> ;
+    tx:recordedIn tx:nativePoolRetainedHeartbeatReadbackChange .
+
+tx:keepSignedPathForRetainedHeartbeatRecovery a tx:Decision ;
+    rdfs:label "Keep the signed task path for verified retained claim recovery" ;
+    rdfs:comment "Use the canonical initial signed path for an older recovery record without a path. Keep it in memory only after the exact live claim and binding checks and verified resumption. Check later status against that path. Require separate completion proof before successor launch. Keep the stored path requirement for provider host admission." ;
+    tx:affects tx:supervisedWorkerLoop,
+        tx:verifyRetainedNativeHeartbeat ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0c116343b49df5e3f5b02be0924c25498c17dbc7/integrations/native-pool/retained-heartbeat.patch>,
+        <https://github.com/Epiphytic/tixology/blob/0c116343b49df5e3f5b02be0924c25498c17dbc7/qa/test_native_pool_retained_heartbeat.py> ;
+    tx:recordedIn tx:nativePoolRetainedHeartbeatReadbackChange .
+
 tx:history tx:includes tx:nativePoolDetachedReservationWakeChange .
 
 tx:nativePoolDetachedReservationWakeChange a tx:PullRequest ;
     tx:number 241 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:6a56c3bd458c558d4893a7ea6e9f487a39545c34 ;
+    tx:mergedAt "2026-12-10T10:59:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/241> ;
-    rdfs:label "Recognize detached reassignment reservations during periodic supervision" ;
-    rdfs:comment "The observer fence is 210e5fa021ca18b885d81db3757285d024eb61de. Its base is the PR 238 merge db701717215a9af2eb8ebeae78627d841d80f127. The incident prompt correction is f4f824836c44af3706ec4a2427ed7135b8f32cb4. This entry also records the updates to both repository ontology graphs.",
+    rdfs:label "fix(pool): fence detached reservations in observer and sentry wakes" ;
+    rdfs:comment "The observer fence is 210e5fa021ca18b885d81db3757285d024eb61de. Its base is the PR 238 merge db701717215a9af2eb8ebeae78627d841d80f127. The incident prompt correction is f4f824836c44af3706ec4a2427ed7135b8f32cb4. GitHub merged head 183988952c78f29b1ade7b96928764c7cb8b0551 into main. This entry also records the updates to both repository ontology graphs.",
         "The installed observer and sentry checked coordinator-reservation.json and missed detached-reassignment-reservation.json. The guardian already checked both. The 07:08 UTC wake and 07:09 UTC snapshot showed a Slot 3 role exit and missing supervisor during reserved recovery. The observer repeated the exit alert at 07:37:55, 07:39:38 and 08:38:52 UTC on December 10, 2026. The old Slot 3 receipt was terminal. The paired Slot 6 attempt stopped before intake. The matching reservations and one-use admission stayed under custody.",
         "The 10:31 UTC operations page had three pending proposals for the existing incident. The proposals record alert evidence and request independent review. They give no authority to retry a launch or change a reservation. The executor authentication prerequisite in signed incident turn 2262 still applies.",
         "The registered observer and sentry now use the detached marker to report unknown capacity and replace false slot alerts with detached_reassignment_reservation_unresolved. The marker check does not read its contents. An invalid file or a dangling symbolic link still prevents capacity credit. A second check after role or process evidence catches a marker that appeared during the sweep. The diagnostic includes physical Slot 6 without adding builder capacity or a builder role. The sentry can still act on an unrelated alert.",
-        "The live runtime has not yet been upgraded. The 10:27:16 UTC live check was unresolved. It gave zero productive builders, a shortfall of five and zero visible ready tix. Slot 3 scope was unverified. The signed project summary had 43 remaining tix. Operations and tix role queues had pending work." ;
+        "At the 10:27:16 UTC live check on December 10, 2026, the runtime still used the prior source. The check was unresolved. It gave zero productive builders, a shortfall of five and zero visible ready tix. Slot 3 scope was unverified. The signed project summary had 43 remaining tix. Operations and tix role queues had pending work." ;
     tx:affects tx:nativePoolObserverSweepRollback,
         tx:observeNativeDetachedReservation,
         tx:observeScopedNativeQueueEligibility,
         tx:observeSignedNativeSlotCapacity,
         tx:repositoryOntologies ;
-    tx:evidence commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb,
+    tx:evidence commit:183988952c78f29b1ade7b96928764c7cb8b0551,
+        commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2252>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2261> ;

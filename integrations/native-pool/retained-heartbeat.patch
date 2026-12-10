@@ -1,0 +1,186 @@
+--- a/recover-slot.py
++++ b/recover-slot.py
+@@ -1,5 +1,5 @@
+ """Recover a bounded exact native claim under a scoped signing session."""
+-import importlib.util,json,os,subprocess,sys,tempfile,time
++import importlib.util,json,os,re,subprocess,sys,tempfile,time
+ from pathlib import Path
+ from detached_release import armed, signed_release
+ from plugin_runtime import resolve
+@@ -23,15 +23,68 @@
+
+ def call(*args,input=None,run_env=None):
+     return json.loads(subprocess.check_output([tix,*args],text=True,input=input if input is not None else '',
+-                    timeout=12,env=run_env))
+-def held_request(deadline,*args,run_env=None):
+-    while int(time.time())+12<deadline:
++                    timeout=REQUEST_TIMEOUT,env=run_env))
++HEARTBEAT_SECONDS = 900
++REQUEST_TIMEOUT = 12
++STATUS_RETRY_DELAY = 5
++CLOCK_SKEW_SECONDS = 5
++
++def exact_binding(binding_path, snapshot):
++    return (snapshot.get('signer') == exact['owner']
++            and all(snapshot.get(key) == exact[key] for key in ('ticket', 'claim', 'generation'))
++            and common.binding_snapshot(binding_path) == snapshot)
++
++def status_scope_matches(status, path):
++    return (isinstance(status, dict) and status.get('id') == exact['ticket']
++            and status.get('path') == path)
++
++def held_status(deadline):
++    while time.time() + REQUEST_TIMEOUT < deadline:
+         try:
+-            return call(*args,run_env=run_env)
++            return call('status', exact['ticket'], run_env=env)
+         except subprocess.TimeoutExpired:
+             event('held_signed_request_timed_out')
+-            time.sleep(5)
++            if time.time() + STATUS_RETRY_DELAY + REQUEST_TIMEOUT >= deadline:
++                break
++            time.sleep(STATUS_RETRY_DELAY)
+     raise SystemExit('signed lease verification window exhausted after timeout')
++
++def held_heartbeat(prior, path):
++    deadline = prior['expires_at']
++    started = int(time.time())
++    if time.time() + REQUEST_TIMEOUT >= deadline:
++        raise SystemExit('signed lease verification window exhausted before heartbeat')
++
++    # Resolve the lease token from the original binding for this claim.
++    heartbeat_env = env.copy()
++    heartbeat_env.pop('TIXOLOGY_LEASE_TOKEN', None)
++    try:
++        call('heartbeat', exact['ticket'], '--lease-seconds', str(HEARTBEAT_SECONDS),
++             run_env=heartbeat_env)
++        return deadline
++    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
++        if isinstance(error, subprocess.CalledProcessError) and error.returncode != 3:
++            raise
++        finished = int(time.time())
++        event('held_heartbeat_outcome_unknown')
++        if time.time() + REQUEST_TIMEOUT >= deadline:
++            raise
++        if not exact_binding(previous, original) or not exact_binding(retained, current):
++            raise
++
++        after = held_status(deadline)
++        now = time.time()
++        if (not status_scope_matches(after, path) or now >= deadline
++                or not common.same_generation(after, exact, int(now), min_window=25)):
++            raise
++        expires = after['expires_at']
++        # Heartbeat uses max(old expiry, server time + requested duration).
++        if (expires <= deadline
++                or not started + HEARTBEAT_SECONDS - CLOCK_SKEW_SECONDS <= expires
++                    <= finished + HEARTBEAT_SECONDS + CLOCK_SKEW_SECONDS):
++            raise
++        event('held_heartbeat_renewal_verified')
++        return expires
+
+ def retry():
+     hook=[sys.executable,str(launcher/'turn-update.py'),'retry']
+@@ -46,7 +99,7 @@
+ def capacity_fence():
+     work=slot/'work'
+     context=previous.with_name('context.json')
+-    if (slot/'resume-host').exists():
++    if 'path' not in exact or (slot/'resume-host').exists():
+         return None
+     config=capacity.selected_host(slot,exact,context)
+     if (not config or Path(config['home'])!=codex_home.resolve()
+@@ -92,7 +145,7 @@
+             or pinned['rules']!=local['context']['rules']):
+         return None
+     latest=call('status',exact['ticket'],run_env=env)
+-    if (latest.get('path')!=exact.get('path')
++    if (not status_scope_matches(latest,pinned_path)
+             or not common.same_generation(latest,exact,int(time.time()),min_window=120)):
+         return None
+     processes=capacity.sole_recovery_process(slot)
+@@ -123,7 +176,7 @@
+         event('provider_capacity_resumed_host_exited')
+
+ assert subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()==exact['owner']
+-initial=call('status',exact['ticket'])
++initial=call('status',exact['ticket'],run_env=env)
+ box=common.inspect_outbox(previous)
+ if option=='detached-receipt':
+     payload=armed(previous,original)
+@@ -147,6 +200,12 @@
+     # operation. It does not admit another claim until the receipt verifies.
+     event('detached_release_exact_lease_retained')
+     run_native()
++initial_path = initial.get('path') if isinstance(initial, dict) else None
++# Match the server's canonical task path syntax without normalizing the response.
++if (not isinstance(initial_path, str) or len(initial_path) > 1024
++        or not re.fullmatch(r'/task/(?:[a-z0-9_-]+/)*', initial_path)
++        or not status_scope_matches(initial, exact.get('path', initial_path))):
++    raise SystemExit('signed claim ceased to match the recovery task scope')
+ if initial['status']=='completed':
+     if not common.completed(box) or common.unsettled(box): retry()
+     box=common.inspect_outbox(previous)
+@@ -154,18 +213,26 @@
+     event('recovered_terminal_before_successor')
+     run_native()
+
+-if not common.same_generation(initial,exact,int(time.time()),min_window=60):
++if (not exact_binding(previous, original)
++        or not common.same_generation(initial,exact,int(time.time()),min_window=60)):
+     raise SystemExit('exact live lease not verified; no successor launched')
+ retained=Path(tempfile.mkdtemp(prefix='guard-recovery-',dir=slot/'loop'))/'binding.json'
+ claimed=call('claim-next','--turn-binding',str(retained),'--lease-seconds','900')
+ current=common.binding_snapshot(retained)
+-if (not claimed.get('resumed') or current['ticket']!=exact['ticket'] or current['claim']!=exact['claim']
+-    or not common.same_generation(call('status',exact['ticket']),exact,int(time.time()),min_window=30)):
++if not claimed.get('resumed') or not exact_binding(retained, current):
+     raise SystemExit('claim recovery response did not match exact expected lease')
++resumed=call('status',exact['ticket'],run_env=env)
++if (not status_scope_matches(resumed,initial_path)
++        or not common.same_generation(resumed,exact,int(time.time()),min_window=30)):
++    raise SystemExit('claim recovery response did not match exact expected lease')
++# Keep the verified path for this recovery. Leave the guardian record intact.
++pinned_path=initial_path
+ event('same_claim_recovered')
+ if common.unsettled(box): retry()
+ box=common.inspect_outbox(previous)
+-status=call('status',exact['ticket'])
++status=call('status',exact['ticket'],run_env=env)
++if not status_scope_matches(status,pinned_path):
++    raise SystemExit('signed claim ceased to match before heartbeat')
+ if status['status']=='completed' and common.completed(box) and not common.unsettled(box):
+     event('outbox_completed_before_successor')
+     run_native()
+@@ -193,12 +260,13 @@
+         event('incident_signed')
+     event(state)
+     while True:
+-        deadline=status['expires_at']
+-        held_request(deadline,'heartbeat',exact['ticket'],'--lease-seconds','900',run_env=env)
++        deadline=held_heartbeat(status,pinned_path)
+         time.sleep(min(40,max(0,deadline-int(time.time())-20)))
+         if common.unsettled(box): retry()
+         box=common.inspect_outbox(previous)
+-        after=held_request(deadline,'status',exact['ticket'])
++        after=held_status(deadline)
++        if not status_scope_matches(after,pinned_path):
++            raise SystemExit('signed claim ceased to match during hold')
+         if after['status']=='completed' and common.completed(box) and not common.unsettled(box):
+             event('outbox_completed_before_successor')
+             run_native()
+@@ -211,11 +279,12 @@
+                                 lambda fence: capacity.probe(fence[0],slot/'work'),capacity_resume):
+                 # The child owns renewal while it runs. Its starting deadline is stale.
+                 status=call('status',exact['ticket'],run_env=env)
++                if not status_scope_matches(status,pinned_path):
++                    raise SystemExit('signed claim ceased to match after provider-capacity host')
+                 if capacity_completed(status):
+                     event('provider_capacity_completion_verified')
+                     run_native()
+-                if (status.get('path')!=exact.get('path') or
+-                        not common.same_generation(status,exact,int(time.time()),min_window=25)):
++                if not common.same_generation(status,exact,int(time.time()),min_window=25):
+                     raise SystemExit('signed claim ceased to match after provider-capacity host')
+                 continue
+         if not common.unsettled(box) and marker.exists():

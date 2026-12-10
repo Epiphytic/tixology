@@ -3474,8 +3474,8 @@ tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
     tx:mergeCommit commit:13b708a28ae2887ae5d730361796c1f88880b9c4 ;
     tx:mergedAt "2026-12-10T10:46:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/237> ;
-    rdfs:label "Apply the same independence checks to staged approval and invalidation" ;
-    rdfs:comment "The product revision is 9a31245eb4b7f2d979ed77753e30fa17c8540c14. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. This entry also records the edits to both repository ontology graphs.",
+    rdfs:label "fix(workflow): require independent staged replacement approvers" ;
+    rdfs:comment "The product revision is 9a31245eb4b7f2d979ed77753e30fa17c8540c14. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. GitHub merged head d699974936507ab6fe0771cb264817e9073f36ae into main. This entry also records the edits to both repository ontology graphs.",
         "Schema 71 uses one maintainer independence check for new staged approvals and changed-head invalidation. The check uses the actor and grant lineage of each prior integrator lease for the tix. The migration adds an insert guard for the historical holder and keeps the recorded receipts.",
         "At schema 71, a successor claim after ordinary integration lease expiry was blocked at the same work revision. The pinned package has no transition for that claim. The signed tests used local hosts and fixture keys." ;
     tx:affects tx:migrations,
@@ -3485,6 +3485,7 @@ tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:9a31245eb4b7f2d979ed77753e30fa17c8540c14,
+        commit:d699974936507ab6fe0771cb264817e9073f36ae,
         commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb,
         commit:cbebb06ca2bd4e2068c93e50a1562b6886e17eeb,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
