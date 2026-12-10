@@ -214,6 +214,60 @@ def check_archive_limits(host, label, state, signer):
                       "archive_overage_status": 413}), flush=True)
 
 
+def check_legacy_oversize(label, previous, current, state, signer):
+    if previous is None:
+        return
+    source = "dense-legacy"
+    original = [
+        f'<{ROOT}> <{RELATION}> <urn:fixture:term:{index:04}> .\n'.encode()
+        for index in range(4097)
+    ]
+    replacement = [f'<{ROOT}> <{RELATION}> <urn:fixture:replacement> .\n'.encode()]
+
+    def stage(origin, statements, version):
+        def post(route, payload, **kwargs):
+            return signed_post(origin, signer, route, payload, **kwargs)
+
+        parts = pack(statements)
+        upload = post("/imports/rdf-stage", {
+            "destination": DESTINATION, "source": source, "expected_version": version,
+            "manifest": manifest(parts), "policy": "trust_import",
+        })
+        route = f"/imports/rdf-stage/{upload['id']}"
+        for count, part in enumerate(parts):
+            post(f"{route}/parts/{count}", part)
+        validate(post, f"{route}/commit")
+        return post(f"{route}/commit", {})
+
+    binding = {"destination": DESTINATION, "source": source}
+    with previous(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+        assert stage(origin, original, 0)["version"] == 1
+        original_export = signed_post(origin, signer, "/exports/turtle", {"mode": "import", **binding})
+        assert original_export.count(b"\n") == 4097
+    check_schema(state, 58)
+
+    with current(state) as origin:
+        query = {"root": ROOT, "predicates": [RELATION], "depth": 0,
+                 "direction": "outgoing", "page_size": 1, "hash_only": True}
+        for advances in range(1, 180):
+            status = signed_post(origin, signer, f"{ROUTE}/backfill", {**binding, "version": 1})
+            if status["state"] == "unavailable":
+                break
+            assert status["state"] == "pending"
+        else:
+            raise AssertionError("the over-limit legacy index never reached its terminal state")
+        assert signed_post(origin, signer, "/exports/turtle", {"mode": "import", **binding}) == original_export
+        signed_post(origin, signer, ROUTE, query, status=503)
+        assert stage(origin, replacement, 1)["version"] == 2
+        verified = signed_post(origin, signer, ROUTE, query)
+        assert set(verified) == {"sha256"} and len(verified["sha256"]) == 64
+    check_schema(state, 59)
+    print(json.dumps({"host":label, "legacy_stage_preserved_rows":4097,
+                      "legacy_backfill_advances":advances, "replacement_version":2,
+                      "replacement_sha256":verified["sha256"]}), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -251,6 +305,8 @@ def main():
             signer = build_signer()
             for label, host in hosts.items():
                 check_archive_limits(host, label, directory / f"{label}-archive", signer)
+                check_legacy_oversize(label, previous[label], host,
+                                      directory / f"{label}-legacy-limit", signer)
     assert all(result == results[0] for result in results[1:])
 
 
