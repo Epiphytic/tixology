@@ -16,6 +16,9 @@ HEAD = r"[a-f0-9]{40}"
 RESERVATION = "detached-reassignment-reservation.json"
 ADMISSION = "detached-reassignment-launch.json"
 LAUNCH_TOKEN = "TIXOLOGY_DETACHED_LAUNCH_TOKEN"
+# GET /tasks/{task}/actions accepts at most 100 events per page.
+ACTION_PAGE_LIMIT = 100
+HISTORICAL_ACTIONS = {"coverage_gap", "git_command", "git_ref_update", "file_batch", "command_execution"}
 
 
 def exact_release(old, expected, status, receipt, now, *, hold=False):
@@ -69,15 +72,26 @@ def held_checkpoint_matches(receipt, exact, head):
     return receipt_matches_checkout(receipt, exact, head)
 
 
-def _activity_event(raw, run, kind, observed, payload):
+def _activity_events(raw, run, kind, observed):
     body = json.loads(raw)
-    event, = body["events"]
-    if (body != {"run_id": run, "events": [event]}
-            or not re.fullmatch(r"[0-9a-f]{32}", event["event_id"])
-            or type(event["version"]) is not int or type(event["observed_at"]) is not int
-            or event != dict(event_id=event["event_id"], version=1, type=kind,
-                             observed_at=observed, payload=payload)):
+    events = body["events"]
+    if (not isinstance(events, list) or not 1 <= len(events) <= ACTION_PAGE_LIMIT
+            or body != {"run_id": run, "events": events} or type(observed) is not int):
         raise ValueError("activity body differs from its queue row")
+    for event in events:
+        if (not re.fullmatch(r"[0-9a-f]{32}", event["event_id"])
+                or type(event["version"]) is not int or type(event["observed_at"]) is not int
+                or not isinstance(event["payload"], dict)
+                or event != dict(event_id=event["event_id"], version=1, type=kind,
+                                 observed_at=observed, payload=event["payload"])):
+            raise ValueError("activity event differs from its queue row")
+    return events
+
+
+def _activity_event(raw, run, kind, observed, payload):
+    event, = _activity_events(raw, run, kind, observed)
+    if event["payload"] != payload:
+        raise ValueError("activity payload differs from its queue row")
     return event
 
 
@@ -112,13 +126,12 @@ def _terminal_activity_snapshot(db, predecessor, scope, worktree, now):
         end = _activity_event(raw, run, kind, observed, {"outcome": outcome})
         history = db.execute("""
             SELECT sequence, kind, body, observed_at, delivery, reason FROM queue
-             WHERE run = ? AND kind IN ('registration', 'run_start', 'run_end')
-               AND sequence != ? ORDER BY sequence LIMIT 3
-        """, (run, sequence)).fetchall()
-        if len(history) != 2:
+             WHERE run = ? AND sequence != ? ORDER BY sequence LIMIT ?
+        """, (run, sequence, ACTION_PAGE_LIMIT + 2)).fetchall()
+        if not 2 <= len(history) <= ACTION_PAGE_LIMIT + 1:
             return None
-        registration, start = history
-        if (not registration[0] < start[0] < sequence
+        registration, start, *additional = history
+        if (history[-1][0] >= sequence
                 or not registration[3] <= start[3] <= observed
                 or registration[1] != "registration" or start[1] != "run_start"
                 or registration[4:] != ("accepted", None) or start[4:] != ("accepted", None)):
@@ -130,13 +143,34 @@ def _terminal_activity_snapshot(db, predecessor, scope, worktree, now):
                     project=project, task=ticket, run_id=run, worktree_id=worktree,
                 ).items()) or "reporter" in binding):
             return None
-        event = _activity_event(start[2], run, "run_start", start[3], {})
-        if event["event_id"] == end["event_id"]:
+        events = [_activity_event(start[2], run, "run_start", start[3], {})]
+        for _, kind, raw, observed, delivery, reason in additional:
+            if kind not in HISTORICAL_ACTIONS or (delivery, reason) != ("accepted", None):
+                return None
+            events.extend(_activity_events(raw, run, kind, observed))
+            if len(events) > ACTION_PAGE_LIMIT:
+                return None
+        if len({event["event_id"] for event in [*events, end]}) != len(events) + 1:
             return None
         digest = sha256(json.dumps([row, registration, start]).encode()).hexdigest()
         verified.append((dict(sequence=sequence, run_id=run, task=ticket, sha256=digest),
-                         {**binding, "reporter": signer}, event))
+                         {**binding, "reporter": signer}, events))
     return verified
+
+
+def _matches_action_page(page, binding, events):
+    actions = page["actions"]
+    if page["has_more"] is not False or not isinstance(actions, list) or len(actions) != len(events):
+        return False
+    for action, event in zip(actions, events):
+        # Preserve JSON types, including inside payloads, when comparing events.
+        if (action["binding"] != binding or "unknown" in action
+                or not re.fullmatch(r"[0-9a-f]{32}", action["cursor"])
+                or type(action["received_at"]) is not int
+                or json.dumps({key: action[key] for key in event}, sort_keys=True)
+                != json.dumps(event, sort_keys=True)):
+            return False
+    return page["next_cursor"] == actions[-1]["cursor"]
 
 
 def retained_terminal_activity(activity_database, predecessor, environment, scope, signed_get, now):
@@ -158,7 +192,8 @@ def retained_terminal_activity(activity_database, predecessor, environment, scop
         if not rows:
             return None
         proofs = []
-        for evidence, binding, start in rows:
+        for evidence, binding, events in rows:
+            start = events[0]
             route = f"/tasks/{evidence['task']}"
             status = signed_get(f"{route}/status")
             if (status["id"] != evidence["task"] or status["status"] != "completed"
@@ -173,9 +208,8 @@ def retained_terminal_activity(activity_database, predecessor, environment, scop
                     or type(completion["completed_at"]) is not int
                     or not start["observed_at"] <= completion["completed_at"] <= now):
                 return None
-            action, = signed_get(f"{route}/actions?run_id={evidence['run_id']}&limit=1")["actions"]
-            if (action["binding"] != binding or any(action.get(key) != value for key, value in start.items())
-                    or not re.fullmatch(r"[0-9a-f]{32}", action["cursor"])
+            page = signed_get(f"{route}/actions?run_id={evidence['run_id']}&limit={ACTION_PAGE_LIMIT}")
+            if (not _matches_action_page(page, binding, events)
                     or signed_get(f"{route}/status") != status):
                 return None
             proofs.append(dict(**evidence, generation=binding["generation"], start_event=start["event_id"],

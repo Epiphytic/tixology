@@ -32,6 +32,17 @@ def load(path):
     return module
 
 
+def record_history(box, run, observed, *, extended=False):
+    commands = [("git_command", dict(operation="status", outcome="success", elapsed_ms=i))
+                for i in range(22 if extended else 14)]
+    gaps = [("coverage_gap", {"count": 1, "reason": "unavailable", "from": observed, "to": observed})] * 12
+    extra = [
+        ("file_batch", {"changes": [{"operation": "modify", "path": "src/main.rs"}]}),
+        ("git_ref_update", {"ref": "HEAD", "scope": "worktree", "new": "a" * 40}),
+    ] if extended else []
+    return box.record(run, [*commands, *gaps, *extra], observed)
+
+
 class TerminalActivity(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -65,6 +76,13 @@ class TerminalActivity(unittest.TestCase):
 
     def read(self, route):
         self.calls.append(route)
+        if "/actions?" in route:
+            route, limit = route.rsplit("&limit=", 1)
+            page = self.reads[route]
+            actions = page["actions"][:int(limit)]
+            return {**page, "actions": actions,
+                    "has_more": page["has_more"] or len(actions) < len(page["actions"]),
+                    "next_cursor": actions[-1]["cursor"] if actions else None}
         return self.reads.get(route)
 
     def fake_history(self):
@@ -72,23 +90,25 @@ class TerminalActivity(unittest.TestCase):
             generation = str(i + 1) * 64
             run = self.box.begin(*SCOPE, ticket, generation, "codex", now=NOW - 20 + i)
             route = f"/tasks/{ticket}"
+            self.assertTrue(record_history(self.box, run, NOW - 18, extended=bool(i)))
             self.box.end(run, "success", now=NOW - 2)
             binding = {}
+            actions = []
 
             def deliver(path, body):
                 if path.endswith("/runs"):
                     binding.update(body, reporter=ACTOR)
                     return "accepted", None
-                event, = body["events"]
-                if event["type"] == "run_end":
+                if body["events"][0]["type"] == "run_end":
                     return "undelivered", "action_stale_claim"
-                self.reads[f"{route}/actions?run_id={run}&limit=1"] = {
-                    "actions": [{**event, "binding": binding, "cursor": "e" * 32,
-                                 "received_at": NOW - 18}],
-                }
+                for event in body["events"]:
+                    actions.append({**event, "binding": binding, "cursor": f"{len(actions) + 1:032x}",
+                                    "received_at": NOW - 18, "future_clock": False})
                 return "accepted", None
 
             self.assertTrue(self.box.flush(*SCOPE, deliver))
+            self.assertEqual(len(actions), (27, 37)[i])
+            self.reads[f"{route}/actions?run_id={run}"] = {"actions": actions, "has_more": False}
             task = dict(id=ticket, path=f"/task/history/{ticket}/")
             self.reads[f"{route}/status"] = {**task, "status": "completed"}
             self.reads[f"{route}/revision/effective"] = dict(
@@ -146,10 +166,68 @@ class TerminalActivity(unittest.TestCase):
         evidence = self.prove()
         self.assertEqual([row["task"] for row in evidence], ["earlier", "qualification"])
         self.assertEqual(len({row["sha256"] for row in evidence}), 2)
+        self.assertEqual(
+            [route for route in self.calls if "/actions?" in route],
+            [f"/tasks/{row['task']}/actions?run_id={row['run_id']}&limit=100" for row in evidence],
+        )
         self.assertEqual(self.prove(), evidence)
         self.assertFalse(self.expiry.activity_settled(self.git_dir, self.state))
         self.assertEqual(self.box.path.read_bytes(), before)
         self.assertEqual(self.counts, {"undelivered": 2})
+
+    def qualification_page(self):
+        return next(page for route, page in self.reads.items()
+                    if route.startswith("/tasks/qualification/actions?"))
+
+    def test_hidden_additional_signed_page_denies(self):
+        self.fake_history()
+        self.qualification_page()["has_more"] = True
+        self.assertIsNone(self.prove())
+
+    def test_unexpected_signed_run_end_denies(self):
+        self.fake_history()
+        with self.box.database() as db:
+            raw, = db.execute("""
+                SELECT q.body FROM queue q JOIN runs r ON r.id=q.run
+                 WHERE r.task='qualification' AND q.kind='run_end'
+            """).fetchone()
+        event, = json.loads(raw)["events"]
+        actions = self.qualification_page()["actions"]
+        actions.append({**event, "binding": actions[0]["binding"], "cursor": "f" * 32,
+                        "received_at": NOW - 2, "future_clock": False})
+        self.assertIsNone(self.prove())
+
+    def test_locally_accepted_event_without_signed_evidence_denies(self):
+        self.fake_history()
+        with self.box.database() as db:
+            end_sequence, = db.execute("SELECT max(sequence) FROM queue").fetchone()
+            db.execute("UPDATE queue SET sequence=? WHERE sequence=?", (end_sequence + 1, end_sequence))
+            db.execute("""
+                INSERT INTO queue (sequence, run, kind, body, observed_at, delivery, reason)
+                SELECT ?, run, kind, json_set(body, '$.events[0].event_id', ?),
+                       observed_at, delivery, reason FROM queue WHERE kind='file_batch'
+            """, (end_sequence, "f" * 32))
+        self.assertIsNone(self.prove())
+
+    def test_later_signed_event_mismatch_denies(self):
+        self.fake_history()
+        page = self.qualification_page()
+        original = page["actions"][-1]
+        for change in (
+            {"payload": {"ref": "HEAD", "new": "b" * 40}},
+            {"event_id": "f" * 32},
+            {"observed_at": NOW - 19},
+            {"version": True},
+            {"type": "coverage_gap"},
+            {"binding": {**original["binding"], "reporter": "f" * 64}},
+            {"unknown": True},
+        ):
+            with self.subTest(change=change):
+                page["actions"][-1] = {**original, **change}
+                self.assertIsNone(self.prove())
+        page["actions"][-1] = original
+        page["actions"][1:3] = reversed(page["actions"][1:3])
+        self.assertIsNone(self.prove())
 
     def test_local_mismatches_deny_before_signed_reads(self):
         cases = (
@@ -168,6 +246,11 @@ class TerminalActivity(unittest.TestCase):
             "DELETE FROM queue WHERE kind='registration'",
             "DELETE FROM queue WHERE kind='run_start'",
             "UPDATE queue SET body=json_set(body,'$.generation',replace(printf('%064d',0),'0','c')) WHERE kind='registration'",
+            "UPDATE queue SET kind='unknown' WHERE kind='file_batch'",
+            "UPDATE queue SET kind='run_start' WHERE kind='file_batch'",
+            "UPDATE queue SET kind='run_end' WHERE kind='file_batch'",
+            "UPDATE queue SET kind='registration' WHERE kind='file_batch'",
+            "UPDATE queue SET delivery='pending' WHERE kind='file_batch'",
             "INSERT INTO queue(run,kind,body,observed_at,delivery,reason) "
             "SELECT run,kind,body,observed_at,delivery,reason FROM queue WHERE kind='run_end'",
             "INSERT INTO overflow VALUES ('elsewhere','s','p','t','g',1,0,0)",
@@ -286,7 +369,9 @@ class TerminalActivity(unittest.TestCase):
         strict_gate()
         install()
         installed = snapshot()
-        self.assertTrue(callable(load(operator).retained_terminal_activity))
+        self.assertEqual([proof["task"] for proof in load(operator).retained_terminal_activity(
+            self.expiry.activity_database, self.old, self.state, SCOPE, self.read, NOW,
+        )], ["earlier", "qualification"])
         installed_guardian = load(guardian_path)
         self.assertNotIn("TIXOLOGY_DETACHED_LAUNCH_TOKEN", installed_guardian.runtime({})[1])
         self.assertEqual(
@@ -339,25 +424,60 @@ class TerminalActivity(unittest.TestCase):
                                time.monotonic() + 5, route, body)
 
         scope = origin, owner, project
-        for ticket in ("earlier", "qualification"):
+        def claim(ticket):
             post(1, "/nodes", dict(id=ticket, path=f"/task/history/{ticket}/", title=ticket))
             lease = post(2, f"/tasks/{ticket}/claim", {"lease_seconds": 300})
             run = self.box.begin(*scope, ticket, lease["generation"], "codex")
-            self.assertTrue(self.box.flush(*scope, send))
+            return lease, run
+
+        def complete(ticket, lease):
             post(2, f"/tasks/{ticket}/complete", dict(token=lease["token"], revision=lease["revision"]))
+
+        for i, ticket in enumerate(("earlier", "qualification")):
+            lease, run = claim(ticket)
+            self.assertTrue(record_history(self.box, run, int(time.time()), extended=bool(i)))
+            self.assertTrue(self.box.flush(*scope, send))
+            complete(ticket, lease)
             self.box.end(run, "success")
             self.assertTrue(self.box.flush(*scope, send))
             self.assertEqual(self.box.deliveries(run)[-1], ("run_end", "undelivered", "action_stale_claim"))
+            page = json.loads(call(2, "request", "GET", f"/tasks/{ticket}/actions?run_id={run}&limit=100"))
+            self.assertEqual(len(page["actions"]), (27, 37)[i])
+            self.assertIs(page["has_more"], False)
+            self.assertEqual(page["next_cursor"], page["actions"][-1]["cursor"])
 
         def read(route):
             return json.loads(call(2, "request", "GET", route))
 
         before = self.box.path.read_bytes()
         now = int(time.time())
-        evidence = self.prove(scope=scope, old={**self.old, "owner": owner, "expires_at": now - 1},
-                              now=now, read=read)
+        retired = {**self.old, "owner": owner, "expires_at": now - 1}
+        evidence = self.prove(scope=scope, old=retired, now=now, read=read)
         self.assertEqual([row["task"] for row in evidence], ["earlier", "qualification"])
         self.assertEqual(self.counts, {"undelivered": 2})
+        self.assertEqual(self.box.path.read_bytes(), before)
+
+        lease, run = claim("lost-response")
+        self.assertTrue(self.box.flush(*scope, send))
+        self.box.end(run, "success")
+
+        def lose_response(route, body):
+            self.assertEqual(send(route, body), ("accepted", None))
+            return "pending", "transport_unavailable"
+
+        self.assertFalse(self.box.flush(*scope, lose_response))
+        complete("lost-response", lease)
+        # Model the stale local terminal row without retrying the committed event.
+        with self.box.database() as db:
+            db.execute("""
+                UPDATE queue SET delivery='undelivered', reason='action_stale_claim'
+                 WHERE run=? AND kind='run_end' AND delivery='pending'
+            """, (run,))
+        self.assertEqual(self.box.deliveries(run)[-1], ("run_end", "undelivered", "action_stale_claim"))
+        page = read(f"/tasks/lost-response/actions?run_id={run}&limit=100")
+        self.assertEqual([action["type"] for action in page["actions"]], ["run_start", "run_end"])
+        before = self.box.path.read_bytes()
+        self.assertIsNone(self.prove(scope=scope, old=retired, now=int(time.time()), read=read))
         self.assertEqual(self.box.path.read_bytes(), before)
 
     def test_installed_launcher_consumes_held_authorization_once(self):
