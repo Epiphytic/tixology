@@ -106,6 +106,72 @@ records. Keep the attempt record and original pending journal if the
 response or receipt is missing. The existing detached release receipts
 apply to the earlier release.
 
+### Supervise one exact pilot
+
+The local operator uses the exact acquisition from PR 223 and the
+private binding from PR 224. The test uses independent Git checkouts,
+local journals, a mock broker, and the agent-turn one-shot launcher.
+
+```sh
+python3 -B -m unittest discover -s qa -p 'test_native_pool_slot2*.py'
+```
+
+The dry command accepts `--proof`. A qualified result includes a digest
+and the version of the exact ready tix. Give the operator the digest
+and the sequence of a later signed coordinator comment on that tix.
+The comment must contain this object.
+
+```json
+{"protocol":"slot2-exact-start-v1","proof":"<dry digest>","operation":{}}
+```
+
+Set `operation` to the full [claim-exact operation](../../crates/cli/README.md#bind-an-exact-claim).
+Use the version from the dry proof. Use a new operation ID for each
+request. The operator reads the complete dry evidence again. It reads
+the coordinator comment separately. A later coordinator turn stops the
+request. An empty exact ready result stops a new acquisition.
+
+The local entry point is `supervise` in `slot2_operator.py`. Use
+`BrokerSession` for the destination commands. The caller supplies an
+unbound signing session, an installed launcher, and a finite pilot
+command. Start the operator directly under the destination broker. The
+operator uses that broker for destination reads, claim acquisition,
+binding confirmation, and the pilot. The destination must be outside
+the ordinary builder roster. Its Git metadata and activity state must
+be separate from the retained Slot 2 records.
+
+If the acquisition response is lost, call the operator again with the
+same inputs. It checks the private operation journal and sends the
+same operation to `claim-exact`. The broker holds the lease token. The
+operator checks the private binding, signed enrollment, lease status,
+and effective revision before it starts the pilot.
+
+The destination records a launch attempt before the one-shot opens a
+host. The operator checks the SessionStart receipt and the exit receipt.
+It checks the process IDs and signed lease again. A retry can read back
+the same attempt. A missing receipt or a live process leaves the attempt
+unconfirmed. The operator refuses a second launch in that destination.
+
+#### Prepare a deployment
+
+Install the PR 224 CLI and the reviewed agent-turn package in the
+separate destination. Provide a managed checkout enrollment for the
+reserved signer and a clean destination credential inventory. Verify
+that the enrollment selects the reserved signer inside the no-prompt
+broker. Enrollment that creates a different signer does not satisfy
+the Slot 2 proof. Verify the approved launcher and host package before
+adding an operator entry point on the pool host. Keep the ordinary
+guardian and scheduler out of this entry point.
+
+The current acquisition API checks the task, signer, grant, version,
+and prior generation in the claim transaction. The local operator
+uses the signed coordinator comment for authorization. To enforce
+withdrawal in that same transaction, the service needs a request
+record that the claim transaction can check and consume by operation
+ID. A service read of the acquisition by operation ID would allow
+independent reconciliation without replaying the claim POST. The
+current signed enrollment read verifies the live claim and grant.
+
 ## Install and restore monitor files
 
 Use `monitor.patch` for the original three-slot monitor. Use
