@@ -942,6 +942,9 @@ tx:rdfNeighborhoodChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1> ;
     tx:follows tx:committedRdfSourceChecksumChange,
         tx:immutableRdfRevisionIndexChange,

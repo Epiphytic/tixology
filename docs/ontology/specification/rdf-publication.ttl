@@ -323,4 +323,6 @@ tx:rdfNeighborhood a tx:Capability ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> .
