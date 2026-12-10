@@ -3,6 +3,39 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:slot5AttendedOriginalSignerRecoveryChange .
+
+tx:slot5AttendedOriginalSignerRecoveryChange a tx:Change ;
+    rdfs:label "Recover a stopped worker through its original signer" ;
+    rdfs:comment "The product commit is 210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b. Its base is e42f3cc23eb1097be4c6323fa26e78e3a23c9d36, the PR 229 merge. This entry also records the changes to both repository ontology graphs.",
+        "Attended recovery prepares the exact reviewed artifact in a separate clean checkout. A different signer gives scoped approval for submission. The original signer submits through the original managed binding. The signed release makes the artifact available for detached review. Review and operations closeout each require their own signed action.",
+        "The original Slot 5 signed readback at 2026-12-10T08:58:23.281690Z shows status claimed, the original claimant, generation c56f2709f49cab4e51042b9525335ffc08133a785f5fea860c1ceb0d81264562 and revision 2. The detached state, release receipt and ordinary review were null. The live claim, original host receipt and dirty checkout remain in custody. Deployed recovery approval, live submission and clinical closeout are unverified." ;
+    tx:affects tx:attendedOriginalSignerRecovery,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:repositoryOntologies ;
+    tx:evidence commit:210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b,
+        commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
+        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/README.md#submit-an-attended-recovery>,
+        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/crates/domain/src/task_detached_review.rs> ;
+    tx:follows tx:exactClaimBindingChange,
+        tx:nativePoolDetachedReassignmentFenceRecheckChange ;
+    tx:verification "The retained implementation log slot5-attended-submit-recovery.jsonl has SHA-256 778234a077444830cedd1878a3e1e591b400df60cd3c1b1d727062bbe2b5832a. It records passing signed installed-plugin fixtures on disposable native SQLite and local workerd with a mocked keystore.",
+        "On each local host, the fixture stopped the bound host and kept the claim. Submission with a different signer or changed attendance failed. The fixture lost the response after the service committed and blocked receipt readback. The local lease remained in the broker store. A fresh signing session replayed the exact operation, verified the signed receipt and retired the local lease. The review queue had one entry for the operation. Closeout before the signed review decision failed. The fixture recorded the review decision and closeout and then replayed the original submission receipt. The original binding, host receipt, authored diff and untracked file stayed the same. The task had no new turn updates.",
+        "The separate retained signed readback slot5-exact-custody-signed-readback-0857.json has SHA-256 17416ca775448902415920e9c736d58e15a5353b2660bfc859c1b7184fc354a6. It records live custody before the proposed recovery." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/attended_recovery_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/tests/detached_claim_review.rs> ;
+    tx:workItem "pool-slot5-retained-phase2-custody-c56f2709" .
+
+tx:submitAttendedRecoveryWithOriginalSigner a tx:Decision ;
+    rdfs:label "Use the retained binding for attended submission and exact replay" ;
+    rdfs:comment "Keep the original receipt and checkout. Use the existing ordinary lease for the exact artifact approved by a different signer. Save the exact operation and approval in a private record before submission. Retire the managed lease after the CLI verifies the signed release receipt. Use separate review and closeout actions." ;
+    tx:affects tx:attendedOriginalSignerRecovery,
+        tx:ordinaryDetachedWorkerHandoff ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/scripts/attended-recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/attended_recovery_hosts.py> ;
+    tx:recordedIn tx:slot5AttendedOriginalSignerRecoveryChange .
+
 tx:history tx:includes tx:nativePoolDetachedReassignmentFenceRecheckChange .
 
 tx:nativePoolDetachedReassignmentFenceRecheckChange a tx:PullRequest ;
@@ -12,7 +45,7 @@ tx:nativePoolDetachedReassignmentFenceRecheckChange a tx:PullRequest ;
     tx:mergedAt "2026-12-10T09:24:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/229> ;
     rdfs:label "fix(pool): recheck detached reassignment fences before launch" ;
-    rdfs:comment "The product revision is 8e41cf2e422dd82b7f73aed3f7d711360f1ee69a. Its exact base is 16edecb73cc8ceeb21d42d9614a3e62c20f1991e. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "The final PR head is 537ba5bc0214b4759380074cb617caf4d616ccc4. The merge has the same Git tree. The product revision is 8e41cf2e422dd82b7f73aed3f7d711360f1ee69a. Its exact base is 16edecb73cc8ceeb21d42d9614a3e62c20f1991e. This entry also records the edits to both repository ontology graphs.",
         "Review and held recovery check the retained journals, applicable activity proof, signed release and local slot evidence during preflight. After both exclusive reservations, they check the same evidence again. They compare both reservation records before they create the destination loop directory. If a signed status shows a distinct live claim during preflight, the command stops before reservation. If the status shows the claim after reservation, the command stops before admission and launch. The two reservations stay in place. A repeat cannot start a second host. The retained binding, active marker, guardian ledger and outbox stay intact.",
         "Signed incident turn 2273 records the original Slot 1 signer readback. The read-only snapshot has four pending rows and zero overflow. The row hashes match the retained rows. Under generation 62829970, the complete signed page has ten events. Row 5894 has one accepted event, fb57d783219822600cafc0ec17e106cc, after a lost response. Rows 5895 and 5896 are Git command actions. Row 5897 is a run_end action. All three have disposition action_stale_claim. Their event IDs are absent from the complete page.",
         "A separate signed read under the original signer gives the requeued view for generation 0c6f2aac. Its owner, generation, claim ID, revision, artifact head, tix and operation match the immutable submit. The completion receipt for the QA196 fixture is from Slot 4 under generation da1ea0d2.",
@@ -25,6 +58,8 @@ tx:nativePoolDetachedReassignmentFenceRecheckChange a tx:PullRequest ;
         tx:taskActionEvidence ;
     tx:evidence commit:8e41cf2e422dd82b7f73aed3f7d711360f1ee69a,
         commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        commit:537ba5bc0214b4759380074cb617caf4d616ccc4,
+        commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2272> ;
     tx:follows tx:nativePoolReviewedReassignmentLoopInitializationChange,
