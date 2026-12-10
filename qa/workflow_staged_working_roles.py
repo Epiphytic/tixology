@@ -187,7 +187,7 @@ def main():
                 results.append(exercise(request(origin, signer)))
             print("SQLite signed 0.5 staging and pin fence passed")
         if args.host in ("workerd", "both"):
-            with worker(root / "workerd", config=args.worker_config) as origin:
+            with worker(root / "workerd", config=args.worker_config, workflow_role_preview=True) as origin:
                 results.append(exercise(request(origin, signer)))
             print("workerd signed 0.5 staging and pin fence passed")
     if len(results) == 2:
