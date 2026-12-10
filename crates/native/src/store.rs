@@ -874,7 +874,10 @@ mod scheduler_tests {
             .execute_batch("DROP INDEX task_detached_release_receipts_by_claim")
             .unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), MIGRATIONS.len() as u32);
+        assert_eq!(
+            schema_version(&connection).unwrap(),
+            MIGRATIONS.len() as u32
+        );
         let index: String = connection.query_row(
             "SELECT sql FROM sqlite_schema WHERE name = 'task_detached_release_receipts_by_claim'",
             [], |row| row.get(0),
@@ -1425,19 +1428,6 @@ mod scheduler_tests {
         const TARGET: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
         const WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
         const ROUTE: &str = "/tasks/work/workflow/migrate";
-        let mut connection = Connection::open_in_memory().unwrap();
-        connection
-            .pragma_update(None, "foreign_keys", true)
-            .unwrap();
-        // SQLite REPLACE can skip delete triggers when recursive triggers are off.
-        connection
-            .pragma_update(None, "recursive_triggers", false)
-            .unwrap();
-        for migration in &MIGRATIONS[..23] {
-            connection.execute_batch(migration).unwrap();
-        }
-        connection.pragma_update(None, "user_version", 23).unwrap();
-
         let operator = "a".repeat(64);
         let dispatch = |db: &dyn Db, method: &str, route: &str, body: Value, event: u8| {
             tixology_domain::dispatch_project(
@@ -1456,70 +1446,87 @@ mod scheduler_tests {
                 i64::from(event),
             )
         };
-        let db = Sqlite(&connection);
-        dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
-        // Recreate the old phase row before migration. Current preview hosts query
-        // the integration-target tables when creating phases.
-        connection
-            .execute(
-                "INSERT INTO workflow_phases (id, path) VALUES ('phase', '/task/phase/')",
-                [],
-            )
-            .unwrap();
-        // Model pins written by the v23 preview without enabling new pins on the upgrading host.
         let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
-        connection
-            .execute(
-                "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
-                 VALUES (?1, ?2, '1.0.0', ?3)",
-                rusqlite::params![TREE, WORKFLOW, source],
-            )
-            .unwrap();
         let issuer = "b".repeat(64);
         let initial = "https://tixology.dev/workflows/reviewed-build#phase-dependency-review";
-        let mut accepted_pins = Vec::new();
-        for (id, create_event) in [("work", 3), ("other", 5)] {
-            dispatch(
-                &db,
-                "POST",
-                "/nodes",
-                json!({"id":id,"path":format!("/task/phase/{id}/"),"title":id}),
-                create_event,
-            )
-            .unwrap();
-            let accept_route = format!("/tasks/{id}/accept");
-            dispatch(&db, "POST", &accept_route, json!({}), create_event + 1).unwrap();
+        let turtle = source.replace("1.0.0", "1.0.1+project.canary");
+        let schema_23 = || {
+            let connection = Connection::open_in_memory().unwrap();
+            connection
+                .pragma_update(None, "foreign_keys", true)
+                .unwrap();
+            // SQLite REPLACE can skip delete triggers when recursive triggers are off.
+            connection
+                .pragma_update(None, "recursive_triggers", false)
+                .unwrap();
+            for migration in &MIGRATIONS[..23] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection.pragma_update(None, "user_version", 23).unwrap();
+
+            let db = Sqlite(&connection);
+            dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
+            // Recreate the old phase row before migration. Current preview hosts query
+            // the integration-target tables when creating phases.
             connection
                 .execute(
-                    "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![id, TREE, initial, issuer],
+                    "INSERT INTO workflow_phases (id, path) VALUES ('phase', '/task/phase/')",
+                    [],
                 )
                 .unwrap();
-            let replay = dispatch(
+            // Model pins written by the v23 preview without enabling new pins on the upgrading host.
+            connection
+                .execute(
+                    "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                     VALUES (?1, ?2, '1.0.0', ?3)",
+                    rusqlite::params![TREE, WORKFLOW, source],
+                )
+                .unwrap();
+            let mut accepted_pins = Vec::new();
+            for (id, create_event) in [("work", 3), ("other", 5)] {
+                dispatch(
+                    &db,
+                    "POST",
+                    "/nodes",
+                    json!({"id":id,"path":format!("/task/phase/{id}/"),"title":id}),
+                    create_event,
+                )
+                .unwrap();
+                let accept_route = format!("/tasks/{id}/accept");
+                dispatch(&db, "POST", &accept_route, json!({}), create_event + 1).unwrap();
+                connection
+                    .execute(
+                        "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![id, TREE, initial, issuer],
+                    )
+                    .unwrap();
+                let replay = dispatch(
+                    &db,
+                    "POST",
+                    &accept_route,
+                    json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
+                    create_event + 100,
+                )
+                .unwrap();
+                accepted_pins.push(replay.body["workflow"].clone());
+            }
+            let admission = dispatch(
                 &db,
                 "POST",
-                &accept_route,
-                json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
-                create_event + 100,
+                "/workflow/packages",
+                json!({"digest":TARGET,"turtle":turtle}),
+                7,
             )
-            .unwrap();
-            accepted_pins.push(replay.body["workflow"].clone());
-        }
-        let turtle = source.replace("1.0.0", "1.0.1+project.canary");
-        let admission = dispatch(
-            &db,
-            "POST",
-            "/workflow/packages",
-            json!({"digest":TARGET,"turtle":turtle}),
-            7,
-        )
-        .unwrap()
-        .body;
-        dispatch(&db, "POST", "/workflow/activations",
-                 json!({"workflow":WORKFLOW,"digest":TARGET,"expected_generation":0,"idempotency_key":"select"}), 8)
-            .unwrap();
+            .unwrap()
+            .body;
+            dispatch(&db, "POST", "/workflow/activations",
+                     json!({"workflow":WORKFLOW,"digest":TARGET,"expected_generation":0,"idempotency_key":"select"}), 8)
+                .unwrap();
 
+            (connection, accepted_pins, admission)
+        };
+        let (mut connection, accepted_pins, admission) = schema_23();
         migrate(&mut connection).unwrap();
         let db = Sqlite(&connection);
         let before = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
@@ -1670,55 +1677,42 @@ mod scheduler_tests {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }
 
-        // Remove role schema added after v25 before restoring the v24 table shape.
-        connection
-            .execute_batch(include_str!(
-                "../../../qa/fixtures/restore_workflow_schema_25.sql"
-            ))
+        // Insert the same historical receipt through the actual v24 schema
+        // before upgrading it. The v24 projection trigger moves the old pin.
+        let historical = db
+            .query(
+                "SELECT work_revision, activation_generation, actor, event_id,
+                    idempotency_key, request_digest, recorded_at
+             FROM workflow_pin_migrations WHERE task_id = 'work'",
+                &[],
+            )
+            .unwrap()
+            .pop()
             .unwrap();
-
-        // Initial migrations have the same persisted values in v24 and v25.
-        // Restore the released v24 table shape and guards before upgrading it.
-        if schema_version(&connection).unwrap() >= 25 {
-            let triggers: Vec<_> = {
-                let mut query = connection
-                    .prepare(
-                        "SELECT name FROM sqlite_schema WHERE type = 'trigger'
-                     AND tbl_name = 'workflow_transition_receipts'
-                     AND name NOT IN ('workflow_transition_receipts_no_update',
-                                      'workflow_transition_receipts_no_delete')",
-                    )
-                    .unwrap();
-                query
-                    .query_map([], |row| row.get::<_, String>(0))
-                    .unwrap()
-                    .collect::<rusqlite::Result<_>>()
-                    .unwrap()
-            };
-            for trigger in triggers {
-                connection
-                    .execute_batch(&format!("DROP TRIGGER {trigger}"))
-                    .unwrap();
-            }
-            connection
-                .execute_batch(
-                    "DROP TRIGGER workflow_pin_migrations_guard;
-                 ALTER TABLE workflow_pin_migrations DROP COLUMN source_transition;",
-                )
-                .unwrap();
-            let (_, guard) = MIGRATIONS[23]
-                .split_once("CREATE TRIGGER workflow_pin_migrations_guard")
-                .unwrap();
-            let (guard, _) = guard
-                .split_once("CREATE TRIGGER workflow_pin_migrations_apply")
-                .unwrap();
-            connection
-                .execute_batch(&format!(
-                    "CREATE TRIGGER workflow_pin_migrations_guard{guard}"
-                ))
-                .unwrap();
-            connection.pragma_update(None, "user_version", 24).unwrap();
-        }
+        let (mut connection, _, _) = schema_23();
+        connection.execute_batch(MIGRATIONS[23]).unwrap();
+        connection.pragma_update(None, "user_version", 24).unwrap();
+        Sqlite(&connection)
+            .query(
+                "INSERT INTO workflow_pin_migrations
+             (task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+              activation_generation, actor, event_id, idempotency_key, request_digest, recorded_at)
+             VALUES ('work', 1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                &[
+                    json!(WORKFLOW),
+                    json!(TREE),
+                    json!(TARGET),
+                    before["workflow"]["state"].clone(),
+                    historical["work_revision"].clone(),
+                    historical["activation_generation"].clone(),
+                    historical["actor"].clone(),
+                    historical["event_id"].clone(),
+                    historical["idempotency_key"].clone(),
+                    historical["request_digest"].clone(),
+                    historical["recorded_at"].clone(),
+                ],
+            )
+            .unwrap();
         migrate(&mut connection).unwrap();
         let db = Sqlite(&connection);
         assert_eq!(
