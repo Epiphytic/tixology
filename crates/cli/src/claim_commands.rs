@@ -2,6 +2,82 @@ use super::*;
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
+pub(crate) enum ReferenceCommand {
+    /// Attach a reference from a JSON object
+    #[command(group(clap::ArgGroup::new("base").required(true).args(["expected_version", "revision"])))]
+    Attach {
+        id: String,
+        /// Record version for an unclaimed record
+        #[arg(long)]
+        expected_version: Option<u64>,
+        /// Work revision for a claimed ticket
+        #[arg(long)]
+        revision: Option<u64>,
+        /// Read the lease token from this file for a claimed ticket
+        #[arg(long, requires = "revision")]
+        token_file: Option<PathBuf>,
+        /// Reference JSON file or - for standard input
+        file: PathBuf,
+    },
+    /// List the references on the current record revision
+    List { id: String },
+}
+
+impl ReferenceCommand {
+    pub(crate) fn request(self, origin: &str, project: &str) -> Result<Request> {
+        let id = match &self {
+            Self::Attach { id, .. } | Self::List { id } => id,
+        };
+        validate_id(id)?;
+        let route = format!("/nodes/{id}/external-references");
+        match self {
+            Self::List { .. } => Ok(Request::new(Method::GET, route, None)),
+            Self::Attach {
+                id,
+                expected_version,
+                revision,
+                token_file,
+                file,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct AttachBody<'a> {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    expected_version: Option<u64>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    lease_token: Option<&'a str>,
+                    reference: serde_json::Map<String, Value>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    revision: Option<u64>,
+                }
+
+                if file == Path::new("-") && token_file.as_deref() == Some(Path::new("-")) {
+                    return Err(
+                        "read either the reference or the lease token from standard input".into(),
+                    );
+                }
+                let reference = serde_json::from_slice(&read_json(&file)?)?;
+                let token = if revision.is_some() {
+                    ticket_token(origin, project, &id, token_file.as_deref())?
+                } else {
+                    None
+                };
+                let body = serde_json::to_vec(&AttachBody {
+                    expected_version,
+                    lease_token: token.as_ref().map(|token| token.trim()),
+                    reference,
+                    revision,
+                })?;
+                if body.len() > MAX_BODY {
+                    return Err("request body exceeds 64 KiB".into());
+                }
+                Ok(Request::new(Method::POST, route, Some(body)))
+            }
+        }
+    }
+}
+
+#[derive(Subcommand)]
 pub(crate) enum TicketCommand {
     /// Submit a revision based on the ticket revision you read
     Revise {

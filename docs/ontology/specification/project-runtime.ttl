@@ -165,7 +165,8 @@ tx:nodes a tx:Capability ;
     rdfs:label "Immutable node identity and versioned content" ;
     rdfs:comment "Creating or reading a task node exposes its top-level priority. Authorized priority-only updates use the current expected_version and increment the node version independently of any work revision.",
         "POST /nodes creates a unique ID and canonical path, a title and an optional JSON document. GET /nodes/{id} returns ID, path, title, tree, document and version when readable. PUT or PATCH /nodes/{id} updates title or document and leaves the path immutable. Ordinary edits require expected_version. Claimed edits require the tix revision and follow the claim contract. A stale version or duplicate ID or path returns 409. A write-only update returns just ID and version. Generic history nodes are append-only. Reads of imported tix documents omit dependency metadata for unreadable targets. IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. Paths use leading and trailing slashes, the task, spec or history tree and lowercase ASCII segments, up to 1,024 bytes. Titles contain non-whitespace text without control characters, up to 512 UTF-8 bytes." ;
-    rdfs:seeAlso tx:proposeExternalRecordReferences,
+    rdfs:seeAlso tx:externalRecordReferences,
+        tx:proposeExternalRecordReferences,
         tx:taskPriority ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
@@ -175,6 +176,28 @@ tx:nodes a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
+
+tx:externalRecordReferences a tx:Capability ;
+    rdfs:label "Attach and read external references on a record" ;
+    rdfs:comment "GET /nodes/{id}/external-references gives the version and externalReferences for a readable record. POST to the same route adds one reference under the record's write authority. For an ordinary edit, specify expectedVersion. For a claimed tix, specify revision and use the existing lease and acknowledgment rules. A pending change does not change the references in the acknowledged revision. Add references to a history record in its document when you create it.",
+        "The document's externalReferences array has a JSON size limit of 32 KiB. A reference contains an absolute IRI in target, a nonempty label and a relation. The supported relations are references, cites, trackedAs and relatedTo. A reference can contain an absolute versionUri, a passage selector and a digest. The selector contains type, rangeConvention, an absolute sourceVersion and value. The digest contains algorithm, covers and value. The covers field accepts sourceBytes or selectedPassage. A digest for a selected passage requires a selector.",
+        "Each reference belongs to its record. More than one record can use the same target IRI. Jira and Asana identifiers and versioned passage targets are treated as reference data. The service sends no requests to reference targets.",
+        "Run tix reference attach ID --expected-version VERSION FILE for an ordinary edit. Use --revision REVISION for a claimed tix. A claimant can use --token-file FILE to supply the lease token. The reference file contains one JSON reference. Use - to read the reference from standard input. Run tix reference list ID to read the response as JSON. The CLI keeps target identifiers as JSON strings." ;
+    rdfs:seeAlso tx:claimedTicketRevisions,
+        tx:externalRecordReferencesChange,
+        tx:proposeExternalRecordReferences,
+        tx:rdfImports,
+        tx:serialization ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs> ;
+    tx:partOf tx:nodes ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/external_references.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
 tx:projectPurpose a tx:Capability ;
     rdfs:label "Continuous software delivery through evolving project intent" ;

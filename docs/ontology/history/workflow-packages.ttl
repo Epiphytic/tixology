@@ -3068,7 +3068,9 @@ tx:history tx:includes tx:workflowStagedWorkingRolesPreviewChange .
 
 tx:workflowStagedWorkingRolesPreviewChange a tx:PullRequest ;
     tx:number 191 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:76a94e5facdda39e51fc5894082d06718cf2a8c6 ;
+    tx:mergedAt "2026-12-10T02:35:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/191> ;
     rdfs:label "feat(workflow): qualify staged working roles and independent review" ;
     rdfs:comment "Qualify exact predetermined-tree 0.5.0-preview staged pins with an opt-in host build. Register the append-only working-role ledger as schema 60 after RDF adjacency. Preserve the earlier pinned workflow packages and their historical receipts.",

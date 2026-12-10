@@ -272,6 +272,55 @@ tx:proposeExternalRecordReferences a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references> ;
     tx:recordedIn tx:externalReferencePlan .
 
+tx:history tx:includes tx:externalRecordReferencesChange .
+
+tx:externalRecordReferencesChange a tx:PullRequest ;
+    tx:number 192 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/192> ;
+    rdfs:label "feat(cli): attach and list external references" ;
+    rdfs:comment "Phase R adds signed API and CLI operations to attach and list references. A record can contain references before the first Geas import. This change updates both repository graphs and reconciles the formatting gate merge inherited from PR 190." ;
+    tx:affects tx:externalRecordReferences,
+        tx:cli,
+        tx:nodes,
+        tx:rdfImports,
+        tx:serialization ;
+    tx:evidence commit:bbf1a6f6f96ad38f5663b10af19a37db59ff26b3,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936> ;
+    tx:follows tx:externalReferencePlan,
+        tx:rdfRevisionIndexRestartFixtureChange,
+        tx:rustFormattingGateRepairChange ;
+    tx:verification "The signed baseline request to GET /nodes/first/external-references returned HTTP 404 because the route was absent. On the retargeted 63e709248d2932ab95b2ac1dce5e91229bbbe23d candidate, 39 checks passed and one pre-existing import case was ignored on each of native SQLite and local workerd. The loopback target fixture recorded zero outbound requests." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/external_references.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/repository_ontology.rs> ;
+    tx:workItem "tixology-414" .
+
+tx:storeReferencesWithRecordContent a tx:Decision ;
+    rdfs:label "Use the record document and its revision rules" ;
+    rdfs:comment "Store externalReferences in the document of the record. The attach operation uses the existing write authority and claimed tix revision rules. A target IRI is reference data and does not change the identity of a record." ;
+    tx:affects tx:externalRecordReferences,
+        tx:claimedTicketRevisions ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs> ;
+    tx:recordedIn tx:externalRecordReferencesChange .
+
+tx:keepImportedReferencesSourceOwned a tx:Decision ;
+    rdfs:label "Keep RDF reference assertions with their source" ;
+    rdfs:comment "Encode a record's reference as a blank node. Use related blank nodes for the selector and digest. Apply the reference ownership check to direct imports, staged imports and RDF proposals. This prevents an imported graph from adding reference assertions to a native record." ;
+    tx:affects tx:externalRecordReferences,
+        tx:rdfImports,
+        tx:serialization ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs> ;
+    tx:recordedIn tx:externalRecordReferencesChange .
+
 tx:proposeOutboundGitHubMirror a tx:Decision ;
     rdfs:label "Propose an optional outbound GitHub ontology mirror" ;
     rdfs:comment "Queue accepted revisions transactionally under an authorized binding. Publish ordered Git commits outside the write path, pausing on authority loss or divergence. An optional container cache can use a local volume or hydrate from immutable R2 bundles. Keep checkpoints in Tixology. Test nonblocking writes and cache recovery on SQLite and local workerd." ;

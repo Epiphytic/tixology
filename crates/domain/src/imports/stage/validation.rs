@@ -5,7 +5,10 @@ use oxttl::NTriplesParser;
 use tixology::rdf::{encode_v1_statement, packing::MAX_PART_STATEMENTS};
 
 use super::*;
-use crate::imports::rdf::{MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, iris, rdf_limit};
+use crate::imports::rdf::{
+    MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, check_external_reference_owner, iris,
+    rdf_limit,
+};
 
 mod blank;
 use blank::BlankProgress;
@@ -107,8 +110,13 @@ impl Operation<'_> {
     }
 
     fn validation_evidence(&self) -> Result<String, Failure> {
-        let bytes = serde_json::to_vec(&(self.mechanism, self.evidence))
-            .map_err(|_| Failure::internal())?;
+        // Restart any saved scan that predates the ownership check.
+        let bytes = serde_json::to_vec(&(
+            "external-reference-ownership-v1",
+            self.mechanism,
+            self.evidence,
+        ))
+        .map_err(|_| Failure::internal())?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
@@ -618,6 +626,7 @@ impl Operation<'_> {
             }
             let triple = triple.map_err(|_| invalid_transport())?;
             if side == 0 {
+                check_external_reference_owner(triple.as_ref())?;
                 let line = lines.next().ok_or_else(invalid_transport)?;
                 let canonical = encode_v1_statement(&triple, |output, node| {
                     let number = node

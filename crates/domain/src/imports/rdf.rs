@@ -13,6 +13,8 @@ use crate::{
 
 use super::{Counts, Import, Outcome, conflict, decide};
 
+pub(super) const EXTERNAL_REFERENCE_VOCAB: &str = "urn:tixology:external-reference:";
+
 const MAX_TRIPLES: usize = 2_048;
 pub(super) const MAX_GRAPH_BYTES: usize = 256 * 1024;
 pub(super) const MAX_BLANK_NODES: usize = 256;
@@ -52,6 +54,9 @@ impl Operation<'_> {
 
     pub(crate) fn prepare_rdf_edit(&self, edit: &RdfEdit) -> Result<PreparedRdf, Failure> {
         let incoming = parse_graph(&edit.content)?;
+        for triple in &incoming {
+            check_external_reference_owner(triple.as_ref())?;
+        }
         let stored = self.load_import_graph(&edit.destination, &edit.source)?;
         let before = stored.map_or_else(String::new, |graph| graph.document);
         let current = read_graph(&before)?;
@@ -123,6 +128,9 @@ impl Operation<'_> {
         staged: bool,
         candidate_index: Option<&str>,
     ) -> Result<Value, Failure> {
+        for triple in incoming {
+            check_external_reference_owner(triple.as_ref())?;
+        }
         self.check_graph_terms(incoming, &input.destination)?;
         let stored = self.load_import_graph(&input.destination, &input.source)?;
         let same = if let Some(stored) = &stored {
@@ -432,6 +440,20 @@ impl Operation<'_> {
         }
         terms[id].as_deref().map(Some).ok_or_else(not_found)
     }
+}
+
+pub(super) fn check_external_reference_owner(triple: TripleRef<'_>) -> Result<(), Failure> {
+    if triple
+        .predicate
+        .as_str()
+        .starts_with(EXTERNAL_REFERENCE_VOCAB)
+        && let NamedOrBlankNodeRef::NamedNode(subject) = triple.subject
+        && (subject.as_str().starts_with("urn:tixology:node:")
+            || subject.as_str().starts_with("urn:tixology:project:"))
+    {
+        return Err(Failure::forbidden());
+    }
+    Ok(())
 }
 
 pub(super) fn iris(triple: TripleRef<'_>) -> impl Iterator<Item = (&str, bool)> {

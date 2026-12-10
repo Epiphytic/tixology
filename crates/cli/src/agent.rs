@@ -502,6 +502,9 @@ pub(crate) fn dispatch(
         Command::Ticket(cmd) => {
             print_json(&c.query(cmd.request(origin, project).map_err(input_error)?)?)?
         }
+        Command::Reference(cmd) => {
+            print_json(&c.query(cmd.request(origin, project).map_err(input_error)?)?)?
+        }
         Command::Heartbeat {
             id,
             token_file,

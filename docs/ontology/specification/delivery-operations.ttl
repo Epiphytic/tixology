@@ -709,6 +709,7 @@ tx:cli a tx:Capability ;
         tx:cliWorkflowProjectPackageAdmission,
         tx:cliWorkflowStatus,
         tx:cliWorkflowValidation,
+        tx:externalRecordReferences,
         tx:profileRoadmapExecution,
         tx:proposeWorkflowPackageConsent ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
