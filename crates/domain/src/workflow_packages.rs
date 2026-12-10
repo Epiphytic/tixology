@@ -13,8 +13,8 @@ use crate::{
     forest::{not_found, tree},
     workflow_artifacts::valid_sha256,
     workflow_registry::{
-        LIFECYCLE_PHASE_DIGEST, WorkflowAdapter, family_for_digest, hex_digest, project_version,
-        qualified_family,
+        WorkflowAdapter, family_for_digest, hex_digest, project_version, qualified_family,
+        staged_lifecycle_digest,
     },
 };
 
@@ -225,7 +225,7 @@ pub(super) fn parked_preview(record: &Value, id_field: &str) -> bool {
 
 fn checked_stored_package(source: &Value, digest: &str) -> Result<StoredWorkflowPackage, Failure> {
     let parked_lifecycle =
-        !cfg!(feature = "workflow-role-preview") && digest == LIFECYCLE_PHASE_DIGEST;
+        !cfg!(feature = "workflow-role-preview") && staged_lifecycle_digest(digest);
     if !parked_lifecycle && !parked_preview(source, "workflow_id") {
         return checked_package(source, digest).map(StoredWorkflowPackage::Executable);
     }
@@ -324,21 +324,35 @@ impl Operation<'_> {
 
             #[cfg(feature = "workflow-role-preview")]
             let lifecycle = self.lifecycle_pin_digest(digest)?;
-            let steps = package
-                .steps_at(state)
-                .map(|(role, event, transition)| {
-                    let adapter = family.and_then(|family| family.adapter(transition.id()));
-                    #[cfg(feature = "workflow-role-preview")]
-                    let adapter = if lifecycle {
-                        crate::workflow_registry::lifecycle_step(transition.id())
-                            .map(|(adapter, _)| adapter)
-                    } else {
-                        adapter
-                    };
-                    #[cfg(feature = "workflow-role-preview")]
-                    let preview_submit =
-                        crate::workflow_registry::preview_attempt_adapter(family, transition.id());
-                    #[cfg(feature = "workflow-role-preview")]
+            #[cfg(feature = "workflow-role-preview")]
+            let staged_claim_package =
+                lifecycle && digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST;
+            #[cfg(feature = "workflow-role-preview")]
+            let builder_claim = if staged_claim_package
+                && self.permitted("task", &node.path, crate::authority::CLAIM)?
+            {
+                self.staged_builder_claim_readback(&node, revision, state)?
+            } else {
+                None
+            };
+            let steps =
+                package
+                    .steps_at(state)
+                    .map(|(role, event, transition)| {
+                        let adapter = family.and_then(|family| family.adapter(transition.id()));
+                        #[cfg(feature = "workflow-role-preview")]
+                        let adapter = if lifecycle {
+                            crate::workflow_registry::lifecycle_step(transition.id())
+                                .map(|(adapter, _)| adapter)
+                        } else {
+                            adapter
+                        };
+                        #[cfg(feature = "workflow-role-preview")]
+                        let preview_submit = crate::workflow_registry::preview_attempt_adapter(
+                            family,
+                            transition.id(),
+                        );
+                        #[cfg(feature = "workflow-role-preview")]
                     let preview_review = family
                         .is_some_and(AdapterFamily::is_review_role_preview)
                         .then(|| {
@@ -347,10 +361,41 @@ impl Operation<'_> {
                             )
                         })
                         .flatten();
-                    let unavailable = match adapter {
+                        let unavailable = match adapter {
                         #[cfg(feature = "workflow-role-preview")]
-                        None if digest == LIFECYCLE_PHASE_DIGEST && !lifecycle => {
+                        None if staged_lifecycle_digest(digest) && !lifecycle => {
                             Some("lifecycle_qualification_required")
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if staged_claim_package
+                            && transition.id()
+                                == crate::workflow_role_preview::STAGED_CLAIM_TRANSITION =>
+                        {
+                            builder_claim
+                                .is_none()
+                                .then_some("builder_enrollment_required")
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if staged_claim_package
+                            && transition.id()
+                                == crate::workflow_role_preview::STAGED_EXPIRY_TRANSITION =>
+                        {
+                            builder_claim
+                                .as_ref()
+                                .and_then(|claim| claim["available_after"].as_i64())
+                                .filter(|deadline| *deadline > self.now_micros)
+                                .map(|_| "lease_active")
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if staged_claim_package
+                            && transition.id() == crate::workflow_role_preview::START_BUILD =>
+                        {
+                            match builder_claim.as_ref() {
+                                Some(claim) if claim["available_after"].as_i64()
+                                    .is_some_and(|deadline| deadline > self.now_micros) => None,
+                                Some(_) => Some("lease_expired"),
+                                None => Some("builder_enrollment_required"),
+                            }
                         }
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
@@ -452,40 +497,59 @@ impl Operation<'_> {
                         #[cfg(not(feature = "workflow-role-preview"))]
                         None => Some("missing_adapter"),
                     };
-                    let mut step = json!({
-                        "transition": transition.id(),
-                        "role": role,
-                        "event": event,
-                        "operation": transition.operation().map(AdapterOperation::name),
-                        "required_evidence": transition.evidence().iter()
-                            .map(|item| item.name()).collect::<Vec<_>>(),
-                        "unavailable": unavailable,
-                    });
-                    #[cfg(feature = "workflow-role-preview")]
-                    if lifecycle
-                        && let Some((_, sequence)) =
-                            crate::workflow_registry::lifecycle_step(transition.id())
-                    {
-                        step["expected_sequence"] = json!(sequence);
-                    }
-                    match adapter {
-                        Some(WorkflowAdapter::OntologyReview) => {
-                            step["review_stage"] = json!("ontology")
+                        let mut step = json!({
+                            "transition": transition.id(),
+                            "role": role,
+                            "event": event,
+                            "operation": transition.operation().map(AdapterOperation::name),
+                            "required_evidence": transition.evidence().iter()
+                                .map(|item| item.name()).collect::<Vec<_>>(),
+                            "unavailable": unavailable,
+                        });
+                        #[cfg(feature = "workflow-role-preview")]
+                        if lifecycle
+                            && let Some((_, sequence)) =
+                                crate::workflow_registry::lifecycle_step(transition.id())
+                        {
+                            step["expected_sequence"] = json!(sequence);
                         }
-                        Some(WorkflowAdapter::TechnicalReview) => {
-                            step["review_stage"] = json!("technical")
+                        #[cfg(feature = "workflow-role-preview")]
+                        if staged_claim_package
+                            && transition.id()
+                                == crate::workflow_role_preview::STAGED_EXPIRY_TRANSITION
+                        {
+                            step["automatic"] = json!(true);
                         }
-                        _ => {}
-                    }
-                    #[cfg(feature = "workflow-role-preview")]
-                    if let Some(stage) = preview_review {
-                        step["review_stage"] = json!(stage.name());
-                    }
-                    Ok(step)
-                })
-                .collect::<Result<Vec<_>, Failure>>()?;
+                        #[cfg(feature = "workflow-role-preview")]
+                        if staged_claim_package
+                            && transition.id() == crate::workflow_role_preview::START_BUILD
+                            && let Some(claim) = builder_claim.as_ref()
+                        {
+                            step["route"] = json!(format!("/tasks/{id}/workflow/attempts/1/start"));
+                            step["expected_sequence"] = claim["expected_sequence"].clone();
+                        }
+                        match adapter {
+                            Some(WorkflowAdapter::OntologyReview) => {
+                                step["review_stage"] = json!("ontology")
+                            }
+                            Some(WorkflowAdapter::TechnicalReview) => {
+                                step["review_stage"] = json!("technical")
+                            }
+                            _ => {}
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if let Some(stage) = preview_review {
+                            step["review_stage"] = json!(stage.name());
+                        }
+                        Ok(step)
+                    })
+                    .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
+            #[cfg(feature = "workflow-role-preview")]
+            if let Some(claim) = builder_claim {
+                result["builder_claim"] = claim;
+            }
             #[cfg(feature = "workflow-role-preview")]
             if family.is_some_and(AdapterFamily::is_role_preview) {
                 self.add_preview_readback(id, &mut result)?;
@@ -774,7 +838,7 @@ impl Operation<'_> {
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
         #[cfg(feature = "workflow-role-preview")]
-        if rework_preview_digest(digest) || digest == LIFECYCLE_PHASE_DIGEST {
+        if rework_preview_digest(digest) || staged_lifecycle_digest(digest) {
             self.require_preview_signed_body()?;
         }
         if let Some(current) = self.workflow_pin(id)? {
@@ -792,13 +856,12 @@ impl Operation<'_> {
                     return Err(conflict("task already has an enrollment issuer"));
                 }
                 if parked_preview(&current, "id")
-                    || (!cfg!(feature = "workflow-role-preview")
-                        && digest == LIFECYCLE_PHASE_DIGEST)
+                    || (!cfg!(feature = "workflow-role-preview") && staged_lifecycle_digest(digest))
                 {
                     return Err(preview_host_required());
                 }
                 #[cfg(feature = "workflow-role-preview")]
-                if digest == LIFECYCLE_PHASE_DIGEST && !self.lifecycle_pin_digest(digest)? {
+                if staged_lifecycle_digest(digest) && !self.lifecycle_pin_digest(digest)? {
                     return Err(unknown_digest());
                 }
                 let designated = self.query(
@@ -853,7 +916,7 @@ impl Operation<'_> {
         let lifecycle = self.lifecycle_pin_digest(digest)?;
         #[cfg(not(feature = "workflow-role-preview"))]
         let lifecycle = false;
-        if digest == LIFECYCLE_PHASE_DIGEST && !lifecycle {
+        if staged_lifecycle_digest(digest) && !lifecycle {
             return Err(unknown_digest());
         }
         let alternate;

@@ -138,16 +138,17 @@ impl Operation<'_> {
             return Err(Failure::bad_request("choose initial enrollment or rework"));
         }
         let is_rework = input.workflow_rework.is_some();
-        let lifecycle_enrollment = input.workflow_enrollment.as_ref().is_some_and(|binding| {
-            binding.digest == crate::workflow_registry::LIFECYCLE_PHASE_DIGEST
-        });
-        if lifecycle_enrollment {
+        if let Some(_binding) = input
+            .workflow_enrollment
+            .as_ref()
+            .filter(|binding| crate::workflow_registry::staged_lifecycle_digest(&binding.digest))
+        {
             #[cfg(not(feature = "workflow-role-preview"))]
             return Err(crate::workflow_packages::preview_host_required());
             #[cfg(feature = "workflow-role-preview")]
             {
                 self.require_preview_signed_body()?;
-                if !self.lifecycle_pin_digest(crate::workflow_registry::LIFECYCLE_PHASE_DIGEST)? {
+                if !self.lifecycle_pin_digest(&_binding.digest)? {
                     return Err(crate::workflow_packages::preview_host_required());
                 }
             }
