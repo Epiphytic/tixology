@@ -236,6 +236,7 @@ tx:rdfImports a tx:Capability ;
         tx:rdfMirrorCapture,
         tx:rdfMirrorDelivery,
         tx:rdfPublicationE1Change,
+        tx:rdfPublicationProfile,
         tx:resumableRdfPublication,
         tx:scopedKnowledgePlan,
         tx:semanticRdfRevisionComparisonChange,
@@ -257,6 +258,21 @@ tx:rdfImports a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
+
+tx:rdfPublicationProfile a tx:Capability ;
+    rdfs:label "Signed RDF publication and traversal profile" ;
+    rdfs:comment "Run the same signed requests on disposable native SQLite and local workerd stores. Read the repository graph closures from a specified Git revision checked out at HEAD. If a closure exceeds the publication limits, profile each file separately. Measure generated named graphs at 1,000, 8,192, 8,193, 10,000 and 100,000 assertions. Check successful publication and readback at 8,192. Check HTTP 413 at commit for each larger manifest before any parts are sent. After rejection and abort, check that the source version is still 0.",
+        "Restart each host after it stores the first part of a 1,000-assertion upload. Check the same upload ID and the list of missing parts. Complete publication at version 1, check an equal commit receipt on repeat and compare every returned part with its input bytes.",
+        "Check publication of 256 connected blank nodes and HTTP 400 during validation for 257. Check publication of a hidden partition with 4,096 outgoing edges and HTTP 413 on the last part at 4,097. Use a separate signing identity with read authority for the destination and without read authority for the hidden predicate. Compare depth-two pages, continuation decisions and the final SHA-256 with and without the hidden partition. Check the digest with a separate signed hash-only request. Check HTTP 400 at depth three.",
+        "Report p50 and p95 request times for parts, validation advances, commits, paged reads and hash-only reads. Take RSS samples before and after the workload. Measure the change in server-process CPU time across the workload, including warm-up and background activity. Report the gzip size of the three Worker modules, stored record counts, database page bytes and SQLite query plans. Per-invocation Worker CPU, peak RSS, actual rows read during traversal and actual rows written by the final commit require separate measurements." ;
+    rdfs:seeAlso tx:rdfNeighborhood,
+        tx:rdfPublicationE2Change,
+        tx:resumableRdfPublication,
+        tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/profile.py> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/rdf-profile.md>,
+        <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/test_rdf_profile.py> .
 
 tx:rdfPublicationPolicies a tx:Capability ;
     rdfs:label "Apply RDF policies with append-only history" ;

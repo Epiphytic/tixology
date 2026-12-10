@@ -12,7 +12,7 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:mergedAt "2026-12-10T05:56:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/204> ;
     rdfs:label "test(rdf): qualify modular ontology round-trips across hosts" ;
-    rdfs:comment "Draft PR 204 adds local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
+    rdfs:comment "PR 204 added local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
         "The signed D2 prerequisite and signed E1 closeout are pending." ;
     tx:affects tx:committedRdfSourceChecksum,
         tx:geasProjectionQualification,
@@ -24,15 +24,19 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
         tx:repositoryOntologySyncClient ;
     tx:evidence commit:d58f004c73ecce50e373778a50ee70758c10e506,
         commit:c2c2c1c9666fd152cfce69b25b5db53601e73801,
+        commit:3c328c548905dd014ae8f049c021121a00c461ad,
+        commit:435b5a096b743ccfec17ec55ef43ff94c50129e9,
         <https://github.com/Epiphytic/tixology/blob/d58f004c73ecce50e373778a50ee70758c10e506/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#e-qualify-on-both-hosts-and-roll-out>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2120> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2120>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2231> ;
     tx:follows tx:linkedOntologyIntakeChange,
         tx:rdfMirrorDeliveryChange,
         tx:repositoryOntologySyncClientChange ;
     tx:verification "Native SQLite and local workerd replayed the repository specification and history at their respective destinations. Exact and reordered equivalent inputs gave skipped receipts and kept source version 1. Changed content gave HTTP 409. The exported graphs matched the inputs.",
         "In a two-file fixture, reformatting one file changed its file SHA-256. Moving statements between modules changed both file hashes. Each operation changed the manifest SHA-256. Both kept the semantic SHA-256, committed transport SHA-256 and depth-two traversal. An edge edit changed the semantic and transport SHA-256 values, advanced the retained source from version 1 to version 2 and changed the depth-two target on both hosts. Signed fixture exports matched the expected six triples at every stage.",
         "Each host ran 12 instrumented sync actions. Each action sent GET /imports/rdf-stage and POST /imports/rdf-stage/checksum. The 24 requests per host transferred zero full graphs. An unchanged pull failed the request check when the negative control added one signed export with a 381-byte response.",
-        "Each host passed 344 signed Geas cases. Compact and reordered equivalent inputs kept the original source graph. Changed input gave HTTP 409. Both hosts returned the same 82,696-byte export with SHA-256 a5e3c108c4c95716cfd2affb089c51b896d92f75c4cd70c2e0f4f934d9821da1." ;
+        "Each host passed 344 signed Geas cases. Compact and reordered equivalent inputs kept the original source graph. Changed input gave HTTP 409. Both hosts returned the same 82,696-byte export with SHA-256 a5e3c108c4c95716cfd2affb089c51b896d92f75c4cd70c2e0f4f934d9821da1.",
+        "Signed turn 2232 records the merge milestone. The reviewed head 3c328c548905dd014ae8f049c021121a00c461ad and the merge commit have the same Git tree." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/geas_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs> ;
@@ -1192,6 +1196,42 @@ tx:rdfMirrorStatusReadOnlyChange a tx:PullRequest ;
         "Both hosts returned HTTP 401 for read-only Bearer requests to POST /imports/rdf-mirror/retry and POST /imports/rdf-mirror/bind. Both also returned HTTP 401 for POST requests to /imports/rdf-mirror/status/retry, /imports/rdf-mirror/status-retry, /imports/rdf-mirror/status/ and /imports/rdf-mirror/status?unexpected=1.",
         "The Bearer regression qualification applies to disposable local hosts. A dev deployment and live Durable Object route propagation are outside its scope." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
+
+tx:history tx:includes tx:rdfPublicationE2Change .
+
+tx:rdfPublicationE2Change a tx:PullRequest ;
+    tx:number 213 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/213> ;
+    rdfs:label "test(rdf): profile staged publication and traversal bounds" ;
+    rdfs:comment "Draft PR 213 adds a signed local RDF profile for native SQLite and local workerd. The current draft is based on the PR 212 merge, ee8537f25838993f745a7094dd010823bfc7699f. The paired report gives measurements at the earlier PR 208 merge, 00a55183b1c67a6281d43f2650937a1d7026a3ba. Each workload used one warm-up and three timed repetitions on macOS 26.6 arm64.",
+        "This profile is an E2 milestone. Integration still requires the signed E1 and D2 gates. The PR 204 and PR 200 merges are local qualification milestones. E2 stays open. The checks at and just above the byte, part, work, retention and staging limits also stay open." ;
+    tx:affects tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:rdfPublicationProfile,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication,
+        tx:stagedRdfValidation ;
+    tx:evidence commit:00a55183b1c67a6281d43f2650937a1d7026a3ba,
+        commit:68695fd6e27da1409a8cd9b254e898605f515594,
+        commit:0be32cb5957612acc6433703db9a0a1df0216f2d,
+        <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e2> ;
+    tx:follows tx:linkedOntologyIntakeChange,
+        tx:rdfMirrorStatusReadOnlyChange,
+        tx:rdfPublicationE1Change ;
+    tx:verification "Both hosts published 1,000 and 8,192 named assertions. The 8,192-assertion input used 32 parts. Manifests for 8,193, 10,000 and 100,000 assertions returned HTTP 413 at commit with zero parts sent. This checks the publication limit. Transfer of these larger inputs is unverified. Both hosts published the specification and vocabulary closures. The 11,906-assertion history closure exceeded the publication limit. Both hosts published all 14 history files separately and checked every part.",
+        "Both hosts recovered the same upload ID and missing parts after restart with one part stored. They completed version 1, returned the same receipt on repeated commit and returned every part byte for byte. Both accepted the connected 256-node graph with 2,048 assertions. They transferred nine parts for the 257-node graph and returned HTTP 400 during validation. Both accepted the 4,096-edge hidden partition. Its 4,097-edge counterpart returned HTTP 413 on the final part.",
+        "A separate scoped reader saw the same 34 entities in pages of 16, 16 and 2 at depth two on both hosts, before and after adding the hidden partition to the same destination. The continuation decisions also matched. Separate signed hash-only requests matched the final page SHA-256 1478ffc524afb4617f02c8482e0e23e6abcb953fb0ea96e3be5165147cfef7eb. Depth three returned HTTP 400.",
+        "For 8,192 assertions, SQLite p50 and p95 were 27.449 and 32.344 ms for a part, 20.044 and 22.739 ms for an advance, 24.149 and 25.139 ms for commit, and 11.571 and 13.491 ms for a part read. The corresponding workerd pairs were 14.411 and 18.981 ms, 7.192 and 10.286 ms, 7.719 and 9.644 ms, and 5.020 and 6.659 ms.",
+        "With the hidden partition, SQLite p50 and p95 were 13.207 and 16.593 ms for the first page, 13.219 and 13.576 ms for continuation, and 12.645 and 23.726 ms for a hash-only request. The corresponding workerd pairs were 8.181 and 8.375 ms, 7.868 and 11.180 ms, and 8.479 and 10.382 ms. Native server RSS stayed at 25,104 KiB and its process CPU increased by 0.20 seconds. Workerd RSS went from 501,616 to 513,328 KiB and its process CPU increased by 0.14 seconds.",
+        "For the 8,192-assertion workload, native server RSS was 21,696 KiB before and 22,800 KiB after. Workerd RSS was 411,552 KiB before and 512,976 KiB after. The measured CPU changes were 9.48 seconds for the native server and 3.74 seconds for workerd. These intervals include warm-up and background activity. Peak RSS and per-invocation Worker CPU are unverified. The three Worker modules measured 1,481,503 gzip bytes, up 61,279 bytes or 4.31 percent from 1,420,224 bytes at the baseline before PR 198. This total covers all Worker changes between those revisions.",
+        "The SQLite and workerd publication stores each had 77 publication records. SQLite had 69 ready revisions, 90,469 ready assertions and 152,653,824 SQLite page bytes. Workerd had 63 ready revisions, 86,994 ready assertions and 171,491,328 SQLite page bytes. Each fan-out store had five publication records, five ready revisions and 16,450 ready assertions. The respective fan-out sizes were 45,187,072 and 47,427,584 SQLite page bytes. Archive fallback preserved readable parts for the specification closure.",
+        "Python SQLite 3.50.4 reported the degree primary key and the covering forward assertion index on both fixture databases. These query plans identify the access paths. Actual traversal row reads and final commit row writes remain unmeasured. The requirement for bounded final commit writes independent of graph size stays open." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/rdf-profile.md>,
+        <https://github.com/Epiphytic/tixology/blob/0be32cb5957612acc6433703db9a0a1df0216f2d/qa/test_rdf_profile.py> ;
+    tx:workItem "rdf-publication-e2" .
 
 tx:fenceMirrorRetryWithBindingGeneration a tx:Decision ;
     rdfs:label "Require the current binding generation for mirror retry" ;
