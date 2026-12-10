@@ -49,6 +49,40 @@ process group makes the host state unknown. An unverified reservation gives
 unknown capacity. This includes hosts with checkout registration disabled.
 The coordinator keeps custody of the slot.
 
+## Qualify the existing Slot 2 fence offline
+
+Use a disposable bundle and a separate trusted OpenSSH allowed-signers
+file. Use different public keys for `operations`, `coordinator`, and
+`scope-reader`. Supply a new sample ID for each qualification.
+
+```sh
+python3 -B integrations/native-pool/slot2_qualification.py BUNDLE ALLOWED_SIGNERS SAMPLE TICKET
+python3 -B -m unittest discover -s qa -p test_native_pool_slot2_qualification.py
+```
+
+The test shows the bundle format. The operator checks the copied
+`coordinator-reservation.json` against the operations attestation.
+The attestation identifies the current guardian revision, the stopped
+historical process tree, the settled idle checkpoint, and the fresh
+destination. The reserved signer must match the destination signer.
+The ready sample must identify the same scope and destination. The
+coordinator authorization must identify the exact tix and both signed
+samples. All signed files use the `tixology-slot2-dry-v1` namespace.
+The sample ID must match. Each signed file has a validity period of at
+most 60 seconds.
+
+`fixture_qualified` permits the disposable fixture to continue.
+After a lost response, use the same command with `--reconcile`.
+`fixture_start_reconciled` identifies a matching signed fixture receipt.
+`response_unknown` leaves the attempt unresolved. The fixture uses its
+own one-use lock to prevent a second start if the receipt is missing.
+
+Live admission requires a reviewed isolated launcher and fresh signed
+Dev evidence. The launcher must check the current fence and process state
+at admission. It must verify the new signed claim and generation against
+the new worker, checkout, and activity. This command reads supplied dry
+evidence and prints a result.
+
 ## Install and restore monitor files
 
 Use `monitor.patch` for the original three-slot monitor. Use
