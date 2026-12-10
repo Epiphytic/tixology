@@ -274,25 +274,31 @@ tx:proposeExternalRecordReferences a tx:Decision ;
 
 tx:history tx:includes tx:externalRecordReferencesChange .
 
-tx:externalRecordReferencesChange a tx:Change ;
-    rdfs:label "Add record-owned external references" ;
-    rdfs:comment "Phase R adds signed API and CLI operations to attach and list references. A record can contain references before the first Geas import. This change updates both repository graphs and records the merge of PR 188." ;
+tx:externalRecordReferencesChange a tx:PullRequest ;
+    tx:number 192 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/192> ;
+    rdfs:label "feat(cli): attach and list external references" ;
+    rdfs:comment "Phase R adds signed API and CLI operations to attach and list references. A record can contain references before the first Geas import. This change updates both repository graphs and reconciles the formatting gate merge inherited from PR 190." ;
     tx:affects tx:externalRecordReferences,
         tx:cli,
         tx:nodes,
         tx:rdfImports,
         tx:serialization ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references>,
+    tx:evidence commit:bbf1a6f6f96ad38f5663b10af19a37db59ff26b3,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#external-references>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-d1c287ac19f59d6df44912e1a2da5a99d1bc355cf434b8af5ca6b048c9ce2936> ;
     tx:follows tx:externalReferencePlan,
-        tx:rdfRevisionIndexRestartFixtureChange ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/external_references.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+        tx:rdfRevisionIndexRestartFixtureChange,
+        tx:rustFormattingGateRepairChange ;
+    tx:verification "The signed baseline request to GET /nodes/first/external-references returned HTTP 404 because the route was absent. On the retargeted 63e709248d2932ab95b2ac1dce5e91229bbbe23d candidate, 39 checks passed and one pre-existing import case was ignored on each of native SQLite and local workerd. The loopback target fixture recorded zero outbound requests." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/external_references.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/63e709248d2932ab95b2ac1dce5e91229bbbe23d/qa/tests/repository_ontology.rs> ;
     tx:workItem "tixology-414" .
 
 tx:storeReferencesWithRecordContent a tx:Decision ;
