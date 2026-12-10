@@ -10,7 +10,7 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
     workflow_events::digest_json,
     workflow_integration_preview::{
-        IntegrationProof, Kind, PullRequest, check_independence, github_commit_id,
+        IntegrationProof, Kind, PullRequest, check_independence, github_commit_id, independent_of,
     },
     workflow_integration_target::{IntegrationTarget, decimal_id},
     workflow_registry::LIFECYCLE_WORKING_DIGEST,
@@ -190,6 +190,28 @@ impl Operation<'_> {
         Ok(())
     }
 
+    pub(super) fn require_independent_working_maintainer(
+        &self,
+        node: &StoredNode,
+        lineage: &Value,
+        context: &Value,
+    ) -> Result<(), Failure> {
+        self.require_independent_working_integrator(node, lineage, context, None)?;
+        for prior in self.query(
+            "SELECT DISTINCT holder, grant_id FROM workflow_working_role_leases WHERE task_id = ?1 AND role = ?2",
+            &[json!(node.id), json!(ROLE)],
+        )? {
+            // A historical lease keeps its grant even when it is revoked.
+            independent_of(
+                &self.req.principal,
+                lineage,
+                text(&prior, "holder")?,
+                Some(self.claim_lineage(text(&prior, "grant_id")?)?),
+            )?;
+        }
+        Ok(())
+    }
+
     fn working_integration_scope(
         &self,
         node: &StoredNode,
@@ -291,7 +313,7 @@ impl Operation<'_> {
             ));
         }
         let lineage = self.claim_lineage(&grant.id)?;
-        self.require_independent_working_integrator(node, &lineage, &context, None)?;
+        self.require_independent_working_maintainer(node, &lineage, &context)?;
         let mut receipt = json!({
             "task": node.id, "attempt": attempt, "workflow_digest": binding.digest,
             "work_revision": binding.revision, "actor": self.req.principal, "grant_id": grant.id,

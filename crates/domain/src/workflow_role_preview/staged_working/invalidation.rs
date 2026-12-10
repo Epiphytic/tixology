@@ -13,9 +13,7 @@ use crate::{
     validate_id,
     workflow_enrollment::EnrollmentBinding,
     workflow_events::digest_json,
-    workflow_integration_preview::{
-        INVALIDATE_HEAD, Kind, OpenPullObservation, github_commit_id, independent_of,
-    },
+    workflow_integration_preview::{INVALIDATE_HEAD, Kind, OpenPullObservation, github_commit_id},
 };
 
 pub(super) const NAME: &str = "invalidate-integration-head";
@@ -61,16 +59,7 @@ impl Operation<'_> {
             return Err(stale());
         }
         let lineage = self.claim_lineage(grant)?;
-        self.require_independent_working_integrator(node, &lineage, &context, None)?;
-        for prior in self.query(
-            "SELECT DISTINCT holder, grant_id FROM workflow_working_role_leases WHERE task_id = ?1 AND role = ?2",
-            &[json!(node.id), json!(ROLE)],
-        )? {
-            let holder = text(&prior, "holder")?;
-            // A historical lease keeps its grant even when it is revoked.
-            independent_of(&self.req.principal, &lineage, holder,
-                Some(self.claim_lineage(text(&prior, "grant_id")?)?))?;
-        }
+        self.require_independent_working_maintainer(node, &lineage, &context)?;
         let lease = self.query(
             "SELECT lease.event_id AS lease_event_id, lease.generation AS lease_generation,
                     lease.grant_id AS integrator_grant, lease.holder AS integrator,
