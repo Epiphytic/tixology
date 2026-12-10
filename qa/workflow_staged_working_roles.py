@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep, time_ns
 
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
@@ -38,7 +39,7 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -61,27 +62,39 @@ def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2, "enrollment_grant_id": grant,
     }, actor=3)
-    lease = send("POST", workflow + "/leases", {
+    claim = {
         "idempotency_key": "builder-claim", "workflow_digest": DIGEST, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
-        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 60, "enrollment_grant_id": grant,
-    }, actor=3)
+        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 3 if reclaim else 60, "enrollment_grant_id": grant,
+    }
+    claim_raw = send("POST", workflow + "/leases", claim, actor=3, raw=True)
+    lease = json.loads(claim_raw)
+    if reclaim:
+        sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
+        send("POST", attempt + "/start", {**start_body(DIGEST, revision, grant, lease, "expired-start"),
+             "expected_state": BUILD + "claimed", "expected_sequence": 4}, actor=3, status=409)
+        lease = send("POST", workflow + "/leases", {**claim, "expected_state": BUILD + "claimed",
+                     "expected_sequence": 4, "expected_generation": 1, "lease_seconds": 60,
+                     "idempotency_key": "replacement-claim"}, actor=3)
+        assert lease["sequence"] == 5 and lease["generation"] == 2
+        assert send("POST", workflow + "/leases", claim, actor=3, raw=True) == claim_raw
+    start_sequence = lease["sequence"] + 1
     start = {**start_body(DIGEST, revision, grant, lease, "start"),
-             "expected_state": BUILD + "claimed", "expected_sequence": 4}
+             "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
     started = json.loads(start_raw)
     patch = artifact(1)
     submit = {**commit_body(DIGEST, revision, grant, lease, patch, "commit"),
-              "expected_state": BUILD + "in-progress", "expected_sequence": 5,
+              "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
               "lease_event_id": lease["event_id"], "start_event_id": started["event_id"]}
     send("POST", attempt + "/events", {**submit, "start_event_id": "another-start"}, actor=3, status=409)
-    send("POST", attempt + "/events", {**submit, "expected_sequence": 6}, actor=3, status=409)
+    send("POST", attempt + "/events", {**submit, "expected_sequence": start_sequence + 2}, actor=3, status=409)
     send("POST", attempt + "/events", submit, actor=2, status=403)
     committed_raw = send("POST", attempt + "/events", submit, actor=3, raw=True)
     committed = json.loads(committed_raw)
     assert send("GET", workflow)["workflow"]["state"] == BUILD + "committed"
     dispatch = {**dispatch_body(DIGEST, revision, committed, patch, "dispatch"),
-                "expected_state": BUILD + "committed", "expected_sequence": 6}
+                "expected_state": BUILD + "committed", "expected_sequence": start_sequence + 2}
     send("POST", attempt + "/dispatch", dispatch, actor=3, status=403)
     send("POST", attempt + "/dispatch", {**dispatch, "artifact_sha256": "0" * 64}, actor=2, status=409)
     dispatched_raw = send("POST", attempt + "/dispatch", dispatch, actor=2, raw=True)
@@ -90,7 +103,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
     assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
     state = send("GET", workflow, actor=2)
     assert state["workflow"]["state"] == BUILD + "ontology-ready"
-    assert [event["sequence"] for event in state["receipts"]] == list(range(1, 7))
+    assert [event["sequence"] for event in state["receipts"]] == list(range(1, start_sequence + 3))
     assert state["receipts"][-1]["event_id"] == json.loads(dispatched_raw)["event_id"]
     if reviews:
         for stage, principal in [("ontology", ONTOLOGY), ("technical", TECHNICAL)]:
@@ -106,8 +119,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
         send("GET", attempt + "/artifact/" + "0" * 64, actor=4, status=404)
         previous = None
         for stage, actor, ready, active, sequence in [
-            ("ontology", 4, "ontology-ready", "ontology-in-review", 7),
-            ("technical", 5, "technical-review-ready", "technical-in-review", 9),
+            ("ontology", 4, "ontology-ready", "ontology-in-review", start_sequence + 3),
+            ("technical", 5, "technical-review-ready", "technical-in-review", start_sequence + 5),
         ]:
             common = {"workflow_digest": DIGEST, "expected_revision": revision,
                       "role": BUILD + f"{stage}-reviewer", "review_grant_id": f"{stage}-review",
@@ -130,7 +143,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
             previous = json.loads(raw)
         state = send("GET", workflow)
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
-        assert [event["sequence"] for event in state["receipts"]] == list(range(1, 11))
+        assert [event["sequence"] for event in state["receipts"]] == list(range(1, start_sequence + 7))
     return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
 
 
@@ -141,11 +154,12 @@ def main():
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--working", action="store_true")
     parser.add_argument("--reviews", action="store_true")
+    parser.add_argument("--reclaim", action="store_true")
     args = parser.parse_args()
 
     def exercise(send):
-        if args.working or args.reviews:
-            return builder_to_independent_dispatch(send, reviews=args.reviews)
+        if args.working or args.reviews or args.reclaim:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim)
         return stage_working_package(send)
     signer = build_signer()
     results = []

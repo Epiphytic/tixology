@@ -5,7 +5,8 @@ use tixology_workflow::{EventKind, Evidence, Facts, LeaseWindow, SelectionEvent,
 
 use crate::{
     Failure, Operation, forest::StoredNode, validate_id, workflow_artifacts::Artifact,
-    workflow_enrollment::EnrollmentBinding, workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    workflow_enrollment::EnrollmentBinding, workflow_events::digest_json,
+    workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
 use super::build_dispatch::BuildStart;
@@ -166,7 +167,9 @@ impl Operation<'_> {
             .ok_or_else(stale)?;
         let pin = self.workflow_pin(&binding.task)?.ok_or_else(stale)?;
         if pin["state"] != event.from
-            || self.effective_work_revision(&binding.task)? != Some(binding.revision)
+            || self.work_state(&binding.task)?.is_none_or(|work| {
+                work.effective_revision != binding.revision || work.pending_revision.is_some()
+            })
             || !self.workflow_phase_ready(&binding.task)?
         {
             return Err(stale());
@@ -185,6 +188,8 @@ impl Operation<'_> {
                 expires_at: lease.effective_expires_at,
             });
         let package = self.pinned_workflow_package(&binding.digest)?;
+        let automatic = event.name == "expire-builder-claim";
+        let controller = format!("{NS}hold-controller");
         let next = package
             .evaluate_event(
                 SelectionState {
@@ -197,13 +202,21 @@ impl Operation<'_> {
                     lease: window,
                 },
                 SelectionEvent {
-                    role: event.role,
+                    role: if automatic { &controller } else { event.role },
                     event: &format!("{NS}{}", event.name),
-                    kind: EventKind::Signed,
+                    kind: if automatic {
+                        EventKind::Automatic
+                    } else {
+                        EventKind::Signed
+                    },
                     revision,
                     sequence: event.sequence,
                     request_id: event.request_id,
-                    lease_generation: generation.as_deref(),
+                    lease_generation: if automatic {
+                        None
+                    } else {
+                        generation.as_deref()
+                    },
                 },
                 Facts::new(true, true, independent),
                 &proof.iter().copied().collect(),
@@ -221,6 +234,25 @@ impl Operation<'_> {
         event: &WorkingEvent<'_>,
         claim: bool,
     ) -> Result<Value, Failure> {
+        self.persist_working(
+            binding,
+            event,
+            &self.req.principal,
+            &self.req.event_id,
+            &self.body_fingerprint(),
+        )?;
+        self.working_receipt(&binding.task, event.request_id, claim, event.name)?
+            .ok_or_else(Failure::internal)
+    }
+
+    fn persist_working(
+        &self,
+        binding: &EnrollmentBinding,
+        event: &WorkingEvent<'_>,
+        actor: &str,
+        event_id: &str,
+        request_digest: &str,
+    ) -> Result<(), Failure> {
         let lease_role = event.lease_generation.map(|_| event.role);
         self.query(
             "INSERT INTO workflow_working_role_events
@@ -229,8 +261,8 @@ impl Operation<'_> {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             &[json!(binding.task), json!(event.sequence), json!(binding.digest), json!(binding.revision),
               json!(format!("{NS}{}-transition", event.name)), json!(event.from), json!(event.to),
-              json!(self.req.principal), json!(event.grant), json!(self.req.event_id), json!(event.request_id),
-              json!(self.body_fingerprint()), json!(lease_role), json!(event.lease_generation),
+              json!(actor), json!(event.grant), json!(event_id), json!(event.request_id),
+              json!(request_digest), json!(lease_role), json!(event.lease_generation),
               json!(event.artifact_event_id), json!(self.now_micros)],
         )?;
         self.query(
@@ -240,12 +272,11 @@ impl Operation<'_> {
              SELECT task_id, digest, 1, work_revision, transition, from_state, to_state, actor,
                     request_id, event_id, recorded_at, lease_role, lease_generation
              FROM workflow_working_role_events WHERE event_id = ?1 RETURNING sequence",
-            &[json!(self.req.event_id)],
+            &[json!(event_id)],
         )?
         .pop()
         .ok_or_else(Failure::internal)?;
-        self.working_receipt(&binding.task, event.request_id, claim, event.name)?
-            .ok_or_else(Failure::internal)
+        Ok(())
     }
 }
 
@@ -256,7 +287,9 @@ impl Operation<'_> {
         input: &LeaseClaim,
     ) -> Result<Value, Failure> {
         let state = format!("{NS}ready");
-        if input.attempt != 1 || input.expected_state != state {
+        let claimed = format!("{NS}claimed");
+        if input.attempt != 1 || (input.expected_state != state && input.expected_state != claimed)
+        {
             return Err(stale());
         }
         let binding = self.working_binding(
@@ -278,7 +311,10 @@ impl Operation<'_> {
             return Err(stale());
         }
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-        if previous.is_some_and(|lease| lease.effective_expires_at > now) {
+        if previous
+            .as_ref()
+            .is_some_and(|lease| lease.effective_expires_at > now)
+        {
             return Err(conflict("working workflow builder lease is still active"));
         }
         let expires_at = self
@@ -290,6 +326,41 @@ impl Operation<'_> {
                 "working workflow lease exceeds its enrollment grant",
             ));
         }
+        let mut sequence = input
+            .expected_sequence
+            .ok_or_else(|| Failure::bad_request("working workflow requires expected_sequence"))?;
+        if input.expected_state == claimed {
+            let previous = previous.as_ref().ok_or_else(stale)?;
+            let expiry_id = digest_json(
+                b"tixology-working-builder-expiry-v1\0",
+                &json!([
+                    binding.task,
+                    binding.digest,
+                    binding.revision,
+                    previous.generation
+                ]),
+            );
+            let expiry = WorkingEvent {
+                name: "expire-builder-claim",
+                from: &claimed,
+                to: &state,
+                role: BUILDER,
+                lease_generation: Some(previous.generation),
+                artifact_event_id: None,
+                sequence,
+                request_id: &expiry_id,
+                grant: &evidence.grant,
+            };
+            self.select_working(&binding, &expiry, Some(previous), &[], false)?;
+            self.persist_working(
+                &binding,
+                &expiry,
+                "system:staged-builder-expiry",
+                &expiry_id,
+                &expiry_id,
+            )?;
+            sequence = sequence.checked_add(1).ok_or_else(stale)?;
+        }
         let generation = input.expected_generation.checked_add(1).ok_or_else(stale)?;
         let lease = WorkingLease {
             generation,
@@ -297,17 +368,14 @@ impl Operation<'_> {
             effective_expires_at: expires_at as u64,
             event_id: self.req.event_id.clone(),
         };
-        let to = format!("{NS}claimed");
         let event = WorkingEvent {
             name: "claim-build",
             from: &state,
-            to: &to,
+            to: &claimed,
             role: BUILDER,
             lease_generation: Some(generation),
             artifact_event_id: None,
-            sequence: input.expected_sequence.ok_or_else(|| {
-                Failure::bad_request("working workflow requires expected_sequence")
-            })?,
+            sequence,
             request_id: &input.idempotency_key,
             grant: &evidence.grant,
         };
