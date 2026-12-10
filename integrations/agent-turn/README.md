@@ -683,6 +683,61 @@ A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fres
 
 The coordinator passes the same `TIXOLOGY_RECOVERY_RUN_ID` to all workers. It reviews both project and checkout-local journals after execution, even after a successful phase. The [phase dependency review skill](skills/phase-dependency-review/SKILL.md#review-recovery-after-execution) includes the commands. With the worker’s turn binding selected, `scripts/turn-update.py recovery-status` reports outbox lock counts. The existing `status` command shows each row’s delivery state.
 
+### Submit an attended recovery
+
+Use attended recovery when the original provider has stopped and its work lease is still valid.
+Keep the original checkout, turn binding, host receipt, and saved authored diff.
+Use a separate clean checkout at the exact commit that passed independent review.
+Use a private archive outside this checkout.
+
+Put these arguments in the Bash array `prepare_args`.
+Run `scripts/attended-recovery.py prepare "${prepare_args[@]}"`.
+
+- `--binding` gives the absolute path of the original turn binding.
+- `--checkout` gives the absolute path of the clean checkout.
+- `--archive` gives the absolute path of the private checkpoint archive.
+- `--path` and `--revision` identify the exact task path and work revision.
+- `--base` gives the full commit ID of the original base.
+- `--preservation` gives the full commit ID of the commit that contains the saved diff.
+- `--head` gives the full commit ID that passed independent review.
+- `--saved-diff` gives the path of the saved binary, full-index Git diff.
+- `--attendee` gives the name of the person who attends for the original signer.
+- `--review-evidence` identifies the independent review of the exact head.
+
+Save the JSON output as `prepared.json`. The output includes the evidence and its SHA-256 digest.
+The command checks the saved diff against the preservation commit.
+The command also checks that the saved diff can be reversed at the reviewed head.
+
+The approval signer must have `read` and `approve` authority on the task path.
+Verify the attendance, saved diff, checkpoint, and independent review record.
+Use a unique approval operation ID.
+Set `approval_statement` to the evidence from these checks.
+
+```sh
+origin=$(jq -er .origin prepared.json)
+project=$(jq -er .project prepared.json)
+ticket=$(jq -er .task_id prepared.json)
+jq --arg operation_id "$approval_id" --arg approval "$approval_statement" \
+  'del(.origin, .project, .task_id, .evidence) + {$operation_id, $approval}' prepared.json |
+  tix --origin "$origin" --project "$project" request POST \
+    "/tasks/$ticket/detached-review/recovery-approval" --json -
+```
+
+Run `submit` from the original signer's managed enrollment.
+Use the same arguments that you used for `prepare`.
+Add `--approval` with the approved operation ID.
+Set `TIXOLOGY_TURN_BINDING` to the original binding before you start the signing session.
+
+```sh
+tix --origin "$origin" --project "$project" session run --attended-recovery -- \
+  python3 /absolute/path/to/attended-recovery.py submit "${prepare_args[@]}" --approval "$approval_id"
+```
+
+If the response is lost, repeat the same command with the same arguments.
+Keep the retained `binding.json.attended-recovery` file for receipt replay.
+After signed submission, use the detached review decision and operations closeout.
+Recovery approval authorizes submission only.
+
 ## Read a staged repository ontology
 
 Install agent-turn 0.11.0 or later on workers before publishing the canonical

@@ -23,6 +23,7 @@ fn isolated_exact_claim_session() {
             identity_file: None,
             site: None,
             target: Target::new(Some(&origin), Some(&project)).unwrap(),
+            attended_recovery: env::var_os("TIX_TEST_ATTENDED_RECOVERY").is_some(),
         },
         &Credentials::Nostr(Zeroizing::new(format!("{key:064x}"))),
     );
@@ -65,9 +66,13 @@ fn cli_child() {
     let mut matches = Options::command().try_get_matches_from(arguments).unwrap();
     let explicit_profile = matches.value_source("profile") == Some(ValueSource::CommandLine);
     let options = Options::from_arg_matches_mut(&mut matches).unwrap();
+    if let Some(capabilities) = crate::command_capabilities(&options.command) {
+        println!("{capabilities}");
+        std::process::exit(0);
+    }
     let result = crate::run(options, explicit_profile, false);
     if let Err((code, error)) = result {
-        eprintln!("{error}");
+        eprintln!("tix: {error}");
         std::process::exit(code.into());
     }
     std::process::exit(0);
@@ -130,6 +135,7 @@ fn isolated_shutdown() {
             identity_file: None,
             site: None,
             target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
+            attended_recovery: false,
         },
         &credentials,
     );
@@ -201,6 +207,7 @@ fn isolated_startup_lease() {
             identity_file: None,
             site: None,
             target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
+            attended_recovery: false,
         },
         &credentials,
     )
@@ -226,6 +233,7 @@ fn lease_cache_fences_expired_tokens_and_bounds_capacity() {
         target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
         leases: HashMap::new(),
         managed_leases: None,
+        recovery_entry: None,
     };
     let action = |index, expires| {
         let token = format!("{index:064x}");
@@ -378,6 +386,7 @@ fn isolated_broker() {
             identity_file: None,
             site: None,
             target: Target::new(Some(&origin), Some("fixture")).unwrap(),
+            attended_recovery: false,
         },
         &credentials,
     );
@@ -531,6 +540,7 @@ fn isolated_managed_lease() {
         &profile,
         "fixture",
         Target::new(Some(origin), Some("fixture")).unwrap(),
+        false,
     );
     let token = "07".repeat(32);
     let claim = hex::encode(Sha256::digest(token.as_bytes()));
@@ -648,6 +658,7 @@ fn staged_rdf_signing_session() {
         "fixture",
         &signer.capability,
         Target::new(Some(&origin), Some("rdf-revision-index")).unwrap(),
+        false,
     )
     .unwrap();
     let exchange = |broker: &mut Broker<'_>, action: &Action| {

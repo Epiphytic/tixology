@@ -1498,17 +1498,7 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
-    let protocol = match &options.command {
-        Command::TurnUpdate {
-            capabilities: true, ..
-        } => Some(agent::DETACHED_REVIEW_PROTOCOL),
-        Command::ClaimNext {
-            capabilities: true, ..
-        } => Some("bound-claim-next-v1"),
-        _ => None,
-    };
-    if let Some(protocol) = protocol {
-        let capabilities = json!({"protocols": [protocol]});
+    if let Some(capabilities) = command_capabilities(&options.command) {
         return match writeln!(io::stdout().lock(), "{capabilities}") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -1565,6 +1555,22 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
         | Command::Subagent(agent::SubagentCommand::New(_)) => terminal,
         _ => false,
     }
+}
+
+fn command_capabilities(command: &Command) -> Option<Value> {
+    let protocols: &[&str] = match command {
+        Command::TurnUpdate {
+            capabilities: true, ..
+        } => &[
+            agent::DETACHED_REVIEW_PROTOCOL,
+            agent::ATTENDED_RECOVERY_PROTOCOL,
+        ],
+        Command::ClaimNext {
+            capabilities: true, ..
+        } => &["bound-claim-next-v1"],
+        _ => return None,
+    };
+    Some(json!({"protocols": protocols}))
 }
 
 fn read_workflow_source(path: &Path) -> std::result::Result<String, CliError> {
@@ -1886,7 +1892,11 @@ fn run(
             Command::Session(session::Control::Check) => {
                 return session::check(&target, &credentials);
             }
-            Command::Session(session::Control::Run { command, .. }) => {
+            Command::Session(session::Control::Run {
+                command,
+                attended_recovery,
+                ..
+            }) => {
                 if let Some(pointer) = pointer
                     && credentials.public_key().map_err(input_error)? != pointer.public_key
                 {
@@ -1909,6 +1919,7 @@ fn run(
                         identity_file: options.identity_file.as_deref(),
                         site: options.site.as_deref(),
                         target,
+                        attended_recovery: *attended_recovery,
                     },
                     &credentials,
                 );

@@ -15,6 +15,7 @@ fn committed_lease_error(_: CliError) -> CliError {
 const QUEUE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(super) const DETACHED_REVIEW_PROTOCOL: &str = "detached-review-v1";
+pub(super) const ATTENDED_RECOVERY_PROTOCOL: &str = "attended-detached-recovery-v1";
 
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
@@ -703,13 +704,76 @@ pub(crate) fn dispatch(
                 ]
                 .map(|field| (field, input[field].clone()))
             });
+            let attended = input.get("recovery_approval").is_some();
+            let recovery_owner = if attended {
+                if !detached || input["action"] != "submit" {
+                    return Err(input_error(
+                        "attended recovery only supports detached submission",
+                    ));
+                }
+                let path = env::var_os("TIXOLOGY_TURN_BINDING")
+                    .filter(|path| Path::new(path).is_absolute())
+                    .ok_or_else(|| {
+                        input_error("attended recovery requires the original turn binding")
+                    })?;
+                let bound: Value =
+                    serde_json::from_slice(&read_json(Path::new(&path)).map_err(input_error)?)
+                        .map_err(input_error)?;
+                let owner = credentials.public_key().map_err(input_error)?;
+                if bound["origin"] != origin
+                    || bound["signer"] != owner
+                    || ["project", "ticket", "claim", "generation"]
+                        .iter()
+                        .any(|key| bound[*key] != input[*key] || bound[*key].as_str().is_none())
+                {
+                    return Err(input_error(
+                        "attended recovery differs from the original signing scope",
+                    ));
+                }
+                Some(owner)
+            } else {
+                None
+            };
             let release_state = if input["action"] == "hold" {
                 "held"
             } else {
                 "awaiting_review"
             };
             execution_trace::task_context(&id, Some(&reference), input["revision"].as_u64());
-            let token = keystore::load_lease(origin, project, &reference)?;
+            let approval = if let Some(owner) = &recovery_owner {
+                use sha2::{Digest, Sha256};
+
+                let operation = field(&input, "recovery_approval")?;
+                validate_id(operation).map_err(input_error)?;
+                let route = format!("/tasks/{id}/detached-review/recovery-approval/{operation}");
+                let approval = c.query(Request::new(Method::GET, route, None))?;
+                let evidence_sha256 = format!(
+                    "{:x}",
+                    Sha256::digest(field(&input, "evidence")?.as_bytes())
+                );
+                if approval["operation_id"] != operation
+                    || approval["task_id"] != id
+                    || approval["project"] != project
+                    || approval["owner"] != *owner
+                    || approval["claim_id"] != reference
+                    || approval["evidence_sha256"] != evidence_sha256
+                    || ["generation", "revision", "artifact_head"]
+                        .iter()
+                        .any(|key| approval[*key] != input[*key])
+                {
+                    return Err(input_error(
+                        "signed recovery approval differs from the exact handoff",
+                    ));
+                }
+                Some(approval)
+            } else {
+                None
+            };
+            let token = if attended {
+                session::recovery_lease(origin, project, &reference, credentials, false)?
+            } else {
+                keystore::load_lease(origin, project, &reference)?
+            };
             let result = c.query(turn_update_request(
                 &id,
                 input,
@@ -720,6 +784,12 @@ pub(crate) fn dispatch(
                     || result["task_id"] != id
                     || result["claim_id"] != reference
                     || result["state"] != release_state
+                    || recovery_owner
+                        .as_ref()
+                        .is_some_and(|owner| result["owner"] != *owner)
+                    || approval
+                        .as_ref()
+                        .is_some_and(|approval| result["recovery_approval"] != *approval)
                     || expected
                         .iter()
                         .any(|(field, value)| result[*field] != *value)
@@ -729,8 +799,13 @@ pub(crate) fn dispatch(
                     ));
                 }
                 secrets_runtime::evict_active(origin, project, credentials);
-                lifecycle::retire_lease(origin, project, &reference)
-                    .map_err(committed_lease_error)?;
+                if attended {
+                    session::recovery_lease(origin, project, &reference, credentials, true)
+                        .map_err(committed_lease_error)?;
+                } else {
+                    lifecycle::retire_lease(origin, project, &reference)
+                        .map_err(committed_lease_error)?;
+                }
             } else if completed {
                 execution_trace::completion(&result, true);
                 secrets_runtime::evict_active(origin, project, credentials);

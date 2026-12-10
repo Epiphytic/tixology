@@ -28,6 +28,23 @@ struct Release {
     artifact_head: Option<String>,
     evidence: String,
     next_owner: Option<String>,
+    recovery_approval: Option<String>,
+}
+
+const RECOVERY_APPROVAL: &str = "recovery-approval";
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryApproval {
+    operation_id: String,
+    owner: String,
+    path: String,
+    claim_id: String,
+    generation: String,
+    revision: i64,
+    artifact_head: String,
+    evidence_sha256: String,
+    approval: String,
 }
 
 #[derive(Deserialize)]
@@ -303,7 +320,7 @@ impl Operation<'_> {
             .ok_or_else(not_found)?;
         let action = match row["action"].as_str() {
             Some("submit" | "hold") => CLAIM,
-            Some("acquire" | "decision") => APPROVE,
+            Some("acquire" | "decision" | RECOVERY_APPROVAL) => APPROVE,
             Some("resume" | "closeout") => WRITE,
             _ => return Err(Failure::internal()),
         };
@@ -413,6 +430,154 @@ impl Operation<'_> {
         Ok(())
     }
 
+    fn check_recovery_target(&self, node: &StoredNode, target: &Value) -> Result<(), Failure> {
+        let id = &node.id;
+        let status = self.get_task_status(id, false)?;
+        if target["path"] != node.path
+            || status["status"] != "claimed"
+            || status["claimant"] != target["owner"]
+            || status["generation"] != target["generation"]
+            || self.workflow_pin(id)?.is_some()
+            || self.detached_optional(id)?.is_some()
+        {
+            return Err(conflict(
+                "attended recovery requires an unencumbered current claim",
+            ));
+        }
+        self.check_detached_work_revision(id, integer(target, "revision")?)?;
+        let lease = self
+            .query(
+                "SELECT token FROM task_leases WHERE task_id=?1 AND owner=?2 AND generation=?3
+               AND expires_at>?4",
+                &[
+                    json!(id),
+                    target["owner"].clone(),
+                    target["generation"].clone(),
+                    json!(self.req.now),
+                ],
+            )?
+            .pop()
+            .ok_or_else(|| conflict("lease is no longer current"))?;
+        if target["claim_id"] != claim_id(lease["token"].as_str().ok_or_else(Failure::internal)?) {
+            return Err(conflict(
+                "attended recovery claim does not match the live lease",
+            ));
+        }
+        self.legacy_review_for_detachment(
+            node,
+            target["claim_id"].as_str().ok_or_else(Failure::internal)?,
+            target["generation"]
+                .as_str()
+                .ok_or_else(Failure::internal)?,
+            integer(target, "revision")?,
+            None,
+        )?;
+        let previous_release = self.query(
+            "SELECT 1 FROM task_detached_review_receipts
+             WHERE task_id=?1 AND actor=?2 AND action IN ('submit','hold')
+               AND json_extract(response, '$.claim_id')=?3
+               AND json_extract(response, '$.generation')=?4 LIMIT 1",
+            &[
+                json!(id),
+                target["owner"].clone(),
+                target["claim_id"].clone(),
+                target["generation"].clone(),
+            ],
+        )?;
+        if !previous_release.is_empty() {
+            return Err(conflict(
+                "attended recovery claim already has a release receipt",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn approve_detached_recovery(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, APPROVE)?;
+        let input: RecoveryApproval = self.parse()?;
+        if input.owner == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        validate_principal(&input.owner)?;
+        validate_revision(&input.artifact_head)?;
+        evidence(&input.approval)?;
+        if !valid_sha256(&input.claim_id)
+            || !valid_sha256(&input.generation)
+            || !valid_sha256(&input.evidence_sha256)
+            || input.revision <= 0
+        {
+            return Err(Failure::bad_request("invalid attended recovery approval"));
+        }
+        let exact = json!(input);
+        if let Some(reply) =
+            self.detached_replay(id, &input.operation_id, RECOVERY_APPROVAL, &exact)?
+        {
+            return Ok(reply);
+        }
+        self.check_recovery_target(&node, &exact)?;
+        let mut reply = exact.clone();
+        reply["task_id"] = json!(id);
+        reply["approver"] = json!(self.req.principal);
+        reply["project"] = json!(self.project);
+        self.save_detached_receipt(id, &input.operation_id, RECOVERY_APPROVAL, &exact, reply)
+    }
+
+    fn recovery_approval(&self, id: &str, operation: &str) -> Result<Option<Value>, Failure> {
+        self.detached_receipt(id, operation)?
+            .filter(|row| row["action"] == RECOVERY_APPROVAL)
+            .map(|row| {
+                serde_json::from_str(row["response"].as_str().ok_or_else(Failure::internal)?)
+                    .map_err(|_| Failure::internal())
+            })
+            .transpose()
+    }
+
+    pub(super) fn read_detached_recovery_approval(
+        &self,
+        id: &str,
+        operation: &str,
+    ) -> Result<Value, Failure> {
+        let node = self.detached_node(id, READ)?;
+        let row = self
+            .recovery_approval(id, operation)?
+            .ok_or_else(not_found)?;
+        if row["owner"] != self.req.principal && !self.permitted("task", &node.path, APPROVE)? {
+            return Err(not_found());
+        }
+        Ok(row)
+    }
+
+    fn check_recovery_approval(
+        &self,
+        node: &StoredNode,
+        input: &Release,
+        operation: &str,
+    ) -> Result<Value, Failure> {
+        let approval = self
+            .recovery_approval(&node.id, operation)?
+            .ok_or_else(|| conflict("attended recovery approval is missing"))?;
+        let approver = approval["approver"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        if approver == self.req.principal
+            || !self.permitted_for(approver, "task", &node.path, APPROVE)?
+            || !self.permitted_for(approver, "task", &node.path, READ)?
+            || approval["owner"] != self.req.principal
+            || approval["claim_id"] != input.claim_id
+            || approval["generation"] != input.generation
+            || approval["revision"] != input.revision
+            || approval["artifact_head"] != json!(input.artifact_head)
+            || approval["evidence_sha256"]
+                != format!("{:x}", Sha256::digest(input.evidence.as_bytes()))
+        {
+            return Err(conflict(
+                "attended recovery approval does not match the exact submission",
+            ));
+        }
+        self.check_recovery_target(node, &approval)?;
+        Ok(approval)
+    }
+
     pub(super) fn release_for_detached_review(
         &self,
         id: &str,
@@ -445,7 +610,7 @@ impl Operation<'_> {
             }
             _ => return Err(Failure::bad_request("invalid detached review handoff role")),
         };
-        let exact = json!([
+        let mut exact = json!([
             input.claim_id,
             input.generation,
             input.revision,
@@ -453,6 +618,18 @@ impl Operation<'_> {
             input.evidence,
             input.next_owner
         ]);
+        if let Some(approval) = &input.recovery_approval {
+            if hold {
+                return Err(Failure::bad_request(
+                    "attended recovery only supports submission",
+                ));
+            }
+            // Preserve the replay digest for existing non-recovery submissions.
+            exact
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(json!(approval));
+        }
         if let Some(reply) = self.detached_replay(id, &input.operation_id, action, &exact)? {
             return Ok(reply);
         }
@@ -479,6 +656,11 @@ impl Operation<'_> {
                 "task cannot enter detached review from this lease",
             ));
         }
+        let recovery_approval = input
+            .recovery_approval
+            .as_deref()
+            .map(|operation| self.check_recovery_approval(&node, &input, operation))
+            .transpose()?;
         // Keep the specific historical rejection visible to the same live
         // claim after a coordinator proposes or the holder acknowledges rework.
         if let Some(head) = &input.artifact_head {
@@ -523,6 +705,9 @@ impl Operation<'_> {
         let mut reply = self.detached_current(id)?;
         reply["operation_id"] = json!(input.operation_id);
         reply["released"] = json!(true);
+        if let Some(approval) = recovery_approval {
+            reply["recovery_approval"] = approval;
+        }
         if let Some(legacy) = legacy {
             reply["legacy_review"] = legacy;
         }

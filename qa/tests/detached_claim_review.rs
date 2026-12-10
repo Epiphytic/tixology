@@ -763,3 +763,134 @@ fn evidence_only_decision_exposes_artifact_identity_without_private_review_evide
     );
     assert_eq!(request(&p, 3, "decision", decision, 200), receipt);
 }
+
+fn attended_approval(lease: &Value, operation: &str) -> Value {
+    use sha2::{Digest, Sha256};
+    json!({
+        "operation_id":operation,"owner":pubkey(2),"path":"/task/reviewed/",
+        "claim_id":lease["claim_id"],"generation":lease["generation"],"revision":lease["revision"],
+        "artifact_head":HEAD,"evidence_sha256":format!("{:x}", Sha256::digest(b"Verified local QA")),
+        "approval":"Checked the exact archived authored diff and independently reviewed head",
+    })
+}
+
+#[test]
+fn attended_submit_requires_independent_exact_approval_and_replays_after_closeout() {
+    let p = setup();
+    let lease = claim(&p);
+    let approval = attended_approval(&lease, "permission");
+    request(&p, 2, "recovery-approval", approval.clone(), 403);
+    request(&p, 4, "recovery-approval", approval.clone(), 403);
+    let mut wrong = approval.clone();
+    wrong["path"] = json!("/task/successor/");
+    request(&p, 5, "recovery-approval", wrong, 409);
+    let approved = request(&p, 5, "recovery-approval", approval.clone(), 200);
+    assert_eq!(approved["approver"], pubkey(5));
+    assert_eq!(request(&p, 5, "recovery-approval", approval, 200), approved);
+    assert_eq!(
+        p.check(
+            2,
+            "GET",
+            &format!("{REVIEW}/recovery-approval/permission"),
+            None,
+            200
+        ),
+        approved
+    );
+
+    assert_eq!(
+        p.check(
+            5,
+            "GET",
+            &format!("{REVIEW}/receipts/permission"),
+            None,
+            200
+        ),
+        approved
+    );
+
+    let mut input = submit(&lease, "attended");
+    input["recovery_approval"] = json!("permission");
+    for (key, value) in [
+        ("recovery_approval", json!("missing")),
+        ("artifact_head", json!(MERGE)),
+        ("evidence", json!("A different attendance statement")),
+        ("revision", json!(lease["revision"].as_i64().unwrap() + 1)),
+    ] {
+        let mut wrong = input.clone();
+        wrong[key] = value;
+        request(&p, 2, "submit", wrong, 409);
+    }
+    request(&p, 5, "submit", input.clone(), 403);
+    let mut hold = input.clone();
+    hold.as_object_mut().unwrap().remove("artifact_head");
+    hold["next_owner"] = json!(pubkey(4));
+    request(&p, 2, "hold", hold, 400);
+    let receipt = request(&p, 2, "submit", input.clone(), 200);
+    assert_eq!(receipt["recovery_approval"], approved);
+    assert_eq!(receipt["state"], "awaiting_review");
+    let mut lost = input.clone();
+    lost.as_object_mut().unwrap().remove("token");
+    assert_eq!(request(&p, 2, "submit", lost.clone(), 200), receipt);
+    let claims = format!(
+        "{REVIEW}/receipts/by-claim?claim={}&generation={}",
+        lease["claim_id"].as_str().unwrap(),
+        lease["generation"].as_str().unwrap()
+    );
+    assert_eq!(p.check(2, "GET", &claims, None, 200), receipt);
+    let target =
+        json!({"handoff_operation_id":"attended","operation_id":"review","lease_seconds":900});
+    request(&p, 2, "acquire", target.clone(), 403);
+    let review = request(&p, 3, "acquire", target, 200);
+    let closeout = json!({"handoff_operation_id":"attended","operation_id":"close",
+                         "artifact_head":HEAD,"merge_commit":MERGE,"evidence":"Verified merged tree"});
+    request(&p, 4, "closeout", closeout.clone(), 409);
+    let decision = json!({"handoff_operation_id":"attended","operation_id":"decision",
+        "review_generation":review["review_generation"],"decision":"accepted","evidence":"Independent exact review"});
+    request(&p, 3, "decision", decision, 200);
+    request(&p, 3, "closeout", closeout.clone(), 403);
+    assert_eq!(
+        request(&p, 4, "closeout", closeout, 200)["state"],
+        "completed"
+    );
+    assert_eq!(request(&p, 2, "submit", lost, 200), receipt);
+    input.as_object_mut().unwrap().remove("recovery_approval");
+    request(&p, 2, "submit", input, 409);
+}
+
+#[test]
+fn attended_submit_refuses_changed_claim_or_pending_revision() {
+    for stale in [true, false] {
+        let p = setup();
+        let lease = claim(&p);
+        request(
+            &p,
+            5,
+            "recovery-approval",
+            attended_approval(&lease, "permission"),
+            200,
+        );
+        if stale {
+            p.check(
+                1,
+                "POST",
+                &format!("{TASK}/force"),
+                Some(json!({"lease_seconds":900})),
+                200,
+            );
+        } else {
+            p.check(
+                1,
+                "PATCH",
+                "/nodes/reviewed",
+                Some(json!({"revision":lease["revision"],"title":"Assignment changed"})),
+                200,
+            );
+        }
+        let mut input = submit(&lease, "attended");
+        input["recovery_approval"] = json!("permission");
+        request(&p, 2, "submit", input, 409);
+        p.check(2, "GET", &format!("{REVIEW}/receipts/attended"), None, 404);
+        assert_eq!(p.check(1, "GET", REVIEW, None, 200)["state"], Value::Null);
+    }
+}

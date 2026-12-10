@@ -58,10 +58,12 @@ def lock_host(path):
         os.close(descriptor)
 
 
-def require_idle_host(path):
+def require_idle_host(path, *, recovery_binding=None):
     try:
         descriptor = os.open(exit_receipt(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
+        if recovery_binding is not None:
+            raise ValueError("attended recovery requires the retained original host receipt")
         return
     with os.fdopen(descriptor, encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
@@ -70,6 +72,11 @@ def require_idle_host(path):
         receipt = json.load(stream)
     if not isinstance(receipt, dict):
         raise ValueError("invalid bound host receipt")
+    if recovery_binding is not None and (
+            receipt.get("binding") != recovery_binding
+            or receipt.get("state") not in {"running", "review_required"}
+            or type(receipt.get("pid")) is not int or receipt["pid"] <= 0):
+        raise ValueError("the retained original host receipt differs from the recovery binding")
     if receipt.get("state") == "running":
         identity = process_start(receipt.get("pid"))
         expected = receipt.get("process_start")
