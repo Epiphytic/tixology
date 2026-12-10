@@ -1,0 +1,93 @@
+--- a/recover-slot.py
++++ b/recover-slot.py
+@@ -23,15 +23,67 @@
+
+ def call(*args,input=None,run_env=None):
+     return json.loads(subprocess.check_output([tix,*args],text=True,input=input if input is not None else '',
+-                    timeout=12,env=run_env))
+-def held_request(deadline,*args,run_env=None):
+-    while int(time.time())+12<deadline:
++                    timeout=REQUEST_TIMEOUT,env=run_env))
++HEARTBEAT_SECONDS = 900
++REQUEST_TIMEOUT = 12
++STATUS_RETRY_DELAY = 5
++CLOCK_SKEW_SECONDS = 5
++
++def held_status(deadline):
++    while time.time() + REQUEST_TIMEOUT < deadline:
+         try:
+-            return call(*args,run_env=run_env)
++            return call('status', exact['ticket'], run_env=env)
+         except subprocess.TimeoutExpired:
+             event('held_signed_request_timed_out')
+-            time.sleep(5)
++            if time.time() + STATUS_RETRY_DELAY + REQUEST_TIMEOUT >= deadline:
++                break
++            time.sleep(STATUS_RETRY_DELAY)
+     raise SystemExit('signed lease verification window exhausted after timeout')
++
++def held_heartbeat(prior):
++    deadline = prior['expires_at']
++    path = exact.get('path')
++    if path and prior.get('path') != path:
++        raise SystemExit('signed claim ceased to match before heartbeat')
++    started = int(time.time())
++    if time.time() + REQUEST_TIMEOUT >= deadline:
++        raise SystemExit('signed lease verification window exhausted before heartbeat')
++
++    # Force the CLI to use the retained binding to resolve the lease token.
++    heartbeat_env = env.copy()
++    heartbeat_env.pop('TIXOLOGY_LEASE_TOKEN', None)
++    try:
++        call('heartbeat', exact['ticket'], '--lease-seconds', str(HEARTBEAT_SECONDS),
++             run_env=heartbeat_env)
++        return deadline
++    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
++        if isinstance(error, subprocess.CalledProcessError) and error.returncode != 3:
++            raise
++        finished = int(time.time())
++        event('held_heartbeat_outcome_unknown')
++        if time.time() + REQUEST_TIMEOUT >= deadline:
++            raise
++        for binding_path, snapshot in ((previous, original), (retained, current)):
++            if (common.binding_snapshot(binding_path) != snapshot
++                    or snapshot.get('signer') != exact['owner']
++                    or any(snapshot.get(key) != exact[key]
++                           for key in ('ticket', 'claim', 'generation'))):
++                raise
++
++        after = held_status(deadline)
++        now = time.time()
++        if not isinstance(after, dict):
++            raise
++        expires = after.get('expires_at')
++        # Heartbeat uses max(old expiry, server time + requested duration).
++        if (not path or after.get('path') != path
++                or now >= deadline or not common.same_generation(after, exact, int(now), min_window=25)
++                or expires <= deadline
++                or not started + HEARTBEAT_SECONDS - CLOCK_SKEW_SECONDS <= expires
++                    <= finished + HEARTBEAT_SECONDS + CLOCK_SKEW_SECONDS):
++            raise
++        event('held_heartbeat_renewal_verified')
++        return expires
+
+ def retry():
+     hook=[sys.executable,str(launcher/'turn-update.py'),'retry']
+@@ -193,12 +245,14 @@
+         event('incident_signed')
+     event(state)
+     while True:
+-        deadline=status['expires_at']
+-        held_request(deadline,'heartbeat',exact['ticket'],'--lease-seconds','900',run_env=env)
++        deadline=held_heartbeat(status)
+         time.sleep(min(40,max(0,deadline-int(time.time())-20)))
+         if common.unsettled(box): retry()
+         box=common.inspect_outbox(previous)
+-        after=held_request(deadline,'status',exact['ticket'])
++        after=held_status(deadline)
++        if (after.get('id')!=exact['ticket']
++                or (exact.get('path') and after.get('path')!=exact['path'])):
++            raise SystemExit('signed claim ceased to match during hold')
+         if after['status']=='completed' and common.completed(box) and not common.unsettled(box):
+             event('outbox_completed_before_successor')
+             run_native()
