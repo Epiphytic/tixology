@@ -554,6 +554,8 @@ class AgentTurn(unittest.TestCase):
             "    sys.exit(int(os.environ.get('TEST_TRACE_EXIT', '0')))\n"
             "calls = Path(os.environ['TEST_BINARY_LOG']).with_suffix('.claims')\n"
             "cli_name = os.environ.get('TEST_CLI_NAME', 'tix')\n"
+            "if sys.argv[1:] == ['claim-next', '--help']:\n"
+            "    print('Usage: tix claim-next [--wait]'); sys.exit(0)\n"
             "if sys.argv[1:] == ['claim-next', '--capabilities']:\n"
             "    if not os.environ.get('TEST_BOUND_CLAIM_READ'): sys.exit(2)\n"
             "    print(json.dumps({'protocols': ['bound-claim-next-v1']})); sys.exit(0)\n"
