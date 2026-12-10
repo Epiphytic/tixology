@@ -7,7 +7,8 @@ use super::{
     independent_of, key_conflict, query_i64, query_text, stale, stored_lineage,
 };
 use crate::{
-    Failure, Operation, workflow_registry::closeout_preview_digest,
+    Failure, Operation,
+    workflow_registry::{LIFECYCLE_WORKING_DIGEST, closeout_preview_digest},
     workflow_role_preview::attempt_number,
 };
 
@@ -117,6 +118,9 @@ impl Operation<'_> {
             return Ok(None);
         };
         let digest = query_text(&pin, "digest")?;
+        if digest == LIFECYCLE_WORKING_DIGEST {
+            return self.working_closeout_completion(id, revision);
+        }
         if !closeout_preview_digest(digest) {
             return Ok(None);
         }
@@ -139,6 +143,10 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
+        if self.working_closeout_schema()? && self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, Some(LIFECYCLE_WORKING_DIGEST))?;
+            return self.close_working_workflow(&node, attempt);
+        }
         let input: Closeout = self.parse()?;
         super::exact_input(
             &input.workflow_digest,

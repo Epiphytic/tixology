@@ -16,10 +16,10 @@ use crate::{
     workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
-const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
+pub(super) const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
 const READY: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
 const ACTIVE: &str = "https://tixology.dev/workflows/reviewed-build#integrating";
-const RECONCILED: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
+pub(super) const RECONCILED: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,11 +64,11 @@ struct Reconciliation {
     proof: IntegrationProof,
 }
 
-fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, Failure> {
+pub(super) fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, Failure> {
     row[field].as_str().ok_or_else(Failure::internal)
 }
 
-fn decode(row: &Value, field: &str) -> Result<Value, Failure> {
+pub(super) fn decode(row: &Value, field: &str) -> Result<Value, Failure> {
     serde_json::from_str(text(row, field)?).map_err(|_| Failure::internal())
 }
 
@@ -153,7 +153,7 @@ impl Operation<'_> {
             .pop())
     }
 
-    fn require_independent_working_integrator(
+    pub(super) fn require_independent_working_integrator(
         &self,
         node: &StoredNode,
         lineage: &Value,
@@ -177,6 +177,23 @@ impl Operation<'_> {
         grant: &str,
         authorization: &Value,
     ) -> Result<Value, Failure> {
+        let context = self.working_authorized_context(node, binding, authorization)?;
+        self.check_live_authorization(node, authorization)?;
+        self.require_independent_working_integrator(
+            node,
+            &self.claim_lineage(grant)?,
+            &context,
+            Some(authorization),
+        )?;
+        Ok(context)
+    }
+
+    pub(super) fn working_authorized_context(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        authorization: &Value,
+    ) -> Result<Value, Failure> {
         let context = self.working_integration_context(node, binding)?;
         if authorization["work_revision"] != binding.revision
             || [
@@ -189,13 +206,6 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
-        self.check_live_authorization(node, authorization)?;
-        self.require_independent_working_integrator(
-            node,
-            &self.claim_lineage(grant)?,
-            &context,
-            Some(authorization),
-        )?;
         Ok(context)
     }
 
@@ -281,7 +291,7 @@ impl Operation<'_> {
         Ok(receipt)
     }
 
-    fn exact_working_integration_approval(
+    pub(super) fn exact_working_integration_approval(
         &self,
         node: &StoredNode,
         event: &str,
@@ -559,6 +569,19 @@ impl Operation<'_> {
         }))
     }
 
+    pub(super) fn working_integrator_candidates(
+        &self,
+        node: &StoredNode,
+    ) -> Result<Vec<Value>, Failure> {
+        self.query(
+            "SELECT designation.grant_id FROM workflow_working_integration_authority designation
+             JOIN grants grant ON grant.id = designation.grant_id
+             WHERE designation.task_id = ?1 AND designation.kind = 'integrator' AND grant.recipient = ?2
+             ORDER BY designation.grant_id",
+            &[json!(node.id), json!(self.req.principal)],
+        )
+    }
+
     pub(super) fn working_integration_step(
         &self,
         node: &StoredNode,
@@ -568,14 +591,7 @@ impl Operation<'_> {
         let Some(auth) = self.working_integration_authorization(&node.id)? else {
             return Ok(None);
         };
-        let candidates = self.query(
-            "SELECT designation.grant_id FROM workflow_working_integration_authority designation
-             JOIN grants grant ON grant.id = designation.grant_id
-             WHERE designation.task_id = ?1 AND designation.kind = 'integrator' AND grant.recipient = ?2
-             ORDER BY designation.grant_id",
-            &[json!(node.id), json!(self.req.principal)],
-        )?;
-        for candidate in candidates {
+        for candidate in self.working_integrator_candidates(node)? {
             let grant = text(&candidate, "grant_id")?;
             if let Err(error) = self
                 .integration_grant(node, Kind::Integrator, grant, &self.req.principal)

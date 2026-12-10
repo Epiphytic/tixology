@@ -42,6 +42,9 @@ impl Operation<'_> {
             {
                 ("integrate", "attempts/1/integrations")
             }
+            Some("closeout-ready") if self.working_closeout_enabled()? => {
+                ("closeout", "attempts/1/closeout")
+            }
             Some("rework-enrollment") if self.working_rework_schema()? => {
                 ("enroll-rework", "attempts/1/enroll")
             }
@@ -130,6 +133,14 @@ impl Operation<'_> {
                 step.as_object_mut()
                     .ok_or_else(Failure::internal)?
                     .extend(witness.as_object().ok_or_else(Failure::internal)?.clone());
+            } else if name == "closeout" {
+                let Some(witness) = self.working_closeout_step(node, &binding)? else {
+                    step["unavailable"] = json!("scoped_workflow_closeout_required");
+                    continue;
+                };
+                step.as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .extend(witness);
             } else if name == "enroll-rework" {
                 let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
                     step["unavailable"] = json!("replacement_enrollment_required");

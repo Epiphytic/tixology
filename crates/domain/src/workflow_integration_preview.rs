@@ -25,6 +25,7 @@ const INTEGRATOR: &str = "https://tixology.dev/workflows/reviewed-build#integrat
 pub(super) const INTEGRATE: &str =
     "https://tixology.dev/workflows/reviewed-build#integrate-transition";
 const INTEGRATION_READY: &str = "https://tixology.dev/workflows/reviewed-build#integration-ready";
+const READY_TO_PUSH: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
 const CLOSEOUT_READY: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
 const MICROS: i64 = 1_000_000;
 const CLASSIC_VERIFICATION: &str = "githubMergeCommitAttestation";
@@ -512,9 +513,12 @@ impl Operation<'_> {
             return Err(conflict("grant is already designated for a review role"));
         }
         if authority == "workflow_working_integration_authority" {
-            if self.workflow_pin(&input.task)?.is_none_or(|pin| {
-                pin["state"] != "https://tixology.dev/workflows/reviewed-build#ready-to-push"
-            }) {
+            let pin = self.workflow_pin(&input.task)?.ok_or_else(stale)?;
+            if pin["state"] != READY_TO_PUSH
+                && !(pin["state"] == CLOSEOUT_READY
+                    && matches!(input.kind, Kind::Integrator)
+                    && self.working_closeout_designation_available(&node.id, &grant.recipient)?)
+            {
                 return Err(stale());
             }
             if !self

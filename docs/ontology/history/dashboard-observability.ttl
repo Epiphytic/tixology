@@ -21,7 +21,9 @@ tx:dashboardAssignedFixturesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
     tx:follows tx:dashboardLiveQualificationChange ;
     tx:number 220 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:890eb068ae10728e3e9e739b630db9187ffbb077 ;
+    tx:mergedAt "2026-12-10T08:22:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/220> ;
     tx:verification "The reported local qualification passed 32 staged operator tests, 33 domain tests, and two graph tests. The staged tests check the exact journal revision, bound context, Stop replay, and completion under the recorded claim. After loss of a completion reply, the runner reads the signed record for that revision.",
         "A signed SQLite run reproduced the exposure of unassigned work in the PR 217 runner. With the PR 220 runner, an ordinary signer with read and claim authority on the parent can read the child's open status. Its ready queue omits the assigned child. A direct claim returns HTTP 409. Signed context and intake checks use an independently claimed sibling.",

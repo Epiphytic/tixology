@@ -18,6 +18,41 @@ DROP TABLE IF EXISTS rdf_mirror_managers;
 DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
 DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 
+-- Remove staged closeout and integration before their referenced ledgers.
+DROP TRIGGER IF EXISTS workflow_working_closeout_apply;
+DROP TRIGGER IF EXISTS workflow_working_closeout_notification_guard;
+DROP TRIGGER IF EXISTS workflow_working_closeout_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_insert_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_update_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_delete_guard;
+DROP TRIGGER IF EXISTS nodes_workflow_closeout_open_guard;
+DROP TRIGGER IF EXISTS nodes_workflow_closeout_replace_guard;
+DROP VIEW IF EXISTS workflow_authorized_task_completion;
+DROP VIEW IF EXISTS workflow_closeout_managed_pins;
+DROP VIEW IF EXISTS workflow_working_closeout_completion;
+DROP TABLE IF EXISTS workflow_working_closeouts;
+DROP TRIGGER IF EXISTS workflow_working_integration_authority_guard;
+DROP VIEW IF EXISTS workflow_working_closeout_context;
+DROP TRIGGER IF EXISTS workflow_working_integration_claim_witness_create;
+DROP TRIGGER IF EXISTS workflow_working_integration_claim_witness_transition_guard;
+DROP TRIGGER IF EXISTS workflow_working_integration_event_guard;
+DROP TRIGGER IF EXISTS workflow_working_integration_lease_guard;
+DROP TRIGGER IF EXISTS workflow_working_integration_proof_transition_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_working_integration_guard;
+DROP TRIGGER IF EXISTS workflow_hold_authority_working_integration_guard;
+DROP TRIGGER IF EXISTS workflow_task_authorization_working_integration_guard;
+DROP TRIGGER IF EXISTS workflow_legacy_authority_working_integration_guard;
+DROP TRIGGER IF EXISTS workflow_phase_authority_working_integration_guard;
+DROP TRIGGER IF EXISTS workflow_phase_authority_working_integration_update_guard;
+DROP TRIGGER IF EXISTS workflow_phase_coverage_working_integration_guard;
+DROP VIEW IF EXISTS workflow_working_request_keys;
+DROP VIEW IF EXISTS workflow_working_integration_candidates;
+DROP VIEW IF EXISTS workflow_working_live_integration_authorizations;
+DROP TABLE IF EXISTS workflow_working_integration_claim_witnesses;
+DROP TABLE IF EXISTS workflow_working_integration_proofs;
+DROP TABLE IF EXISTS workflow_working_integration_authorizations;
+DROP TABLE IF EXISTS workflow_working_integration_authority;
+
 -- Remove working-role adapters before rebuilding their referenced pin tables.
 DROP TRIGGER IF EXISTS workflow_working_pin_guard;
 DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
