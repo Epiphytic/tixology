@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1};
+use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1, PartV1};
 
 use super::{
     Import, Policy, conflict, parse_time,
@@ -21,7 +21,7 @@ mod validation;
 
 const PROTOCOL: &str = "rdf-stage-v1";
 const READ_ROUTE: &str = "/imports/rdf-stage/read";
-const MAX_PARTS: usize = 64;
+pub(super) const MAX_PARTS: usize = 64;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RESERVED_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RESERVED_PROJECT_BYTES: usize = 256 * 1024 * 1024;
@@ -115,6 +115,7 @@ struct Publication<'a> {
     index_stage: Option<&'a str>,
     payload: Option<&'a str>,
     links: &'a BTreeSet<(String, String)>,
+    checksum_references: Option<&'a BTreeSet<String>>,
 }
 
 impl Stage {
@@ -143,6 +144,18 @@ fn manifest(text: &str) -> Result<ManifestV1, Failure> {
         .map(|pair| Ok(nibble(pair[0])? * 16 + nibble(pair[1])?))
         .collect::<Result<Vec<u8>, Failure>>()?;
     ManifestV1::decode(&bytes).map_err(|_| invalid())
+}
+
+fn verify_rdf_transport_part(
+    source: &str,
+    content: &[u8],
+    descriptor: &PartV1,
+) -> Result<(), Failure> {
+    let digest: [u8; 32] = Sha256::digest(content).into();
+    if content.len() != descriptor.byte_length as usize || digest != descriptor.digest {
+        return Err(conflict(source, "RDF part does not match manifest"));
+    }
+    Ok(())
 }
 
 fn check_publication_limits(manifest: &ManifestV1) -> Result<(), Failure> {
@@ -353,6 +366,7 @@ impl Operation<'_> {
             },
             "publication": {"validation": "generation-v1"},
             "proposals": true,
+            "source_checksum": super::rdf_checksum::capability(),
             "single_request_publication": {
                 "max_parts": MAX_PARTS,
                 "max_bytes": MAX_BYTES,
@@ -736,10 +750,7 @@ impl Operation<'_> {
             .filter(|index| *index < parsed.parts().len())
             .ok_or_else(|| Failure::bad_request("invalid RDF part index"))?;
         let descriptor = &parsed.parts()[index];
-        let digest: [u8; 32] = Sha256::digest(&self.req.body).into();
-        if self.req.body.len() != descriptor.byte_length as usize || digest != descriptor.digest {
-            return Err(conflict(&stage.source, "RDF part does not match manifest"));
-        }
+        verify_rdf_transport_part(&stage.source, &self.req.body, descriptor)?;
         if !fresh_event {
             let response = self.stage_response(&stage)?;
             if response["missing"]
@@ -888,6 +899,7 @@ impl Operation<'_> {
                     index_stage: Some(&stage.id),
                     payload: validation.archive.then_some(&stage.id),
                     links: &validation.links,
+                    checksum_references: Some(&validation.references[0]),
                 },
             )?;
         }
@@ -939,6 +951,7 @@ impl Operation<'_> {
             index_stage,
             payload,
             links,
+            checksum_references,
         } = publication;
         let bytes = transport_bytes(manifest);
         self.query(
@@ -974,6 +987,9 @@ impl Operation<'_> {
             )?;
         } else if payload.is_none() && !manifest.parts().is_empty() {
             return Err(Failure::internal());
+        }
+        if let Some(references) = checksum_references {
+            self.record_staged_checksum(destination, source, version, manifest, references)?;
         }
         Ok(())
     }

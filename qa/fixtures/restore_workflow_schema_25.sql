@@ -1,3 +1,22 @@
+-- Remove committed RDF proofs before restoring the older source tables.
+DROP TRIGGER IF EXISTS rdf_indexed_bytes_inserted;
+DROP TRIGGER IF EXISTS rdf_indexed_part_removed;
+DROP TRIGGER IF EXISTS rdf_indexed_part_inserted;
+DROP TRIGGER IF EXISTS rdf_prepared_bytes_removed;
+DROP TRIGGER IF EXISTS rdf_prepared_bytes_inserted;
+DROP TRIGGER IF EXISTS rdf_prepared_bytes_changed;
+DROP TRIGGER IF EXISTS rdf_uploaded_bytes_changed;
+DROP TRIGGER IF EXISTS rdf_indexed_part_changed;
+DROP TRIGGER IF EXISTS rdf_indexed_bytes_changed;
+DROP TRIGGER IF EXISTS rdf_staged_proof_delete;
+DROP TRIGGER IF EXISTS rdf_inline_proof_delete;
+DROP TRIGGER IF EXISTS rdf_inline_proof_update;
+DROP TABLE IF EXISTS rdf_committed_proofs;
+DROP INDEX IF EXISTS rdf_source_head_checksum;
+-- Drop the proposal pins before restoring their referenced RDF index.
+DROP TRIGGER IF EXISTS rdf_proposal_pin_release;
+DROP TABLE IF EXISTS rdf_proposal_revisions;
+DROP INDEX IF EXISTS proposals_expiry;
 -- Remove staged RDF validation before restoring the older publication schema.
 DROP TRIGGER IF EXISTS rdf_validation_grant_added;
 DROP TRIGGER IF EXISTS rdf_validation_grant_changed;

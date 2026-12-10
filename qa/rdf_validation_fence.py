@@ -190,8 +190,9 @@ def upgrade(previous_host, current_host, previous_schema, state, signer):
         assert receipt["version"] == 2
         assert post(f"{ROUTE}/read", {**binding, "version": 2, "part": 0})["turtle"].encode() == new_part
     with sqlite3.connect(project_db(state)) as db:
-        assert schema_version(db) == 55
-    print(f"schema {previous_schema} -> 55, preserved prior head and open upload")
+        current_schema = schema_version(db)
+        assert current_schema >= 55
+    print(f"schema {previous_schema} -> {current_schema}, preserved prior head and open upload")
 
 
 def legacy_commit_rows(previous_host, current_host, state, signer, count, quota_full):

@@ -14,7 +14,7 @@ use crate::{
 use super::{Counts, Import, Outcome, conflict, decide};
 
 const MAX_TRIPLES: usize = 2_048;
-const MAX_GRAPH_BYTES: usize = 256 * 1024;
+pub(super) const MAX_GRAPH_BYTES: usize = 256 * 1024;
 pub(super) const MAX_BLANK_NODES: usize = 256;
 pub(super) const MAX_LOCAL_REFERENCES: usize = 256;
 pub(super) const MAX_ISOMORPHISM_STEPS: usize = 65_536;
@@ -102,6 +102,7 @@ impl Operation<'_> {
                 json!(version),
             ],
         )?;
+        self.record_inline_checksum(&edit.destination, &edit.source, &prepared.canonical)?;
         self.sweep_rdf_index()?;
         self.advance_rdf_backfill()?;
         Ok(json!({"destination":edit.destination,"source":edit.source,"version":version}))
@@ -187,6 +188,9 @@ impl Operation<'_> {
                     json!(u8::from(document.is_none())),
                 ],
             )?;
+            if let Some(document) = document {
+                self.record_inline_checksum(&input.destination, &input.source, &document)?;
+            }
         }
         let mut counts = Counts::default();
         counts.add(outcome);
