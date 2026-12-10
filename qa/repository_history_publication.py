@@ -29,13 +29,13 @@ HIDDEN = f"urn:tixology:node:{PROJECT}:history-capacity-hidden"
 def qualify(args, state, proxy, origin, restart):
     state.mkdir()
     repo = state / "repo"
-    upstream = state / "remote.git"
     graph_dir = repo / "docs/ontology"
     graph_dir.mkdir(parents=True)
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
     env.update(XDG_CONFIG_HOME=str(state / "config"), XDG_STATE_HOME=str(state / "state"))
     operator = {**env, "TIXOLOGY_SECRET_KEY": f"{1:064x}"}
     reader = {**env, "TIXOLOGY_SECRET_KEY": f"{2:064x}"}
+    verifier = {**env, "TIXOLOGY_SECRET_KEY": f"{3:064x}"}
     cli = [args.cli, "--origin", origin, "--project", PROJECT]
     publisher = [sys.executable, args.publisher, "--origin", origin, "--project", PROJECT, "--tix", args.cli]
 
@@ -56,9 +56,8 @@ def qualify(args, state, proxy, origin, restart):
     post("/nodes", {"id": "history-capacity-hidden", "path": "/task/history-capacity-hidden/",
                     "title": "Restricted history reference"})
 
-    git("init", "-q")
-    git("init", "--bare", "-q", upstream)
-    git("remote", "add", "origin", upstream)
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", ".")
     for name in ("vocabulary", "specification"):
         (graph_dir / f"{name}.ttl").write_text(f"<urn:qa:{name}> <urn:qa:fixture> <urn:qa:object> .\n")
 
@@ -68,7 +67,6 @@ def qualify(args, state, proxy, origin, restart):
         git("-c", "user.name=History QA", "-c", "user.email=history-qa@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "-qm", "Set reviewed history")
         revision = git("rev-parse", "HEAD")
-        git("push", "-q", "origin", f"{revision}:refs/heads/main")
         return revision, "history-" + revision[:12]
 
     def wire_count(raw):
@@ -106,8 +104,17 @@ def qualify(args, state, proxy, origin, restart):
         return sum(record[2] < 300 and (PART_ROUTE.search(record[1]) or COMMIT_ROUTE.search(record[1])) is not None
                    for record in proxy.observations)
 
+    def publish(command, identity=operator):
+        start = len(proxy.observations)
+        result = invoke(command, identity=identity, check=False)
+        if not args.expect_old:
+            payload_reads = [row for row in proxy.observations[start:]
+                             if row[1].endswith(("/exports/turtle", "/checksum/part"))]
+            assert not payload_reads, ("publisher fetched graph payload", payload_reads)
+        return result
+
     visible_boundary = b"".join(
-        f"<urn:qa:s:{i}> <urn:qa:p> <urn:qa:o> .\n".encode() for i in range(8191))
+        f"<urn:qa:s:{i}> <urn:qa:p> <urn:qa:o:{i}> .\n".encode() for i in range(8191))
     boundary = visible_boundary + f"<urn:qa:direct-hidden> <urn:qa:p> <{HIDDEN}> .\n".encode()
     cases = ((args.previous.read_bytes(), 8191, None),
              (boundary, 8192, None),
@@ -124,7 +131,7 @@ def qualify(args, state, proxy, origin, restart):
             incomplete = export(source)
             assert incomplete.returncode != 0 and not incomplete.stdout
             assert not direct("history-v1-manifest-" + revision[:12]).stdout
-        result = invoke(command, check=False)
+        result = publish(command)
         if fault and args.expect_old:
             assert result.returncode and f"{count} > 8192".encode() in result.stderr, result.stderr.decode()
             assert not direct(source).stdout
@@ -146,7 +153,8 @@ def qualify(args, state, proxy, origin, restart):
                     assert filtered.returncode != 0 and not filtered.stdout
                     assert b"history snapshot incomplete" in filtered.stderr
                 before = transport_writes()
-                replay = invoke(command)
+                replay = publish(command)
+                assert replay.returncode == 0, replay.stderr.decode()
                 assert b'"result": "verified"' in replay.stdout
                 assert transport_writes() == before
                 assert_graph(export(source), raw)
@@ -178,7 +186,8 @@ def qualify(args, state, proxy, origin, restart):
     expected = root + link("history", "b") + cases[0][0]
     # The link to a occurs in a second module. It must count as one triple.
     command = [*publisher, "--repo", repo, "--revision", revision]
-    invoke(command)
+    linked = publish(command)
+    assert linked.returncode == 0, linked.stderr.decode()
     assert_graph(export(source), expected)
     selection = json.dumps({"mode": "import", "destination": "/spec/repository/",
                             "source": "specification"}).encode()
@@ -190,13 +199,52 @@ def qualify(args, state, proxy, origin, restart):
         shard.write(addition)
     new_revision, new_source = reviewed_main(root)
     (graph_dir / "history/b.ttl").unlink()
-    invoke([*publisher, "--repo", repo, "--revision", new_revision])
+    linked = publish([*publisher, "--repo", repo, "--revision", new_revision])
+    assert linked.returncode == 0, linked.stderr.decode()
     assert_graph(export(new_source), expected + addition)
     assert_graph(export(source), expected)
     for snapshot, raw in legacy:
         assert_graph(export(snapshot), raw)
+
+    verifier_key = invoke([*cli, "pubkey"], identity=verifier).stdout.decode().strip()
+    for root in ("task", "spec", "history"):
+        post("/grants", {"id": f"history-verifier-{root}", "parent_id": f"root-{root}",
+                         "recipient": verifier_key, "branch": f"/{root}/", "actions": ["read"],
+                         "delegable": False})
+    command = [*publisher, "--repo", repo, "--revision", new_revision]
+    before = transport_writes()
+    result = publish(command, verifier)
+    assert result.returncode == 0, result.stderr.decode()
+    assert [json.loads(line)["result"] for line in result.stdout.splitlines()] == ["verified"] * 3
+    assert transport_writes() == before
+
+    spec = {"destination": "/spec/repository/", "source": "specification"}
+    post("/imports", {**spec, "format": "turtle", "content": "<urn:qa:drift> a <urn:qa:o> .",
+                      "policy": "trust_import"})
+    repaired = publish(command)
+    assert repaired.returncode == 0, repaired.stderr.decode()
+    assert json.loads(repaired.stdout.splitlines()[-1])["result"] == "published"
+    assert_graph(invoke([*cli, "export", "turtle", "-"], data=selection),
+                 specification + (graph_dir / "specification/detail.ttl").read_bytes())
+
+    result = publish([*publisher, "--repo", repo, "--revision", revision])
+    assert result.returncode != 0 and b"origin/main changed" in result.stderr, result.stderr.decode()
+
+    inline = b"<urn:qa:z> a <urn:qa:o> .\n<urn:qa:a> a <urn:qa:o> .\n"
+    legacy_revision, legacy_source = reviewed_main(inline)
+    binding = {"destination": HISTORY, "source": legacy_source}
+    post("/imports", {**binding, "format": "turtle", "content": inline.decode()})
+    route = "/imports/rdf-stage/checksum"
+    proof = post(route, binding).stdout
+    before = transport_writes()
+    result = publish([*publisher, "--repo", repo, "--revision", legacy_revision])
+    assert result.returncode != 0 and b"immutable history source" in result.stderr, result.stderr.decode()
+    assert transport_writes() == before and post(route, binding).stdout == proof
+    assert_graph(direct(legacy_source), inline)
+
     print(json.dumps(dict(host=args.host, linked_snapshots=[source, new_source],
-                          legacy_snapshots=len(legacy))), flush=True)
+                          direct_snapshots=len(legacy), publisher_payload_bytes=0,
+                          read_only_replay=True, repaired_drift=True, legacy_checksum_refused=True)), flush=True)
 
 
 if __name__ == "__main__":

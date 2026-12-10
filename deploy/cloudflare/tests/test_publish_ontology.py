@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
 from types import SimpleNamespace
 import subprocess
 from tempfile import TemporaryDirectory
@@ -17,61 +18,44 @@ SCRIPT = Path(__file__).resolve().parents[1] / "publish_ontology.py"
 spec = importlib.util.spec_from_file_location("publication", SCRIPT)
 publication = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publication)
+sys.path.insert(0, str(SCRIPT.parent))
+from repository_ontology_transport import (
+    CHECKSUM_ROUTE, PART_ROUTE, PROFILE, STAGE_ROUTE, CommittedSource, Preflight, SourceNotFound,
+    committed_parts_sha,
+)
 
 GRAPH = b"<urn:s> <urn:p> [ <urn:q> 1 ] ."
-SAME = b"_:b <urn:q> 1 . <urn:s> <urn:p> _:b ."
 OTHER = b"<urn:s> <urn:p> 22 ."
 
 
 class Publication(unittest.TestCase):
-    def run_publication(self, before, after, immutable=False):
-        reads = iter([before, after])
-        writes = []
-        def export():
-            return next(reads)
-        def upload():
-            writes.append(True)
-        result = publication.reconcile(GRAPH, export, upload, immutable)
-        return result, writes
-
-    def test_equivalent_replay_skips_upload(self):
-        self.assertEqual(self.run_publication(SAME, None), ("verified", []))
-
-    def test_success_requires_independent_equivalent_readback(self):
-        self.assertEqual(self.run_publication(OTHER, SAME), ("published", [True]))
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            self.run_publication(OTHER, OTHER)
-
-    def test_first_publish_and_immutable_history_conflict(self):
-        self.assertEqual(self.run_publication(None, SAME, True), ("published", [True]))
-        with self.assertRaisesRegex(ValueError, "immutable"):
-            self.run_publication(OTHER, SAME, True)
-
-    def test_publication_is_resumable_per_merge_even_if_git_reverts_a_graph(self):
+    def test_mutable_drift_pins_write_and_requires_matching_readback(self):
+        destination = "/spec/repository/"
         revision = "a" * 40
-        args = SimpleNamespace(repo=Path("."), revision=revision, tix="tix", project="p",
-                               origin="https://dev.example", profile=None)
-        records = {}
-        uploads = []
-        def invoke(cmd, **kwargs):
-            if "import" in cmd:
-                uploads.append(cmd)
-                records[cmd[cmd.index("import") + 3]] = SAME
-                return subprocess.CompletedProcess(cmd, 0)
-            exported = records.get(json.loads(kwargs["input"])["source"])
-            return subprocess.CompletedProcess(cmd, 0 if exported else 1, exported or b"",
-                                             b'HTTP 404\n{"error":"graph not found"}')
-        with patch.object(publication, "require_current_main"), \
-             patch.object(publication, "read_tree_file", return_value=GRAPH), \
-             patch.object(publication.subprocess, "check_output",
-                          side_effect=[b"commit\n", revision.encode()]), \
-             patch.object(publication, "history_fit", return_value=lambda source, raw: True), \
-             patch.object(publication.subprocess, "run", side_effect=invoke), patch("builtins.print"):
-            publication.publish(args)
-        self.assertEqual(len(uploads), 3)
-        for cmd in uploads:
-            self.assertIn("--operation", cmd)
-            self.assertEqual(cmd[cmd.index("--operation") + 1], revision)
+        publisher = publication.SignedPublication(["tix"], revision, lambda: None)
+        before = CommittedSource(destination, "specification", 3, "b" * 64, ())
+        after = CommittedSource(destination, "specification", 4, "c" * 64, ())
+        with patch.object(publisher, "prepare", return_value=after), \
+             patch("repository_ontology_transport.SignedSource.check", side_effect=[before, after]), \
+             patch.object(publication.subprocess, "run") as run:
+            self.assertEqual(publisher.reconcile(destination, "specification", GRAPH), "published")
+            self.assertEqual(run.call_args.args[0][-4:], [
+                "--operation", revision + "-3", "--expected-version", "3",
+            ])
+        with patch.object(publisher, "prepare", return_value=after), \
+             patch("repository_ontology_transport.SignedSource.check", side_effect=[before, before]), \
+             patch.object(publication.subprocess, "run"):
+            with self.assertRaisesRegex(ValueError, "legacy RDF representation"):
+                publisher.reconcile(destination, "specification", GRAPH)
+
+    def test_checksum_refusal_stops_before_write(self):
+        publisher = publication.SignedPublication(["tix"], "a" * 40, lambda: None)
+        with patch.object(publisher, "prepare", return_value=SimpleNamespace(sha256="a" * 64)), \
+             patch("repository_ontology_transport.SignedSource.check", side_effect=ValueError("unverified")), \
+             patch.object(publication.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                publisher.reconcile(publication.HISTORY, "history-aaaaaaaaaaaa", GRAPH)
+            run.assert_not_called()
 
     def test_shard_only_history_change_uses_reviewed_git_and_a_new_source(self):
         with TemporaryDirectory() as directory:
@@ -113,7 +97,8 @@ class Publication(unittest.TestCase):
 
             with patch.object(publication, "require_current_main"), \
                  patch.object(publication, "publish_history", return_value="published") as publish_history, \
-                 patch.object(publication, "reconcile", return_value="verified"), patch("builtins.print"):
+                 patch.object(publication.SignedPublication, "reconcile", return_value="verified"), \
+                 patch("builtins.print"):
                 for requested, key in ((monolithic, monolithic), (initial, initial), (tip, changed)):
                     args.revision = requested
                     publication.publish(args)
@@ -173,11 +158,32 @@ class HistoryPublication(unittest.TestCase):
         self.writes.append(source)
 
     def publish(self, raw, upload=None, ceiling=2):
-        def fits(source, data):
-            return len(publication.history_graph(data)) <= ceiling
+        fixture = publication.SignedPublication(["tix"], "a" * 40, lambda: None)
 
-        return publication.publish_history(raw, self.source, self.records.get,
-                                           upload or self.upload, fits)
+        def prepare(destination, name, data):
+            sha = publication.digest(data)
+            return Preflight("", (), committed_parts_sha([sha]), sha)
+
+        def request(method, route, body=None):
+            if route == STAGE_ROUTE:
+                return {"source_checksum": dict(profile=PROFILE, scope="whole-project-read",
+                                                route=CHECKSUM_ROUTE, part_route=PART_ROUTE)}
+            self.assertEqual(route, CHECKSUM_ROUTE, "publisher requested payload")
+            raw = self.records.get(body["source"])
+            if raw is None:
+                raise SourceNotFound(body["source"])
+            parts = [publication.digest(raw)]
+            return {**body, "profile": PROFILE, "state": "verified", "version": 1,
+                    "parts": parts, "sha256": committed_parts_sha(parts)}
+
+        def write(command, *, input, **kwargs):
+            (upload or self.upload)(command[4], input)
+
+        fixture.prepare = prepare
+        fixture.request = request
+        fixture.fits = lambda name, data: len(publication.history_graph(data)) <= ceiling
+        with patch.object(publication.subprocess, "run", side_effect=write):
+            return publication.publish_history(raw, self.source, fixture)
 
     def read(self):
         return publication.read_history(self.source, self.records.get)
@@ -247,6 +253,9 @@ class HistoryPublication(unittest.TestCase):
         self.records[corrupt] = OTHER
         with self.assertRaises(ValueError):
             self.read()
+        with self.assertRaisesRegex(ValueError, "immutable history shard checksum"):
+            self.publish(raw, ceiling=5)
+        self.assertEqual(len(self.writes), count)
         del self.records[corrupt]
         with self.assertRaises(ValueError):
             self.read()
@@ -285,10 +294,10 @@ class HistoryPublication(unittest.TestCase):
 
         def fit(**overrides):
             caps = json.dumps({**limits, **overrides}).encode()
-            with patch.object(publication.subprocess, "check_output", return_value=caps), \
+            with patch.object(publication.SignedPublication, "request", return_value=json.loads(caps)), \
                  patch.object(publication.subprocess, "run", return_value=subprocess.CompletedProcess(
                      [], 0, preflight.encode(), b"")):
-                return publication.history_fit(["tix"], "a" * 40)(self.source, raw)
+                return publication.SignedPublication(["tix"], "a" * 40, None).fits(self.source, raw)
 
         self.assertTrue(fit())
         for key, value in (("max_parts", 1), ("max_bytes", 149), ("max_statements", 4), ("max_part_bytes", 79),
@@ -300,10 +309,10 @@ class HistoryPublication(unittest.TestCase):
         caps = {"protocol": "rdf-stage-v1", "max_parts": 64, "max_bytes": 2097152,
                 "max_statements": 8192, "max_part_bytes": 49152,
                 "manifest_wire": {"max_begin_body_bytes": 65536}}
-        with patch.object(publication.subprocess, "check_output", return_value=json.dumps(caps)), \
+        with patch.object(publication.SignedPublication, "request", return_value=caps), \
              patch.object(publication.subprocess, "run", return_value=subprocess.CompletedProcess(
                  [], 2, b"", b"trace dropped 1 event(s)\ntix: Turtle document exceeds 256 distinct blank nodes\n")):
-            self.assertFalse(publication.history_fit(["tix"], "a" * 40)(self.source, GRAPH))
+            self.assertFalse(publication.SignedPublication(["tix"], "a" * 40, None).fits(self.source, GRAPH))
 
     def test_sharded_history_keeps_bare_numeric_lexical_form(self):
         numeral = b"9" * 5000

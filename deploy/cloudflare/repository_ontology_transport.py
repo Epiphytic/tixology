@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
+import struct
 import subprocess
+import sys
 
 from publish_ontology import (
     HISTORY, MAX_RAW_BYTES, decode_history_manifest, manifest_source, reconstruct, shard_source, valid_sha,
@@ -19,6 +22,9 @@ PART_ROUTE = CHECKSUM_ROUTE + "/part"
 MAX_PARTS = 1280
 MAX_VERSION = 2**63 - 1
 MAX_HISTORY_MANIFEST_BYTES = 16 * 1024
+PACK_LIMIT = re.compile(rb"(?m)^tix: (?:Turtle document exceeds \d+ distinct blank nodes|"
+                        rb"RDF packing v1 exceeds \d+ parts|"
+                        rb"RDF emitted statement \d+ exceeds \d+ encoded bytes)$")
 
 
 class SourceNotFound(ValueError):
@@ -28,6 +34,42 @@ class SourceNotFound(ValueError):
 def committed_parts_sha(parts):
     wire = b"TIXRDFCP1" + len(parts).to_bytes(4, "big")
     return sha256(wire + b"".join(bytes.fromhex(part) for part in parts)).hexdigest()
+
+
+@dataclass(frozen=True)
+class Preflight:
+    manifest: str
+    sizes: tuple[tuple[int, int], ...]
+    sha256: str
+    raw_sha256: str
+
+
+def preflight(command, raw, *, allow_overflow=False):
+    packed = subprocess.run([*command, "--preflight"], input=raw, capture_output=True)
+    if packed.returncode:
+        if allow_overflow and packed.returncode == 2 and PACK_LIMIT.search(packed.stderr):
+            return None
+        sys.stderr.buffer.write(packed.stderr)
+        packed.check_returncode()
+    result = json.loads(packed.stdout)
+    raw_sha = sha256(raw).hexdigest()
+    if not isinstance(result, dict) or result.get("raw_sha256") != raw_sha:
+        raise ValueError("CLI preflight did not identify the requested ontology bytes")
+    encoded = result.get("manifest")
+    if not isinstance(encoded, str) or len(encoded) > 2 * (16 + 40 * MAX_PARTS):
+        raise ValueError("invalid staged RDF preflight manifest")
+    wire = bytes.fromhex(encoded)
+    if len(wire) < 16 or wire[:12] != b"TIXRDF11\0\0\0\0":
+        raise ValueError("invalid staged RDF preflight manifest")
+    count = struct.unpack_from(">I", wire, 12)[0]
+    if count > MAX_PARTS or len(wire) != 16 + 40 * count:
+        raise ValueError("invalid staged RDF preflight part count")
+    offsets = range(16, len(wire), 40)
+    sizes = tuple(struct.unpack_from(">II", wire, offset) for offset in offsets)
+    if any(not (0 < size <= 49152 and 0 < statements <= 256) for size, statements in sizes):
+        raise ValueError("invalid staged RDF preflight parts")
+    parts = [wire[offset + 8:offset + 40].hex() for offset in offsets]
+    return Preflight(encoded, sizes, committed_parts_sha(parts), raw_sha)
 
 
 class SignedRequest:
@@ -156,11 +198,15 @@ class SignedHistory:
         except SourceNotFound:
             return None
 
-    def check(self, known_manifest=None):
+    def bindings(self):
         direct = self._available(self.source)
         manifest = self._available(manifest_source(self.source))
         if direct is not None and manifest is not None:
             raise ValueError("both direct and manifest history sources exist")
+        return direct, manifest
+
+    def check(self, known_manifest=None, *, manifest_preflight=None):
+        direct, manifest = self.bindings()
         if direct is not None:
             members, raw = [direct], None
         else:
@@ -168,10 +214,17 @@ class SignedHistory:
                 raise SourceNotFound("history snapshot not found or not visible")
             if len(manifest.parts) != 1:
                 raise ValueError("invalid history manifest transport")
-            stored = known_manifest or b""
-            cached = {sha256(stored).hexdigest(): stored} if stored else None
-            raw = SignedSource(self._request, HISTORY, manifest.source).download(
-                manifest, cached, limit=MAX_HISTORY_MANIFEST_BYTES)
+            if manifest_preflight is not None:
+                if (not known_manifest or len(known_manifest) > MAX_HISTORY_MANIFEST_BYTES
+                        or sha256(known_manifest).hexdigest() != manifest_preflight.raw_sha256
+                        or manifest.sha256 != manifest_preflight.sha256):
+                    raise ValueError("immutable history manifest checksum differs from the publication plan")
+                raw = known_manifest
+            else:
+                stored = known_manifest or b""
+                cached = {sha256(stored).hexdigest(): stored} if stored else None
+                raw = SignedSource(self._request, HISTORY, manifest.source).download(
+                    manifest, cached, limit=MAX_HISTORY_MANIFEST_BYTES)
             _, _, shards = decode_history_manifest(self.source, raw)
             members = [manifest]
             for digest, _ in shards:
