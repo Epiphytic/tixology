@@ -71,6 +71,15 @@ def cases(turtle, operator, samples):
     post("bootstrap", "/bootstrap", {"recipient": operator}, 201)
     expected = read_graph(turtle)
     compact = expected.serialize(format="turtle")
+    # The pinned Geas export contains no blank nodes. Use its declared namespaces
+    # to keep the reordered triples within the one-request size limit.
+    namespaces = expected.namespace_manager
+    statements = [" ".join(term.n3(namespaces) for term in triple) + " .\n" for triple in expected]
+    declarations = "".join(f"@prefix {prefix}: <{iri}> .\n"
+                           for prefix, iri in sorted(namespaces.namespaces()))
+    reordered = declarations + "".join(sorted(statements, reverse=True))
+    if not isomorphic(expected, read_graph(reordered)):
+        raise ValueError("reordered Turtle changed the Geas graph")
     if not isomorphic(expected, read_graph(compact)):
         raise ValueError("compact Turtle changed the Geas graph")
     import_rdf("compact-geas", "compact-geas", compact)
@@ -86,6 +95,9 @@ def cases(turtle, operator, samples):
         if index == 0:
             import_rdf("geas-replay-compact", source, compact, expected=SKIPPED)
             export_rdf("geas-export-first", source)
+            import_rdf("geas-replay-reordered", source, reordered, expected=SKIPPED)
+            import_rdf("geas-reject-changed", source, reordered + SEED, status=409, expected=None)
+            export_rdf("geas-export-after-replays", source)
     for index in range(samples):
         export_rdf(f"geas-export-warm-{index}", "fluoridation-000", timing="geas-export-warm")
 
