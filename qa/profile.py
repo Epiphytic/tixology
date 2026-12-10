@@ -337,11 +337,47 @@ def timing_summary(observations):
     } for metric, values in observations.items() if values}
 
 
+def rdf_publication_mode(state, binding):
+    path = project_db(state)
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        row = db.execute("""
+            SELECT p.payload_stage IS NOT NULL, r.ready
+            FROM rdf_publications p
+            LEFT JOIN rdf_index_revisions r USING (destination, source, version)
+            WHERE p.destination=:destination AND p.source=:source AND p.version=1
+        """, binding).fetchone()
+    assert row is not None, binding
+    archived, ready = row
+    # The payload records the commit path even if a later backfill adds an index.
+    if archived:
+        return "archive"
+    assert ready == 1, (binding, row)
+    return "indexed"
+
+
+def profile_rdf_uploads(post, get, state, workload, bindings):
+    groups = defaultdict(lambda: defaultdict(list))
+    modes = []
+    for index, binding in enumerate(bindings):
+        observations = defaultdict(list)
+        result = measure_rdf_upload(post, get, binding, workload, observations)
+        mode = (rdf_publication_mode(state, binding)
+                if result["result"] == "published" else "rejected")
+        modes.append(mode)
+        if index:
+            for metric, values in observations.items():
+                groups[mode][metric].extend(values)
+    if result["result"] == "rejected":
+        return {**result, "timings": timing_summary(groups["rejected"])}
+    return {**result, "warmup_publication_mode": modes[0], "publication_modes": modes[1:],
+            "timings": {mode: timing_summary(timings) for mode, timings in groups.items()}}
+
+
 def rdf_report(**fields):
     print(json.dumps(fields, sort_keys=True), flush=True)
 
 
-def profile_fanout(post, get, signer, workloads, samples, host):
+def profile_fanout(post, get, signer, workloads, samples, host, state):
     label = "sqlite" if host is native else "workerd"
     private_predicate = "urn:tixology:node:rdf-profile:private"
     destination = "/spec/fanout/"
@@ -354,8 +390,9 @@ def profile_fanout(post, get, signer, workloads, samples, host):
     leaves = [f'<urn:profile:visible:{index:04}> <urn:profile:title> "{index}" .\n'.encode()
               for index in range(33)]
     visible = RdfWorkload(pack([*b"".join(workloads["visible"].parts).splitlines(keepends=True), *leaves]))
-    measure_rdf_upload(post, get, {"destination": destination, "source": "fanout-visible"},
-                       visible, defaultdict(list))
+    binding = {"destination": destination, "source": "fanout-visible"}
+    measure_rdf_upload(post, get, binding, visible, defaultdict(list))
+    assert rdf_publication_mode(state, binding) == "indexed"
     query = {"root": FANOUT, "predicates": [RELATION, private_predicate], "direction": "outgoing",
              "page_size": 16, "depth": 2}
     over_depth = post(NEIGHBORHOOD, {**query, "depth": 3}, status=400, secret=reader_secret)
@@ -404,19 +441,15 @@ def profile_fanout(post, get, signer, workloads, samples, host):
     public = sample("fanout-public")
     for case in ("hidden", "hidden-over"):
         before = server_processes(host)
-        timings = defaultdict(list)
-        for index in range(samples + 1):
-            # Only one successful hidden partition enters the reader's
-            # source scope. Use a sibling for the other timed copies.
-            binding = {"destination": destination if index == samples else "/spec/fanout-bench/",
-                       "source": f"fanout-{case}-{index}"}
-            result = measure_rdf_upload(
-                post, get, binding, workloads[case],
-                timings if index else defaultdict(list),
-            )
+        # Only one successful hidden partition enters the reader's source
+        # scope. Use a sibling for the other copies.
+        bindings = ({"destination": destination if index == samples else "/spec/fanout-bench/",
+                     "source": f"fanout-{case}-{index}"} for index in range(samples + 1))
+        result = profile_rdf_uploads(post, get, state, workloads[case], bindings)
+        if case == "hidden":
+            assert result["publication_modes"][-1] == "indexed", result
         rdf_report(host=label, workload=case, assertions=workloads[case].assertions,
-                   samples=samples, timings=timing_summary(timings),
-                   **result, **rdf_resources(before, server_processes(host)))
+                   samples=samples, **result, **rdf_resources(before, server_processes(host)))
     assert public == sample("fanout-hidden")
 
 
@@ -459,8 +492,14 @@ def profile_rdf(args):
     from run import cargo_target
 
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    repository_revision = revision
+    if args.rdf_repository_revision:
+        repository_revision = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", args.rdf_repository_revision + "^{commit}"],
+            cwd=ROOT, text=True,
+        ).strip()
     workloads = rdf_workloads()
-    workloads.update(repository_workloads(revision))
+    workloads.update(repository_workloads(repository_revision))
     signer = args.rdf_signer.resolve() if args.rdf_signer else build_signer()
     worker_root = ROOT / "crates/worker"
     bundle = (args.rdf_worker_bundle or worker_root / "build").resolve()
@@ -475,7 +514,8 @@ def profile_rdf(args):
         "sqlite": (native, partial(native, release=True, executable=native_executable)),
         "workerd": (worker, worker),
     }
-    rdf_report(revision=revision, platform=platform.platform(), samples=args.samples, warmups=1,
+    rdf_report(revision=revision, repository_revision=repository_revision,
+               platform=platform.platform(), samples=args.samples, warmups=1,
                timed_interval="HTTP after signing through complete body",
                cpu_scope="server process CPU including background activity, sampled around each workload")
     for label in (bindings if args.rdf_host == "both" else [args.rdf_host]):
@@ -506,26 +546,25 @@ def profile_rdf(args):
                                              checkpoint=(stage, 1))
                 assert resumed["result"] == "published"
                 rdf_report(host=label, limits=limits, resumed_after_host_restart=True,
-                           staged_parts_before_restart=1, restart_publication_version=1)
+                           staged_parts_before_restart=1, restart_publication_version=1,
+                           restart_publication_mode=rdf_publication_mode(state, binding))
                 for name, workload in workloads.items():
                     if name in {"visible", "hidden", "hidden-over"}:
                         continue
                     before = server_processes(host)
-                    observations = defaultdict(list)
-                    for index in range(args.samples + 1):
-                        binding = {"destination": REPOSITORY, "source": f"{name}-{index}"}
-                        result = measure_rdf_upload(post, get, binding, workload,
-                                                    observations if index else defaultdict(list))
+                    sample_bindings = ({"destination": REPOSITORY, "source": f"{name}-{index}"}
+                                       for index in range(args.samples + 1))
+                    result = profile_rdf_uploads(post, get, state, workload, sample_bindings)
                     rdf_report(host=label, workload=name, assertions=workload.assertions,
                                parts=len(workload.parts), bytes=sum(map(len, workload.parts)), files=workload.files,
-                               timings=timing_summary(observations), **result,
+                               **result,
                                **rdf_resources(before, server_processes(host)))
             rdf_storage(state, label)
             fanout_state = directory / "fanout-db"
             with open_host(fanout_state) as origin:
                 post, get = rdf_http(origin, signer)
                 post("/bootstrap", {"recipient": OPERATOR}, 201)
-                profile_fanout(post, get, signer, workloads, args.samples, host)
+                profile_fanout(post, get, signer, workloads, args.samples, host, fanout_state)
             rdf_storage(fanout_state, label, fanout=True)
     if args.rdf_host != "sqlite":
         size = worker_bundle_size(bundle)
@@ -681,6 +720,7 @@ if __name__ == "__main__":
     parser.add_argument("--rdf-native", type=Path, help="prebuilt release native server")
     parser.add_argument("--rdf-signer", type=Path, help="prebuilt release signer")
     parser.add_argument("--rdf-worker-bundle", type=Path, help="directory of modules loaded by the local Worker")
+    parser.add_argument("--rdf-repository-revision", help="Git revision for the ontology inputs (default: HEAD)")
     parser.add_argument("--tasks", action="store_true", help="also measure draining a queue with claims, heartbeats and completions")
     parser.add_argument("--phase-acceptance", action="store_true", help="measure explicit batch acceptance and draining ready work past phase gates")
     parser.add_argument("--exports", action="store_true", help="measure all three encodings over the fixture forest")
