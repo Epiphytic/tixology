@@ -44,7 +44,8 @@ tx:migrations a tx:Capability ;
         "Version 45 adds ordinary detached review checkpoints and operation receipts. Both hosts install the schema and project the checkpoint in signed task status and watch. The shared historical upgrade fixture restores the previous watch view and removes review storage before replay.",
         "Version 47 adds the command history index. Version 48 adds the RDF stage mode, the explicit operation and the transfer lookup indexes. Version 49 recalculates the reservation of each open RDF upload with the begin formula. The part count excludes the bytes of a nonempty base IRI. Version 50 limits the deadline of each open RDF upload to 24 hours after the upgrade and indexes retired index revisions for collection.",
         "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database.",
-        "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result." ;
+        "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.",
+        "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
         tx:orderPriorityAndWorkflowMigrations,
@@ -61,6 +62,7 @@ tx:migrations a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowRuntimePinning,
+        tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/migrations/0035_workflow_changed_head_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/migrations/0036_workflow_phase_child_integration.sql>,

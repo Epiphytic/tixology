@@ -3063,3 +3063,36 @@ tx:workflowLifecycleClaimPreviewConformanceChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1afe31b4dc26fedfc2e85b17de36c2a583f11bad/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/1afe31b4dc26fedfc2e85b17de36c2a583f11bad/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:history tx:includes tx:workflowStagedWorkingRolesPreviewChange .
+
+tx:workflowStagedWorkingRolesPreviewChange a tx:PullRequest ;
+    tx:number 191 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/191> ;
+    rdfs:label "feat(workflow): qualify staged working roles and independent review" ;
+    rdfs:comment "Qualify exact predetermined-tree 0.5.0-preview staged pins with an opt-in host build. Register the append-only working-role ledger as schema 60 after RDF adjacency. Preserve the earlier pinned workflow packages and their historical receipts.",
+        "Bind lease mutations, artifact submission and dispatch, and separate ontology and technical approvals to signed evidence. The preview reaches ready-to-push with task authorization disabled. Post-start expiry records an unconfirmed hold." ;
+    tx:affects tx:migrations,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_lifecycle_admission.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/migrations/0060_workflow_staged_working_roles.sql> ;
+    tx:follows tx:rdfNeighborhoodChange,
+        tx:workflowStagedBuilderRoleLedgerChange ;
+    tx:verification "Run the lifecycle package conformance tests and working-role SQLite schema tests. Run qa/workflow_staged_working_roles.py with default-off and separately qualified disposable hosts. Exercise exact replay, stale generation and sequence rejection, replacement claim, renewal, post-start expiry, artifact and independent review witnesses, and transaction rollback on notification failure. Seed the preceding schema 59 hosts and verify that ready and started pins retain their earlier evidence after upgrade." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/workflow/tests/lifecycle_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/qa/workflow_staged_working_roles.py> .
+
+tx:bindStagedWorkingRolesToExactWitnesses a tx:Decision ;
+    rdfs:label "Bind staged working roles to an exact generation and immutable artifact" ;
+    rdfs:comment "Use an append-only event ledger with separate working-role build qualification. Require the exact active lease for renewal or submission and the exact dispatch artifact for independent approval. Bind technical approval to the ontology approval of that artifact. Record expiry as an unconfirmed hold." ;
+    tx:affects tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working/reviews.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/migrations/0060_workflow_staged_working_roles.sql> ;
+    tx:recordedIn tx:workflowStagedWorkingRolesPreviewChange .
