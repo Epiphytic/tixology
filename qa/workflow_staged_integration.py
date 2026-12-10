@@ -8,10 +8,12 @@ Use --expect-red with the schema 65 builds to reproduce the missing handoff.
 """
 
 import argparse
+from base64 import b64decode
 import hashlib
 import http.client
 import json
 import os
+from select import select
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -177,13 +179,17 @@ def reject_merge_notification(state):
             conn.executescript("DROP TRIGGER reject_staged_merge_notification;")
 
 
-def without_reply(origin, signer, route, body):
+def without_reply(origin, signer, route, body, *, actor=8, confirm_delivery=False):
     payload = json.dumps(body, separators=(",", ":")).encode()
     address = urlsplit(origin)
-    headers = {"Authorization": authorize(signer, origin, "POST", route, payload, f"{8:064x}"),
+    headers = {"Authorization": authorize(signer, origin, "POST", route, payload, f"{actor:064x}"),
                "Content-Type": "application/json"}
     with closing(http.client.HTTPConnection(address.hostname, address.port, timeout=10)) as conn:
         conn.request("POST", route, payload, headers)
+        if confirm_delivery:
+            readable, _, _ = select([conn.sock], [], [], 10)
+            assert readable, "server did not return a response"
+    return json.loads(b64decode(headers["Authorization"].removeprefix("Nostr ")))["id"]
 
 
 def check_reconciliation_guard(state, task, merge):
@@ -304,7 +310,7 @@ def exercise(host, options, root, signer, predecessor=None, default=None, unqual
             "workflow_digest": DIGEST, "expected_revision": merge["expected_revision"],
             "integration_event_id": integrated, "merge_commit": merge["proof"]["merge_commit"],
             "grant_id": integration["integrator"], "idempotency_key": "no-implicit-closeout",
-        }, actor=8, status=409)
+        }, actor=8, status=400)
     if default:
         with host(state, **default) as origin:
             send = request(origin, signer)

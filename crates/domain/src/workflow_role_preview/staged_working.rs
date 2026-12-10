@@ -12,6 +12,7 @@ use crate::{
 use super::build_dispatch::BuildStart;
 
 mod builder_hold;
+mod closeout;
 mod expiry;
 mod integration;
 mod readback;
