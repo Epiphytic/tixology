@@ -57,10 +57,10 @@ tx:repositoryOntologyChecksumPublication a tx:Capability ;
         tx:repositoryOntologyChecksumPublicationChange,
         tx:repositoryLegacyVocabularyChecksumChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/repository_ontology_transport.py>,
-        <https://github.com/Epiphytic/tixology/blob/f20aab96eeab4630584191f23e668e565bcd8fb7/deploy/cloudflare/publish_ontology.py#L305-L341> ;
+        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/deploy/cloudflare/publish_ontology.py#L305-L341> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/tests/test_publish_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/f20aab96eeab4630584191f23e668e565bcd8fb7/qa/repository_history_publication.py> .
+        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/qa/repository_history_publication.py> .
 
 tx:repositoryOntologyModules a tx:Capability ;
     rdfs:label "Resolve repository ontology modules" ;

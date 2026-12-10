@@ -50,7 +50,9 @@ tx:history tx:includes tx:slotTwoSupervisedExactOperatorChange .
 
 tx:slotTwoSupervisedExactOperatorChange a tx:PullRequest ;
     tx:number 228 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e ;
+    tx:mergedAt "2026-12-10T09:29:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/228> ;
     rdfs:label "feat(pool): supervise exact reserved Slot 2 intake" ;
     rdfs:comment "The local product revision is ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b. Its parent is e42f3cc23eb1097be4c6323fa26e78e3a23c9d36, the PR 229 merge. At verification, GitHub showed draft head b0d04235461f0705ae82a04241b91f90f8d033a6 on base 1a665d40db0bf6954083353109d99e8c7914ad99. Both revisions contain the same four product files. This entry records the revision of the product and the related changes to both ontology graphs.",
