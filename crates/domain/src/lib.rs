@@ -747,7 +747,10 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", "intake-capabilities"]) if req.route == path => {
-            return Ok(Reply { status: 200, body: json!({"linked_intake":"rdf-neighborhood-v1"}) });
+            return Ok(Reply {
+                status: 200,
+                body: json!({"linked_intake":"rdf-neighborhood-v1"}),
+            });
         }
         ("GET", ["tasks", id, "context", "linked"]) => {
             return operation
