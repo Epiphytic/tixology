@@ -3468,7 +3468,10 @@ tx:authorizeCurrentStagedArtifactAfterInvalidation a tx:Decision ;
 
 tx:history tx:includes tx:workflowStagedApprovalIndependenceChange .
 
-tx:workflowStagedApprovalIndependenceChange a tx:Change ;
+tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
+    tx:number 237 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/237> ;
     rdfs:label "Apply the same independence checks to staged approval and invalidation" ;
     rdfs:comment "The product revision is 76b1d9b84971fcc91f2c78b984fd08dd614eeea2. Its base is the PR 234 merge acb3b6a414aa73c407e40ac1a789165a56d47952. This entry also records the edits to both repository ontology graphs.",
         "Schema 71 uses one maintainer independence check for new staged approvals and changed-head invalidation. The check uses the actor and grant lineage of each prior integrator lease for the tix. The migration adds an insert guard for the historical holder and keeps the recorded receipts.",
