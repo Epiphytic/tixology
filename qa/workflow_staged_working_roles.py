@@ -17,7 +17,7 @@ from workflow_lifecycle_first_event import (
 )
 from workflow_staged_builder_claim import CLAIM_DIGEST, claim_new_package, retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
-from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
+from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, enrollment_request, grant_request
 from signing import OPERATOR, build_signer
 
 PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
@@ -272,6 +272,34 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                 assert previous["to_state"] == state["workflow"]["state"] == BUILD + "rework-enrollment"
                 assert [event["sequence"] for event in state["receipts"]] == list(range(1, sequence + 2))
                 assert state["receipts"][-1]["event_id"] == previous["event_id"]
+                basis = {**previous, "attempt": 1}
+                grant_body = grant_request(name, revision, basis, digest=DIGEST)
+                send("POST", PROJECT + "/tasks/provision", grant_body, actor=2, status=403)
+                replacement = send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201)
+                assert send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201) == replacement
+                replacement_grant = next(item["id"] for item in replacement["grants"] if item["actions"] == ["claim"])
+                assert replacement_grant != grant
+                reenroll = {**enrollment_request(revision, basis, replacement_grant), "workflow_digest": DIGEST,
+                            "expected_sequence": sequence + 2, "expected_binding_generation": 1}
+                route = attempt + "/enroll"
+                send("POST", route, {**reenroll, "enrollment_grant_id": grant}, actor=3, status=409)
+                reenrolled = send("POST", route, reenroll, actor=3, raw=True)
+                assert send("POST", route, reenroll, actor=3, raw=True) == reenrolled
+                assert json.loads(reenrolled)["to_state"] == BUILD + "ready"
+                replacement_claim = {
+                    "idempotency_key": "claim-replacement-round", "workflow_digest": DIGEST, "attempt": 1,
+                    "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
+                    "expected_sequence": sequence + 3, "expected_generation": lease["generation"], "lease_seconds": 60,
+                    "enrollment_grant_id": replacement_grant,
+                }
+                send("POST", workflow + "/leases", {**replacement_claim, "enrollment_grant_id": grant},
+                     actor=3, status=409)
+                fresh = send("POST", workflow + "/leases", replacement_claim, actor=3)
+                assert fresh["generation"] == lease["generation"] + 1
+                assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
+                assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
+                state = send("GET", workflow)
+                assert state["workflow"]["state"] == BUILD + "claimed"
                 return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
         state = send("GET", workflow)
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
