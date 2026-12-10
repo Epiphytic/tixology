@@ -3,11 +3,12 @@ use super::{
     PHASE_CHILD_PREVIEW_DIGEST,
     github::{AuthorizedPull, Decimal, PullObservation},
 };
+use crate::workflow_hold::WORKING_DIGEST;
 use crate::{
     CliError, Method, Request, execution_trace::hex_id, failure, input_error, json, validate_id,
 };
 use clap::Args;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 type Output<T> = std::result::Result<T, CliError>;
@@ -15,7 +16,7 @@ type Output<T> = std::result::Result<T, CliError>;
 fn supports_observation(digest: &str) -> bool {
     matches!(
         digest,
-        CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST
+        CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST | WORKING_DIGEST
     )
 }
 
@@ -52,12 +53,12 @@ impl Scope {
         query: &impl Fn(Request) -> Output<Value>,
     ) -> Output<(Context, PullObservation)> {
         let context = Context::read(route, kind, &self.grant, query)?;
-        let method = context.validate_attempt(self.attempt).map_err(failure)?;
-        if !supports_observation(method.digest()) {
+        if !supports_observation(&context.workflow_digest) {
             return Err(failure(
-                "changed-head observation requires a preview.10 or preview.11 workflow",
+                "changed-head observation requires a supported workflow digest",
             ));
         }
+        context.validate_scope(self.attempt).map_err(failure)?;
         let target = &context.integration_target;
         let authorization = context
             .authorization(&self.authorization_event, &self.pr)
@@ -117,6 +118,16 @@ pub(crate) struct Invalidation {
     operation_key: String,
 }
 
+#[derive(Deserialize)]
+pub(super) struct StagedWitness {
+    grant_id: String,
+    authorization_event_id: String,
+    approval_digest: String,
+    lease_event_id: String,
+    lease_generation: i64,
+    expected_sequence: u64,
+}
+
 #[derive(Serialize)]
 struct OpenObservation {
     #[serde(flatten)]
@@ -168,7 +179,7 @@ impl Invalidation {
                 "invalidation requires the exact distinct observed pull request head",
             ));
         }
-        let body = json!({
+        let mut body = json!({
             "workflow_digest": context.workflow_digest,
             "expected_revision": context.work_revision,
             "grant_id": self.scope.grant,
@@ -176,6 +187,25 @@ impl Invalidation {
             "idempotency_key": self.operation_key,
             "pull_request": OpenObservation { pull, merged: false, draft: false },
         });
+        if context.workflow_digest == WORKING_DIGEST {
+            let witness = context.invalidation.ok_or_else(|| failure(
+                "staged invalidation requires the exact approving maintainer and active integration lease",
+            ))?;
+            if witness.grant_id != self.scope.grant
+                || witness.authorization_event_id != self.scope.authorization_event
+                || witness.lease_generation < 1
+                || witness.expected_sequence < 3
+            {
+                return Err(failure(
+                    "staged invalidation context differs from the explicit approval",
+                ));
+            }
+            body["approval_digest"] =
+                json!(hex_id::<64>(&witness.approval_digest).map_err(failure)?);
+            body["lease_event_id"] = json!(hex_id::<64>(&witness.lease_event_id).map_err(failure)?);
+            body["lease_generation"] = json!(witness.lease_generation);
+            body["expected_sequence"] = json!(witness.expected_sequence);
+        }
         query(Request::new(
             Method::POST,
             format!("{route}/integration-invalidations"),

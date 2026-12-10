@@ -7,16 +7,19 @@ tx:history tx:includes tx:slot5AttendedOriginalSignerRecoveryChange .
 
 tx:slot5AttendedOriginalSignerRecoveryChange a tx:PullRequest ;
     tx:number 231 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47 ;
+    tx:mergedAt "2026-12-10T09:43:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/231> ;
     rdfs:label "Recover a stopped worker through its original signer" ;
-    rdfs:comment "The product commit is 8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926. Its base is 79b158473c4c88b1519e617ec5f3e9ba6f15ea4a, the PR 230 merge. This entry also records the changes to both repository ontology graphs.",
+    rdfs:comment "The product commit is 8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926. Its base is 79b158473c4c88b1519e617ec5f3e9ba6f15ea4a, the PR 230 merge. GitHub merged head d489ea5f955fa2e25b02960b3e4db84a9fcce625 with the same tree. This entry also records the changes to both repository ontology graphs.",
         "Attended recovery prepares the exact reviewed artifact in a separate clean checkout. A different signer gives scoped approval for submission. The original signer submits through the original managed binding. The signed release makes the artifact available for detached review. Review and operations closeout each require their own signed action.",
         "The original Slot 5 signed readback at 2026-12-10T08:58:23.281690Z shows status claimed, the original claimant, generation c56f2709f49cab4e51042b9525335ffc08133a785f5fea860c1ceb0d81264562 and revision 2. The detached state, release receipt and ordinary review were null. The live claim, original host receipt and dirty checkout remain in custody. Deployed recovery approval, live submission and operations closeout are unverified." ;
     tx:affects tx:attendedOriginalSignerRecovery,
         tx:ordinaryDetachedWorkerHandoff,
         tx:repositoryOntologies ;
     tx:evidence commit:8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926,
+        commit:d489ea5f955fa2e25b02960b3e4db84a9fcce625,
         commit:79b158473c4c88b1519e617ec5f3e9ba6f15ea4a,
         commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/README.md#submit-an-attended-recovery>,
@@ -94,7 +97,7 @@ tx:slotTwoSupervisedExactOperatorChange a tx:PullRequest ;
     tx:mergedAt "2026-12-10T09:29:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/228> ;
     rdfs:label "feat(pool): supervise exact reserved Slot 2 intake" ;
-    rdfs:comment "The local product revision is ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b. Its parent is e42f3cc23eb1097be4c6323fa26e78e3a23c9d36, the PR 229 merge. At verification, GitHub showed draft head b0d04235461f0705ae82a04241b91f90f8d033a6 on base 1a665d40db0bf6954083353109d99e8c7914ad99. Both revisions contain the same four product files. This entry records the revision of the product and the related changes to both ontology graphs.",
+    rdfs:comment "The local product revision is ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b. Its parent is e42f3cc23eb1097be4c6323fa26e78e3a23c9d36, the PR 229 merge. At verification, GitHub showed draft head b0d04235461f0705ae82a04241b91f90f8d033a6 on base 1a665d40db0bf6954083353109d99e8c7914ad99. Both revisions contain the same four product files. GitHub merged head 4f52c21fb1fffc3f1a605b5eac066d85aeaccaab. Its tree equals merge e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e. This entry records the revision of the product and the related changes to both ontology graphs.",
         "The default dry command still gives exact_start_unsupported when the custody checks pass. The --proof option gives the digest and exact ready tix version for a separate signed coordinator request. The operator reads that request separately from the historical custody evidence. The reservation still excludes Slot 2 from ordinary dispatch and supplies no idle capacity. The dashboard ledger and the W2a active marker stay under separate custody controls.",
         "The local operator uses claim-exact and a one-shot launch under the destination broker for the reserved signer. The operator checks coordinator withdrawal before launch. The claim transaction checks the exact claim fields. A server request record that the transaction can check and consume by operation ID remains pending. A signed read-only acquisition receipt by operation ID also remains pending. The signed claim enrollment read checks the live claim and grant. Recovery of the acquisition uses the exact claim POST again.",
         "Local qualification used isolated checkouts, journals, a mock broker and the agent-turn launcher. Pool-host deployment, an eligible live tix, a separate destination enrolled for the reserved signer, and signed proof of a live Slot 2 start remain pending." ;
@@ -106,6 +109,7 @@ tx:slotTwoSupervisedExactOperatorChange a tx:PullRequest ;
     tx:evidence commit:1a665d40db0bf6954083353109d99e8c7914ad99,
         commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
         commit:b0d04235461f0705ae82a04241b91f90f8d033a6,
+        commit:4f52c21fb1fffc3f1a605b5eac066d85aeaccaab,
         commit:ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b,
         commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
         <https://github.com/Epiphytic/tixology/pull/228>,

@@ -432,6 +432,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         tx:workflowPluginQualification,
         tx:workflowRoleHoldQualification,
         tx:workflowStagedBuilderHold,
+        tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
@@ -1271,20 +1272,22 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "With schema 64, an independent hold controller can resume an unconfirmed ontology review. The pin returns to ontology-ready for a new ontology-review claim.",
         "Schema 66 adds signed integration for the same qualified pin. An independent maintainer authorizes the reviewed change and fixes its target. A different eligible integrator claims the exact authorization and submits signed single-parent merge evidence. Reconciliation moves the pin to closeout-ready and leaves the tix open.",
         "Schema 67 adds signed terminal closeout for the same qualified pin. A separately designated integrator uses the exact stored reconciliation to move the pin to done and complete the tix.",
-        "Schema 69 stores staged approvals by task and artifact event. The runtime still permits one approval for each task and uses route attempt 1. The schema upgrade preserves the signed approval, claim, merge and closeout receipts.",
-        "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Acceptance of signed changed-head invalidation, retirement of the prior integration lease, and rework with a replacement artifact and new independent approval are pending. Replacement integration after lease expiry and CLI collection of staged merge evidence also require further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
+        "Schema 69 stores staged approvals by task and artifact event and keeps one approval for each task. Schema 70 accepts a fresh approval for a replacement artifact after signed changed-head invalidation. Both schemas use route attempt 1 and preserve prior signed receipts.",
+        "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures qualify changed-head recovery from integrating on SQLite and local workerd. Deployment and signed live qualification are pending. Replacement integration after lease expiry and CLI collection of staged merge evidence also require further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedApprovalAttemptStorageChange,
         tx:workflowStagedBuilderHold,
         tx:workflowStagedBuilderRoleLedger,
+        tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
         tx:workflowW2aQualificationMatrixChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
@@ -1295,7 +1298,8 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py>,
@@ -1328,16 +1332,18 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
     rdfs:label "Reconcile a signed staged integration result" ;
     rdfs:comment "The signed HTTP adapter requires schema 66 and the exact build-qualified predetermined-tree 0.5.0-preview working-role pin. A project administrator with workflow-root authority signs POST /workflow/integration-authority to designate separate live, nondelegable approval grants for the maintainer and the integrator at ready-to-push. Each grant is for the exact tix. The server checks actor and grant lineage independence against the recorded working roles. The integrator must also be independent of the maintainer.",
         "The maintainer signs POST /tasks/{id}/workflow/attempts/1/integration-authorizations after independent artifact review. The authorization fixes the GitHub repository, target branch and open pull request. It binds the current work revision, reviewed base and head, patch SHA-256, artifact event and both approval events. The receipt gives the authorization event ID and approval digest.",
-        "Schema 69 uses the task ID and artifact event ID as the primary key of the immutable authorization. The insert guard still permits only one authorization for each task. The upgrade keeps the authorization event ID, request ID, request digest, grant lineage, approval digest and receipt bytes. The merge proof still references the exact approval by task ID, approval event ID and approval digest. Closeout still references the exact merge proof.",
+        "Schema 69 uses the task ID and artifact event ID as the primary key of the immutable authorization. The schema 69 insert guard permits only one authorization for each task. Schema 70 permits one authorization for each artifact. A new authorization requires the current artifact and its exact fresh reviews. Live integration selects the authorization for the current artifact. Authorized approval replay selects the historical row by signer and request key. The upgrade keeps the authorization event ID, request ID, request digest, grant lineage, approval digest and receipt bytes. The merge proof still references the exact approval by task ID, approval event ID and approval digest. Closeout still references the exact merge proof.",
         "The integrator signs POST /tasks/{id}/workflow/attempts/1/integration-leases with the exact authorization event ID and approval digest. A new claim checks the current revision, phase prerequisites, next sequence and prior generation. It issues a lease for 1 to 300 seconds within the grant deadline and moves the pin from ready-to-push to integrating. Signed workflow status gives eligible callers the claim or reconciliation route and its required witnesses.",
         "To reconcile, the integrator signs POST /tasks/{id}/workflow/attempts/1/integrations with the same authorization event ID and approval digest, the next sequence, and the exact live claim event and lease generation. The githubSingleParentReviewedTreeAttestation identifies the authorized pull request, repository, target branch, reviewed head, merge commit and target tip. The sole parent must match the reviewed base. The reported merge tree must match the reviewed head tree. The attestation must state that the target tip contains the merge. The reported merge second must start after authorization and at or before the server receipt time. The server checks the signed fields against the stored authorization and claim.",
         "The proof, role event, pin move to closeout-ready, lease retirement and one handoff notification commit in one transaction. The tix stays open. An authorized replay by the same signer with the same request key and body returns the original receipt after restart. A changed body under the same key or a fresh key for the recorded result returns HTTP 409. Lease expiry prevents a new proof and can move the pin to integrating-hold-unconfirmed through the working-role expiry route. The historical claim receipt remains available for exact replay." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowLifecycleQualification,
         tx:workflowStagedApprovalAttemptStorageChange,
+        tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliationChange,
         tx:workflowStagedTerminalCloseout ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/lib.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_integration_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
@@ -1345,7 +1351,8 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/migrations/0066_workflow_staged_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/test_staged_approval_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py> .
 
@@ -1395,22 +1402,49 @@ tx:workflowStagedOntologyHoldResume a tx:Capability ;
 
 tx:workflowStagedWorkingRework a tx:Capability ;
     rdfs:label "Request changes and enroll a replacement builder for staged working roles" ;
-    rdfs:comment "This candidate applies to the exact predetermined-tree 0.5.0-preview working-role pin on a qualified host with schema 62. The pin keeps its package digest and route attempt number 1. The ledger gives each accepted rejection a round number. A tix can have up to seven rejection rounds.",
+    rdfs:comment "This candidate applies to the exact predetermined-tree 0.5.0-preview working-role pin on a qualified host with schema 62. The pin keeps its package digest and route attempt number 1. The ledger gives each accepted rejection a round number. A tix can have up to seven rounds. At schema 70, review rejection and changed-head invalidation share this limit.",
         "An independent ontology or technical reviewer can send a body-bound signed POST to /tasks/{id}/workflow/attempts/1/reviews to request changes. For a new decision, the signing reviewer must hold the current unexpired lease under the exact live grant for that stage. The request gives the lease event and generation, pin state, effective work revision, next sequence and artifact enrollment event. The review identifies the immutable artifact event, base, head, patch SHA-256 and findings. Technical rejection also requires the ontology approval event for that artifact. The recorded review and rejection event must agree on the tix, event, actor, role, grant, work revision, artifact and time. The ledger records the rejection and moves the pin to rework-enrollment in one transaction.",
         "The authorized enrollment issuer signs POST /tasks/provision to give a replacement builder an exact-tix, nondelegable claim grant. The issuer and builder must meet the review independence checks. The binding identifies the rejection round, event, artifact, rejecting role, digest and effective work revision. Provisioning requires the expected binding generation and leaves the pin at rework-enrollment. A new binding for the same round requires that all grants from the prior provision are no longer live and that the round has no enrollment.",
         "The replacement builder signs POST /tasks/{id}/workflow/attempts/1/enroll with the exact live grant, binding generation, rejected round and rejection event. The server also checks the expected state, effective work revision, next sequence and enrollment authority lineage. The signed enrollment moves the pin to ready. New builder claims and starts require the current enrollment grant. The next claim uses a new lease generation. Submission and review decisions end the applicable lease for new claims. Historical evidence keeps the recorded lease deadline.",
         "An authorized replay with the same actor, request key and body can return the original receipt after a later round. The server checks the applicable grant before replay. Review replay uses the historical artifact and enrollment witnesses. A changed body under the same actor and request key returns HTTP 409. New actions fail if their work revision, sequence, lease or enrollment witnesses are out of date.",
         "Each replacement submission requires a distinct head and patch SHA-256 for the tix. Scoped GET /tasks/{id}/workflow/attempts/1/artifact/{sha256} returns the original artifact and event ID after replacement. New dispatch and review use the artifact from the current enrollment.",
         "Signed GET /tasks/{id}/workflow gives an eligible reviewer the rejection route and its witnesses. It gives the eligible replacement builder the enrollment route, grant, binding generation, rejection round and event, rejected artifact event, rejecting role and findings.",
-        "After enrollment at the same work revision, the signed workflow response includes a rework object on the available claim-build, start-build and submit steps for the actor with the current live replacement enrollment grant. The server uses that grant and tix to find the binding and reads the review for the bound rejection event. The object contains rejected_attempt, rejection_event_id, artifact_event_id, rejecting_role and findings. The step also gives its route, grant and expected sequence, with the applicable lease and start witnesses." ;
+        "After enrollment at the same work revision, the signed workflow response includes a rework object on the available claim-build, start-build and submit steps for the actor with the current live replacement enrollment grant. The server uses that grant and tix to find the binding and reads the review for the bound rejection event. The object contains rejected_attempt, rejection_event_id, artifact_event_id, rejecting_role and findings. The step also gives its route, grant and expected sequence, with the applicable lease and start witnesses.",
+        "For a changed-head round at schema 70, provisioning and enrollment use invalidated_attempt and invalidation_event_id. Review rejection keeps rejected_attempt and rejection_event_id. The server checks that the supplied basis matches the recorded cause. The invalidating maintainer and earlier integrator lease holders cannot be the replacement builder. Before enrollment, the issuer can read the invalidation basis. The eligible replacement builder can read the invalidation round, event and artifact on the applicable steps." ;
     rdfs:seeAlso tx:migrations,
+        tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedWorkingReworkChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/provision/working_rework.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/provision/working_rework.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/rework.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/provision/working_rework.rs>,
         <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/workflow_role_preview/staged_working.rs>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
         <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/workflow_role_preview/staged_working/reviews.rs>,
         <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/workflow_role_preview/staged_working/rework.rs>,
         <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/migrations/0062_workflow_working_rework.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/test_workflow_working_role_schema.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py> .
+
+tx:workflowStagedChangedHeadRecovery a tx:Capability ;
+    rdfs:label "Recover staged integration after a signed changed-head observation" ;
+    rdfs:comment "Schema 70 applies to the exact build-qualified predetermined-tree 0.5.0-preview working-role pin. A new invalidation requires integrating and a live integrator lease. The route attempt stays 1. The tix stays at the same work revision.",
+        "The original approving maintainer signs POST /tasks/{id}/workflow/attempts/1/integration-invalidations. The signer uses the same live, nondelegable grant for the exact tix as in the approval. The server checks the signer and grant lineage for independence from the working roles and prior integrator lease holders. The signed body binds the workflow digest, work revision, authorization event, approval digest, lease event, lease generation, next sequence and idempotency key. Signed status and maintainer integration context give the exact scope to the eligible signer.",
+        "The observation must have the same pull request ID and number, repository IDs, target ref and base commit as the approval. The pull request must be open, non-draft and unmerged. Its head must be a distinct nonzero Git commit ID. After reconciliation or closeout, a new invalidation is unavailable.",
+        "One transaction records the immutable observation and evidence digest, the signed transition and the handoff notification. It moves the pin to rework-enrollment and retires the lease at the recorded time. The approval and claim remain in the ledger. They cannot authorize a new merge proof for the invalidated artifact. Reconciliation and invalidation compete for the same sequence.",
+        "The eligible maintainer can read the original receipt through signed GET /tasks/{id}/workflow/attempts/1/integration-invalidation-receipts/{grant}/{key}. Exact replay under current authority returns the original receipt after response loss, restart or later role events. A changed body under the same key returns HTTP 409.",
+        "A replacement uses the invalidation round and event. The replacement requires a distinct artifact and independent dispatch. It requires fresh ontology and technical approvals. The maintainer must approve the new artifact. The integrator must claim a new lease. After the new merge proof, independent closeout completes the tix and makes an eligible direct dependent ready." ;
+    rdfs:seeAlso tx:cliWorkflowChangedHeadPreview,
+        tx:migrations,
+        tx:workflowStagedChangedHeadRecoveryChange,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingRework ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
+        <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/test_staged_approval_schema.py> .

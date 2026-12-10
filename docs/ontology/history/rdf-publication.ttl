@@ -13,13 +13,15 @@ tx:repositoryLegacyVocabularyChecksumChange a tx:PullRequest ;
     tx:mergeCommit commit:79b158473c4c88b1519e617ec5f3e9ba6f15ea4a ;
     tx:mergedAt "2026-12-10T09:33:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/230> ;
-    rdfs:label "Verify the legacy repository vocabulary commitment" ;
-    rdfs:comment "The product commit is f9c5add9f1ae72b70afdd25119ca2db8a4ef7101. Its base is the PR 228 merge e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e. This entry also records the edits to both repository ontology graphs.",
+    rdfs:label "fix(rdf): verify the legacy vocabulary commitment" ;
+    rdfs:comment "The product commit is f9c5add9f1ae72b70afdd25119ca2db8a4ef7101. Its base is the PR 228 merge e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e. GitHub merged head 1a380ebdd7464aa58b92bab52c96c789dff07c88 into main. This entry also records the edits to both repository ontology graphs.",
         "The legacy inline import stored one part of sorted N-Triples. The staged pack for the same vocabulary has a different commitment. The service skips a staged import of the same RDF graph. The previous publisher then reported a checksum mismatch.",
         "The publisher calculates the legacy part digest from the reviewed vocabulary. A match with the verified signed part digest gives a read-only result. This check applies only to vocabulary at /spec/repository/." ;
     tx:affects tx:repositoryOntologies,
         tx:repositoryOntologyChecksumPublication ;
     tx:evidence commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        commit:1a380ebdd7464aa58b92bab52c96c789dff07c88,
+        <https://github.com/Epiphytic/tixology/pull/230>,
         commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
         commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
         commit:f9c5add9f1ae72b70afdd25119ca2db8a4ef7101,

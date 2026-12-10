@@ -15,6 +15,8 @@ mod builder_hold;
 mod closeout;
 mod expiry;
 mod integration;
+mod invalidation;
+pub(crate) use invalidation::MAINTAINER as STAGED_INVALIDATING_ROLE;
 mod readback;
 mod renewals;
 mod resume;
@@ -278,6 +280,8 @@ impl Operation<'_> {
         let automatic = working_expiry || event.name == "expire-builder-claim";
         let event_name = if working_expiry {
             "expire-working-role"
+        } else if event.name == invalidation::NAME {
+            "integration-head-changed"
         } else if event.name == resume::RESUME_NAME {
             "resume-role-hold"
         } else {

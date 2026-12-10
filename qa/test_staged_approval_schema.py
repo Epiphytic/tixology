@@ -102,6 +102,17 @@ class StagedApprovalSchema(unittest.TestCase):
         migration = "".join(path.read_text() for path in MIGRATIONS.glob("0069_*.sql"))
         self.db.executescript("BEGIN IMMEDIATE;\n" + migration + trailer + "\nCOMMIT;")
 
+    def test_changed_head_upgrade_preserves_settled_evidence(self):
+        self.migrate()
+        migration = "".join(path.read_text() for path in MIGRATIONS.glob("0070_*.sql"))
+        self.db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
+        self.assertEqual(self.db.execute(
+            "SELECT from_state, to_state, lease_rule FROM workflow_working_role_transitions WHERE transition = ?",
+            (BUILD + "invalidate-integration-head-transition",),
+        ).fetchall(), [(BUILD + "integrating", BUILD + "rework-enrollment", "invalidation")])
+        self.assertEqual(snapshot(self.db), self.before)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_preserve_referenced_evidence_and_guard_replacement(self):
         before_schema = schema(self.db)
         self.assertIn(("task_id",), approval_keys(self.db))

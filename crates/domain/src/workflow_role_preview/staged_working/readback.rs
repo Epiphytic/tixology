@@ -9,7 +9,8 @@ use crate::{
 };
 
 use super::{
-    BUILDER, NS,
+    BUILDER, NS, STAGED_INVALIDATING_ROLE,
+    invalidation::NAME as INVALIDATION,
     resume::{HELD_STAGE, RESUME_NAME},
     reviews::{ReviewWitness, Stage},
 };
@@ -69,6 +70,7 @@ impl Operation<'_> {
                     stage.strip_prefix(NS),
                     Some("hold-requested" | "on-hold" | "builder-hold-unconfirmed")
                 ) || step["transition"] == format!("{NS}{}-transition", entry.0)
+                    || step["transition"] == format!("{NS}{INVALIDATION}-transition")
                     || rejection
                         .is_some_and(|name| step["transition"] == format!("{NS}{name}-transition"))
                 {
@@ -133,6 +135,14 @@ impl Operation<'_> {
                 step.as_object_mut()
                     .ok_or_else(Failure::internal)?
                     .extend(witness.as_object().ok_or_else(Failure::internal)?.clone());
+            } else if name == INVALIDATION {
+                let Some(witness) = self.working_invalidation_step(node, &binding)? else {
+                    step["unavailable"] = json!("exact_staged_invalidation_scope_required");
+                    continue;
+                };
+                step.as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .extend(witness.as_object().ok_or_else(Failure::internal)?.clone());
             } else if name == "closeout" {
                 let Some(witness) = self.working_closeout_step(node, &binding)? else {
                     step["unavailable"] = json!("scoped_workflow_closeout_required");
@@ -144,15 +154,26 @@ impl Operation<'_> {
             } else if name == "enroll-rework" {
                 let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
                     step["unavailable"] = json!("replacement_enrollment_required");
+                    if let Some(cause) = self.query(
+                        "SELECT cause.round, cause.event_id, cause.artifact_event_id, cause.role
+                         FROM workflow_working_rework_rounds cause
+                         JOIN task_workflow_pins pin ON pin.task_id = cause.task_id
+                         WHERE cause.task_id = ?1 AND cause.sequence = ?2 AND cause.role = ?3
+                           AND pin.enrollment_issuer = ?4",
+                        &[json!(node.id), last["sequence"].clone(), json!(STAGED_INVALIDATING_ROLE), json!(self.req.principal)],
+                    )?.pop() {
+                        step["rework"] = rework_basis_readback(&cause);
+                    }
                     continue;
                 };
                 step["grant_id"] = scope["grant_id"].clone();
                 step["expected_binding_generation"] = scope["generation"].clone();
-                step["rejected_attempt"] = scope["round"].clone();
-                step["rejection_event_id"] = scope["event_id"].clone();
-                step["artifact_event_id"] = scope["artifact_event_id"].clone();
-                step["rejecting_role"] = scope["role"].clone();
-                step["findings"] = scope["findings"].clone();
+                step.as_object_mut().ok_or_else(Failure::internal)?.extend(
+                    rework_basis_readback(&scope)
+                        .as_object()
+                        .ok_or_else(Failure::internal)?
+                        .clone(),
+                );
             } else if name == "dispatch-artifact" {
                 if let Some(witness) = self.dispatch_step_witness(node, &binding)? {
                     step["artifact_event_id"] = witness["event_id"].clone();
@@ -170,9 +191,7 @@ impl Operation<'_> {
                     | "approve-technical"
             ) || rejection == Some(name.as_str())
             {
-                if rejection == Some(name.as_str())
-                    && !self.working_rejection_available(&node.id)?
-                {
+                if rejection == Some(name.as_str()) && !self.working_rework_available(&node.id)? {
                     step["unavailable"] = json!("rework_round_limit");
                     continue;
                 }
@@ -219,16 +238,16 @@ impl Operation<'_> {
                 }
                 if self.working_rework_schema()?
                     && let Some(rework) = self.query(
-                        "SELECT binding.round AS rejected_attempt, binding.rejection_event_id,
-                                binding.artifact_event_id, binding.origin_role AS rejecting_role, review.findings
+                        "SELECT binding.round, binding.rejection_event_id AS event_id,
+                                binding.artifact_event_id, binding.origin_role AS role, review.findings
                          FROM workflow_working_rework_bindings binding
-                         JOIN workflow_working_reviews review ON review.task_id = binding.task_id
+                         LEFT JOIN workflow_working_reviews review ON review.task_id = binding.task_id
                              AND review.event_id = binding.rejection_event_id
                          WHERE binding.task_id = ?1 AND binding.grant_id = ?2",
                         &[json!(binding.task), json!(enrollment)],
                     )?.pop()
                 {
-                    step["rework"] = rework;
+                    step["rework"] = rework_basis_readback(&rework);
                 }
                 step["grant_id"] = json!(enrollment);
                 if claim {
@@ -248,10 +267,10 @@ impl Operation<'_> {
             } else {
                 continue;
             }
-            let route = if name == "start-build" {
-                "attempts/1/start"
-            } else {
-                entry.1
+            let route = match name.as_str() {
+                "start-build" => "attempts/1/start",
+                INVALIDATION => "attempts/1/integration-invalidations",
+                _ => entry.1,
             };
             step["route"] = json!(format!("/tasks/{}/workflow/{route}", node.id));
             step["expected_sequence"] = json!(sequence);
@@ -435,5 +454,23 @@ impl Operation<'_> {
             }
         }
         Ok(None)
+    }
+}
+
+fn rework_basis_readback(scope: &Value) -> Value {
+    if scope["role"] == STAGED_INVALIDATING_ROLE {
+        json!({
+            "invalidated_attempt": scope["round"],
+            "invalidation_event_id": scope["event_id"],
+            "artifact_event_id": scope["artifact_event_id"],
+        })
+    } else {
+        json!({
+            "rejected_attempt": scope["round"],
+            "rejection_event_id": scope["event_id"],
+            "artifact_event_id": scope["artifact_event_id"],
+            "rejecting_role": scope["role"],
+            "findings": scope["findings"],
+        })
     }
 }

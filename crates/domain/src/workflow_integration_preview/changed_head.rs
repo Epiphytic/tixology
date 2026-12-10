@@ -24,17 +24,17 @@ const PUBLIC_RECEIPT: &str = "task_id AS task, attempt, transition, digest AS wo
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct OpenPullObservation {
-    id: String,
-    number: String,
-    base_repository_id: String,
-    head_repository_id: String,
-    target_ref: String,
-    base: String,
-    head: String,
-    state: String,
-    merged: bool,
-    draft: bool,
+pub(crate) struct OpenPullObservation {
+    pub(crate) id: String,
+    pub(crate) number: String,
+    pub(crate) base_repository_id: String,
+    pub(crate) head_repository_id: String,
+    pub(crate) target_ref: String,
+    pub(crate) base: String,
+    pub(crate) head: String,
+    pub(crate) state: String,
+    pub(crate) merged: bool,
+    pub(crate) draft: bool,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +161,9 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let attempt = attempt_number(attempt)?;
         let (node, digest) = self.integration_node(task, None)?;
+        if self.working_integration_enabled(&digest)? {
+            return self.read_working_invalidation(&node, attempt, grant, key);
+        }
         if !changed_head_preview_digest(&digest) {
             return Err(stale());
         }
@@ -178,6 +181,10 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
+        if self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, None)?;
+            return self.invalidate_working_integration(&node, attempt);
+        }
         let input: InvalidateHead = self.parse()?;
         super::exact_input(
             &input.workflow_digest,

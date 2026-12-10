@@ -10,7 +10,7 @@ use tixology_workflow::{Evidence, Facts};
 
 const REQUEST_ONTOLOGY_CHANGES: &str = "request-ontology-changes";
 const REQUEST_TECHNICAL_CHANGES: &str = "request-technical-changes";
-const MAX_WORKING_REJECTIONS: u64 = 7;
+const MAX_WORKING_REWORK_ROUNDS: u64 = 7;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -359,7 +359,7 @@ impl Operation<'_> {
         };
         let mut facts = Facts::new(true, true, true);
         if disposition == "request-changes" {
-            facts.rework_available = self.working_rejection_available(&binding.task)?;
+            facts.rework_available = self.working_rework_available(&binding.task)?;
         }
         self.select_working(&binding, &event, Some(&lease), &[proof], facts)?;
         self.query(
@@ -375,23 +375,18 @@ impl Operation<'_> {
         self.record_working(&binding, &event, false)
     }
 
-    pub(super) fn working_rejection_available(&self, task: &str) -> Result<bool, Failure> {
+    pub(super) fn working_rework_available(&self, task: &str) -> Result<bool, Failure> {
         if !self.working_rework_schema()? {
             return Ok(false);
         }
         let count = self
             .query(
-                "SELECT COUNT(*) AS total FROM workflow_working_role_events
-                 WHERE task_id = ?1 AND transition IN (?2, ?3)",
-                &[
-                    json!(task),
-                    json!(format!("{NS}{REQUEST_ONTOLOGY_CHANGES}-transition")),
-                    json!(format!("{NS}{REQUEST_TECHNICAL_CHANGES}-transition")),
-                ],
+                "SELECT COUNT(*) AS total FROM workflow_working_rework_rounds WHERE task_id = ?1",
+                &[json!(task)],
             )?
             .pop()
             .and_then(|row| row["total"].as_u64())
             .ok_or_else(Failure::internal)?;
-        Ok(count < MAX_WORKING_REJECTIONS)
+        Ok(count < MAX_WORKING_REWORK_ROUNDS)
     }
 }

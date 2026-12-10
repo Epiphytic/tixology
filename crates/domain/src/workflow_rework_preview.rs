@@ -13,7 +13,8 @@ use crate::{
     workflow_integration_preview::{independent_of, lineage_mentions, stored_lineage},
     workflow_packages::StoredWorkflowPackage,
     workflow_registry::{
-        AdapterFamily, changed_head_preview_digest, qualified_family, rework_preview_digest,
+        AdapterFamily, LIFECYCLE_WORKING_DIGEST, changed_head_preview_digest, qualified_family,
+        rework_preview_digest,
     },
 };
 
@@ -68,7 +69,7 @@ pub(super) struct ReworkBasis<'a> {
 }
 
 impl<'a> ReworkBasis<'a> {
-    fn resolve(
+    pub(super) fn resolve(
         rejection: (Option<i64>, Option<&'a str>),
         invalidation: (Option<i64>, Option<&'a str>),
         digest: &str,
@@ -80,7 +81,7 @@ impl<'a> ReworkBasis<'a> {
                 event,
             }),
             ((None, None), (Some(prior_attempt), Some(event)))
-                if changed_head_preview_digest(digest) =>
+                if changed_head_preview_digest(digest) || digest == LIFECYCLE_WORKING_DIGEST =>
             {
                 Ok(Self {
                     kind: ReworkKind::ChangedHead,
@@ -96,7 +97,7 @@ impl<'a> ReworkBasis<'a> {
 }
 
 // Treat a missing field as absent while refusing an explicit null.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)

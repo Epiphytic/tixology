@@ -26,6 +26,7 @@ mod staged_working;
 pub(super) use staged_claim::{
     CLAIM_TRANSITION as STAGED_CLAIM_TRANSITION, EXPIRY_TRANSITION as STAGED_EXPIRY_TRANSITION,
 };
+pub(crate) use staged_working::STAGED_INVALIDATING_ROLE;
 
 pub(super) use build_dispatch::{ARTIFACT_COMMITTED, START_BUILD, build_dispatch_transition};
 pub use builder_wake::{expire_due_builder_wakes, next_builder_wake_deadline};

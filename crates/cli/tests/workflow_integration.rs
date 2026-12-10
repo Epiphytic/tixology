@@ -84,7 +84,8 @@ mod preview {
     const ONTOLOGY: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     const TECHNICAL: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
     const SHA: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-    const ROUTE: &str = "/projects/sample/tasks/ticket/workflow/attempts/2";
+    const ROUTE: &str = "/projects/sample/tasks/ticket/workflow/attempts";
+    const WORKING_DIGEST: &str = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
     const MERGED_SECOND: i64 = 1_767_225_601;
     const REF: &str = "refs/heads/topic/final";
 
@@ -235,6 +236,16 @@ esac
             git: &GitFixture,
             expected: Vec<Step>,
         ) -> (Output, Vec<Value>) {
+            self.exchange_at(action, git, expected, 2)
+        }
+
+        fn exchange_at(
+            &self,
+            action: &str,
+            git: &GitFixture,
+            expected: Vec<Step>,
+            attempt: u8,
+        ) -> (Output, Vec<Value>) {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
             let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -267,7 +278,7 @@ esac
                     let path = if step.suffix == "workflow" {
                         "/projects/sample/tasks/ticket/workflow".to_owned()
                     } else {
-                        format!("{ROUTE}/{}", step.suffix)
+                        format!("{ROUTE}/{attempt}/{}", step.suffix)
                     };
                     assert_eq!(line.trim_end(), format!("{} {path} HTTP/1.1", step.method));
                     let mut auth = None;
@@ -344,7 +355,7 @@ esac
                     },
                     "ticket",
                     "--attempt",
-                    "2",
+                    &attempt.to_string(),
                     "--grant",
                     "role-grant",
                 ]);
@@ -766,16 +777,30 @@ esac
         }
     }
 
+    #[test]
+    fn staged_changed_head_invalidation_signs_the_exact_approval_and_lease() {
+        check_invalidation(WORKING_DIGEST);
+    }
+
     fn check_invalidation(digest: &str) {
         let git = squash_fixture();
         let mut context = changed_head_context("maintainer", &git);
+        let staged = digest == WORKING_DIGEST;
+        let attempt = if staged { 1 } else { 2 };
         context.value["workflow_digest"] = json!(digest);
+        context.value["attempt"] = json!(attempt);
+        if staged {
+            context.value["invalidation"] = json!({
+                "grant_id": "role-grant", "authorization_event_id": AUTH, "approval_digest": SHA,
+                "lease_event_id": TECHNICAL, "lease_generation": 3, "expected_sequence": 12,
+            });
+        }
         let github = Provider::new(&git, false);
         change_provider_head(&github);
-        let receipt = json!({"task":"ticket","attempt":2,"workflow_digest":digest,
+        let receipt = json!({"task":"ticket","attempt":attempt,"workflow_digest":digest,
             "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
             "pull_request_number":"42","observed_head":CHANGED_HEAD,"event_id":ARTIFACT});
-        let (output, sent) = github.exchange(
+        let (output, sent) = github.exchange_at(
             "invalidate-head",
             &git,
             vec![
@@ -791,21 +816,27 @@ esac
                     value: receipt.clone(),
                 },
             ],
+            attempt,
         );
         successful(&output);
-        assert_eq!(
-            sent,
-            [json!({"workflow_digest":digest,"expected_revision":9,
+        let mut expected = json!({"workflow_digest":digest,"expected_revision":9,
             "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
             "pull_request":{"id":PR_ID.to_string(),"number":"42","base_repository_id":REPO_ID.to_string(),
             "head_repository_id":REPO_ID.to_string(),"target_ref":REF,"base":git.base,"head":CHANGED_HEAD,
-            "state":"open","draft":false,"merged":false}})]
-        );
+            "state":"open","draft":false,"merged":false}});
+        if staged {
+            expected["approval_digest"] = json!(SHA);
+            expected["lease_event_id"] = json!(TECHNICAL);
+            expected["lease_generation"] = json!(3);
+            expected["expected_sequence"] = json!(12);
+        }
+        assert_eq!(sent, [expected]);
         let github = Provider::new(&git, true);
-        let (output, sent) = github.exchange(
+        let (output, sent) = github.exchange_at(
             "invalidate-head",
             &git,
             vec![invalidation_lookup(200, receipt.clone())],
+            attempt,
         );
         successful(&output);
         assert_eq!(

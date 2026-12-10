@@ -18,7 +18,7 @@ use crate::{
 
 pub(super) const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
 const READY: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
-const ACTIVE: &str = "https://tixology.dev/workflows/reviewed-build#integrating";
+pub(super) const ACTIVE: &str = "https://tixology.dev/workflows/reviewed-build#integrating";
 pub(super) const RECONCILED: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
 
 #[derive(Deserialize)]
@@ -144,13 +144,33 @@ impl Operation<'_> {
         Ok(row)
     }
 
-    fn working_integration_authorization(&self, task: &str) -> Result<Option<Value>, Failure> {
+    fn working_integration_approval_by_request(
+        &self,
+        task: &str,
+        key: &str,
+    ) -> Result<Option<Value>, Failure> {
         Ok(self
             .query(
-                "SELECT * FROM workflow_working_integration_authorizations WHERE task_id = ?1",
-                &[json!(task)],
+                "SELECT * FROM workflow_working_integration_authorizations
+             WHERE task_id = ?1 AND actor = ?2 AND request_id = ?3",
+                &[json!(task), json!(self.req.principal), json!(key)],
             )?
             .pop())
+    }
+
+    pub(super) fn live_working_integration_approval(
+        &self,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        Ok(self.query(
+            "SELECT approval.* FROM workflow_working_live_integration_authorizations approval
+             WHERE approval.task_id = ?1 AND approval.work_revision = ?2
+               AND approval.artifact_event_id = (
+                   SELECT event_id FROM workflow_working_role_events WHERE task_id = ?1 AND transition = ?3
+                   ORDER BY sequence DESC LIMIT 1
+               )",
+            &[json!(binding.task), json!(binding.revision), json!(format!("{NS}submit-transition"))],
+        )?.pop())
     }
 
     pub(super) fn require_independent_working_integrator(
@@ -226,11 +246,9 @@ impl Operation<'_> {
         )?;
         let grant =
             self.integration_grant(node, Kind::Maintainer, &input.grant_id, &self.req.principal)?;
-        if let Some(prior) = self.working_integration_authorization(&node.id)? {
-            if prior["actor"] != self.req.principal || prior["request_id"] != input.idempotency_key
-            {
-                return Err(stale());
-            }
+        if let Some(prior) =
+            self.working_integration_approval_by_request(&node.id, &input.idempotency_key)?
+        {
             if prior["request_digest"] != self.body_fingerprint() {
                 return Err(key_conflict());
             }
@@ -239,6 +257,12 @@ impl Operation<'_> {
         }
         self.require_unused_working_request(&node.id, &input.idempotency_key)?;
         let context = self.working_integration_context(node, &binding)?;
+        if !self.query(
+            "SELECT 1 FROM workflow_working_integration_authorizations WHERE task_id = ?1 AND artifact_event_id = ?2",
+            &[json!(node.id), json!(input.artifact_event_id)],
+        )?.is_empty() {
+            return Err(stale());
+        }
         let pr = &input.pull_request;
         let target = &input.integration_target;
         target.validate()?;
@@ -297,9 +321,13 @@ impl Operation<'_> {
         event: &str,
         digest: &str,
     ) -> Result<Value, Failure> {
-        self.working_integration_authorization(&node.id)?
-            .filter(|row| row["event_id"] == event && row["approval_digest"] == digest)
-            .ok_or_else(stale)
+        self.query(
+            "SELECT * FROM workflow_working_integration_authorizations
+             WHERE task_id = ?1 AND event_id = ?2 AND approval_digest = ?3",
+            &[json!(node.id), json!(event), json!(digest)],
+        )?
+        .pop()
+        .ok_or_else(stale)
     }
 
     pub(crate) fn claim_working_integration(
@@ -501,12 +529,8 @@ impl Operation<'_> {
         match kind {
             Kind::Maintainer => {
                 let row = self
-                    .working_integration_authorization(&node.id)?
-                    .filter(|row| {
-                        row["actor"] == self.req.principal
-                            && row["grant_id"] == grant.id
-                            && row["request_id"] == key
-                    })
+                    .working_integration_approval_by_request(&node.id, key)?
+                    .filter(|row| row["grant_id"] == grant.id)
                     .ok_or_else(not_found)?;
                 self.check_live_authorization(node, &row)?;
                 decode(&row, "receipt")
@@ -546,7 +570,7 @@ impl Operation<'_> {
             revision,
         };
         let context = self.working_integration_context(node, &binding)?;
-        let auth = self.working_integration_authorization(&node.id)?;
+        let auth = self.live_working_integration_approval(&binding)?;
         if matches!(kind, Kind::Integrator) {
             let row = auth.as_ref().ok_or_else(stale)?;
             self.working_integration_scope(node, &binding, &grant.id, row)?;
@@ -559,14 +583,22 @@ impl Operation<'_> {
             )?;
         }
         let authorization = auth.map(|row| decode(&row, "receipt")).transpose()?;
-        Ok(json!({
+        let mut result = json!({
             "task": node.id, "attempt": 1, "state": context["state"], "workflow_digest": binding.digest,
             "work_revision": revision, "artifact_event_id": context["artifact_event_id"],
             "ontology_event_id": context["ontology_event_id"], "technical_event_id": context["technical_event_id"],
             "base": context["base"], "head": context["head"], "sha256": context["sha256"],
             "integration_target": authorization.as_ref().map(|row| &row["integration_target"]),
             "authorization": authorization,
-        }))
+        });
+        if matches!(kind, Kind::Maintainer)
+            && context["state"] == ACTIVE
+            && let Some(witness) = self.working_invalidation_step(node, &binding)?
+            && witness["grant_id"] == grant.id
+        {
+            result["invalidation"] = witness;
+        }
+        Ok(result)
     }
 
     pub(super) fn working_integrator_candidates(
@@ -588,7 +620,7 @@ impl Operation<'_> {
         binding: &EnrollmentBinding,
         claim: bool,
     ) -> Result<Option<Value>, Failure> {
-        let Some(auth) = self.working_integration_authorization(&node.id)? else {
+        let Some(auth) = self.live_working_integration_approval(binding)? else {
             return Ok(None);
         };
         for candidate in self.working_integrator_candidates(node)? {
