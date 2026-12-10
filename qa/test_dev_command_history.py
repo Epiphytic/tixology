@@ -29,7 +29,8 @@ FIXTURE_GUARD = """    let qualification_session = cfg!(debug_assertions)
 
 
 def extract(revision, destination, *paths):
-    with subprocess.Popen(["git", "archive", revision, *paths], cwd=ROOT, stdout=subprocess.PIPE) as git:
+    with subprocess.Popen(["git", "--no-replace-objects", "archive", revision, *paths],
+                          cwd=ROOT, stdout=subprocess.PIPE) as git:
         with tarfile.open(fileobj=git.stdout, mode="r|") as archive:
             archive.extractall(destination, filter="data")
         if git.wait() != 0:
