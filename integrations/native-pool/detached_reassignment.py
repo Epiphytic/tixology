@@ -501,6 +501,7 @@ def recover(guardian, options, now):
                     or any(path.is_symlink() or json.loads(path.read_text()) != evidence
                            for path in (marker, destination_marker))):
                 raise ValueError("reserved slot evidence changed before launch")
+            (destination / "loop").mkdir(mode=0o700)
         return guardian.start_idle(destination, options.destination_slot, isolated)
 
     pid = launch_once(marker, evidence, lambda: launch_once(destination_marker, evidence, launch))
@@ -529,7 +530,7 @@ def main():
     try:
         if getattr(guardian, "DETACHED_REASSIGNMENT_FENCE", None) != RESERVATION:
             raise ValueError("guardian must have the detached reassignment fence")
-        with (guardian.root / "guardian.lock").open("a") as lock:
+        with (guardian.root / "guardian.lock").open("r" if options.check else "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             print(json.dumps(recover(guardian, options, int(time.time())), sort_keys=True))
     except (RuntimeError, ValueError, TypeError, KeyError, OSError, sqlite3.Error,

@@ -242,30 +242,36 @@ tx:recoverNativeSlotAfterDetachedSuccessor a tx:Capability ;
         "The recovery command checks each other enrolled ordinary slot in the roster. It refuses recovery if the selected enrollment uses the original slot signer. This check applies when the other slot has no active supervisor.",
         "The recovery command checks the old lease expiry, binding, signer, and process exit. It makes sure the old checkout is clean. It compares the checkout head with the specified commit. For review recovery, the signed status for the same tix and path must be awaiting_review. The command reads the detached submission receipt with the successor signer.",
         "For review recovery, the command checks the sequence and stored row hash of the stale run_end record. Both recovery paths use the installed guardian's ordinary turn journal settlement check. They preserve the old queue, journals and checkout.",
+        "The --check option takes an exclusive lock on the existing guardian.lock through a read-only file descriptor. If the file is missing, the command fails without creating it. A successful check returns evidence without creating reservations, an admission record or a loop directory, and without starting a supervisor.",
         "The recovery command uses the guardian builder roster to identify all ordinary slots. An ordinary slot cannot be the destination, even when it is idle. An invalid roster prevents recovery. A guardian with no roster support and no roster file has three ordinary slots." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/168/files>,
         tx:nativePoolDetachedSuccessorRecoveryChange,
-        tx:recoverNativeSlotAfterDetachedHold,
-        tx:ordinaryDetachedWorkerHandoff ;
+        tx:nativePoolHeldReassignmentLoopInitializationChange,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:recoverNativeSlotAfterDetachedHold ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py> ;
     tx:partOf tx:recoverExpiredReassignedNativeCheckout ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py> .
 
 tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
     rdfs:label "Start an isolated native claim wait after a verified successor hold" ;
     rdfs:comment "The successor signer reads the immutable detached hold receipt. The receipt must match the approved task, successor signer, claim, generation, operation and revision. The designated next owner must differ from both the retired signer and the successor signer. Both signers must see the same current detached view, hold evidence and unclaimed held status at the original tix path. The destination checkout must be clean at the commit in the signed hold checkpoint. The destination keeper must resolve to the retired signer.",
         "The operator supplies the SHA-256 digests for all retained terminal activity records. A read-only SQLite snapshot must give one to 128 nonaccepted records, with one record per run and no overflow. Each record must be an undelivered run_end with reason action_stale_claim, for a different tix and generation from the expired predecessor. The record must have an accepted registration and run_start for the same run, enrolled worktree, origin, project and retired signer. The digest covers the stale queue record, run fields, registration and run_start.",
         "For each run, signed reads under the retired signer must give a completed tix with no active claim, a matching completion owner and generation, and the complete ordered signed action history and exact binding. The local accepted events must match the signed records in order, including the original run_start. The proof rejects a page that reports additional records and confirms the exact undelivered run_end is absent. The completion time must be at or after the run start and at or before the check time. The command checks the status again and reads the local proof again after the signed reads. Missing or changed evidence prevents recovery. The command preserves the activity rows and their delivery state. The ordinary guardian activity gate still treats the undelivered records as unsettled.",
-        "The --check option returns evidence without writing reservations or starting a supervisor. For a launch, the command writes matching exclusive reservations on the original slot and destination. It then checks the hold, journals, activity, ledger, reservations and local slot evidence again. A failed recheck leaves the reservations in place and prevents launch.",
+        "For a launch, the command writes matching exclusive reservations on the original slot and destination. It then checks the hold, journals, activity, ledger, reservations and local slot evidence again. A failed recheck leaves the reservations in place and prevents launch.",
+        "After both reservation readbacks, the held recovery command creates the destination loop directory with mode 0700 before it calls the idle launcher. An existing loop path prevents recovery. If the path appears after the last absence check, directory creation fails. The command keeps both reservations and the conflicting path and stops before admission.",
         "The reservations store only the digest of the one-use launch token. The roster-aware launcher requires the matching token and creates an exclusive admission record. It removes the token from the environment before it starts the worker. Reuse of the authorization fails. The existing slot launch lock stays held across exec." ;
     rdfs:seeAlso tx:boundHostActivity,
+        tx:nativePoolHeldReassignmentLoopInitializationChange,
         tx:nativePoolTerminalActivityReattachmentChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
-        <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/integrations/native-pool/detached_reassignment.py> ;
+        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/integrations/native-pool/detached_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/integrations/agent-turn/scripts/worker_loop.py#L23> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedSuccessor ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_detached_reassignment.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/79b02a08c1c033e745323116dadf97b6e0d6b7d5/qa/test_native_pool_detached_reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_terminal_activity.py> .
 
 tx:rejectedDetachedReviewRecovery a tx:Capability ;
@@ -866,8 +872,8 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0045_detached_claim_review.sql> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
-        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1680>,
-        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1691>,
+        <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1680>,
+        <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1691>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_capabilities.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
@@ -921,8 +927,8 @@ tx:supervisedWorkerLoop a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
-        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1691>,
-        <https://github.com/Epiphytic/tixology/blob/00730a344856d48ea4f228f7958fc8a5d240ac85/qa/agent_turn.py#L1726>,
+        <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1691>,
+        <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1726>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py#L1113>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py#L1146>,
