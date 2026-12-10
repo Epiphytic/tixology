@@ -28,6 +28,9 @@ CREATE INDEX rdf_assertions_neighborhood_forward
 CREATE INDEX rdf_assertions_neighborhood_reverse
     ON rdf_assertions(revision,neighborhood_partition,object,predicate,subject)
     WHERE neighborhood_partition IS NOT NULL;
+CREATE INDEX rdf_assertions_neighborhood_partition
+    ON rdf_assertions(neighborhood_partition)
+    WHERE neighborhood_partition IS NOT NULL;
 CREATE INDEX rdf_assertions_neighborhood_pending
     ON rdf_assertions(revision,subject,predicate,object)
     WHERE neighborhood_partition IS NULL;
@@ -98,4 +101,10 @@ BEGIN
     UPDATE rdf_neighborhood_degree SET degree=degree-1
     WHERE revision=OLD.revision AND partition=OLD.neighborhood_partition
       AND ((direction=0 AND entity=OLD.subject) OR (direction=1 AND entity=OLD.object));
+    -- At most one partition and its three requirements are collected
+    -- per assertion deleted by the existing bounded retired-index sweep.
+    DELETE FROM rdf_neighborhood_partitions WHERE id=OLD.neighborhood_partition
+      AND NOT EXISTS (
+          SELECT 1 FROM rdf_neighborhood_degree WHERE partition=OLD.neighborhood_partition
+      );
 END;

@@ -280,6 +280,22 @@ fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
         )
         .unwrap();
     assert_eq!(degree, 4096);
+
+    host.conn
+        .execute_batch(
+            "DELETE FROM rdf_assertions WHERE revision='right';
+             DELETE FROM rdf_index_revisions WHERE id='right';",
+        )
+        .unwrap();
+    let exists: bool = host
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM rdf_neighborhood_partitions WHERE id=2)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!exists);
 }
 
 #[test]
