@@ -16,7 +16,7 @@ from detached_handoff import (
     load as load_handoff, prove_replacement, settle, supported,
 )
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
-from lease_heartbeat import exit_receipt
+from lease_heartbeat import exit_receipt, lock_host, require_idle_host
 from turn_binding import read_binding, remove_status_hint
 
 
@@ -37,14 +37,17 @@ def serve(binary, directory, max_tickets, preflight, launch, recovery=None):
 def clean(binding):
     state = binding.parent
     context = state / "context.json"
-    remove_status_hint(binding.with_suffix(".json.status-hint"))
-    for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
-                 binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
-                 binding.with_suffix(".json.lock"), exit_receipt(binding),
-                 binding):
-        file.unlink(missing_ok=True)
-    if not any(state.iterdir()):
-        state.rmdir()
+    with lock_host(binding) as host_lock:
+        require_idle_host(binding)
+        remove_status_hint(binding.with_suffix(".json.status-hint"))
+        for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
+                     binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
+                     binding.with_suffix(".json.lock"), exit_receipt(binding),
+                     binding):
+            file.unlink(missing_ok=True)
+        host_lock.unlink()
+        if not any(state.iterdir()):
+            state.rmdir()
 
 
 

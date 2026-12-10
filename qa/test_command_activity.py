@@ -306,8 +306,8 @@ class CommandActivity(unittest.TestCase):
                 patches.enter_context(patch.object(
                     getattr(launcher, owner) if owner else launcher, attribute, return_value=value,
                 ))
-            self.assertEqual(launcher.launch(
-                "/fixture/tix", "--attached-host", command, env, activity_host=command, binding=binding,
+            self.assertEqual(launcher.launch_host(
+                "/fixture/tix", "--attached-host", command, env, command, binding,
             ), 0)
         self.assertEqual([(call[0], call.args) for call in calls.mock_calls],
                          [("close", ()), ("finish", (None,))])
