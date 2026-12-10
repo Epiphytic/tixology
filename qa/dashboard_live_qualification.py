@@ -18,7 +18,7 @@ import time
 from urllib.parse import urlencode
 
 import dev_command_history as history
-from test_dev_command_history import build_local
+import test_dev_command_history as command_history_fixture
 
 
 SCRIPT = Path(__file__).resolve()
@@ -435,7 +435,7 @@ def options(arguments):
 
 
 def loopback():
-    with build_local() as (plugin, cli, native, browser):
+    with command_history_fixture.build_local() as (plugin, cli, native, browser):
         history.fixture(plugin, cli, native, browser)
 
 
@@ -453,9 +453,12 @@ def runner_revision():
     return revision
 
 
-def dev(args):
-    from test_dev_command_history import extract
+def stage_worker(root, revision):
+    command_history_fixture.extract(revision, root, "qa")
+    return root / "qa" / SCRIPT.name
 
+
+def dev(args):
     plan = args.fixture
     revision = runner_revision()
     cli = args.cli.resolve(strict=True)
@@ -512,13 +515,14 @@ def dev(args):
                 subprocess.run(["git", "init", "--quiet", "--template=", workspace], env=env, check=True)
                 for role in ("worker", "reader"):
                     require(call(role, "ready") == [], f"{role} has existing ready work")
-                extract(BASE, root, "integrations/agent-turn")
+                command_history_fixture.extract(BASE, root, "integrations/agent-turn")
                 plugin = root / "integrations/agent-turn"
+                worker_script = stage_worker(root, revision)
 
                 def work(ticket, sibling, signer, modes, grant_id):
                     private = root / ticket
                     private.mkdir(mode=0o700)
-                    return session("worker", sys.executable, "-B", str(SCRIPT),
+                    return session("worker", sys.executable, "-B", str(worker_script),
                                    "--dev", "--broker-worker", str(plugin), str(private), ticket,
                                    sibling, signer, str(MODES.index(modes)), grant_id,
                                    timeout=210, label=f"worker launch for {ticket}")

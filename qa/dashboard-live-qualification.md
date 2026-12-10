@@ -93,6 +93,7 @@ python3 -B qa/dashboard_live_qualification.py --dev \
   --cli "$reviewed_tix" --journal "$private_journal"
 ```
 
+The runner starts each child from files archived at its recorded Git revision.
 The runner issues one leaf grant to the worker at a time. It checks that
 the broker queue contains only the current fixture before it makes a claim.
 The same public key claims both fixtures with different generations. The

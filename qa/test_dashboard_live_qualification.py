@@ -442,6 +442,22 @@ class BrokerWorkerTests(unittest.TestCase):
 
 
 class RunnerRevisionTests(unittest.TestCase):
+    def test_worker_runs_the_committed_runner_and_helpers(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=runner.ROOT, text=True
+            ).strip()
+            worker = runner.stage_worker(root, revision)
+            self.assertEqual(worker, root / "qa" / runner.SCRIPT.name)
+            self.assertEqual(worker.parent.joinpath("dev_command_history.py").read_bytes(),
+                             subprocess.check_output(
+                                 ["git", "show", f"{revision}:qa/dev_command_history.py"], cwd=runner.ROOT
+                             ))
+            self.assertEqual(worker.read_bytes(), subprocess.check_output(
+                ["git", "show", f"{revision}:qa/{runner.SCRIPT.name}"], cwd=runner.ROOT
+            ))
+
     def setUp(self):
         private = tempfile.TemporaryDirectory(dir=runner.ROOT)
         self.addCleanup(private.cleanup)
@@ -499,8 +515,8 @@ class RunnerRevisionTests(unittest.TestCase):
 
     def test_clean_committed_descendant_keeps_plugin_pinned_and_passes_actual_revision(self):
         extract, qualify = self.run_dev_with_fixtures()
-        self.assertEqual(extract.call_args.args[0], self.base)
-        self.assertEqual(extract.call_args.args[2], "integrations/agent-turn")
+        self.assertEqual([(call.args[0], call.args[2]) for call in extract.call_args_list],
+                         [(self.base, "integrations/agent-turn"), (self.revision, "qa")])
         self.assertEqual(qualify.call_args.kwargs["revision"], self.revision)
 
     def test_native_config_is_preserved_with_private_state_and_no_inherited_credentials(self):
