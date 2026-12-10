@@ -124,6 +124,36 @@ class CodexFirstPrompt(unittest.TestCase):
             self.assertEqual(user_messages[-1], "tix claim-next --wait")
 
 
+    def test_worker_uses_negotiated_linked_intake_without_requesting_an_export(self):
+        from worker_loop import claimed_context
+
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / "context.json"
+            binding = {"ticket": "probe", "project": "fixture", "claim": "current",
+                       "generation": "generation"}
+            claim = {
+                "task": {"id": "probe"}, "claim_id": "current", "generation": "generation",
+                "revision": 2, "context_route": "/tasks/probe/context/linked",
+                "intake_route": "/tasks/probe/intake/linked",
+                "context": {"project": "fixture", "revision": 2, "next_cursor": None,
+                            "rules": [{"id": "pinned"}]},
+                "intake": {"format": "rdf-neighborhood-v1", "project": "fixture",
+                           "ticket": "probe", "claim_id": "current", "generation": "generation",
+                           "revision": 2, "selection": {"root": "urn:fixture:root"},
+                           "neighborhood": {"entities": [], "cursor": "opaque"}},
+            }
+            pinned, intake = claimed_context("/missing-cli", claim, binding, {})
+            save_payload(context, {"task": claim["task"], "revision": 2,
+                                   "context": pinned, "intake": intake})
+            text = worker_content(context, binding)
+            self.assertIn(".intake.neighborhood.entities", text)
+            self.assertIn("request POST /tasks/probe/intake/linked --json -", text)
+            self.assertIn("Pinned assignment and rules", text)
+            self.assertNotIn(".project_ontologies[]", text)
+            claim["intake"]["claim_id"] = "different"
+            with self.assertRaisesRegex(ValueError, "linked intake"):
+                claimed_context("/missing-cli", claim, binding, {})
+
     def test_worker_without_repo_or_decision_grant_does_not_offer_empty_selectors(self):
         with tempfile.TemporaryDirectory() as directory:
             context = Path(directory) / "context.json"

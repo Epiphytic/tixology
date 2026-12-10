@@ -273,6 +273,23 @@ def worker_content(path, binding):
         lines.append("Phase: no verified phase ID in the claim snapshot. See the current tix.")
     lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
 
+    if intake.get("format") == "rdf-neighborhood-v1":
+        if "status" in intake:
+            lines.append(f"Linked project intake status: `jq '.intake.status' {context}`.")
+        else:
+            lines.append(f"Linked specification entities: `jq '.intake.neighborhood.entities' {context}`.")
+            if intake["neighborhood"].get("cursor"):
+                lines.append(
+                    f"Continue the linked snapshot: `jq '.intake | .selection + "
+                    f"{{cursor: .neighborhood.cursor}}' {context} | "
+                    f"tix request POST /tasks/{ticket}/intake/linked --json -`."
+                )
+        if handoff := handoff_guidance(snapshot):
+            lines.append(handoff.rstrip())
+        if feedback := feedback_guidance(intake):
+            lines.append(feedback.rstrip())
+        return "\n".join(lines)
+
     repo_selector = '.intake.project_ontologies[] | select(.destination == "/spec/repository/")'
     sources = intake["project_ontologies"]
     repo = [entry for entry in sources if entry.get("destination") == "/spec/repository/"]

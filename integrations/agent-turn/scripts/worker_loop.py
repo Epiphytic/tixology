@@ -138,6 +138,44 @@ def recover_review(binary, directory, recovery, preflight, launch, hook):
     return 0
 
 
+def supports_linked_intake(binary):
+    result = subprocess.run(
+        [binary, "claim-next", "--help"], check=True, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, text=True, timeout=10,
+    )
+    return any(line.lstrip().startswith("--linked-intake ") or line.strip() == "--linked-intake"
+               for line in result.stdout.splitlines())
+
+
+def claimed_context(binary, claim, binding, env):
+    revision = claim.get("revision")
+    intake = claim.get("intake")
+    if not isinstance(intake, dict) or intake.get("format") != "rdf-neighborhood-v1":
+        pinned = read_context(binary, binding, env, view="context", revision=revision)
+        intake = read_context(binary, binding, env, view="intake", revision=revision,
+                              scope=pinned.pop("scope_digest"))
+        return pinned, intake
+    pinned = claim.get("context")
+    project = binding["project"]
+    ticket = binding["ticket"]
+    if (not isinstance(pinned, dict) or pinned.get("project") != project
+            or type(revision) is not int or revision < 1 or pinned.get("revision") != revision
+            or "next_cursor" not in pinned or pinned["next_cursor"] is not None
+            or claim.get("intake_route") != f"/tasks/{ticket}/intake/linked"):
+        raise ValueError("linked intake has an incomplete or mismatched pinned assignment")
+    if ("status" not in intake
+            and (intake.get("project") != project or intake.get("ticket") != ticket
+                 or intake.get("revision") != revision or intake.get("claim_id") != binding["claim"]
+                 or intake.get("generation") != binding.get("generation")
+                 or not isinstance(intake.get("neighborhood"), dict))):
+        raise ValueError("linked intake does not match the bound assignment")
+    if ("status" in intake
+            and (intake.get("status") not in (404, 409, 422, 429, 503)
+                 or not isinstance(intake.get("error"), str))):
+        raise ValueError("invalid linked intake availability response")
+    return pinned, intake
+
+
 def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None):
     os.umask(0o077)
     subprocess.run(
@@ -166,6 +204,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None)
             settle_bound(binary, retained, bound, handoff,
                          {**os.environ, "TIXOLOGY_TURN_BINDING": str(retained)})
             clean(retained)
+    linked_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     while max_tickets is None or launched < max_tickets:
         preflight()
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
@@ -174,7 +213,8 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None)
         preserve_updates = False
         try:
             claim = read_result(
-                [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding],
+                [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding,
+                 *linked_option],
                 timeout=None,
             )
             if claim is None:
@@ -186,8 +226,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None)
             turn_env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding),
                         CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
             revision = claim.get("revision")
-            pinned = read_context(binary, bound, turn_env, view="context", revision=revision)
-            intake = read_context(binary, bound, turn_env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
+            pinned, intake = claimed_context(binary, claim, bound, turn_env)
             context_bundle = {
                 "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
                 "context": pinned, "intake": intake,
