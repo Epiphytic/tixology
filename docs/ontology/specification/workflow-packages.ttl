@@ -442,7 +442,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl> ;
     tx:partOf tx:workflowPackageEvaluation ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
 
 tx:workflowPhaseIntake a tx:Capability ;
@@ -1290,7 +1290,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedWorkingRolesPreviewChange,
         tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/migrations/0071_workflow_staged_approval_independence.sql>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
@@ -1303,7 +1303,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py>,
@@ -1351,8 +1351,8 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         tx:workflowStagedIntegrationReconciliationChange,
         tx:workflowStagedTerminalCloseout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/migrations/0071_workflow_staged_approval_independence.sql>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_integration_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
@@ -1362,7 +1362,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/test_staged_approval_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py> .
@@ -1454,11 +1454,11 @@ tx:workflowStagedChangedHeadRecovery a tx:Capability ;
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRework ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/test_staged_approval_schema.py> .

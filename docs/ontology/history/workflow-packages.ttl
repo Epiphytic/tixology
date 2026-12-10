@@ -3473,7 +3473,7 @@ tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
     tx:state "draft" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/237> ;
     rdfs:label "Apply the same independence checks to staged approval and invalidation" ;
-    rdfs:comment "The product revision is 76b1d9b84971fcc91f2c78b984fd08dd614eeea2. Its base is the PR 234 merge acb3b6a414aa73c407e40ac1a789165a56d47952. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "The product revision is 9a31245eb4b7f2d979ed77753e30fa17c8540c14. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. This entry also records the edits to both repository ontology graphs.",
         "Schema 71 uses one maintainer independence check for new staged approvals and changed-head invalidation. The check uses the actor and grant lineage of each prior integrator lease for the tix. The migration adds an insert guard for the historical holder and keeps the recorded receipts.",
         "A successor claim after ordinary integration lease expiry remains blocked at the same work revision. The pinned package has no transition for that claim. The signed tests use local hosts and fixture keys." ;
     tx:affects tx:migrations,
@@ -3482,19 +3482,19 @@ tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedWorkingRolesPreview ;
-    tx:evidence commit:76b1d9b84971fcc91f2c78b984fd08dd614eeea2,
-        commit:acb3b6a414aa73c407e40ac1a789165a56d47952,
+    tx:evidence commit:9a31245eb4b7f2d979ed77753e30fa17c8540c14,
+        commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb,
         commit:cbebb06ca2bd4e2068c93e50a1562b6886e17eeb,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/migrations/0071_workflow_staged_approval_independence.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/invalidation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql> ;
     tx:follows tx:workflowStagedChangedHeadRecoveryChange ;
     tx:verification "The local w2a-integrator-expiry-after70-testing-receipt.txt has SHA-256 da6316e13665abb534aa7273f5785cc9d01176cdc784657a6529f8e0856d4a8d. Its five product file hashes match the product revision. The local w2a-integrator-expiry-after70.jsonl has SHA-256 f084416524253988e47bac9670290b4467a274f486bd6dae77dddc1d7222367a.",
         "The signed schema 70 tests used the PR 233 merge as the predecessor. Both SQLite and local workerd accepted a replacement approval from a former integrator. An independent integrator then claimed the replacement. Both hosts returned HTTP 403 when that approver tried to invalidate it.",
         "Both hosts passed signed tests on fresh schema 71 and after upgrade from schema 70. Each approval race recorded one replacement approval. The independent maintainer approved the replacement and invalidated it with the exact successor lease. Both hosts rejected a direct approval insert by a former integrator. The first approval, claim and invalidation receipts replayed byte for byte. The foreign key check passed.",
         "Both hosts rejected reconciliation and invalidation under the expired integration lease. An independent integrator supplied the exact approval, the next sequence and the expired generation at the same work revision. The new claim returned HTTP 409. The original claim receipt replayed. The pin stayed in integrating with one lease generation and the same receipts.",
         "The earlier signed changed-head regression also passed on both fresh schema 71 hosts. The run used a copy of the test with the expected schema set to 71. The staged approval schema, working-role schema and integration storage checks passed 3, 14 and 65 tests." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/qa/workflow_staged_integration_independence.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py> ;
     tx:workItem "workflow-handoffs-2a" .
 
 tx:useOneStagedMaintainerIndependenceCheck a tx:Decision ;
@@ -3503,8 +3503,8 @@ tx:useOneStagedMaintainerIndependenceCheck a tx:Decision ;
     tx:affects tx:migrations,
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
-        <https://github.com/Epiphytic/tixology/blob/76b1d9b84971fcc91f2c78b984fd08dd614eeea2/migrations/0071_workflow_staged_approval_independence.sql> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql> ;
     tx:follows tx:authorizeCurrentStagedArtifactAfterInvalidation,
         tx:bindStagedHeadInvalidationToActiveApprovalLease ;
     tx:recordedIn tx:workflowStagedApprovalIndependenceChange .
