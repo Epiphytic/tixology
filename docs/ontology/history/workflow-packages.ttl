@@ -3276,7 +3276,9 @@ tx:history tx:includes tx:workflowStagedIntegrationReconciliationChange .
 
 tx:workflowStagedIntegrationReconciliationChange a tx:PullRequest ;
     tx:number 219 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:1fbaed94616e53628e1c80070f0130d13c313320 ;
+    tx:mergedAt "2026-12-10T08:06:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/219> ;
     rdfs:label "feat(workflow): reconcile a signed staged merge" ;
     rdfs:comment "Product revision b7f50e8eda3accf403c46c6c4028d79c88d7076a is based on 46a13bf92a0f61186b66a553d6de9de7fb206c76. Schema 66 adds the signed staged integration adapter for the existing qualified predetermined-tree 0.5.0-preview pin. The adapter uses the existing transition selector. It advances to closeout-ready and leaves the tix open. This change also records the updates to both repository ontology graphs.",
