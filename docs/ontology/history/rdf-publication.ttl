@@ -1125,6 +1125,62 @@ tx:rdfMirrorDeliveryChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
     tx:workItem "tixology-pnl" .
 
+tx:history tx:includes tx:rdfMirrorOperationsChange .
+
+tx:rdfMirrorOperationsChange a tx:PullRequest ;
+    tx:number 206 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/206> ;
+    rdfs:label "feat(mirror): expose scoped delivery status and retry" ;
+    rdfs:comment "Draft PR 206 adds signed status and retry routes and CLI commands for the publishing identity of an RDF mirror binding. It adds durable retry delays and fixed diagnostic codes. This ontology update records the observable contract and reconciles the merge record for PR 205.",
+        "The signed M3 work item accepted artifact 013e716ffa83c5559a716f799bf702e2dcafded5. The verified archive bundle has SHA-256 29e9c63d66344fa829f671a6dc4ac4caba6601c74000d403422831ce3569b40f. The accepted artifact includes the original M3 ontology edits. The composed product keeps the M2 fixture rename from PR 205 and adds rdf_mirror_retry_fixture.sql beside it. The fixture SQL is outside the production migration sequence. The ordinary schema stays at version 64.",
+        "The independent tests used product commit 04648cddf3b54dd9bc867a7763d30e016540ea51. Its Git tree is eef8bb14e19d3246052e67ceadab20f130d4cc98. Its parent is PR 205 product commit 0fd742b5763bff59db65cd42de5d3c2db4dc4a04. The composed product patch has stable patch ID ff4bfd073d4d08004f4148e9c6ef936590e425cf before and after retargeting to the actual PR 205 merge d264cea1486d651b657f8c26c585348ca2a0b2e2. All 14 files in the retargeted product patch match the qualified files byte for byte." ;
+    tx:affects tx:cli,
+        tx:migrations,
+        tx:rdfMirrorCapture,
+        tx:rdfMirrorDelivery,
+        tx:rdfMirrorOperations,
+        tx:repositoryOntologies,
+        tx:runtime ;
+    tx:evidence commit:013e716ffa83c5559a716f799bf702e2dcafded5,
+        commit:04648cddf3b54dd9bc867a7763d30e016540ea51,
+        commit:8570be75672e686ca5ccd60a111c30c210bdcc9b,
+        commit:d264cea1486d651b657f8c26c585348ca2a0b2e2,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-73931e5d1c314a996d076f935dba682c91374a0f9b247ce54f6e42838b90915b> ;
+    tx:follows tx:rdfMirrorDeliveryChange,
+        tx:workflowStagedOntologyHoldResumeChange ;
+    tx:verification "Disposable native SQLite and local workerd fixtures denied status and retry to an actor with scope administration but without the binding identity. Both hosts denied a revoked actor and a sibling scope. A stale generation returned HTTP 409. Each exact scoped retry produced one delivery.",
+        "The schema 63 M2 predecessor returned HTTP 404 for both signed routes. The schema 64 upgrade preserved the confirmed Git SHA and the queued event in the fixture database. The test discarded the retry response and replayed the signed request. Each host produced one publication effect. Ordinary databases kept their exact queued baseline through the upgrade. Both hosts kept delivery disabled when the database lacked delivery storage.",
+        "The loopback GitHub fixture passed the default, authority, withdrawal, rotation, corrupt-restore, profile, large and migration-guard cases on both hosts. The native competition case also passed. Both hosts confirmed a 3,934,582-byte baseline from 64 sources and rejected an oversized baseline. SQLite and local workerd drained 64 distinct-source events in 15.52 and 10.03 seconds. A separate 64-write same-source profile drained in 13.47 and 9.86 seconds.",
+        "Both hosts kept the signed D2 assignment archive and pre-upgrade page cursor at SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. Fresh linked reads returned the replacement graph. The D2 linked intake suite passed on schema 64. The CLI HTTP suite passed 58 tests. The domain mirror delivery suite passed three tests.",
+        "Qualification used Wrangler 4.170.0 in local mode with synthetic keys. Live GitHub, production credential providers, deployment, container-volume recovery and R2 recovery were outside its scope." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_linked_intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/tests/repository_ontology.rs> ;
+    tx:workItem "tixology-cr2" .
+
+tx:fenceMirrorRetryWithBindingGeneration a tx:Decision ;
+    rdfs:label "Require the current binding generation for mirror retry" ;
+    rdfs:comment "Use the baseline event ID as the binding generation. Reject retry for an earlier binding at the same scope. Keep the expected-parent and commit-marker checks after a retry. Keep the last confirmation and the recorded commit marker. After divergence, the publishing identity can request a retry for the same binding once the expected branch head is restored. Unbind and rebind remain available to start coverage on a different branch." ;
+    tx:affects tx:rdfMirrorDelivery,
+        tx:rdfMirrorOperations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery.rs> ;
+    tx:follows tx:compareGitHubMirrorBranchHead ;
+    tx:recordedIn tx:rdfMirrorOperationsChange .
+
+tx:storeMirrorRetryWithBindingCheckpoint a tx:Decision ;
+    rdfs:label "Store RDF mirror retry time in the project database" ;
+    rdfs:comment "Store the delay and fixed diagnostic code in the project database. Match the binding generation, confirmed sequence and retry revision before recording a failed attempt. A confirmation or signed retry clears the delay and diagnostic. An earlier attempt cannot restore them after that change." ;
+    tx:affects tx:rdfMirrorDelivery,
+        tx:rdfMirrorOperations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql> ;
+    tx:follows tx:recoverMirrorDeliveryFromDurableQueue ;
+    tx:recordedIn tx:rdfMirrorOperationsChange .
+
 tx:compareGitHubMirrorBranchHead a tx:Decision ;
     rdfs:label "Compare the GitHub branch head before each mirror commit" ;
     rdfs:comment "Set the expected parent in the GitHub mutation. Store a commit marker before sending the mutation. After an unknown result, check the remote commit's parent and marker before confirming the event or retrying. Require two successive observations of the same unexpected head before stopping delivery. End coverage and bind a new branch at its configured base commit to recover." ;

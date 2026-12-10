@@ -702,7 +702,8 @@ tx:release a tx:Capability ;
 
 tx:cli a tx:Capability ;
     rdfs:label "Agent CLI and transport behavior" ;
-    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract." ;
+    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract.",
+        "The mirror status command sends a signed read-only request. The mirror retry command sends a signed write request with the binding generation." ;
     rdfs:seeAlso tx:cliWorkflowCatalog,
         tx:cliWorkflowPinMigration,
         tx:cliWorkflowProjectActivation,
@@ -711,19 +712,21 @@ tx:cli a tx:Capability ;
         tx:cliWorkflowValidation,
         tx:externalRecordReferences,
         tx:profileRoadmapExecution,
-        tx:proposeWorkflowPackageConsent ;
+        tx:proposeWorkflowPackageConsent,
+        tx:rdfMirrorOperations ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/tix.rs> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
