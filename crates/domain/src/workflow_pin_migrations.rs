@@ -76,7 +76,16 @@ impl Operation<'_> {
         revision: i64,
         package: &Package,
     ) -> Result<Option<Value>, Failure> {
-        let Some(family) = qualified_family(package) else {
+        let transition = if let Some(family) = qualified_family(package) {
+            family.intake_transition()
+        } else {
+            #[cfg(feature = "workflow-role-preview")]
+            if self.lifecycle_pin_digest(digest)? {
+                crate::workflow_registry::PHASE_INTAKE
+            } else {
+                return Ok(None);
+            }
+            #[cfg(not(feature = "workflow-role-preview"))]
             return Ok(None);
         };
         Ok(self.query(
@@ -93,7 +102,7 @@ impl Operation<'_> {
                AND source.transition = ?4 AND source.from_state = ?5 AND source.to_state = ?6
                AND (source.digest = pin.digest OR bridge.generation IS NOT NULL)",
             &[
-                json!(id), json!(digest), json!(revision), json!(family.intake_transition()),
+                json!(id), json!(digest), json!(revision), json!(transition),
                 json!(package.initial()), json!(ENROLLMENT),
             ],
         )?.pop())
