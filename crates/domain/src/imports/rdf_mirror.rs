@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Failure, Operation,
+    Db, Failure, Operation,
     authority::{READ, validate_principal},
     forest::{not_found, tree},
 };
@@ -20,6 +20,15 @@ const MAX_RETAINED_BYTES: i64 = 16 * 1024 * 1024;
 const MAX_BASELINE_SOURCES: usize = 1024;
 const MAX_PENDING_EVENTS: u32 = 20;
 const EVENT_CHARGE: i64 = 256;
+
+pub(super) fn has_mirror_schema(db: &dyn Db) -> Result<bool, Failure> {
+    db.query(
+        "SELECT 1 FROM sqlite_schema WHERE name='rdf_mirror_deleted_heads'",
+        &[],
+    )
+    .map(|rows| !rows.is_empty())
+    .map_err(|_| Failure::internal())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -547,7 +556,7 @@ impl Operation<'_> {
     }
 
     fn active_mirror_bindings(&self, destination: &str) -> Result<Vec<Binding>, Failure> {
-        if !matches!(tree(destination), "spec" | "history") {
+        if !matches!(tree(destination), "spec" | "history") || !has_mirror_schema(self.db)? {
             return Ok(Vec::new());
         }
         let mut active = Vec::new();

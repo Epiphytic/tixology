@@ -182,11 +182,16 @@ impl Operation<'_> {
         if outcome != Outcome::Skipped {
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
+            let first_version = if outcome == Outcome::Created {
+                self.import_version(&input.destination, &input.source)?
+                    .checked_add(1)
+                    .ok_or_else(Failure::internal)?
+            } else {
+                1
+            };
             self.query(
                 "INSERT INTO import_graphs (destination, source, document, updated_at, staged, version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 1 + coalesce((
-                     SELECT version FROM rdf_mirror_deleted_heads WHERE destination=?1 AND source=?2
-                 ), 0))
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (destination, source) DO UPDATE SET
                      document = excluded.document, updated_at = excluded.updated_at,
                      version = import_graphs.version + 1,
@@ -197,6 +202,7 @@ impl Operation<'_> {
                     json!(document.as_deref().unwrap_or_default()),
                     json!(input.updated_at),
                     json!(u8::from(document.is_none())),
+                    json!(first_version),
                 ],
             )?;
             if let Some(document) = document {

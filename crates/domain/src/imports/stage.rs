@@ -8,6 +8,7 @@ use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1, PartV1};
 use super::{
     Import, Policy, conflict, parse_time,
     rdf_index::{parse_rdf_part, sweep_retired_rdf_index},
+    rdf_mirror::has_mirror_schema,
     validate_binding,
 };
 use crate::{
@@ -53,14 +54,6 @@ fn obsolete_automatic_stage(has_deleted_heads: bool) -> String {
     )
 }
 
-fn has_deleted_heads(db: &dyn Db) -> Result<bool, Failure> {
-    db.query(
-        "SELECT 1 FROM sqlite_schema WHERE name='rdf_mirror_deleted_heads'",
-        &[],
-    )
-    .map(|rows| !rows.is_empty())
-    .map_err(|_| Failure::internal())
-}
 const UNPUBLISHED_PAYLOAD: &str = "NOT EXISTS (
     SELECT 1 FROM rdf_publications WHERE payload_stage=stage.id
 ) AND EXISTS (
@@ -205,7 +198,7 @@ fn transport_bytes(manifest: &ManifestV1) -> usize {
 
 /// Return the next idle expiry or indicate that obsolete or retired transfers need cleanup.
 pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
-    let obsolete = obsolete_automatic_stage(has_deleted_heads(db)?);
+    let obsolete = obsolete_automatic_stage(has_mirror_schema(db)?);
     let has_proposals = super::rdf_index::has_proposal_pins(db)?;
     let unbound_index = super::rdf_index::proposal_index_filter(has_proposals);
     let proposal_deadline = if has_proposals {
@@ -259,7 +252,7 @@ fn has_validation_storage(db: &dyn Db) -> Result<bool, Failure> {
 }
 
 fn expire_obsolete_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
-    let obsolete = obsolete_automatic_stage(has_deleted_heads(db)?);
+    let obsolete = obsolete_automatic_stage(has_mirror_schema(db)?);
     db.query(
         &format!(
             "UPDATE rdf_stages SET expires_at=?1 WHERE id IN (
@@ -437,12 +430,18 @@ impl Operation<'_> {
     }
 
     pub(super) fn import_version(&self, destination: &str, source: &str) -> Result<i64, Failure> {
+        let deleted = if has_mirror_schema(self.db)? {
+            "(SELECT version FROM rdf_mirror_deleted_heads WHERE destination=?1 AND source=?2)"
+        } else {
+            "NULL"
+        };
         self.query(
-            "SELECT coalesce(
+            &format!(
+                "SELECT coalesce(
                 (SELECT version FROM import_graphs WHERE destination=?1 AND source=?2),
-                (SELECT version FROM rdf_mirror_deleted_heads WHERE destination=?1 AND source=?2),
-                0
-             ) AS version",
+                {deleted}, 0
+             ) AS version"
+            ),
             &[json!(destination), json!(source)],
         )?
         .pop()
@@ -718,7 +717,7 @@ impl Operation<'_> {
         // Obsolete transfers release slots even when the marking batch is
         // full. Keep their reservation until the stage and fallback parts
         // are deleted. The index budget separately charges retired rows.
-        let obsolete = obsolete_automatic_stage(true);
+        let obsolete = obsolete_automatic_stage(has_mirror_schema(self.db)?);
         let quotas = self
             .query(
                 &format!(
@@ -1029,8 +1028,17 @@ impl Operation<'_> {
 
     fn reap_unpinned_rdf_publications(&self) -> Result<(), Failure> {
         let cutoff = self.req.now.saturating_sub(ARCHIVE_GRACE);
+        let mirror_pin = if has_mirror_schema(self.db)? {
+            "AND NOT EXISTS (
+                SELECT 1 FROM rdf_mirror_snapshots pin
+                WHERE pin.destination=archived.destination AND pin.source=archived.source
+                  AND pin.staged_version=archived.version
+            )"
+        } else {
+            ""
+        };
         self.query(
-            "DELETE FROM rdf_publications WHERE (destination,source,version) IN (
+            &format!("DELETE FROM rdf_publications WHERE (destination,source,version) IN (
                 SELECT archived.destination,archived.source,archived.version FROM rdf_publications archived
                 WHERE archived.superseded_at <= ?1
                 AND NOT EXISTS (
@@ -1046,13 +1054,9 @@ impl Operation<'_> {
                       AND json_extract(pin.content,'$.source')=archived.source
                       AND json_extract(pin.content,'$.version')=archived.version
                 )
-                AND NOT EXISTS (
-                    SELECT 1 FROM rdf_mirror_snapshots pin
-                    WHERE pin.destination=archived.destination AND pin.source=archived.source
-                      AND pin.staged_version=archived.version
-                )
+                {mirror_pin}
                 ORDER BY archived.superseded_at,archived.destination,archived.source,archived.version LIMIT ?2
-            )",
+            )"),
             &[json!(cutoff),json!(ARCHIVE_GC_BATCH)],
         )?;
         Ok(())
