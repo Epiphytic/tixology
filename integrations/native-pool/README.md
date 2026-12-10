@@ -49,39 +49,62 @@ process group makes the host state unknown. An unverified reservation gives
 unknown capacity. This includes hosts with checkout registration disabled.
 The coordinator keeps custody of the slot.
 
-## Qualify the existing Slot 2 fence offline
+## Check the Slot 2 reservation in dry mode
 
-Use a disposable bundle and a separate trusted OpenSSH allowed-signers
-file. Use different public keys for `operations`, `coordinator`, and
-`scope-reader`. Supply a new sample ID for each qualification.
+For local verification, run the fixture tests.
 
 ```sh
-python3 -B integrations/native-pool/slot2_qualification.py BUNDLE ALLOWED_SIGNERS SAMPLE TICKET
 python3 -B -m unittest discover -s qa -p test_native_pool_slot2_qualification.py
 ```
 
-The test shows the bundle format. The operator checks the copied
-`coordinator-reservation.json` against the operations attestation.
-The attestation identifies the current guardian revision, the stopped
-historical process tree, the settled idle checkpoint, and the fresh
-destination. The reserved signer must match the destination signer.
-The ready sample must identify the same scope and destination. The
-coordinator authorization must identify the exact tix and both signed
-samples. All signed files use the `tixology-slot2-dry-v1` namespace.
-The sample ID must match. Each signed file has a validity period of at
-most 60 seconds.
+For an authorized read on the pool host, use the installed guardian and
+its no-prompt Tix session. Use a destination slot outside the guardian
+roster. Supply the tix ID and its canonical task path. Supply the sequence
+of the coordinator's turn on that tix. Supply the full claim generation
+of the retained binding.
 
-`fixture_qualified` permits the disposable fixture to continue.
-After a lost response, use the same command with `--reconcile`.
-`fixture_start_reconciled` identifies a matching signed fixture receipt.
-`response_unknown` leaves the attempt unresolved. The fixture uses its
-own one-use lock to prevent a second start if the receipt is missing.
+```sh
+python3 -B integrations/native-pool/slot2_qualification.py \
+  DESTINATION_SLOT TICKET TASK_PATH COORDINATOR_SEQUENCE HISTORICAL_GENERATION
+```
 
-Live admission requires a reviewed isolated launcher and fresh signed
-Dev evidence. The launcher must check the current fence and process state
-at admission. It must verify the new signed claim and generation against
-the new worker, checkout, and activity. This command reads supplied dry
-evidence and prints a result.
+The command prints a JSON object with `mode`, `status`, and `blocker`.
+Read `blocker` for the first check that could not proceed. For example,
+`guardian_unavailable` identifies missing installed guardian evidence.
+`no_eligible_ticket` identifies an exact tix absent from the scoped ready
+list.
+
+The command reads the reservation from Slot 2. It checks that the
+canonical and destination enrollments sign with the reserved public key.
+It compares the ready row with the exact tix, path, and assignee. It reads
+the tix status and the turn from the configured coordinator. That turn
+identifies the coordinator's record for inspection.
+
+The command checks the process IDs from the retained exit record. It
+checks the process groups from the two `supervisor.pid` files. It checks
+the destination checkout's Git directory and Git common directory.
+It reads the original turn journal in place and checks for a pending
+update for the retained claim. It reads the separate idle predecessor's
+signed status and detached receipt. The receipt must agree with the
+current detached view. The command repeats the signed and local reads
+before it returns. Missing, changed, or unreadable evidence leaves the
+reservation in effect.
+
+`exact_start_unsupported` means that these dry checks passed. The
+operator command has read access only. The native claim wait uses
+`claim-next`, which can select a different tix. The coordinator keeps
+custody.
+
+A future start test requires a separately authorized native launcher
+that selects the exact tix. Repeat the checks in the launcher at
+admission. Use `launch_once` to record the attempt before launch. Refuse
+a second launch when the attempt record exists. Use the actor's own
+signed read to verify the immutable server receipt for that exact start.
+Match the tix, actor, operation, and new claim generation. Compare that
+generation with the signed status and the new checkout and worker
+records. Keep the attempt record and original pending journal if the
+response or receipt is missing. The existing detached release receipts
+apply to the earlier release.
 
 ## Install and restore monitor files
 
