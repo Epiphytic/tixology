@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, workflow_artifacts::valid_sha256};
+use crate::{
+    Failure, Operation, workflow_artifacts::valid_sha256, workflow_registry::LIFECYCLE_PHASE_DIGEST,
+};
 
 // These values configure a qualification build. They do not attest its provenance.
 const HARNESS_REVISION: Option<&str> = option_env!("TIXOLOGY_LIFECYCLE_HARNESS_REVISION");
@@ -55,7 +58,7 @@ pub(super) fn invalid_binding() -> Failure {
 
 pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
     let (reviewed_source, source_sha256) = match digest {
-        "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13" => (
+        LIFECYCLE_PHASE_DIGEST => (
             include_str!("../../workflow/packages/predetermined-tree-lifecycle-preview.ttl"),
             "0f19db30b88a900fd8de808a762e6ef271a6287b996d0d54d338b3b14fd00db7",
         ),
@@ -66,4 +69,40 @@ pub(super) fn exact_lifecycle_source(digest: &str, source: &str) -> bool {
         _ => return false,
     };
     source == reviewed_source && format!("{:x}", Sha256::digest(source.as_bytes())) == source_sha256
+}
+
+impl Operation<'_> {
+    /// Only the predetermined tree has a lifecycle intake adapter.
+    pub(super) fn lifecycle_pin_digest(&self, digest: &str) -> Result<bool, Failure> {
+        if digest != LIFECYCLE_PHASE_DIGEST {
+            return Ok(false);
+        }
+        let staged = self
+            .query(
+                "SELECT s.harness_revision, s.harness_sha256, s.engine_revision, s.engine_version,
+                    p.turtle
+             FROM workflow_lifecycle_staged_admissions s
+             JOIN workflow_packages p USING (digest)
+             WHERE s.digest = ?1",
+                &[json!(digest)],
+            )?
+            .pop();
+        let Some(mut staged) = staged else {
+            return Ok(false);
+        };
+        let turtle = staged
+            .as_object_mut()
+            .ok_or_else(Failure::internal)?
+            .remove("turtle")
+            .ok_or_else(Failure::internal)?;
+        if !turtle
+            .as_str()
+            .is_some_and(|source| exact_lifecycle_source(digest, source))
+        {
+            return Err(Failure::internal());
+        }
+        let qualification: StagedQualification =
+            serde_json::from_value(staged).map_err(|_| Failure::internal())?;
+        Ok(qualification.matches_configured_build().unwrap_or(false))
+    }
 }

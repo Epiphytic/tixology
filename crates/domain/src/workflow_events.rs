@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology_workflow::{AdapterOperation, EventKind, Evidence, Facts, Package};
+#[cfg(feature = "workflow-role-preview")]
+use tixology_workflow::{Denied, SelectionEvent, SelectionState};
 
 use crate::{
     Failure, Operation,
@@ -14,7 +16,9 @@ use crate::{
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
     workflow_packages::{StoredWorkflowPackage, preview_host_required},
-    workflow_registry::{AdapterFamily, family_for_digest, qualified_family},
+    workflow_registry::{
+        AdapterFamily, LIFECYCLE_PHASE_DIGEST, PHASE_INTAKE, family_for_digest, qualified_family,
+    },
     workflow_reviews::Review,
 };
 
@@ -32,20 +36,38 @@ struct SignedStep {
     transition: String,
     expected_state: String,
     expected_revision: i64,
+    #[serde(default, deserialize_with = "read_sequence")]
+    expected_sequence: Option<u64>,
     proposal_id: Option<String>,
     enrollment_grant_id: Option<String>,
     artifact: Option<Artifact>,
     review: Option<Review>,
 }
 
+fn read_sequence<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(de).map(Some)
+}
+
 #[derive(Deserialize)]
 pub(super) struct Intake {
     pub(super) accepted_by: String,
+    #[cfg(feature = "workflow-role-preview")]
+    accepted_at: u64,
     pub(super) assignee: Option<String>,
 }
 
 const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
     from_state, to_state, actor, event_id, work_revision, recorded_at";
+
+fn public_receipt(mut receipt: Value) -> Value {
+    // This adapter can only write the first receipt. Its immutable
+    // (task_id, transition) key also fixes its sequence at 1.
+    if receipt["workflow_digest"] == LIFECYCLE_PHASE_DIGEST && receipt["transition"] == PHASE_INTAKE
+    {
+        receipt["sequence"] = json!(1);
+    }
+    receipt
+}
 
 pub(super) fn digest_json(domain: &[u8], value: &Value) -> String {
     let mut hash = Sha256::new();
@@ -60,13 +82,17 @@ pub(super) fn digest_json(domain: &[u8], value: &Value) -> String {
 
 impl Operation<'_> {
     pub(super) fn workflow_receipts(&self, id: &str) -> Result<Vec<Value>, Failure> {
-        self.query(
-            &format!(
-                "SELECT {PUBLIC_RECEIPT} FROM workflow_transition_receipts
+        Ok(self
+            .query(
+                &format!(
+                    "SELECT {PUBLIC_RECEIPT} FROM workflow_transition_receipts
                       WHERE task_id = ?1 ORDER BY recorded_at, transition"
-            ),
-            &[json!(id)],
-        )
+                ),
+                &[json!(id)],
+            )?
+            .into_iter()
+            .map(public_receipt)
+            .collect())
     }
 
     pub(super) fn apply_workflow_event(&self, id: &str) -> Result<Value, Failure> {
@@ -76,6 +102,24 @@ impl Operation<'_> {
         }
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
+        let lifecycle = step.workflow_digest == LIFECYCLE_PHASE_DIGEST;
+        if lifecycle {
+            #[cfg(not(feature = "workflow-role-preview"))]
+            return Err(preview_host_required());
+            #[cfg(feature = "workflow-role-preview")]
+            {
+                self.require_preview_signed_body()?;
+                if step.expected_sequence.is_none() {
+                    return Err(Failure::bad_request(
+                        "staged lifecycle event requires expected_sequence",
+                    ));
+                }
+            }
+        } else if step.expected_sequence.is_some() {
+            return Err(Failure::bad_request(
+                "expected_sequence requires a staged lifecycle event",
+            ));
+        }
         let previous = self
             .query(
                 &format!(
@@ -97,6 +141,13 @@ impl Operation<'_> {
         } else if let Some(package) =
             self.task_pinned_workflow_package(id, &step.workflow_digest)?
         {
+            #[cfg(feature = "workflow-role-preview")]
+            if lifecycle && !self.lifecycle_pin_digest(&step.workflow_digest)? {
+                return Err(Failure::new(
+                    409,
+                    "staged lifecycle qualification does not match this build",
+                ));
+            }
             match package {
                 StoredWorkflowPackage::Executable(package) => {
                     let family = qualified_family(&package);
@@ -143,6 +194,8 @@ impl Operation<'_> {
                 ENROLL_TRANSITION => WorkflowAdapter::Enrollment,
                 _ => return Err(preview_host_required()),
             }
+        } else if lifecycle && alternate_package.is_some() && step.transition == PHASE_INTAKE {
+            WorkflowAdapter::Phase
         } else {
             family
                 .and_then(|family| family.adapter(&step.transition))
@@ -212,6 +265,12 @@ impl Operation<'_> {
                 self.workflow_approval_grants(&node.path)?
             };
             if grants.is_empty() {
+                if lifecycle {
+                    return Err(Failure::new(
+                        409,
+                        "staged lifecycle event requires phase reviewer authority",
+                    ));
+                }
                 return Err(Failure::forbidden());
             }
             grants
@@ -253,6 +312,9 @@ impl Operation<'_> {
         if let Some(review) = &step.review {
             fingerprint_fields.push(review.attestation());
         }
+        if let Some(sequence) = step.expected_sequence {
+            fingerprint_fields.push(json!(sequence));
+        }
         let fingerprint = digest_json(
             b"tixology-workflow-request-v1\0",
             &json!(fingerprint_fields),
@@ -269,7 +331,7 @@ impl Operation<'_> {
                 .as_object_mut()
                 .ok_or_else(Failure::internal)?
                 .remove("request_digest");
-            return Ok(receipt);
+            return Ok(public_receipt(receipt));
         }
 
         // The archived package is available only to validate and return a held receipt.
@@ -298,7 +360,7 @@ impl Operation<'_> {
         let revision = work
             .as_ref()
             .map_or(node.version, |work| work.effective_revision);
-        if revision != step.expected_revision
+        if (!lifecycle && revision != step.expected_revision)
             || work.is_some_and(|work| work.pending_revision.is_some())
         {
             return Err(Failure::new(
@@ -320,6 +382,12 @@ impl Operation<'_> {
         } else {
             task_authorization
         };
+        let package = match alternate_package {
+            Some(package) => package,
+            None => self.pinned_workflow_package(&step.workflow_digest)?,
+        };
+        #[cfg(feature = "workflow-role-preview")]
+        let mut lifecycle_next = None;
         let (grant, lineage, mut evidence, builder) = if let Some(enrollment) = artifact_enrollment
         {
             if !self.workflow_phase_ready(id)? {
@@ -374,19 +442,33 @@ impl Operation<'_> {
             } else {
                 grants
             };
-            let (grant, lineage) = self
-                .independent_intake_grant(
-                    &intake,
-                    &node.path,
-                    grants,
-                    excluded,
-                    proposal.is_some(),
-                )?
-                .ok_or_else(Failure::forbidden)?;
+            let verified = self.independent_intake_grant(
+                &intake,
+                &node.path,
+                grants,
+                excluded,
+                proposal.is_some(),
+            )?;
             let evidence = match proposal {
-                Some(proposal) => json!({"kind":"tixReview", "proposal":proposal}),
-                None => self.workflow_phase_evidence(id)?,
+                Some(proposal) => Some(json!({"kind":"tixReview", "proposal":proposal})),
+                None if verified.is_some() => Some(self.workflow_phase_evidence(id)?),
+                None => None,
             };
+            #[cfg(feature = "workflow-role-preview")]
+            if lifecycle {
+                lifecycle_next = Some(self.evaluate_lifecycle_intake(
+                    id,
+                    &package,
+                    &step,
+                    &pin,
+                    revision,
+                    &intake,
+                    evidence.is_some(),
+                    verified.is_some(),
+                )?);
+            }
+            let (grant, lineage) = verified.ok_or_else(Failure::forbidden)?;
+            let evidence = evidence.ok_or_else(Failure::internal)?;
             (grant, lineage, evidence, intake.assignee)
         };
         if let Some(approval) = &task_authorization {
@@ -405,13 +487,15 @@ impl Operation<'_> {
             }
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
-        let package = match alternate_package {
-            Some(package) => package,
-            None => self.pinned_workflow_package(&step.workflow_digest)?,
-        };
         let receipt_applies_transition = task_authorization.is_some();
-        let next =
-            self.evaluate_workflow_step(&package, &step, adapter, receipt_applies_transition)?;
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let lifecycle_next = None;
+        let next = match lifecycle_next {
+            Some(next) => next,
+            None => {
+                self.evaluate_workflow_step(&package, &step, adapter, receipt_applies_transition)?
+            }
+        };
 
         self.ensure_work_revision(&node)?;
         if !receipt_applies_transition {
@@ -452,7 +536,22 @@ impl Operation<'_> {
         if let Some(artifact) = &step.artifact {
             self.record_workflow_artifact(id, artifact)?;
         }
-        Ok(receipt)
+        #[cfg(feature = "workflow-role-preview")]
+        if lifecycle {
+            self.query(
+                "INSERT INTO workflow_handoff_notifications
+                    (task_id, workflow_digest, attempt, work_revision, transition,
+                     from_state, to_state, actor, request_id, event_id, recorded_at)
+                 SELECT task_id, digest, 1, work_revision, transition,
+                        from_state, to_state, actor, idempotency_key, event_id, recorded_at
+                 FROM workflow_transition_receipts WHERE task_id = ?1 AND transition = ?2
+                 RETURNING sequence",
+                &[json!(id), json!(PHASE_INTAKE)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        }
+        Ok(public_receipt(receipt))
     }
 
     fn historical_intake_replay_family(
@@ -490,7 +589,7 @@ impl Operation<'_> {
     pub(super) fn load_workflow_intake(&self, id: &str) -> Result<Intake, Failure> {
         let row = self
             .query(
-                "SELECT n.accepted_by, task.assignee
+                "SELECT n.accepted_by, n.accepted_at, task.assignee
              FROM nodes n LEFT JOIN task_state task ON task.task_id = n.id
              WHERE n.id = ?1 AND n.task_open = 1 AND n.accepted_by IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
@@ -661,6 +760,103 @@ impl Operation<'_> {
             "reviewer":proposal["reviewer"],
             "revision":revision,
         }))
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn evaluate_lifecycle_intake<'a>(
+        &self,
+        id: &str,
+        package: &'a Package,
+        step: &SignedStep,
+        pin: &Value,
+        revision: i64,
+        intake: &Intake,
+        phase_verified: bool,
+        independent: bool,
+    ) -> Result<&'a str, Failure> {
+        let stage = pin["state"].as_str().ok_or_else(Failure::internal)?;
+        let checkpoint = self
+            .query(
+                "SELECT recorded_at, idempotency_key FROM workflow_transition_receipts
+             WHERE task_id = ?1 AND transition = ?2 AND digest = ?3",
+                &[
+                    json!(id),
+                    json!(PHASE_INTAKE),
+                    json!(LIFECYCLE_PHASE_DIGEST),
+                ],
+            )?
+            .pop();
+        let mut accepted_requests = std::collections::BTreeSet::new();
+        let mut last_event_at = intake.accepted_at;
+        if let Some(receipt) = &checkpoint {
+            accepted_requests.insert(
+                receipt["idempotency_key"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?
+                    .to_owned(),
+            );
+            last_event_at = receipt["recorded_at"]
+                .as_u64()
+                .ok_or_else(Failure::internal)?;
+        }
+        let transition = package
+            .evaluate_event(
+                SelectionState {
+                    stage,
+                    revision: revision.try_into().map_err(|_| Failure::internal())?,
+                    now: self
+                        .now_micros
+                        .try_into()
+                        .map_err(|_| Failure::internal())?,
+                    last_event_at,
+                    last_sequence: u64::from(checkpoint.is_some()),
+                    lease: None,
+                    accepted_requests: &accepted_requests,
+                },
+                SelectionEvent {
+                    role: "https://tixology.dev/workflows/reviewed-build#phase-reviewer",
+                    event: "https://tixology.dev/workflows/reviewed-build#accept-phase",
+                    kind: EventKind::Signed,
+                    revision: step
+                        .expected_revision
+                        .try_into()
+                        .map_err(|_| Failure::new(409, "workflow work revision is stale"))?,
+                    sequence: step.expected_sequence.ok_or_else(Failure::internal)?,
+                    request_id: &step.idempotency_key,
+                    lease_generation: None,
+                },
+                Facts::new(phase_verified, false, independent),
+                &phase_verified
+                    .then_some(Evidence::PhaseReview)
+                    .into_iter()
+                    .collect(),
+            )
+            .map_err(|denied| {
+                Failure::new(
+                    409,
+                    match denied {
+                        Denied::Unavailable => {
+                            "workflow lifecycle transition is unavailable in this state"
+                        }
+                        Denied::EventKind => "workflow lifecycle event kind is unavailable",
+                        Denied::Guard if !independent => {
+                            "workflow lifecycle phase reviewer is not independent"
+                        }
+                        Denied::Guard if revision != step.expected_revision => {
+                            "workflow work revision is stale"
+                        }
+                        Denied::Guard => "workflow lifecycle event sequence or clock is stale",
+                        Denied::Evidence => "workflow lifecycle phase review evidence is required",
+                    },
+                )
+            })?;
+        if transition.id() != step.transition {
+            return Err(Failure::new(
+                409,
+                "requested workflow transition was not selected",
+            ));
+        }
+        Ok(transition.next_state())
     }
 
     fn evaluate_workflow_step<'a>(

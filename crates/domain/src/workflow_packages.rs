@@ -13,7 +13,8 @@ use crate::{
     forest::{not_found, tree},
     workflow_artifacts::valid_sha256,
     workflow_registry::{
-        WorkflowAdapter, family_for_digest, hex_digest, project_version, qualified_family,
+        LIFECYCLE_PHASE_DIGEST, WorkflowAdapter, family_for_digest, hex_digest, project_version,
+        qualified_family,
     },
 };
 
@@ -21,7 +22,7 @@ use crate::{
 use crate::workflow_registry::{
     AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
     CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, HOLD_PREVIEW_DIGEST,
-    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
+    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, PHASE_INTAKE, REVIEWED_PREVIEW_DIGEST,
     REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
     rework_preview_digest, role_preview_family,
 };
@@ -223,7 +224,9 @@ pub(super) fn parked_preview(record: &Value, id_field: &str) -> bool {
 }
 
 fn checked_stored_package(source: &Value, digest: &str) -> Result<StoredWorkflowPackage, Failure> {
-    if !parked_preview(source, "workflow_id") {
+    let parked_lifecycle =
+        !cfg!(feature = "workflow-role-preview") && digest == LIFECYCLE_PHASE_DIGEST;
+    if !parked_lifecycle && !parked_preview(source, "workflow_id") {
         return checked_package(source, digest).map(StoredWorkflowPackage::Executable);
     }
     let turtle = source["turtle"].as_str().ok_or_else(Failure::internal)?;
@@ -319,10 +322,18 @@ impl Operation<'_> {
                 None
             };
 
+            #[cfg(feature = "workflow-role-preview")]
+            let lifecycle = self.lifecycle_pin_digest(digest)?;
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
                     let adapter = family.and_then(|family| family.adapter(transition.id()));
+                    #[cfg(feature = "workflow-role-preview")]
+                    let adapter = if lifecycle && transition.id() == PHASE_INTAKE {
+                        Some(WorkflowAdapter::Phase)
+                    } else {
+                        adapter
+                    };
                     #[cfg(feature = "workflow-role-preview")]
                     let preview_submit =
                         crate::workflow_registry::preview_attempt_adapter(family, transition.id());
@@ -336,6 +347,10 @@ impl Operation<'_> {
                         })
                         .flatten();
                     let unavailable = match adapter {
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if digest == LIFECYCLE_PHASE_DIGEST && !lifecycle => {
+                            Some("lifecycle_qualification_required")
+                        }
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
                         }
@@ -445,6 +460,10 @@ impl Operation<'_> {
                             .map(|item| item.name()).collect::<Vec<_>>(),
                         "unavailable": unavailable,
                     });
+                    #[cfg(feature = "workflow-role-preview")]
+                    if lifecycle && transition.id() == PHASE_INTAKE {
+                        step["expected_sequence"] = json!(1);
+                    }
                     match adapter {
                         Some(WorkflowAdapter::OntologyReview) => {
                             step["review_stage"] = json!("ontology")
@@ -751,7 +770,7 @@ impl Operation<'_> {
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
         #[cfg(feature = "workflow-role-preview")]
-        if rework_preview_digest(digest) {
+        if rework_preview_digest(digest) || digest == LIFECYCLE_PHASE_DIGEST {
             self.require_preview_signed_body()?;
         }
         if let Some(current) = self.workflow_pin(id)? {
@@ -768,8 +787,15 @@ impl Operation<'_> {
                 if !current["enrollment_issuer"].is_null() {
                     return Err(conflict("task already has an enrollment issuer"));
                 }
-                if parked_preview(&current, "id") {
+                if parked_preview(&current, "id")
+                    || (!cfg!(feature = "workflow-role-preview")
+                        && digest == LIFECYCLE_PHASE_DIGEST)
+                {
                     return Err(preview_host_required());
+                }
+                #[cfg(feature = "workflow-role-preview")]
+                if digest == LIFECYCLE_PHASE_DIGEST && !self.lifecycle_pin_digest(digest)? {
+                    return Err(unknown_digest());
                 }
                 let designated = self.query(
                     "UPDATE task_workflow_pins SET enrollment_issuer = ?2
@@ -819,8 +845,18 @@ impl Operation<'_> {
             ));
         }
         let built_in = builtin(digest)?;
+        #[cfg(feature = "workflow-role-preview")]
+        let lifecycle = self.lifecycle_pin_digest(digest)?;
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let lifecycle = false;
+        if digest == LIFECYCLE_PHASE_DIGEST && !lifecycle {
+            return Err(unknown_digest());
+        }
         let alternate;
-        let package = if let Some(entry) = built_in {
+        let package = if lifecycle {
+            alternate = self.pinned_workflow_package(digest)?;
+            &alternate
+        } else if let Some(entry) = built_in {
             let active = self.current_workflow_activation(entry.package.id())?;
             #[cfg(feature = "workflow-role-preview")]
             if role_preview_family(digest).is_some() && active.is_none() {
