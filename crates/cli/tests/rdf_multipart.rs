@@ -18,7 +18,7 @@ fn source() -> String {
 }
 
 fn import(listener: &TcpListener, input: &str, stdin: bool) -> Output {
-    import_to(listener, input, stdin, "/spec/repository/", &[])
+    import_to(listener, input, stdin, "/spec/repository/", &[], None)
 }
 
 fn import_to(
@@ -27,13 +27,15 @@ fn import_to(
     stdin: bool,
     destination: &str,
     flags: &[&str],
+    recovery_budget_ms: Option<&str>,
 ) -> Output {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("source.ttl");
     if !stdin {
         std::fs::write(&path, input).unwrap();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tixology"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tixology"));
+    command
         .current_dir(temp.path())
         .env_clear()
         .env("TIXOLOGY_SECRET_KEY", SECRET)
@@ -49,7 +51,11 @@ fn import_to(
             "multipart-fixture",
             if stdin { "-" } else { path.to_str().unwrap() },
         ])
-        .args(flags)
+        .args(flags);
+    if let Some(budget) = recovery_budget_ms {
+        command.env("TIXOLOGY_RECOVERY_BUDGET_MS", budget);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -222,7 +228,17 @@ fn stdin_fresh_process_resumes_lost_part_and_committed_response() {
 
     for invocation in 0..3 {
         thread::scope(|scope| {
-            let child = scope.spawn(|| import(&listener, &input, invocation != 0));
+            // Disable in-process replay so this fixture exercises fresh-process recovery.
+            let child = scope.spawn(|| {
+                import_to(
+                    &listener,
+                    &input,
+                    invocation != 0,
+                    "/spec/repository/",
+                    &[],
+                    Some("0"),
+                )
+            });
             let binding_version = u64::from(invocation == 2);
             expected["expected_version"] =
                 prelude(&listener, binding_version)["expected_version"].clone();
@@ -339,6 +355,7 @@ fn a_history_operation_explicitly_stages_small_turtle_and_only_changes_begin_ide
                 true,
                 DESTINATION,
                 &["--operation", "manual-replay"],
+                None,
             )
         });
         let (socket, _) = receive(&listener, "GET", URL);
@@ -385,7 +402,7 @@ fn a_history_operation_explicitly_stages_small_turtle_and_only_changes_begin_ide
 fn invalid_scope_or_oversized_begin_fails_without_any_request() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let out = import_to(&listener, &source(), true, "/task/not-ontology/", &[]);
+    let out = import_to(&listener, &source(), true, "/task/not-ontology/", &[], None);
     assert_eq!(out.status.code(), Some(2));
     assert!(
         String::from_utf8(out.stderr)
