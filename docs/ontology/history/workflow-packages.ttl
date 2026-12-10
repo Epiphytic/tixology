@@ -1317,7 +1317,9 @@ tx:workflowBuildStartTransitionIdentityChange a tx:Change ;
 
 tx:workflowLifecycleFirstPhaseEventChange a tx:PullRequest ;
     tx:number 174 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:81a1783a4d0324fe8d04a83e3204d9e50b9b9316 ;
+    tx:mergedAt "2026-12-10T00:01:34Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/174> ;
     rdfs:label "feat(workflow): admit the first staged lifecycle event" ;
     rdfs:comment "This W2a increment exercises one signed phase event on a build-qualified preview host. The original workflow-handoffs-2a work remains partial: enrollment reports missing_adapter, suggestion-pool remains staged, and later role boundaries and managed activation still require qualification.",
@@ -2930,3 +2932,21 @@ tx:workflowRuntimePinningChange a tx:PullRequest ;
         "The six-stage restart fixture uses python3 qa/workflow_artifact_recovery.py --patch-bytes 32768. It checks enrollment, submission, retrieval, ontology approval, technical approval and review replay. The harness kills the host between stages. The workerd log for a5e196c records a pass at each stage. The final readback checks integration-ready, five transition receipts and two artifact reviews. Both approval retries return their original receipts.",
         "python3 qa/run.py --workflow-role-preview passed 121 tests on each opt-in host, including 34 signed workflow cases. The suite reports 15 ignored cases per host. The workflow cases exercise independent authorization, intake, enrollment, artifact submission, review and legacy fences." ;
     tx:workItem "tixology-knf.2.1" .
+
+tx:history tx:includes tx:workflowLifecycleEnrollmentChange .
+
+tx:workflowLifecycleEnrollmentChange a tx:Change ;
+    rdfs:label "Admit the second staged lifecycle event" ;
+    rdfs:comment "Extend the build-qualified predetermined-tree lifecycle from phase review through signed worktree enrollment. Keep the first phase receipt and the original package pin and issue sequence 2 in the same lifecycle.",
+        "Keep the staged ready state separate from ordinary claim eligibility. The source, digest and evidence gates remain in effect." ;
+    tx:affects tx:workflowLifecycleEnrollment,
+        tx:workflowLifecycleFirstPhaseEvent,
+        tx:workflowLifecycleStagedAdmission ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
+    tx:follows tx:workflowLifecycleFirstPhaseEventChange ;
+    tx:verification "Run qa/workflow_lifecycle_first_event.py on disposable SQLite and local workerd. Compare the two sequence receipts and handoff notifications. Check restart replay, wrong actor, stale revision, wrong sequence, and ordinary claim denial." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py> ;
+    tx:workItem "workflow-handoffs-2a" .
