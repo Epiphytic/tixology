@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/native-pool"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "integrations/native-pool"))
 import detached_reassignment as recovery
 
 
@@ -128,13 +130,43 @@ class Recovery(unittest.TestCase):
     def test_five_builder_roster(self):
         self.exercise_isolated_recovery(6)
 
-    def test_held_recovery_requires_immutable_receipt_and_exact_terminal_rows(self):
+    def test_held_recovery_starts_staged_worker_loop_with_exact_evidence(self):
         self.exercise_isolated_recovery(6, held=True)
 
     def test_held_recovery_fences_lost_receipt_after_reservations(self):
         self.exercise_isolated_recovery(6, held=True, lose_receipt=True)
 
-    def exercise_isolated_recovery(self, destination_number, *, held=False, lose_receipt=False):
+    def test_held_recovery_refuses_loop_created_after_absence_check(self):
+        self.exercise_isolated_recovery(6, held=True, loop_conflict=True)
+
+    def test_operator_check_does_not_create_guardian_lock(self):
+        args = ["detached_reassignment.py", "--check"]
+        for name in ("original-slot", "destination-slot", "successor-slot", "revision", "generation",
+                     "original-head", "successor-generation", "successor-owner", "successor-claim",
+                     "operation", "successor-head"):
+            args.extend([f"--{name}", "1"])
+        guardian = SimpleNamespace(root=self.root, DETACHED_REASSIGNMENT_FENCE=recovery.RESERVATION)
+        lock = self.root / "guardian.lock"
+        with (
+            unittest.mock.patch.dict(sys.modules, guardian=guardian),
+            unittest.mock.patch.object(sys, "argv", args),
+            unittest.mock.patch.object(recovery, "recover", return_value={}) as check,
+            unittest.mock.patch("sys.stderr"),
+            unittest.mock.patch("sys.stdout"),
+        ):
+            with self.assertRaises(SystemExit) as refused:
+                recovery.main()
+            self.assertEqual(refused.exception.code, 1)
+            check.assert_not_called()
+            self.assertFalse(lock.exists())
+            lock.write_bytes(b"fixture lock")
+            recovery.main()
+            check.assert_called_once()
+            self.assertTrue(check.call_args.args[1].check)
+        self.assertEqual(lock.read_bytes(), b"fixture lock")
+
+    def exercise_isolated_recovery(self, destination_number, *, held=False, lose_receipt=False,
+                                   loop_conflict=False):
         guardian = Mock()
         guardian.builder_numbers = None
         if destination_number == 6:
@@ -157,6 +189,7 @@ class Recovery(unittest.TestCase):
         ], check=True)
         state = destination / "activity-state"
         state.mkdir(mode=0o700)
+        loop = destination / "loop"
         self.old.update(supervisor_pid=123, worktree=str(old_slot / "git"), claim="9" * 64)
         ledger = old_slot / "guardian-slot.json"
         ledger.write_text(json.dumps(self.old))
@@ -213,6 +246,32 @@ class Recovery(unittest.TestCase):
                 return_value=[{"sha256": value} for value in options.terminal_row_sha256],
             ))
             self.enterContext(unittest.mock.patch.object(recovery, "held_checkpoint_matches", return_value=True))
+            scripts = self.root / "staged-agent-turn" / "scripts"
+            shutil.copytree(ROOT / "integrations/agent-turn/scripts", scripts,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+
+            def start_idle(slot, number, identity):
+                with unittest.mock.patch.dict(os.environ, {
+                    recovery.LAUNCH_TOKEN: identity["detached_launch_token"],
+                }, clear=True):
+                    self.assertEqual(recovery.launch_slot(self.root, slot, range(1, 6)), number)
+                # Use the real directory validation, open, and lock. Stop before claim I/O.
+                opened = subprocess.run([
+                    sys.executable, "-IB", "-c", """
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import worker_loop
+
+worker_loop.run_worker = lambda *_: 0
+sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
+""", str(scripts), str(slot / "loop"),
+                ], cwd=self.root, env={}, capture_output=True, text=True, timeout=10)
+                self.assertEqual(opened.returncode, 0, opened.stderr)
+                return 456
+
+            guardian.start_idle.side_effect = start_idle
         with self.assertRaisesRegex(ValueError, "different repository"):
             recovery.recover(guardian, options, 11)
         shutil.rmtree(destination / "work")
@@ -247,6 +306,16 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recovery fences"):
             recovery.recover(guardian, options, 11)
         guardian.expiry.retired.return_value = True
+        loop.mkdir(mode=0o700)
+        (loop / "sentinel").write_text("pre-existing state")
+        for check in (True, False):
+            options.check = check
+            with self.assertRaisesRegex(ValueError, "recovery fences"):
+                recovery.recover(guardian, options, 11)
+        options.check = True
+        self.assertEqual((loop / "sentinel").read_text(), "pre-existing state")
+        (loop / "sentinel").unlink()
+        loop.rmdir()
         for busy in (destination / "supervisor.pid", old_slot / "coordinator-reservation.json",
                      destination / "coordinator-reservation.json"):
             busy.write_text("789")
@@ -301,27 +370,61 @@ class Recovery(unittest.TestCase):
             with unittest.mock.patch.object(recovery, "held_checkpoint_matches", return_value=False):
                 with self.assertRaisesRegex(ValueError, "successor release"):
                     recovery.recover(guardian, options, 11)
+            options.check = False
+            for field, invalid, error in (
+                ("generation", "0" * 64, "generation or operation"),
+                ("operation", "f" * 64 + "\n", "generation or operation"),
+                ("successor_claim", "0" * 64, "successor release"),
+                ("successor_generation", "0" * 64, "successor release"),
+                ("successor_owner", "0" * 64, "successor enrollment"),
+                ("successor_next_owner", "0" * 64, "successor release"),
+            ):
+                with self.subTest(field=field), unittest.mock.patch.object(options, field, invalid):
+                    with self.assertRaisesRegex(ValueError, error):
+                        recovery.recover(guardian, options, 11)
+                    self.assertFalse(os.path.lexists(loop))
+            options.check = True
             guardian.start_idle.assert_not_called()
             self.assertFalse((old_slot / recovery.RESERVATION).exists())
             self.assertFalse((destination / recovery.RESERVATION).exists())
         recovery.recover(guardian, options, 11)
         guardian.start_idle.assert_not_called()
+        self.assertFalse(os.path.lexists(loop))
+        self.assertFalse((destination / recovery.ADMISSION).exists())
         options.check = False
-        if lose_receipt:
+        if loop_conflict:
+            def keeper_alive(slot):
+                if (slot / recovery.RESERVATION).exists():
+                    loop.mkdir(mode=0o700)
+                    (loop / "sentinel").write_text("late conflict")
+                return True
+
+            guardian.keeper_alive.side_effect = keeper_alive
+            with self.assertRaises(FileExistsError):
+                recovery.recover(guardian, options, 11)
+            self.assertEqual((loop / "sentinel").read_text(), "late conflict")
+        elif lose_receipt:
             with self.assertRaisesRegex(ValueError, "signed release evidence changed"):
                 recovery.recover(guardian, options, 11)
+            self.assertFalse(os.path.lexists(loop))
+        else:
+            self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
+        if lose_receipt or loop_conflict:
             guardian.start_idle.assert_not_called()
             self.assertEqual((old_slot / recovery.RESERVATION).read_bytes(),
                              (destination / recovery.RESERVATION).read_bytes())
-        else:
-            self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
+            self.assertFalse((destination / recovery.ADMISSION).exists())
         with self.assertRaisesRegex(ValueError, "recovery fences"):
             recovery.recover(guardian, options, 11)
         self.assertEqual([path.read_bytes() for path in preserved], before)
-        if lose_receipt:
+        if lose_receipt or loop_conflict:
             return
         launch_identity = {"public_key": self.old["owner"], "state": str(state)}
         if held:
+            self.assertEqual(stat.S_IMODE(loop.stat().st_mode), 0o700)
+            self.assertEqual(loop.stat().st_uid, os.getuid())
+            self.assertEqual((destination / recovery.ADMISSION).read_bytes(),
+                             (destination / recovery.RESERVATION).read_bytes())
             token = guardian.start_idle.call_args.args[2]["detached_launch_token"]
             launch_identity["detached_launch_token"] = token
         guardian.start_idle.assert_called_once_with(destination, destination_number, launch_identity)
@@ -332,6 +435,8 @@ class Recovery(unittest.TestCase):
             self.assertEqual(reservation["successor_next_owner"], options.successor_next_owner)
             self.assertEqual([row["sha256"] for row in reservation["terminal_activity"]],
                              options.terminal_row_sha256)
+        else:
+            self.assertFalse(os.path.lexists(loop))
 
 
 class Installer(unittest.TestCase):
