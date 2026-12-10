@@ -732,7 +732,7 @@ impl DurableObject for Project {
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
                 if mirror::advance(&storage, mirror_interval).await? {
-                    match tixology_domain::mirror_delivery::due(&db) {
+                    match tixology_domain::mirror_delivery::due(&db, now) {
                         Ok(targets) => {
                             due_targets.replace(targets);
                         }
@@ -1193,6 +1193,10 @@ impl Project {
                     "INSERT INTO tixology_schema(version) VALUES (?)",
                     vec![(MIGRATIONS.len() as i32).into()],
                 )?;
+            }
+            #[cfg(feature = "mirror-fixture")]
+            if tixology_domain::mirror_delivery::installed(&Sqlite(sql)).map_err(database_error)? {
+                sql.exec(tixology_domain::MIRROR_FIXTURE_RETRY_SQL, None)?;
             }
             Ok(())
         })?;

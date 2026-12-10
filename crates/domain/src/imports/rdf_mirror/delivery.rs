@@ -14,6 +14,7 @@ pub struct Target {
     pub branch: String,
     pub generation: String,
     confirmed_sequence: i64,
+    retry_revision: i64,
 }
 
 #[derive(Debug)]
@@ -37,7 +38,7 @@ fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> 
     db.query(sql, args).map_err(|_| Failure::internal())
 }
 
-pub(crate) fn installed(db: &dyn Db) -> Result<bool, Failure> {
+pub fn installed(db: &dyn Db) -> Result<bool, Failure> {
     Ok(!query(
         db,
         "SELECT 1 FROM sqlite_schema WHERE name='rdf_mirror_delivery'",
@@ -46,21 +47,33 @@ pub(crate) fn installed(db: &dyn Db) -> Result<bool, Failure> {
     .is_empty())
 }
 
+pub fn retry_installed(db: &dyn Db) -> Result<bool, Failure> {
+    Ok(!query(
+        db,
+        "SELECT 1 FROM sqlite_schema WHERE name='rdf_mirror_retry'",
+        &[],
+    )?
+    .is_empty())
+}
+
 /// Discover pending bindings without loading any graph bytes.
-pub fn due(db: &dyn Db) -> Result<Vec<Target>, Failure> {
-    if !installed(db)? {
+pub fn due(db: &dyn Db, now: i64) -> Result<Vec<Target>, Failure> {
+    if !retry_installed(db)? {
         return Ok(Vec::new());
     }
     query(
         db,
         "SELECT b.scope,b.repository,b.branch,e.event_id AS generation,
-                coalesce(d.confirmed_sequence,-1) AS confirmed_sequence
+                coalesce(d.confirmed_sequence,-1) AS confirmed_sequence,
+                coalesce(r.revision,0) AS retry_revision
          FROM rdf_mirror_bindings b
          JOIN rdf_mirror_events e ON e.scope=b.scope AND e.sequence=0
          LEFT JOIN rdf_mirror_delivery d ON d.scope=b.scope
+         LEFT JOIN rdf_mirror_retry r ON r.scope=b.scope
          WHERE coalesce(d.diverged,0)=0 AND b.last_sequence>coalesce(d.confirmed_sequence,-1)
+           AND (r.retry_at IS NULL OR r.retry_at<=?1)
          ORDER BY b.scope",
-        &[],
+        &[json!(now)],
     )?
     .into_iter()
     .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
@@ -71,17 +84,65 @@ pub fn due(db: &dyn Db) -> Result<Vec<Target>, Failure> {
 pub fn refresh(db: &dyn Db, target: &Target) -> Result<Option<Target>, Failure> {
     query(
         db,
-        "SELECT b.scope,b.repository,b.branch,e.event_id AS generation,d.confirmed_sequence
+        "SELECT b.scope,b.repository,b.branch,e.event_id AS generation,d.confirmed_sequence,
+                coalesce(r.revision,0) AS retry_revision
          FROM rdf_mirror_bindings b
          JOIN rdf_mirror_events e ON e.scope=b.scope AND e.sequence=0
          JOIN rdf_mirror_delivery d ON d.scope=b.scope
+         LEFT JOIN rdf_mirror_retry r ON r.scope=b.scope
          WHERE b.scope=?1 AND e.event_id=?2 AND d.diverged=0
-           AND b.last_sequence>d.confirmed_sequence",
+           AND b.last_sequence>d.confirmed_sequence AND r.retry_at IS NULL",
         &[json!(target.scope), json!(target.generation)],
     )?
     .pop()
     .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
     .transpose()
+}
+
+/// Record a fixed diagnostic for the current attempt. Concurrent success or
+/// an operator retry invalidates failure observations from older attempts.
+pub fn record_failure(
+    db: &dyn Db,
+    target: &Target,
+    reason: &'static str,
+    now: i64,
+) -> Result<(), Failure> {
+    query(
+        db,
+        "INSERT INTO rdf_mirror_retry(scope,revision,failures,retry_at,last_error)
+         SELECT e.scope,1,1,?5+2,?4
+         FROM rdf_mirror_events e
+         LEFT JOIN rdf_mirror_delivery d ON d.scope=e.scope
+         LEFT JOIN rdf_mirror_retry r ON r.scope=e.scope
+         WHERE e.scope=?1 AND e.sequence=0 AND e.event_id=?2
+           AND coalesce(d.confirmed_sequence,-1)=?3 AND coalesce(r.revision,0)=?6
+         ON CONFLICT(scope) DO UPDATE SET revision=revision+1,
+           failures=min(failures+1,9), retry_at=?5+min(2 << failures,300), last_error=?4",
+        &[
+            json!(target.scope),
+            json!(target.generation),
+            json!(target.confirmed_sequence),
+            json!(reason),
+            json!(now),
+            json!(target.retry_revision),
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn clear_retry(db: &dyn Db, scope: &str) -> Result<(), Failure> {
+    query(
+        db,
+        "INSERT INTO rdf_mirror_retry(scope,revision,failures) VALUES (?1,1,0)
+         ON CONFLICT(scope) DO UPDATE SET revision=revision+1,failures=0,retry_at=NULL,last_error=NULL",
+        &[json!(scope)],
+    )?;
+    Ok(())
+}
+
+fn defer(db: &dyn Db, target: &Target, reason: &'static str, now: i64) -> Result<Step, Failure> {
+    record_failure(db, target, reason, now)?;
+    Ok(Step::Stalled(reason))
 }
 
 fn binding(db: &dyn Db, target: &Target) -> Result<Option<Binding>, Failure> {
@@ -126,6 +187,19 @@ pub fn prepare(
     let Some(binding) = binding(db, target)? else {
         return Ok(Step::Skip);
     };
+    let retry = query(
+        db,
+        "SELECT revision FROM rdf_mirror_retry WHERE scope=?1",
+        &[json!(target.scope)],
+    )?;
+    if retry
+        .first()
+        .and_then(|row| row["revision"].as_i64())
+        .unwrap_or(0)
+        != target.retry_revision
+    {
+        return Ok(Step::Skip);
+    }
     query(
         db,
         "INSERT INTO rdf_mirror_delivery(scope,confirmed_sha) VALUES (?1,?2) ON CONFLICT DO NOTHING",
@@ -182,9 +256,7 @@ pub fn prepare(
     };
     let operation = Operation::new(db, &request, project, now.saturating_mul(1_000_000));
     if !operation.mirror_scope_authorized(&binding.publishing_actor, &target.scope)? {
-        return Ok(Step::Stalled(
-            "publishing actor lost mirror scope authority",
-        ));
+        return defer(db, target, "scope_authority_missing", now);
     }
     let event = query(db,
         "SELECT event_id,operation,accepted_by FROM rdf_mirror_events WHERE scope=?1 AND sequence=?2",
@@ -202,7 +274,7 @@ pub fn prepare(
         let snapshot: Snapshot = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         charge += snapshot.charge();
         if charge > MAX_DELIVERY_EVENT_BYTES {
-            return Ok(Step::Stalled("queued event exceeds mutation size limit"));
+            return defer(db, target, "event_limit_exceeded", now);
         }
         let path = source_path(&snapshot);
         let remove = snapshot.withdrawn == 1 || event["operation"] == "delete";
@@ -236,20 +308,22 @@ pub fn prepare(
         let document = if let Some(version) = snapshot.staged_version {
             match operation.load_rdf_publication(&snapshot.destination, &snapshot.source, version) {
                 Ok(document) => document,
-                Err(_) => return Ok(Step::Stalled("queued staged snapshot unavailable")),
+                Err(_) => return defer(db, target, "snapshot_unavailable", now),
             }
         } else {
             let Some(document) = snapshot.inline_turtle else {
-                return Ok(Step::Stalled("queued inline snapshot unavailable"));
+                return defer(db, target, "snapshot_unavailable", now);
             };
             document
         };
-        if !operation.mirror_snapshot_readable(
+        match operation.mirror_snapshot_readable(
             &binding.publishing_actor,
             &snapshot.destination,
             &document,
-        )? {
-            return Ok(Step::Stalled("queued snapshot read denied"));
+        ) {
+            Ok(true) => {}
+            Ok(false) => return defer(db, target, "snapshot_read_denied", now),
+            Err(_) => return defer(db, target, "snapshot_unavailable", now),
         }
         let digest = format!("{:x}", Sha256::digest(document.as_bytes()));
         revisions.push(json!({
@@ -314,6 +388,7 @@ pub fn confirm(db: &dyn Db, target: &Target, sequence: i64, sha: &str) -> Result
     if changed.is_empty() {
         return Ok(());
     }
+    clear_retry(db, &target.scope)?;
 
     let args = &[json!(target.scope), json!(sequence), json!(EVENT_CHARGE)];
     // Keep the newest presence marker while its file is in the confirmed

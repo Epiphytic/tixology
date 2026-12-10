@@ -287,6 +287,19 @@ impl RdfRetrievalPage {
 }
 
 #[derive(Subcommand)]
+enum MirrorCommand {
+    /// Read the RDF mirror state for a scope
+    Status { scope: String },
+    /// Request another attempt for the selected RDF mirror generation
+    Retry {
+        scope: String,
+        /// Generation from mirror status
+        #[arg(value_parser = execution_trace::hex_id::<64>)]
+        generation: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     #[command(hide = true)]
     ActivityWatchFiles {
@@ -395,6 +408,9 @@ enum Command {
         #[command(flatten)]
         page: RdfRetrievalPage,
     },
+    /// Inspect or retry RDF mirrors
+    #[command(subcommand)]
+    Mirror(MirrorCommand),
     /// Import a source file (- for standard input) at a hierarchy path
     Import {
         #[arg(value_parser = ["turtle", "beads"])]
@@ -950,6 +966,21 @@ impl Command {
                     "citation_predicates":citation_predicates,
                 }),
             ),
+            Self::Mirror(MirrorCommand::Status { scope }) => {
+                if scope != "/" {
+                    validate_path(&scope)?;
+                }
+                Request::post("/imports/rdf-mirror/status", json!({"scope": scope}))
+            }
+            Self::Mirror(MirrorCommand::Retry { scope, generation }) => {
+                if scope != "/" {
+                    validate_path(&scope)?;
+                }
+                Request::post(
+                    "/imports/rdf-mirror/retry",
+                    json!({"scope": scope, "generation": generation}),
+                )
+            }
             Self::Import { .. } => {
                 unreachable!("imports are prepared before selecting credentials")
             }

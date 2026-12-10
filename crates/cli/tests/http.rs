@@ -305,6 +305,38 @@ fn public_key_needs_no_server() {
 }
 
 #[test]
+fn mirror_commands_sign_project_requests() {
+    let status = exchange(
+        &["mirror", "status", "/"],
+        b"",
+        "POST /projects/sample/imports/rdf-mirror/status HTTP/1.1",
+        br#"{"scope":"/"}"#,
+        OK,
+    );
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert_eq!(status.stdout, b"{\"ok\":true}\n");
+
+    let generation = "7".repeat(64);
+    let retry = exchange(
+        &["mirror", "retry", "/spec/repository/", &generation],
+        b"",
+        "POST /projects/sample/imports/rdf-mirror/retry HTTP/1.1",
+        format!(r#"{{"generation":"{generation}","scope":"/spec/repository/"}}"#).as_bytes(),
+        OK,
+    );
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_eq!(retry.stdout, b"{\"ok\":true}\n");
+}
+
+#[test]
 fn request_signs_exact_payload_and_query() {
     let body = b"{ \"x\" :1 }\n";
     let output = exchange(

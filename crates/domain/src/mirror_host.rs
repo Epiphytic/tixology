@@ -11,6 +11,18 @@ pub const INTERVAL_SECONDS: i64 = 60;
 pub const MAX_EVENTS_PER_PASS: usize = 8;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
+pub const CREDENTIALS_DENIED: &str = "credentials_denied";
+pub const REMOTE_UNAVAILABLE: &str = "remote_unavailable";
+
+pub fn http_failure(status: u16, rate_limit_remaining: Option<&str>) -> &'static str {
+    match status {
+        429 => "rate_limited",
+        403 if rate_limit_remaining == Some("0") => "rate_limited",
+        401 | 403 => CREDENTIALS_DENIED,
+        _ => REMOTE_UNAVAILABLE,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Credential {

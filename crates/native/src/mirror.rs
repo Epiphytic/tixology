@@ -5,7 +5,7 @@ use serde_json::Value;
 use tixology_domain::{
     mirror_delivery::{self, Step, Target},
     mirror_github::{head_request, parse_commit, parse_head},
-    mirror_host::{self, Credential},
+    mirror_host::{self, CREDENTIALS_DENIED, Credential, REMOTE_UNAVAILABLE},
 };
 
 use crate::store::Store;
@@ -84,7 +84,11 @@ impl Delivery {
     }
 
     async fn deliver(&self, store: &Store, project: &str) {
-        let Some(targets) = transaction(store, project, true, mirror_delivery::due).await else {
+        let Some(targets) = transaction(store, project, true, |db| {
+            mirror_delivery::due(db, crate::unix_seconds())
+        })
+        .await
+        else {
             return;
         };
         for target in targets {
@@ -95,6 +99,7 @@ impl Delivery {
             else {
                 continue;
             };
+            let mut target = Arc::new(target);
             let keychain_token;
             let token = if let Some(alias) = credential.alias.clone() {
                 match tokio::task::spawn_blocking(move || keychain::load(&alias)).await {
@@ -103,7 +108,7 @@ impl Delivery {
                         &keychain_token
                     }
                     _ => {
-                        eprintln!("GitHub mirror keychain credential unavailable");
+                        record_failure(store, project, target, CREDENTIALS_DENIED).await;
                         continue;
                     }
                 }
@@ -112,7 +117,6 @@ impl Delivery {
             } else {
                 continue;
             };
-            let mut target = Arc::new(target);
             for _ in 0..mirror_host::MAX_EVENTS_PER_PASS {
                 let Some(next) = self
                     .advance(store, project, credential, token, target)
@@ -133,14 +137,19 @@ impl Delivery {
         token: &str,
         target: Arc<Target>,
     ) -> Option<Target> {
-        let Some(head) = self
-            .request(token, &head_request(&target.repository, &target.branch))
+        let head = match self
+            .request(
+                token,
+                &head_request(&target.repository, &target.branch),
+                parse_head,
+            )
             .await
-            .as_ref()
-            .and_then(parse_head)
-        else {
-            eprintln!("GitHub mirror head query failed");
-            return None;
+        {
+            Ok(head) => head,
+            Err(reason) => {
+                record_failure(store, project, target, reason).await;
+                return None;
+            }
         };
         let preparing = Arc::clone(&target);
         let project_id = project.to_owned();
@@ -169,14 +178,12 @@ impl Delivery {
             }
             Step::Advanced => None,
             Step::Send { sequence, request } => {
-                let Some(sha) = self
-                    .request(token, &request)
-                    .await
-                    .as_ref()
-                    .and_then(parse_commit)
-                else {
-                    eprintln!("GitHub mirror commit result unavailable");
-                    return None;
+                let sha = match self.request(token, &request, parse_commit).await {
+                    Ok(sha) => sha,
+                    Err(reason) => {
+                        record_failure(store, project, target, reason).await;
+                        return None;
+                    }
                 };
                 Some((sequence, sha))
             }
@@ -191,7 +198,12 @@ impl Delivery {
         .flatten()
     }
 
-    async fn request(&self, token: &str, body: &Value) -> Option<Value> {
+    async fn request<T>(
+        &self,
+        token: &str,
+        body: &Value,
+        parse: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<T, &'static str> {
         let mut response = self
             .client
             .post(&self.endpoint)
@@ -201,19 +213,35 @@ impl Delivery {
             .body(body.to_string())
             .send()
             .await
-            .ok()?;
+            .map_err(|_| REMOTE_UNAVAILABLE)?;
         if !response.status().is_success() {
-            return None;
+            let remaining = response
+                .headers()
+                .get("X-RateLimit-Remaining")
+                .and_then(|value| value.to_str().ok());
+            return Err(mirror_host::http_failure(
+                response.status().as_u16(),
+                remaining,
+            ));
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
+        while let Some(chunk) = response.chunk().await.map_err(|_| REMOTE_UNAVAILABLE)? {
             if chunk.len() > mirror_host::MAX_RESPONSE_BYTES - bytes.len() {
-                return None;
+                return Err(REMOTE_UNAVAILABLE);
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).ok()
+        let response = serde_json::from_slice(&bytes).map_err(|_| REMOTE_UNAVAILABLE)?;
+        parse(&response).ok_or(REMOTE_UNAVAILABLE)
     }
+}
+
+async fn record_failure(store: &Store, project: &str, target: Arc<Target>, reason: &'static str) {
+    eprintln!("GitHub mirror delivery failed: {reason}");
+    transaction(store, project, false, move |db| {
+        mirror_delivery::record_failure(db, &target, reason, crate::unix_seconds())
+    })
+    .await;
 }
 
 async fn transaction<T: Send + 'static>(

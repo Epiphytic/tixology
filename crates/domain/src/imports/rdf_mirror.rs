@@ -66,6 +66,13 @@ struct Scope {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Retry {
+    scope: String,
+    generation: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Delete {
     destination: String,
     source: String,
@@ -364,6 +371,95 @@ impl Operation<'_> {
             &[json!(input.scope), ended["last_sequence"].clone()],
         )?;
         Ok(json!({"scope":input.scope,"unbound":true}))
+    }
+
+    fn mirror_operations_binding(&self, scope: &str) -> Result<(Binding, Value), Failure> {
+        self.require_mirror_scope(scope)?;
+        let binding = self.mirror_binding(scope)?;
+        if self.req.principal != binding.publishing_actor {
+            return Err(Failure::forbidden());
+        }
+        let baseline = self
+            .query(
+                "SELECT event_id,sequence FROM rdf_mirror_events WHERE scope=?1 AND sequence=0",
+                &[json!(scope)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        Ok((binding, baseline))
+    }
+
+    pub(crate) fn rdf_mirror_status(&self) -> Result<Value, Failure> {
+        let input: Scope = self.parse()?;
+        let (binding, baseline) = self.mirror_operations_binding(&input.scope)?;
+        let installed = delivery::installed(self.db)?;
+        let retry_available = installed && delivery::retry_installed(self.db)?;
+        let checkpoint = if installed {
+            self.query(
+                "SELECT confirmed_sequence,confirmed_sha,diverged,suspect_sha
+                 FROM rdf_mirror_delivery WHERE scope=?1",
+                &[json!(input.scope)],
+            )?
+            .pop()
+        } else {
+            None
+        };
+        let checkpoint = checkpoint.as_ref().unwrap_or(&Value::Null);
+        let retry = if retry_available {
+            self.query(
+                "SELECT retry_at,last_error FROM rdf_mirror_retry WHERE scope=?1",
+                &[json!(input.scope)],
+            )?
+            .pop()
+            .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        let confirmed = checkpoint["confirmed_sequence"].as_i64().unwrap_or(-1);
+        let state = if !retry_available {
+            "disabled"
+        } else if checkpoint["diverged"] == 1 {
+            "diverged"
+        } else if !checkpoint["suspect_sha"].is_null() {
+            "checking_branch"
+        } else if !retry["last_error"].is_null() {
+            "retrying"
+        } else if binding.last_sequence == confirmed {
+            "current"
+        } else {
+            "pending"
+        };
+        let mut response = binding.response(self.previous_mirror_coverage_ended(&input.scope)?);
+        response["generation"] = baseline["event_id"].clone();
+        response["baseline_sequence"] = baseline["sequence"].clone();
+        response["confirmed_sequence"] = json!(confirmed);
+        response["confirmed_sha"] = if confirmed >= 0 {
+            checkpoint["confirmed_sha"].clone()
+        } else {
+            Value::Null
+        };
+        response["backlog"] = json!(binding.last_sequence - confirmed);
+        response["delivery"] = json!(state);
+        response["last_error"] = retry["last_error"].clone();
+        response["retry_at"] = retry["retry_at"].clone();
+        Ok(response)
+    }
+
+    pub(crate) fn retry_rdf_mirror(&self) -> Result<Value, Failure> {
+        let input: Retry = self.parse()?;
+        let (_, baseline) = self.mirror_operations_binding(&input.scope)?;
+        if baseline["event_id"] != input.generation {
+            return Err(Failure::new(409, "mirror binding generation changed"));
+        }
+        if !delivery::retry_installed(self.db)? {
+            return Err(Failure::new(409, "mirror delivery is disabled"));
+        }
+        self.query(
+            "UPDATE rdf_mirror_delivery SET diverged=0,suspect_sha=NULL WHERE scope=?1",
+            &[json!(input.scope)],
+        )?;
+        delivery::clear_retry(self.db, &input.scope)?;
+        Ok(json!({"scope": input.scope, "generation": input.generation, "retry": true}))
     }
 
     pub(crate) fn pending_rdf_mirror(&self) -> Result<Value, Failure> {

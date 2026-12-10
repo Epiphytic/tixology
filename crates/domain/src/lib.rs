@@ -124,6 +124,9 @@ const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_tas
 #[cfg(feature = "mirror-fixture")]
 pub const MIRROR_FIXTURE_SQL: &str =
     include_str!("../../../migrations/provisional/rdf_mirror_delivery_fixture.sql");
+#[cfg(feature = "mirror-fixture")]
+pub const MIRROR_FIXTURE_RETRY_SQL: &str =
+    include_str!("../../../migrations/provisional/rdf_mirror_retry_fixture.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
@@ -896,12 +899,17 @@ fn dispatch_with_context(
                 .pending_rdf_mirror()
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["imports", "rdf-mirror", "status"]) if req.route == path => {
+            return operation
+                .rdf_mirror_status()
+                .map(|body| Reply { status: 200, body });
+        }
         (
             "POST",
             [
                 "imports",
                 "rdf-mirror",
-                "authority" | "bind" | "unbind" | "delete",
+                "authority" | "bind" | "unbind" | "delete" | "retry",
             ],
         ) if req.route == path => false,
         ("POST", ["imports"] | ["search", "rebuild"] | ["nodes", _, "external-references"]) => {
@@ -959,6 +967,7 @@ fn dispatch_with_context(
         ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
         ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
         ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),
+        ["imports", "rdf-mirror", "retry"] => operation.retry_rdf_mirror(),
         ["imports", "rdf-mirror", "delete"] => operation.delete_rdf_source(),
         ["imports", "rdf-stage", "checksum", "backfill"] => operation.backfill_rdf_checksum(),
         ["imports", "rdf-stage"] => operation.begin_rdf_stage(),
