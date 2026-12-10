@@ -55,6 +55,32 @@ impl Query {
     }
 }
 
+/// Convert the authoritative grant prefixes into disjoint SQLite BINARY
+/// ranges. Every forest branch has a terminal slash (ASCII 0x2f).
+fn read_ranges(mut branches: Vec<String>) -> Result<Vec<[String; 2]>, Failure> {
+    const MAX_SCOPES: usize = 256;
+    branches.sort_unstable();
+    let mut ranges: Vec<[String; 2]> = Vec::new();
+    for lower in branches {
+        let prefix = lower.strip_suffix('/').ok_or_else(Failure::internal)?;
+        if ranges
+            .last()
+            .is_some_and(|range| lower.starts_with(&range[0]))
+        {
+            continue;
+        }
+        if ranges.len() == MAX_SCOPES {
+            return Err(Failure::new(
+                429,
+                "RDF neighborhood read scope exceeds its limit",
+            ));
+        }
+        let upper = format!("{prefix}0");
+        ranges.push([lower, upper]);
+    }
+    Ok(ranges)
+}
+
 /// Results contain only statements readable under the current scope.
 /// Neighbors are local RDF entities reached by those statements through the
 /// requested direction and predicates. Literal and external references remain
@@ -155,6 +181,26 @@ fn digest(entities: &[Entity]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authorization_ranges_are_disjoint_and_exclude_lexical_siblings() {
+        let branches = read_ranges(vec![
+            "/task/readable/sibling/".into(),
+            "/spec/".into(),
+            "/task/readable/".into(),
+            "/task/readable/child/".into(),
+            "/spec/".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            branches,
+            [["/spec/", "/spec0"], ["/task/readable/", "/task/readable0"],]
+        );
+        let root = read_ranges(vec!["/task/readable/".into(), "/".into()]).unwrap();
+        assert_eq!(root, [["/", "0"]]);
+        assert!(read_ranges(Vec::new()).unwrap().is_empty());
+        assert!(read_ranges(vec!["/task/missing-trailing-slash".into()]).is_err());
+    }
 
     #[test]
     fn neighborhood_query_normalizes_predicates_and_enforces_requested_bounds() {
