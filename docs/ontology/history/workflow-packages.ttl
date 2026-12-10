@@ -3357,7 +3357,9 @@ tx:history tx:includes tx:workflowStagedApprovalAttemptStorageChange .
 
 tx:workflowStagedApprovalAttemptStorageChange a tx:PullRequest ;
     tx:number 227 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e ;
+    tx:mergedAt "2026-12-10T09:16:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/227> ;
     rdfs:label "feat(workflow): preserve staged approvals by artifact attempt" ;
     rdfs:comment "The draft product revision is cabfbea6821109c01ce717f81648f2440073d19c. Its exact base is a367451e6349f19122290b3be350b396c74deee2, the PR 226 merge. This entry records the changes to both repository ontology graphs.",
@@ -3374,7 +3376,7 @@ tx:workflowStagedApprovalAttemptStorageChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:follows tx:workflowStagedTerminalCloseoutChange,
         tx:exactClaimBindingChange ;
-    tx:verification "The local record w2a-changed-head-schema69-testing-receipt.md, dated 2026-12-10T09:05:25Z, gives the build commands, tool versions and SHA-256 hashes. The five changed product files match its hashes. The signed predecessor build was e5cb13909db1f53b502bb75c0942f1016ed27540 at schema 68. The intervening PR 225 merge changed no host code or migrations.",
+    tx:verification "The local record w2a-changed-head-schema69-testing-receipt.md, dated 2026-12-10T09:05:25Z, gives the build commands, tool versions and SHA-256 hashes. The five changed product files match its hashes. The signed predecessor build was e5cb13909db1f53b502bb75c0942f1016ed27540 at schema 68. The intervening PR 225 and PR 226 merges changed no service host code or migrations.",
         "The recorded local runs passed two SQLite migration tests, 14 working-role schema tests and 65 integration storage tests. The deterministic regression failed on schema 68 because the artifact key was absent. The signed rollback probe returned HTTP 200 on each predecessor host, where the test expected HTTP 500.",
         "On native SQLite and local workerd, a trigger name collision after the approval copy returned HTTP 500. The schema, ledger and recorded evidence stayed at schema 68. Both hosts upgraded on retry. Both replayed the exact approval, claim, merge and closeout receipts from terminal schema 68 stores and after restart on fresh schema 69 stores. They kept grant lineage, request keys, notifications and dependent readiness.",
         "Both hosts also upgraded a tix in integrating from schema 68 to schema 69. The signed approval and claim replays returned the original bytes. A failed merge notification rolled back reconciliation. After restart, the same merge request succeeded.",

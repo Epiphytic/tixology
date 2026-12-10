@@ -3,6 +3,47 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:nativePoolDetachedReassignmentFenceRecheckChange .
+
+tx:nativePoolDetachedReassignmentFenceRecheckChange a tx:PullRequest ;
+    tx:number 229 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/229> ;
+    rdfs:label "fix(pool): recheck detached reassignment fences before launch" ;
+    rdfs:comment "The product revision is 8e41cf2e422dd82b7f73aed3f7d711360f1ee69a. Its exact base is 16edecb73cc8ceeb21d42d9614a3e62c20f1991e. This entry also records the edits to both repository ontology graphs.",
+        "Review and held recovery check the retained journals, applicable activity proof, signed release and local slot evidence during preflight. After both exclusive reservations, they check the same evidence again. They compare both reservation records before they create the destination loop directory. If a signed status shows a distinct live claim during preflight, the command stops before reservation. If the status shows the claim after reservation, the command stops before admission and launch. The two reservations stay in place. A repeat cannot start a second host. The retained binding, active marker, guardian ledger and outbox stay intact.",
+        "Signed incident turn 2273 records the original Slot 1 signer readback. The read-only snapshot has four pending rows and zero overflow. The row hashes match the retained rows. Under generation 62829970, the complete signed page has ten events. Row 5894 has one accepted event, fb57d783219822600cafc0ec17e106cc, after a lost response. Rows 5895 and 5896 are Git command actions. Row 5897 is a run_end action. All three have disposition action_stale_claim. Their event IDs are absent from the complete page.",
+        "A separate signed read under the original signer gives the requeued view for generation 0c6f2aac. Its owner, generation, claim ID, revision, artifact head, tix and operation match the immutable submit. The completion receipt for the QA196 fixture is from Slot 4 under generation da1ea0d2.",
+        "The separate Slot 1 claim under generation 3099de08 was live at the signed readback and retains custody. Its settlement must be verified before idle recovery. The conflicting local generation records still require reconciliation. The causes of the two clean Codex exits and the actual idle reattachment remain open. A later signed owner decision is necessary for reattachment." ;
+    tx:affects tx:boundHostActivity,
+        tx:recoverExpiredReassignedNativeCheckout,
+        tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor,
+        tx:repositoryOntologies,
+        tx:taskActionEvidence ;
+    tx:evidence commit:8e41cf2e422dd82b7f73aed3f7d711360f1ee69a,
+        commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2272> ;
+    tx:follows tx:nativePoolReviewedReassignmentLoopInitializationChange,
+        tx:nativePoolSlot1Qa196RetainedCustodyEvidence ;
+    tx:verification "The local slot1-qa196-reattach-qualification.jsonl log records a regression failure before the fix. The fixture reached launch after a distinct claim appeared. The corrected fixture checks preflight in both check and launch modes and a claim that first appears after reservation. It compares the retained files byte for byte and verifies that a repeat stops.",
+        "Signed fixtures on disposable SQLite and local workerd simulate a lost reply after commit and change the claim generation. Exact retry recovers the accepted result with one server effect. New attempts for the three stale actions return action_stale_claim. Registration under a different generation returns action_registration_conflict for the same run. The complete signed page and both later claim statuses stay the same. A repeat flush sends no terminal rows and leaves the outbox bytes intact.",
+        "The recorded SQLite run had 62 tests and one skip. The recorded local workerd run passed all 17 tests. The archive manifest qa196-four-row-custody-provenance-0913.json gives the hashes of the original signer readbacks and signed turn 2273." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L131-L137>,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L461-L525>,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L647-L721> ;
+    tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" .
+
+tx:recheckNativePoolDetachedReassignmentBeforeLaunch a tx:Decision ;
+    rdfs:label "Check detached reassignment evidence again before launch" ;
+    rdfs:comment "Check the ordinary journal settlement and the applicable activity proof after both reservations. Read the signed release evidence and local slot records again. If a check fails, keep the retained work and both reservations. Stop before launch." ;
+    tx:affects tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L497-L508>,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L461-L525> ;
+    tx:recordedIn tx:nativePoolDetachedReassignmentFenceRecheckChange .
+
 tx:history tx:includes tx:hourlyHeldProviderAliasActivityChange .
 
 tx:hourlyHeldProviderAliasActivityChange a tx:PullRequest ;
@@ -173,7 +214,8 @@ tx:nativePoolSlot1Qa196RetainedCustodyEvidence a tx:PullRequest ;
     rdfs:comment "PR 208 preserves the incident report from the signed Slot 1 handoff. The report in content commit 9e32e0e06c464a893802b6854e7f9c852136b4d7 matches the report in archive commit 41c5f2bdb79d5d0485b1904b4aa894ae604ce8b0 byte for byte. Signed incident update 2238 records the custody checks.",
         "QA196 updates 2185, 2188 and 2191 record Slot 1 assignment under generation 62829970, the repeated host exit and the approved fixture recovery. Signed updates 2197 and 2198 record the correction and completion of QA196 in Slot 4 under generation da1ea0d2. The retained Slot 1 checkpoint under generation 0c6f2aac contains commit 26e373c9e52c22af776a0ae8705442bc1218dd27. QA196 update 2191 identifies that commit as the prior fixture artifact.",
         "Incident update 2224 records the change of both live slot markers to incident generation e1441f00. Update 2227 records that the guardian kept the incident claim. Coordinator comment 2235 records two clean Codex exits and the end of the guardian retry attempts. The causes of those exits remain open.",
-        "The report was prepared while the incident was claimed. The incident intake records four pending historical activity outbox entries and zero overflow rows. The signed server receipt match for each of the four entries remains open. The slot markers identify the current claim. The signed completion receipt confirms the QA196 fixture result. Both historical generation dispositions, for 62829970 and 0c6f2aac, remain open. An idle reattach requires those dispositions, the four signed receipt matches and signed coordinator authorization. The report gives custody evidence only. Live recovery qualification remains open." ;
+        "The report was prepared while the incident was claimed. At that time the four historical activity dispositions and the separate submit disposition were open. The signed completion receipt confirms the QA196 fixture result. Later signed incident turn 2273 records the four activity dispositions for 62829970 and the separate submit disposition for 0c6f2aac. Live recovery qualification and signed authorization for idle reattachment remain open." ;
+    rdfs:seeAlso tx:nativePoolDetachedReassignmentFenceRecheckChange ;
     tx:affects tx:boundHostActivity,
         tx:recoverExpiredReassignedNativeCheckout,
         tx:repositoryOntologies,
@@ -184,6 +226,7 @@ tx:nativePoolSlot1Qa196RetainedCustodyEvidence a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2223>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2237>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2272>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/qa196-feedback-1796876681/turns?after=2184> ;
     tx:follows tx:nativePoolAutomatedDetachedReviewFeedbackChange,
         tx:rdfMirrorOperationsChange ;
