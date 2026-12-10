@@ -816,6 +816,11 @@ fn dispatch_with_context(
                 .backfill_rdf_neighborhood()
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["imports", "rdf-retrieval", action @ ("find" | "follow" | "explain")])
+            if req.route == path =>
+        {
+            return operation.rdf_retrieval(action).map(|body| Reply { status: 200, body });
+        }
         ("POST", ["imports", "rdf-neighborhood"]) if req.route == path => {
             return operation
                 .rdf_neighborhood()

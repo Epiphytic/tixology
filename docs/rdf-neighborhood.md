@@ -66,3 +66,46 @@ assertions in one visibility partition, can require independent source
 bindings. Existing committed bytes remain readable through the export routes.
 An authorized expected-version replacement within the limit can make an
 over-limit legacy source available to the neighborhood API.
+
+## Find, follow and explain assertions
+
+Use `tix rdf-find` with an absolute IRI or literal text. Text matching ignores
+ASCII letter case. A matching literal returns its named subject. An IRI
+matches a named subject or object. Each result identifies its destination,
+source and version.
+
+```sh
+tix rdf-find 'approval memo'
+tix rdf-follow urn:example:decision --predicate urn:example:cites
+tix rdf-explain urn:example:decision urn:example:status '"Approved"' \
+  --citation-predicate urn:example:cites
+```
+
+Use `--direction incoming` to follow statements that have the IRI as their
+object. The default direction is outgoing. Omit `--predicate` to include all
+predicates. The result includes the RDF subject, predicate and object of each
+statement. The subject and object use N-Triples terms. The predicate uses an
+IRI without angle brackets.
+
+Explain accepts a named subject and an IRI predicate. Supply the object as an
+N-Triples IRI or literal. Explain returns one assertion row for each readable
+source that asserts the statement. Citation rows share its subject and exact
+source version. Repeat `--citation-predicate` to select the predicates that
+link the subject to evidence. The defaults are
+`http://www.w3.org/ns/prov#wasDerivedFrom` and
+`urn:tixology:repo:evidence`. Follow the citation object to read further RDF
+statements about the evidence. Tix makes no requests to citation targets.
+
+Find, follow and explain each return `items`, `cursor`, `complete` and
+`truncated`. Use `--page-size` to set the page size from 1 to 64. If a
+response includes a cursor, repeat the same query with `--cursor`. Restart
+the query if the cursor expires or a source replacement or access change
+changes the result. A continuation uses the initial source set and checks
+current access. The server limits each result to 256 visible rows and
+128 KiB of row data, including a per-row allowance. A result that exceeds
+a limit sets `truncated` to true. A result with `complete` set to false
+has readable sources that still need neighborhood index qualification.
+
+The signed API uses `POST /imports/rdf-retrieval/find`,
+`POST /imports/rdf-retrieval/follow` and
+`POST /imports/rdf-retrieval/explain`.

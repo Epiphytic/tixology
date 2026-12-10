@@ -1117,3 +1117,122 @@ fn signed_rdf_neighborhood_probes_the_same_hidden_candidate_once_across_parents(
         (steps.load(Ordering::Relaxed) + 1) * 1000
     );
 }
+
+#[test]
+fn signed_rdf_retrieval_filters_private_citations_before_paging() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "retrieval-reader",
+            "root-spec",
+            CHILD,
+            DESTINATION,
+            &["read"],
+        ),
+        201,
+    );
+    let decision = "<urn:decision> <urn:status> \"Approved\" .";
+    import(
+        &mut host,
+        "engineering",
+        &format!(
+            "{decision}\n<urn:decision> <urn:cites> <urn:engineering:citation> .\n\
+         <urn:engineering:citation> <urn:label> \"Engineering approval memo\" ."
+        ),
+    );
+    let find = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-retrieval/find",
+        json!({"query":"approval memo","page_size":1}),
+        200,
+    );
+    assert_eq!(find["items"][0]["iri"], "urn:engineering:citation");
+    let follow =
+        json!({"iri":"urn:decision","direction":"outgoing","predicate":"urn:cites","page_size":1});
+    let neighbors = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-retrieval/follow",
+        follow.clone(),
+        200,
+    );
+    assert_eq!(
+        neighbors["items"][0]["object"],
+        "<urn:engineering:citation>"
+    );
+    let explain = json!({"subject":"urn:decision","predicate":"urn:status",
+        "object":"\"Approved\"","citation_predicates":["urn:cites"],"page_size":1});
+    let first = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-retrieval/explain",
+        explain.clone(),
+        200,
+    );
+    assert_eq!(first["items"][0]["kind"], "assertion");
+    assert_eq!(first["items"][0]["source"], "engineering");
+    assert_eq!(first["items"][0]["version"], 1);
+    assert_eq!(first["truncated"], false);
+    let mut next = explain;
+    next["cursor"] = first["cursor"].clone();
+    assert!(next["cursor"].is_string());
+    let last = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-retrieval/explain",
+        next.clone(),
+        200,
+    );
+    assert_eq!(last["items"][0]["kind"], "citation");
+    assert_eq!(last["items"][0]["object"], "<urn:engineering:citation>");
+    assert!(last["cursor"].is_null());
+
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":"/spec/legal/","source":"legal","format":"turtle",
+            "content": format!("{decision}\n<urn:decision> <urn:cites> <urn:legal:citation> .\n\
+                              <urn:legal:citation> <urn:label> \"Legal approval memo\" .")
+        }),
+        200,
+    );
+    assert_eq!(
+        host.invoke(
+            CHILD,
+            "POST",
+            "/imports/rdf-retrieval/find",
+            json!({"query":"approval memo","page_size":1}),
+            200
+        ),
+        find
+    );
+    assert_eq!(
+        host.invoke(CHILD, "POST", "/imports/rdf-retrieval/follow", follow, 200),
+        neighbors
+    );
+    assert_eq!(
+        host.invoke(
+            CHILD,
+            "POST",
+            "/imports/rdf-retrieval/explain",
+            next.clone(),
+            200
+        ),
+        last
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/retrieval-reader/revoke",
+        json!({}),
+        200,
+    );
+    host.invoke(CHILD, "POST", "/imports/rdf-retrieval/explain", next, 409);
+}

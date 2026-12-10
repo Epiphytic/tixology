@@ -1,3 +1,5 @@
+mod retrieval;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -406,14 +408,7 @@ impl Operation<'_> {
             expected,
         } = TraversalRequest::parse(self.parse()?)?;
         let current = read_ranges(self.read_branches()?)?;
-        let mut scope = self.evidence.cloned();
-        if let Some(PoolEvidence::Oidc { groups, .. }) = &mut scope {
-            for values in groups.values_mut() {
-                values.sort_unstable();
-                values.dedup();
-            }
-        }
-        let scope_key = stable_key(&(self.project, self.mechanism, scope))?;
+        let scope_key = self.neighborhood_scope_key()?;
         let query_key = stable_key(&query)?;
         let session = cursor
             .map(|token| self.load_neighborhood_cursor(&token, &scope_key, &query_key))
@@ -497,6 +492,17 @@ impl Operation<'_> {
             response["complete"] = json!(false);
         }
         Ok(response)
+    }
+
+    fn neighborhood_scope_key(&self) -> Result<String, Failure> {
+        let mut scope = self.evidence.cloned();
+        if let Some(PoolEvidence::Oidc { groups, .. }) = &mut scope {
+            for values in groups.values_mut() {
+                values.sort_unstable();
+                values.dedup();
+            }
+        }
+        stable_key(&(self.project, self.mechanism, scope))
     }
 
     fn active_neighborhood_sources(
