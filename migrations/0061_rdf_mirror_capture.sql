@@ -46,6 +46,8 @@ CREATE TABLE rdf_mirror_snapshots (
     FOREIGN KEY (destination, source, staged_version) REFERENCES rdf_publications(destination, source, version),
     CHECK (staged_version IS NULL OR (version = staged_version AND inline_turtle IS NULL))
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX rdf_mirror_latest_source
+    ON rdf_mirror_snapshots(scope, destination, source, sequence DESC);
 CREATE INDEX rdf_mirror_publication_pins ON rdf_mirror_snapshots(destination, source, staged_version)
     WHERE staged_version IS NOT NULL;
 

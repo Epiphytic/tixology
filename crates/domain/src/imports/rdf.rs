@@ -43,7 +43,6 @@ pub(crate) struct PreparedRdf {
     pub(crate) review_paths: BTreeSet<String>,
     pub(crate) read_paths: BTreeSet<String>,
     canonical: String,
-    prior_exists: bool,
 }
 
 impl Operation<'_> {
@@ -57,7 +56,6 @@ impl Operation<'_> {
             check_external_reference_owner(triple.as_ref())?;
         }
         let stored = self.load_import_graph(&edit.destination, &edit.source)?;
-        let prior_exists = stored.is_some();
         let before = stored.map_or_else(String::new, |graph| graph.document);
         let current = read_graph(&before)?;
         let mut terms = HashMap::new();
@@ -82,7 +80,6 @@ impl Operation<'_> {
             review_paths,
             read_paths,
             canonical: serialize(incoming.iter()),
-            prior_exists,
         })
     }
 
@@ -91,16 +88,6 @@ impl Operation<'_> {
         edit: &RdfEdit,
         prepared: PreparedRdf,
     ) -> Result<Value, Failure> {
-        if prepared.prior_exists
-            && equivalent(
-                &read_graph(&prepared.before)?,
-                &read_graph(&prepared.canonical)?,
-            )?
-        {
-            return Ok(json!({
-                "destination":edit.destination,"source":edit.source,"version":edit.expected_version
-            }));
-        }
         self.prune_rdf_head_history()?;
         let version = edit
             .expected_version

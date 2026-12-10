@@ -565,6 +565,33 @@ impl Operation<'_> {
         Ok(active)
     }
 
+    fn interrupt_mirror_if_previously_captured(
+        &self,
+        binding: &Binding,
+        destination: &str,
+        source: &str,
+    ) -> Result<bool, Failure> {
+        let latest = self.query(
+            "SELECT event.operation FROM rdf_mirror_snapshots snapshot
+             JOIN rdf_mirror_events event USING (scope, sequence)
+             WHERE snapshot.scope=?1 AND snapshot.destination=?2 AND snapshot.source=?3
+             ORDER BY snapshot.sequence DESC LIMIT 1",
+            &[json!(binding.scope), json!(destination), json!(source)],
+        )?;
+        let was_captured = latest
+            .first()
+            .is_some_and(|row| row["operation"] != "delete");
+        if was_captured {
+            self.update_mirror_progress(
+                &binding.scope,
+                binding.last_sequence,
+                binding.used_bytes,
+                true,
+            )?;
+        }
+        Ok(was_captured)
+    }
+
     pub(super) fn capture_rdf_mirror_revision(
         &self,
         destination: &str,
@@ -573,6 +600,8 @@ impl Operation<'_> {
         for binding in self.active_mirror_bindings(destination)? {
             if let Some(snapshot) = self.capture_mirror_snapshot(&binding, destination, source)? {
                 self.append_mirror_event(&binding, "upsert", &[snapshot])?;
+            } else {
+                self.interrupt_mirror_if_previously_captured(&binding, destination, source)?;
             }
         }
         Ok(())
@@ -593,6 +622,12 @@ impl Operation<'_> {
                         .or_insert_with(|| (binding, Vec::new()))
                         .1
                         .push(snapshot);
+                } else if self.interrupt_mirror_if_previously_captured(
+                    &binding,
+                    destination,
+                    source,
+                )? {
+                    captures.remove(&binding.scope);
                 }
             }
         }
@@ -650,6 +685,12 @@ impl Operation<'_> {
                 &head.document,
             )? {
                 self.append_mirror_event(&binding, "delete", std::slice::from_ref(&snapshot))?;
+            } else {
+                self.interrupt_mirror_if_previously_captured(
+                    &binding,
+                    &snapshot.destination,
+                    &snapshot.source,
+                )?;
             }
         }
         self.sweep_rdf_index()?;

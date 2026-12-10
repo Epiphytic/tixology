@@ -14,7 +14,7 @@ from time import monotonic
 
 from rdf_revision_index import (
     OPERATOR, PROJECT, ROUTE as STAGE, build_signer, manifest, project_db, signed_post,
-    validate_signed,
+    schema_version, validate_signed,
 )
 from run import native, worker
 
@@ -238,12 +238,125 @@ def exercise(host, state, signer):
             }, status=200 if index < 7 else 429)
 
 
+def exercise_visibility_loss(host, state, signer):
+    publisher = subprocess.check_output(
+        [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET}, text=True,
+    ).strip()
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        capture_baseline(post, publisher)
+        private_graph = {
+            **GRAPH,
+            "format": "turtle",
+            "policy": "trust_import",
+            "content": (
+                f"<urn:subject> <urn:predicate> "
+                f"<urn:tixology:node:{PROJECT.rsplit('/', 1)[1]}:private-node> ."
+            ),
+        }
+        before = pending(post)
+        post("/imports", private_graph)
+        after = pending(post)
+        assert after["coverage"] == "interrupted", after
+        assert after["last_sequence"] == before["last_sequence"]
+        assert after["events"] == before["events"]
+
+
+def exercise_delete_after_visibility_loss(host, state, signer):
+    publisher = subprocess.check_output(
+        [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET}, text=True,
+    ).strip()
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        for grant, branch in [("mirror-read", SCOPE), ("mirror-private", SIBLING["destination"])]:
+            post("/grants", {
+                "id": grant, "parent_id": "root-spec", "recipient": publisher,
+                "branch": branch, "actions": ["read"], "delegable": False,
+            }, status=201)
+        post("/nodes", {"id": "private-node", "path": SIBLING["destination"], "title": "Private"},
+             status=201)
+        post("/imports", {
+            **GRAPH, "format": "turtle",
+            "content": (
+                f"<urn:subject> <urn:predicate> "
+                f"<urn:tixology:node:{PROJECT.rsplit('/', 1)[1]}:private-node> ."
+            ),
+        })
+        mirror_authority(post, publisher, True)
+        post(MIRROR + "/bind", binding(publisher), secret=PUBLISHER_SECRET)
+        assert len(pending(post)["events"][0]["snapshots"]) == 1
+        post("/grants/mirror-private/revoke", {})
+        assert post(MIRROR + "/delete", {**GRAPH, "expected_version": 1})["version"] == 2
+    with closing(sqlite3.connect(project_db(state))) as db:
+        assert db.execute("SELECT interrupted, last_sequence FROM rdf_mirror_bindings WHERE scope=?",
+                          (SCOPE,)).fetchone() == (1, 0)
+
+
+def exercise_upgrade(previous, host, state, signer):
+    request = {**GRAPH, "mode": "import"}
+    query = {"root": "urn:subject", "depth": 0, "direction": "outgoing", "predicates": [],
+             "page_size": 16, "hash_only": True}
+    with previous(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "before-upgrade")
+        original = post("/exports/turtle", request)
+        post(MIRROR + "/pending", {"scope": SCOPE}, status=404)
+        index = "/imports/rdf-neighborhood/backfill"
+        for _ in range(10):
+            if post(index, {**GRAPH, "version": 1})["state"] == "ready":
+                break
+        else:
+            raise AssertionError("schema 60 predecessor did not finish neighborhood indexing")
+        neighborhood = post("/imports/rdf-neighborhood", query)
+    with closing(sqlite3.connect(project_db(state))) as db:
+        assert schema_version(db) == 60
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        assert post("/exports/turtle", request) == original
+        assert post("/imports/rdf-neighborhood", query) == neighborhood
+        post(MIRROR + "/bind", binding(OPERATOR))
+        baseline = post(MIRROR + "/pending", {"scope": SCOPE})
+        assert baseline["events"][0]["snapshots"][0]["version"] == 1
+        write(post, "after-upgrade")
+        result = post(MIRROR + "/pending", {"scope": SCOPE})
+        assert [event["snapshots"][0]["version"] for event in result["events"]] == [1, 2]
+    with closing(sqlite3.connect(project_db(state))) as db:
+        assert schema_version(db) == 61
+
+
+def exercise_equivalent_proposal(host, state, signer):
+    publisher = subprocess.check_output(
+        [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET}, text=True,
+    ).strip()
+    first = "<urn:subject> <urn:predicate> _:original .\n_:original <urn:predicate> <urn:object> ."
+    equivalent = "_:renamed <urn:predicate> <urn:object> .\n<urn:subject> <urn:predicate> _:renamed ."
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        post("/imports", {**GRAPH, "format": "turtle", "content": first})
+        post("/grants", {
+            "id": "mirror-suggester", "parent_id": "root-spec", "recipient": publisher,
+            "branch": SCOPE, "actions": ["read", "suggest"], "delegable": False,
+        }, status=201)
+        proposal = post("/proposals", {"kind": "ontology_edit", "edits": [
+            {**GRAPH, "expected_version": 1, "content": equivalent},
+        ]}, status=201, secret=PUBLISHER_SECRET)
+        result = post(f"/proposals/{proposal['id']}/approve", {})
+        assert result["resulting_revisions"] == [{**GRAPH, "version": 2}], result
+        assert post(STAGE + "/version", GRAPH)["version"] == 2
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "workerd"))
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--signer", type=Path)
+    parser.add_argument("--previous-native", type=Path)
+    parser.add_argument("--previous-worker-config", type=Path)
+    parser.add_argument("--case", choices=("full", "visibility-loss", "delete-after-visibility-loss", "equivalent-proposal", "upgrade"))
     args = parser.parse_args()
 
     def open_host(state):
@@ -251,6 +364,20 @@ if __name__ == "__main__":
             return native(state, executable=args.native)
         return worker(state, config=args.worker_config)
 
-    with TemporaryDirectory(prefix="tix-rdf-mirror-") as state:
-        exercise(open_host, Path(state), args.signer or build_signer())
-        print(f"{args.host}: scoped capture, concurrent baseline, rollback, replay and restart passed")
+    cases = {
+        "full": exercise,
+        "visibility-loss": exercise_visibility_loss,
+        "delete-after-visibility-loss": exercise_delete_after_visibility_loss,
+        "equivalent-proposal": exercise_equivalent_proposal,
+    }
+    previous = args.previous_native if args.host == "native" else args.previous_worker_config
+    if previous:
+        predecessor = partial(native, executable=previous) if args.host == "native" else partial(worker, config=previous)
+        cases["upgrade"] = partial(exercise_upgrade, predecessor)
+    if args.case and args.case not in cases:
+        parser.error("upgrade requires an exact schema 60 predecessor")
+    signer = args.signer or build_signer()
+    with TemporaryDirectory(prefix="tix-rdf-mirror-") as directory:
+        for name in [args.case] if args.case else cases:
+            cases[name](open_host, Path(directory) / name, signer)
+            print(f"{args.host}: {name} passed")
