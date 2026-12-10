@@ -10,7 +10,7 @@ tx:nativePoolDetachedReservationWakeChange a tx:PullRequest ;
     tx:state "draft" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/241> ;
     rdfs:label "Recognize detached reassignment reservations during periodic supervision" ;
-    rdfs:comment "The observer fence is 004f3f68c9b4904d29a4911aa85e321639349d57. Its base is the PR 240 merge 6bf86f314e5230b2852dc2ca920461397ef69c8a. The incident prompt correction is a5b5b124e3f32aa3e91ef6d347f8b770e1af1add. This entry also records the updates to both repository ontology graphs.",
+    rdfs:comment "The observer fence is 210e5fa021ca18b885d81db3757285d024eb61de. Its base is the PR 238 merge db701717215a9af2eb8ebeae78627d841d80f127. The incident prompt correction is f4f824836c44af3706ec4a2427ed7135b8f32cb4. This entry also records the updates to both repository ontology graphs.",
         "The installed observer and sentry checked coordinator-reservation.json and missed detached-reassignment-reservation.json. The guardian already checked both. The 07:08 UTC wake and 07:09 UTC snapshot showed a Slot 3 role exit and missing supervisor during reserved recovery. The observer repeated the exit alert at 07:37:55, 07:39:38 and 08:38:52 UTC on December 10, 2026. The old Slot 3 receipt was terminal. The paired Slot 6 attempt stopped before intake. The matching reservations and one-use admission stayed under custody.",
         "The 10:31 UTC operations page had three pending proposals for the existing incident. The proposals record alert evidence and request independent review. They give no authority to retry a launch or change a reservation. The executor authentication prerequisite in signed incident turn 2262 still applies.",
         "The registered observer and sentry now use the detached marker to report unknown capacity and replace false slot alerts with detached_reassignment_reservation_unresolved. The marker check does not read its contents. An invalid file or a dangling symbolic link still prevents capacity credit. A second check after role or process evidence catches a marker that appeared during the sweep. The diagnostic includes physical Slot 6 without adding builder capacity or a builder role. The sentry can still act on an unrelated alert.",
@@ -2379,7 +2379,9 @@ tx:history tx:includes tx:historicalDetachedReleaseMigrationFixtureChange .
 
 tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
     tx:number 238 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:db701717215a9af2eb8ebeae78627d841d80f127 ;
+    tx:mergedAt "2026-12-10T10:56:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/238> ;
     rdfs:label "Repair the native detached release migration test" ;
     rdfs:comment "This test repair is a prerequisite for E1 make check. It changes no release runtime behavior. This entry also records the updates to both repository ontology graphs.",
