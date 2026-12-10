@@ -277,12 +277,17 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                 send("POST", PROJECT + "/tasks/provision", grant_body, actor=2, status=403)
                 replacement = send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201)
                 assert send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201) == replacement
+                altered_scope = {**grant_body["workflow_rework"], "rejection_event_id": "lost-or-stale-review"}
+                send("POST", PROJECT + "/tasks/provision", {**grant_body, "workflow_rework": altered_scope},
+                     actor=6, status=409)
                 replacement_grant = next(item["id"] for item in replacement["grants"] if item["actions"] == ["claim"])
                 assert replacement_grant != grant
                 reenroll = {**enrollment_request(revision, basis, replacement_grant), "workflow_digest": DIGEST,
                             "expected_sequence": sequence + 2, "expected_binding_generation": 1}
                 route = attempt + "/enroll"
                 send("POST", route, {**reenroll, "enrollment_grant_id": grant}, actor=3, status=409)
+                send("POST", route, {**reenroll, "expected_sequence": sequence + 1}, actor=3, status=409)
+                send("POST", route, {**reenroll, "expected_binding_generation": 0}, actor=3, status=409)
                 reenrolled = send("POST", route, reenroll, actor=3, raw=True)
                 assert send("POST", route, reenroll, actor=3, raw=True) == reenrolled
                 assert json.loads(reenrolled)["to_state"] == BUILD + "ready"
@@ -298,8 +303,15 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                 assert fresh["generation"] == lease["generation"] + 1
                 assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
                 assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
+                new_start = {**start_body(DIGEST, revision, replacement_grant, fresh, "start-replacement-round"),
+                             "expected_state": BUILD + "claimed", "expected_sequence": sequence + 4}
+                send("POST", attempt + "/start", {**new_start, "lease_event_id": lease["event_id"],
+                     "lease_generation": lease["generation"], "enrollment_grant_id": grant}, actor=3, status=409)
+                started_again = send("POST", attempt + "/start", new_start, actor=3, raw=True)
+                assert json.loads(started_again)["to_state"] == BUILD + "in-progress"
+                assert send("POST", attempt + "/start", new_start, actor=3, raw=True) == started_again
                 state = send("GET", workflow)
-                assert state["workflow"]["state"] == BUILD + "claimed"
+                assert state["workflow"]["state"] == BUILD + "in-progress"
                 return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
         state = send("GET", workflow)
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
