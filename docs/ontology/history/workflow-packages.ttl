@@ -3072,27 +3072,29 @@ tx:workflowStagedWorkingRolesPreviewChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/191> ;
     rdfs:label "feat(workflow): qualify staged working roles and independent review" ;
     rdfs:comment "Qualify exact predetermined-tree 0.5.0-preview staged pins with an opt-in host build. Register the append-only working-role ledger as schema 60 after RDF adjacency. Preserve the earlier pinned workflow packages and their historical receipts.",
-        "Bind lease mutations, artifact submission and dispatch, and separate ontology and technical approvals to signed evidence. The preview reaches ready-to-push with task authorization disabled. Post-start expiry records an unconfirmed hold." ;
+        "Bind lease mutations, artifact submission and dispatch, and separate ontology and technical approvals to signed evidence. The preview reaches ready-to-push with task authorization disabled. Post-start expiry records an unconfirmed hold with the scoped administrator and signed request that triggered the automatic system event. Add the effective deadline to independent review readback and reject non-dispatch authority lineage in SQL." ;
     tx:affects tx:migrations,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowLifecycleStagedAdmission,
         tx:workflowStagedWorkingRolesPreview ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_lifecycle_admission.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/migrations/0060_workflow_staged_working_roles.sql> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/domain/src/workflow_role_preview/staged_working.rs>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/domain/src/workflow_lifecycle_admission.rs>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/migrations/0060_workflow_staged_working_roles.sql> ;
     tx:follows tx:rdfNeighborhoodChange,
         tx:workflowStagedBuilderRoleLedgerChange ;
-    tx:verification "Run the lifecycle package conformance tests and working-role SQLite schema tests. Run qa/workflow_staged_working_roles.py with default-off and separately qualified disposable hosts. Exercise exact replay, stale generation and sequence rejection, replacement claim, renewal, post-start expiry, artifact and independent review witnesses, and transaction rollback on notification failure. Seed the preceding schema 59 hosts and verify that ready and started pins retain their earlier evidence after upgrade." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/workflow/tests/lifecycle_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/qa/test_workflow_working_role_schema.py>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/qa/workflow_staged_working_roles.py> .
+    tx:verification "Run the lifecycle package conformance tests and working-role SQLite schema tests. Run qa/workflow_staged_working_roles.py with default-off and separately qualified disposable hosts. Exercise exact replay, stale generation and sequence rejection, replacement claim, renewal, post-start expiry, artifact and independent review witnesses, and transaction rollback on notification failure. Seed the preceding schema 59 hosts and verify that ready and started pins retain their earlier evidence after upgrade.",
+        "On b82f67f37afefa63c669f5cab7bf9e614804e7fb, the paired SQLite and local workerd runs passed the fresh signed workflow in 24.57 seconds, the actual PR 189 schema 59 upgrade in 33.21 seconds, working expiry in 13.51 seconds and the default-off pin fence in 5.22 seconds.",
+        "On 76aee6bcbca88196cac464576c28ccab10f15596, all 11 SQLite schema tests passed. Targeted signed native tests verified the original administrator trigger on exact expiry replay and the effective deadline before and after renewal for both review stages." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/workflow/tests/lifecycle_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/qa/workflow_staged_working_roles.py> .
 
 tx:bindStagedWorkingRolesToExactWitnesses a tx:Decision ;
     rdfs:label "Bind staged working roles to an exact generation and immutable artifact" ;
-    rdfs:comment "Use an append-only event ledger with separate working-role build qualification. Require the exact active lease for renewal or submission and the exact dispatch artifact for independent approval. Bind technical approval to the ontology approval of that artifact. Record expiry as an unconfirmed hold." ;
+    rdfs:comment "Use an append-only event ledger with separate working-role build qualification. Require the exact active lease for renewal or submission and the exact dispatch artifact for independent approval. Bind technical approval to the ontology approval of that artifact. Record expiry as an unconfirmed hold and retain the signed administrator trigger separately from the system actor. Expose the effective deadline to the eligible reviewer and limit event authority lineage to dispatch." ;
     tx:affects tx:workflowStagedWorkingRolesPreview ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working/reviews.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b82f67f37afefa63c669f5cab7bf9e614804e7fb/migrations/0060_workflow_staged_working_roles.sql> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/domain/src/workflow_role_preview/staged_working/reviews.rs>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/migrations/0060_workflow_staged_working_roles.sql> ;
     tx:recordedIn tx:workflowStagedWorkingRolesPreviewChange .
