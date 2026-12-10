@@ -656,7 +656,8 @@ tx:nativePoolIsolatedReleaseRollover a tx:Capability ;
         "Rollover to a different task preserves the previous managed HEAD under refs/native-pool and switches the checkout to reviewed main. The rollover log records the previous managed HEAD, the next task and the reviewed main commit. The log records the release operation, revision, generation, artifact head, bundle path and digest separately." ;
     rdfs:seeAlso tx:detachedReviewFeedbackIntake,
         tx:nativePoolIsolatedReleaseRolloverChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-isolated-release.patch> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md#recover-a-release-from-an-isolated-checkout>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/rollover-isolated-release.patch> ;
     tx:partOf tx:nativePoolRolloverReleaseReceipt ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_rollover.py> .
 
