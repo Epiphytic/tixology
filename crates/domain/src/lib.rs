@@ -171,6 +171,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0053_workflow_handoff_notifications.sql"),
     include_str!("../../../migrations/0054_workflow_lifecycle_staged_admissions.sql"),
     include_str!("../../../migrations/0055_rdf_validation_generation.sql"),
+    include_str!("../../../migrations/0056_rdf_proposal_pins.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -402,6 +403,11 @@ fn dispatch_with_context(
         ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
             return operation
                 .list_proposals(parts[0] == "history")
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["proposals", id, "diff"]) => {
+            return operation
+                .staged_proposal_diff(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["proposals", id]) => {

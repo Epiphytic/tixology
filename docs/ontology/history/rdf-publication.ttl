@@ -763,3 +763,42 @@ tx:scopedImportsImplementation a tx:PullRequest ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
     tx:workItem "tixology-4ke" .
+
+tx:history tx:includes tx:rdfPublicationC3Change .
+
+tx:rdfPublicationC3Change a tx:PullRequest ;
+    tx:number 175 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/175> ;
+    rdfs:label "feat(api): review immutable staged RDF proposals" ;
+    rdfs:comment "Check the history rule before applying a conflict policy. Return a skipped receipt for an equivalent graph. Reject a different graph under the existing history source.",
+        "Keep immutable index revisions for each pending staged proposal. Use the expected source version to prevent approval after a competing publication.",
+        "Use the existing suggestion and review checks. Recheck local reference paths during review. Release the pinned revisions when the proposal ends." ;
+    tx:affects tx:rdfImports, tx:rdfPublicationPolicies, tx:resumableRdfPublication,
+        tx:reviewedProposals, tx:stagedRdfProposals, tx:stagedRdfValidation ;
+    tx:evidence commit:5eb59947a75930a9c6e6a517a0eb30daf281e09a,
+        <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/rdf-publication.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/rdf-publication.ttl>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2122>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2124>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2125>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2128> ;
+    tx:follows tx:resumableRdfPublicationChange, tx:stagedRdfValidationChange ;
+    tx:verification "The schema 55 to 56 fixtures preserved five prior proposal states and five watch references. The signed policy and timestamp matrix ran on SQLite and local workerd. Both hosts exercised 257 and 8,192 revised statements. At 8,192 statements the fixture uploaded 2,015,232 bytes in 42 parts, and the largest diff page was 49,618 bytes. Approval took 52.61 ms on SQLite and 11.04 ms on workerd in that run.",
+        "Run python3 qa/rdf_stage_proposal.py native. Run python3 qa/rdf_stage_proposal.py workerd. The signed fixtures check restart, receipt replay, scope revocation between pages, approval, rejection, and a stale base version.",
+        "Schema 55 failed signed staged proposal validation on SQLite and workerd. The signed history matrix also found successful skips for changed history under trust_tixology and under last_updated with an older time." ;
+    tx:workItem "rdf-publication-c3" ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_proposal.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:pinStagedRdfProposalRevisions a tx:Decision ;
+    rdfs:label "Use immutable index revisions for staged proposal review" ;
+    rdfs:comment "The proposal pins its revisions for review after the upload expires. Approval checks the base version and current authority before it applies the pinned graph." ;
+    tx:affects tx:stagedRdfProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs> ;
+    tx:recordedIn tx:rdfPublicationC3Change .
