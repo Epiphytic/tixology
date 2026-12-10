@@ -7,7 +7,9 @@ tx:history tx:includes tx:rdfPublicationE1Change .
 
 tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:number 204 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:435b5a096b743ccfec17ec55ef43ff94c50129e9 ;
+    tx:mergedAt "2026-12-10T05:56:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/204> ;
     rdfs:label "test(rdf): qualify modular ontology round-trips across hosts" ;
     rdfs:comment "Draft PR 204 adds local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
@@ -1088,12 +1090,12 @@ tx:history tx:includes tx:rdfMirrorDeliveryChange .
 
 tx:rdfMirrorDeliveryChange a tx:PullRequest ;
     tx:number 203 ;
-    tx:state "merged" ;
     tx:mergeCommit commit:d58f004c73ecce50e373778a50ee70758c10e506 ;
     tx:mergedAt "2026-12-10T05:40:05Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/203> ;
     rdfs:label "feat(ontology): qualify ordered RDF mirror delivery" ;
-    rdfs:comment "PR 203 adds background delivery of the RDF mirror baseline and later queue events. Both hosts use the same GitHub GraphQL requests and project checkpoints. Production stays at schema 63. The paired local tests enable delivery and provisional migration 0064 only in disposable loopback mirror fixtures.",
+    rdfs:comment "PR 203 added background delivery of the RDF mirror baseline and later queue events. Both hosts used the same GitHub GraphQL requests and project checkpoints. At the merge, production stayed at schema 63. The paired local tests enabled delivery and the original provisional migration 0064 only in disposable loopback mirror fixtures.",
         "The signed M2 binding accepted Slot 3 artifact 86664bb964a2f6fa38a6b76c9de646832f0edf2e. Signed turn 2201 records product candidate c902952f5c5a6e062117f92a140f52acd7634845. The artifact adds ontology evidence to that candidate.",
         "The draft applies the accepted M2 product patch after the PR 201 merge. Its base also includes the PR 202 and PR 200 merges. The accepted artifact and the rebased draft have the same M2 product patch. Its stable patch ID is 5dd9f9e8a6cef38a12141171d3a2764ff51a6b28. The paired qualification uses native SQLite, local workerd and a loopback GitHub fixture. Live deployment, actual GitHub writes and the optional container Git and R2 paths are outside this qualification." ;
     tx:affects tx:migrations,
@@ -1106,12 +1108,14 @@ tx:rdfMirrorDeliveryChange a tx:PullRequest ;
         commit:58b91991a0745cc04ea3bfbae29f09e75e35e590,
         commit:2917b0ee6fffca8075a3345909ed30726d520566,
         commit:d58f004c73ecce50e373778a50ee70758c10e506,
+        commit:eed36b1d88de02d4c64f8a03f85271f30800e6ba,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
     tx:follows tx:linkedOntologyIntakeChange,
         tx:rdfMirrorCaptureChange ;
-    tx:verification "Signed turn 2201 records delivery tests on native SQLite and local workerd. Both hosts recovered from a lost response after restart and reproduced the expected Turtle bytes. Local writes continued while the remote response was pending. Both hosts checked authority again after a delayed head read. A branch change stopped delivery. An unreadable snapshot and its later withdrawal stayed queued. Both hosts confirmed a baseline of 3,934,582 bytes from 64 sources and rejected an oversized baseline. Competing native publishers produced one reachable commit per event.",
+    tx:verification "The GitHub merge record gives head eed36b1d88de02d4c64f8a03f85271f30800e6ba. The PR head and the merge commit have the same Git tree.",
+        "Signed turn 2201 records delivery tests on native SQLite and local workerd. Both hosts recovered from a lost response after restart and reproduced the expected Turtle bytes. Local writes continued while the remote response was pending. Both hosts checked authority again after a delayed head read. A branch change stopped delivery. An unreadable snapshot and its later withdrawal stayed queued. Both hosts confirmed a baseline of 3,934,582 bytes from 64 sources and rejected an oversized baseline. Competing native publishers produced one reachable commit per event.",
         "The paired composition receipt identifies tested product revision 8336d616ba6596fcd21de2e50696365875a7b3a7. Git range-diff confirms the draft product patch stayed the same after the rebase. The 23 M2 product and test files at rebased product revision 2917b0ee6fffca8075a3345909ed30726d520566 match the tested files byte for byte. Both hosts passed delivery, capture and schema guards. Ordinary builds stayed at schema 63. Fixture builds did not add delivery storage to an existing schema 63 database. Both hosts preserved a pinned D2 assignment archive during active delivery. Linked intake returned SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4 on both hosts with zero external requests. Ordinary neighborhood reads returned the same digest with and without the M2 change. The domain library run passed 32 tests.",
         "The composed profile used 20 one-triple writes per mode. Native SQLite p50 and p95 were 44.06 and 47.20 ms with delivery disabled, 37.26 and 41.67 ms with delivery enabled, and 38.69 and 46.17 ms with delivery stalled. Local workerd p50 and p95 were 21.22 and 29.48 ms, 13.28 and 15.72 ms, and 22.27 and 24.89 ms in those modes. After baseline recovery, each host drained 20 events with a one-second fixture interval. Native SQLite drained 5.43 events per second. Local workerd drained 7.70 events per second." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,

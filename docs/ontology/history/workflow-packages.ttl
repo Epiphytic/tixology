@@ -3179,3 +3179,44 @@ tx:workflowW2aQualificationMatrixChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
     tx:workItem "workflow-handoffs-2a" .
+
+tx:history tx:includes tx:workflowStagedOntologyHoldResumeChange .
+
+tx:workflowStagedOntologyHoldResumeChange a tx:PullRequest ;
+    tx:number 205 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/205> ;
+    rdfs:label "feat(workflow): resume unconfirmed ontology reviews" ;
+    rdfs:comment "Draft PR 205 uses the PR 203 merge as its base. It adds the schema 64 resume edge, scoped status and signed CLI support for an unconfirmed ontology review. The same package digest and recorded artifact continue into the new review claim.",
+        "The M2 fixture file has a new name without a schema number. The SQL bytes are the same as in PR 203. The shared schema 25 rewind removes the schema 63 linked claim context and schema 64 resume objects before it restores the earlier schema.",
+        "The signed W2a work item remains open. Signed builder hold and integration paths still require qualification. The signed ontology review resume tests used disposable local hosts." ;
+    tx:affects tx:migrations,
+        tx:rdfMirrorDelivery,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedOntologyHoldResume,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:d58f004c73ecce50e373778a50ee70758c10e506,
+        commit:9a89819d86bc0322c6ba39b251fa615b7850458b,
+        commit:0fd742b5763bff59db65cd42de5d3c2db4dc4a04,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/provisional/rdf_mirror_delivery_fixture.sql> ;
+    tx:follows tx:rdfMirrorDeliveryChange,
+        tx:workflowW2aQualificationMatrixChange ;
+    tx:verification "The signed fixture created an unconfirmed ontology review hold on the actual PR 203 merge at schema 63 on native SQLite and local workerd. After restart, both hosts showed missing_adapter and returned HTTP 404 for the signed resume request. The pin, work revision, receipts and artifact response bytes were preserved.",
+        "The signed RED run at 9a89819d failed on both hosts because the production migration ledger still installed schema 63. The signed GREEN run at 0fd742b5 upgraded the same stores to schema 64 with the hold evidence preserved. Both hosts denied ineligible controllers and stale digest, revision, sequence, hold event, artifact event and lease generation values. Both hosts accepted the independent hold controller, advanced to ontology-ready and accepted a new ontology-review claim and approval. Both denied use of the expired review generation.",
+        "The paired fixture compared the host snapshots. It verified exact receipt replay after restart and later role events, denial of replay after grant revocation and one stored resume event. Default schema 64 hosts returned HTTP 404 for the same signed replay. Both hosts passed M2 delivery and migration guards. The workerd workflow and priority rewind checks passed with storage-probe." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/worker/tests/local.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:resumeStagedOntologyReviewFromRecordedExpiry a tx:Decision ;
+    rdfs:label "Use the recorded expiry to resume staged ontology review" ;
+    rdfs:comment "Use the hold event to find the original ontology-review claim and artifact in the ledger. Require a designated independent hold controller for the exact tix. Record the resume with the same revision and artifact. Return to ontology-ready so a separate claim can issue a new lease generation." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedOntologyHoldResume ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/workflow_role_preview/staged_working/resume.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/0064_workflow_working_ontology_resume.sql> ;
+    tx:follows tx:bindStagedWorkingRolesToExactWitnesses ;
+    tx:recordedIn tx:workflowStagedOntologyHoldResumeChange .

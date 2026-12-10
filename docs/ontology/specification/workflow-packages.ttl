@@ -430,6 +430,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         tx:workflowLifecycleQualificationChange,
         tx:workflowPluginQualification,
         tx:workflowRoleHoldQualification,
+        tx:workflowStagedOntologyHoldResume,
         tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
@@ -1257,14 +1258,16 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
     rdfs:label "Qualify staged working roles and independent artifact review" ;
     rdfs:comment "The working-role host uses the predetermined-tree 0.5.0-preview staged package. Its canonical package digest is e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91 and the admitted Turtle SHA-256 is 16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2. New explicit pins require the staged admission and separate working-role build qualification. Earlier staged pins retain their original digest, state and receipts.",
         "Signed builder claim and start bind the work revision, sequence, enrollment grant and active generation. A signed renewal binds the live grant, lease event, generation and effective deadline and can extend a live lease without changing its generation. A project administrator with read access to the tix can request expiry at the effective deadline. The typed unconfirmed hold receipt preserves the automatic system actor and records the administrator and signed event that first triggered it. Replay preserves that original trigger evidence. An expired pre-start claim can be replaced with a new generation.",
-        "Artifact submission checks the patch checksum and binds the submitted artifact to the exact start and lease. Independent dispatch binds the immutable artifact event and checksum and preserves dispatch authority lineage. The ledger rejects authority lineage on other role events. The pin, role event and handoff notification commit in the same transaction. Authorized identical requests can recover original receipts. Changing a request under its existing actor key returns 409.",
+        "Artifact submission checks the patch checksum and binds the submitted artifact to the exact start and lease. Independent dispatch binds the immutable artifact event and checksum and records dispatch authority lineage. Schema 64 also records hold-controller authority lineage for ontology review resume. The pin, role event and handoff notification commit in the same transaction. Authorized identical requests can recover original receipts. Changing a request under its existing actor key returns 409.",
         "For the shipped 0.5.0-preview package, the evaluator uses the supplied facts to select resume for the independent hold controller from builder-hold-unconfirmed to ready. Resume requires resolvedHold evidence, ready phase prerequisites and an inactive lease. The resume event must omit the lease generation. In ready the resume event is unavailable. The evaluator denies a builder claim with the old lease generation and selects claimed for a fresh claim with the new generation.",
         "The signed builder hold lifecycle requires separate qualification on native SQLite and local workerd. That qualification includes resume, exact receipt replay, lease settlement and denial of stale operations after resume.",
         "Ontology and technical approvals use separate stage-designated live grants and exact review leases for the same immutable artifact. Technical review binds the exact prior ontology approval. With task authorization disabled the technical approval advances the preview pin to ready-to-push. Scoped status readback exposes the next signed route and its required witnesses only when the caller is eligible. For an eligible reviewer, the decision step includes the lease event, generation and effective deadline, including a successful renewal of that generation.",
-        "With schema 62, the candidate also permits signed review rejection and replacement enrollment for the same qualified pin. The eligible replacement builder can read the bound rejection findings when workflow status gives the next builder action after enrollment at the same work revision. Qualification for acknowledged hold and resume, enabled task authorization, integration, closeout and suggestion intake is pending." ;
+        "With schema 62, the candidate also permits signed review rejection and replacement enrollment for the same qualified pin. The eligible replacement builder can read the bound rejection findings when workflow status gives the next builder action after enrollment at the same work revision.",
+        "With schema 64, an independent hold controller can resume an unconfirmed ontology review. The pin returns to ontology-ready for a new ontology-review claim. W2a remains open. Qualification for acknowledged hold and resume, enabled task authorization, signed integration, closeout and suggestion intake is pending." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedBuilderRoleLedger,
+        tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
         tx:workflowW2aQualificationMatrixChange ;
@@ -1279,6 +1282,25 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py> .
+
+tx:workflowStagedOntologyHoldResume a tx:Capability ;
+    rdfs:label "Resume an unconfirmed staged ontology review" ;
+    rdfs:comment "The signed resume requires a build-qualified 0.5.0-preview working-role pin and schema 64. A project administrator with workflow root authority designates a live nondelegable approval grant for the exact tix. The hold controller must pass the independence checks against the expired reviewer, artifact author, original acceptor, enrollment issuer, dispatcher and intake reviewer. The checks use the applicable grant lineages.",
+        "Signed GET /tasks/{id}/workflow gives an eligible controller the working-role-resume route, next sequence, grant, hold event, expired lease generation, resume role and artifact event. An ineligible reader sees independent_hold_controller_required in place of the route and its witnesses.",
+        "The controller sends a body-bound signed POST /tasks/{id}/workflow/working-role-resume or uses tix workflow hold resume-ontology --task. The request identifies the pin digest, expected work revision, held state, next sequence, hold event, expired lease generation, artifact event, grant and idempotency key. A new resume requires ready phase prerequisites and a current work revision with no pending change. It uses the recorded expiry as resolvedHold evidence.",
+        "The ledger accepts the resume from ontology-in-review-hold-unconfirmed and moves the pin to ontology-ready. The receipt identifies the hold event, resume role and fenced generation. The artifact stays the same. To continue, an eligible ontology reviewer must claim a new lease at the next generation. A review under the expired generation returns HTTP 409.",
+        "An exact replay by the same signer with the same key and body returns the original receipt under current authorization. This applies after restart and later role events. A changed body with the same key or stale witnesses for a new resume return HTTP 409. Revocation of the designated grant prevents replay. Default builds install the schema and return HTTP 404 for the preview route." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedOntologyHoldResumeChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/cli/src/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/workflow_hold_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/crates/domain/src/workflow_role_preview/staged_working/resume.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/0064_workflow_working_ontology_resume.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py> .
 
 tx:workflowStagedWorkingRework a tx:Capability ;
     rdfs:label "Request changes and enroll a replacement builder for staged working roles" ;
