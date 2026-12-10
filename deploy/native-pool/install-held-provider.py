@@ -154,12 +154,18 @@ def update(pool, approval, preimages, rollback):
     slot = check_slot(pool, approval, rollback)
     require_stopped(pool, slot)
     with ExitStack() as locks:
+        directory = os.open(pool, os.O_RDONLY | os.O_DIRECTORY)
+        locks.callback(os.close, directory)
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lock_slot_launches(pool, locks)
         require_stopped(pool, slot)
         publish(pool, slot, approval, preimages, rollback)
 
 
 def publish(pool, slot, approval, preimages, rollback):
+    if not rollback and any(os.path.lexists(pool / name) for name in
+                            (".held-alias-rollback", "launch-held.py", "held-bin/codex")):
+        raise ValueError("finish the held alias rollback before installing shared sources")
     names = [MODULE, *RUNTIME, str((slot / AUTHORIZATION).relative_to(pool))]
     paths = [pool / name for name in names]
     current = tuple(installer.source_file(path) for path in paths)

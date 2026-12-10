@@ -45,14 +45,14 @@ def private_json(path):
     return value
 
 
-def authorized(pool, slot, binary):
+def authorized(pool, slot, binary, *, alias=None):
     if (slot.parent != pool or slot.resolve(strict=True) != slot
             or not re.fullmatch(r"slot-[1-9][0-9]*", slot.name)
             or int(slot.name[5:]) in builder_numbers(pool)):
         raise ValueError("held provider requires an isolated slot")
-    approval = private_json(slot / AUTHORIZATION)
+    approval = private_json(slot / AUTHORIZATION) if alias is None else alias
     number = approval.get("original_slot")
-    if (set(approval) != {*FIELDS, "binary", "transport"} or type(number) is not int
+    if ((alias is None and set(approval) != {*FIELDS, "binary", "transport"}) or type(number) is not int
             or number not in builder_numbers(pool) or approval["destination"] != slot.name
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", approval["ticket"])
             or not all(re.fullmatch(KEY, approval[key]) for key in ("generation", "signer", "operation"))
@@ -65,7 +65,8 @@ def authorized(pool, slot, binary):
             or private_json(original / RESERVATION) != reservation
             or any(type(reservation.get(key)) is not type(approval[key])
                    or reservation[key] != approval[key] for key in FIELDS)
-            or not re.fullmatch(KEY, reservation.get("held_launch_sha256", ""))):
+            or not re.fullmatch(KEY, reservation.get("held_launch_sha256", ""))
+            or (alias is not None and reservation.get("successor_head") != alias["checkpoint"])):
         raise ValueError("held provider reservations differ from authorization")
     return reservation
 
@@ -137,11 +138,20 @@ def verify_lock(slot, record):
     return descriptor
 
 
-def verify(pool, slot):
+def verify_signer(binary, reservation):
+    command = [binary, *SCOPE]
+    options = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    subprocess.run([*command, "session", "check"], stdout=subprocess.DEVNULL, check=True, **options)
+    signer = subprocess.check_output([*command, "pubkey"], text=True, **options).strip()
+    if signer != reservation["signer"]:
+        raise ValueError("held provider signer differs from admission")
+
+
+def verify(pool, slot, *, alias=None):
     if Path.cwd() != slot / "work":
         raise ValueError("held provider requires its isolated worktree")
     binary = os.environ["TIXOLOGY_TURN_BINARY"]
-    reservation = authorized(pool, slot, binary)
+    reservation = authorized(pool, slot, binary, alias=alias)
     if private_json(slot / ADMISSION) != reservation:
         raise ValueError("held provider admission differs from the reservation")
     record = private_json(slot / SUPERVISOR)
@@ -156,12 +166,7 @@ def verify(pool, slot):
     if not record["started"] or record["started"] != process_start(ancestor):
         raise ValueError("held provider supervisor start differs from admission")
     descriptor = verify_lock(slot, record)
-    command = [binary, *SCOPE]
-    options = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    subprocess.run([*command, "session", "check"], stdout=subprocess.DEVNULL, check=True, **options)
-    signer = subprocess.check_output([*command, "pubkey"], text=True, **options).strip()
-    if signer != reservation["signer"]:
-        raise ValueError("held provider signer differs from admission")
+    verify_signer(binary, reservation)
     return reservation, descriptor
 
 
@@ -191,11 +196,11 @@ def check_binding(slot, reservation):
     return path, binding
 
 
-def admit_wrapper(pool, slot, arguments):
-    if not os.path.lexists(slot / AUTHORIZATION):
+def admit_wrapper(pool, slot, arguments, *, alias=None):
+    if alias is None and not os.path.lexists(slot / AUTHORIZATION):
         admitted_slot(pool, slot)
         return None
-    reservation, descriptor = verify(pool, slot)
+    reservation, descriptor = verify(pool, slot, alias=alias)
     if arguments[:3] == ["app-server", "--listen", "stdio://"]:
         binding = os.environ.get("TIXOLOGY_TURN_BINDING")
         if binding:
@@ -216,11 +221,11 @@ def admit_wrapper(pool, slot, arguments):
     return descriptor
 
 
-def admit_rollover(pool, slot):
-    if not os.path.lexists(slot / AUTHORIZATION):
+def admit_rollover(pool, slot, *, alias=None):
+    if alias is None and not os.path.lexists(slot / AUTHORIZATION):
         admitted_slot(pool, slot)
         return None
-    reservation, descriptor = verify(pool, slot)
+    reservation, descriptor = verify(pool, slot, alias=alias)
     path, bound = check_binding(slot, reservation)
     if private_json(slot / "held-provider-rollover.json") != dict(binding=bound, wrapper=os.getppid()):
         raise ValueError("held rollover is outside its provider wrapper")

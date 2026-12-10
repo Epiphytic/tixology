@@ -219,7 +219,7 @@ class Capture:
         try:
             path = Path(self.shim.name) / "git"
             script = str(Path(__file__).resolve())
-            command = shlex.join([sys.executable, "-E", "-S", script, self.real])
+            command = shlex.join([sys.executable, "-B", "-E", "-S", script, self.real])
             path.write_text(
                 f'#!/bin/sh\n'
                 f'if [ -x {shlex.quote(sys.executable)} ] && [ -r {shlex.quote(script)} ]; then\n'

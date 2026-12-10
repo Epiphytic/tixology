@@ -1,6 +1,7 @@
 """Exercise the held provider entry points with source-only pool copies."""
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
@@ -11,11 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OPERATOR = ROOT / "integrations/native-pool"
 INSTALLER = ROOT / "deploy/native-pool/install-held-provider.py"
+ALIAS_INSTALLER = INSTALLER.with_name("install-held-provider-alias.py")
 SCRIPTS = ROOT / "integrations/agent-turn/scripts"
 SIGNER = "a" * 64
 TOKEN = "f" * 64
@@ -32,17 +35,25 @@ EXECUTOR = """\
 import json, os, subprocess, sys
 from pathlib import Path
 
-try:
-    inherited = os.path.samestat(os.fstat(int(os.environ['FIXTURE_LAUNCH_FD'])),
-                                Path('../launch.lock').stat())
-except (KeyError, OSError):
-    inherited = False
+def inherited_lock():
+    lock = Path('../launch.lock').stat()
+    for fd in range(3, 256):
+        try:
+            if os.path.samestat(os.fstat(fd), lock):
+                return True
+        except OSError:
+            pass
+    return False
+
 with Path(os.environ['FIXTURE_TRACE']).open('a') as trace:
     print(json.dumps(dict(args=sys.argv[1:3], pid=os.getpid(), parent=os.getppid(),
-                          group=os.getpgrp(), session=os.getsid(0), inherited=inherited,
+                          group=os.getpgrp(), session=os.getsid(0), inherited=inherited_lock(),
+                          lock_env='TIXOLOGY_NATIVE_HELD_LAUNCH_FD' in os.environ,
                           token_present='TIXOLOGY_DETACHED_LAUNCH_TOKEN' in os.environ)),
           file=trace)
 if sys.argv[1] == 'app-server':
+    if os.environ.get('FIXTURE_FAIL_PROBE'):
+        sys.exit(19)
     for line in sys.stdin:
         request = json.loads(line)
         if 'id' not in request:
@@ -61,6 +72,8 @@ if sys.argv[1] == 'app-server':
                      for group in groups for hook in group['hooks']]
             result['data'] = [dict(cwd=os.getcwd(), errors=[], hooks=hooks)]
         print(json.dumps(dict(id=request['id'], result=result)), flush=True)
+elif os.environ.get('FIXTURE_ALIAS_CLAIM'):
+    sys.exit(19)
 """
 
 SUPERVISOR = r"""\
@@ -248,13 +261,20 @@ class HeldWrapper(unittest.TestCase):
         self.loop.mkdir(mode=0o700)
         self.cli = self.root / "scoped-fixture"
         executable(self.cli, """
-import json, os, sys
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 args = sys.argv[1:]
 if args[:1] == ['--origin']:
     assert args[:4] == ['--origin', 'https://tix.dev.epiphytic.org', '--project', 'tixology']
     args = args[4:]
-if args == ['pubkey']:
+if args[:2] == ['--profile', 'fixture-alias']:
+    assert args[2:6] == ['session', 'run', '--no-prompt', '--']
+    assert Path(args[8]).name == 'launch-held.py'
+    with tempfile.TemporaryDirectory(dir=Path.home()) as session:
+        exposed = Path(session) / 'tix'
+        exposed.symlink_to(Path(sys.argv[0]).resolve())
+        sys.exit(subprocess.call(args[6:], env={**os.environ, 'TIXOLOGY_TURN_BINARY': str(exposed)}))
+elif args == ['pubkey']:
     print(os.environ['FIXTURE_SIGNER'])
 elif args == ['status', 'completed-ticket']:
     print(json.dumps(dict(id='completed-ticket', status='completed')))
@@ -263,7 +283,8 @@ elif args[:1] == ['status']:
     print(json.dumps(dict(id=bound['ticket'], status='claimed', claimant=bound['signer'],
                           generation=bound['generation'], expires_at=2147483647)))
 elif args[:1] == ['read']:
-    pass
+    if os.environ.get('FIXTURE_ALIAS_CLAIM'):
+        print(json.dumps(dict(id=args[1], path='/task/fixture/')))
 elif args == ['credentials', 'workspace']:
     print(json.dumps(dict(project='tixology', profile='fixture',
                           origin='https://tix.dev.epiphytic.org',
@@ -271,10 +292,32 @@ elif args == ['credentials', 'workspace']:
 elif args == ['claim-next', '--capabilities']:
     print(json.dumps(dict(protocols=[])))
 elif args == ['claim-next', '--help']:
-    print('fixture')
+    print('--linked-intake fixture' if os.environ.get('FIXTURE_ALIAS_CLAIM') else 'fixture')
 elif args[:2] == ['claim-next', '--wait']:
     Path(os.environ['FIXTURE_TRACE'] + '.claim').touch()
-    sys.exit(19)
+    if stop := os.environ.get('FIXTURE_BROKER_STOP'):
+        until = time.monotonic() + 10
+        while not Path(stop).exists() and time.monotonic() < until:
+            time.sleep(0.02)
+    if not os.environ.get('FIXTURE_ALIAS_CLAIM'):
+        sys.exit(19)
+    path = Path(args[args.index('--turn-binding') + 1])
+    ticket = os.environ.get('FIXTURE_CLAIM_TICKET', 'new-ticket')
+    generation = os.environ.get('FIXTURE_CLAIM_GENERATION', 'e' * 64)
+    signer = os.environ.get('FIXTURE_BOUND_SIGNER', os.environ['FIXTURE_SIGNER'])
+    fields = dict(project='tixology', ticket=ticket, claim='d' * 64, generation=generation,
+                  origin='https://tix.dev.epiphytic.org', signer=signer)
+    path.write_text(json.dumps(fields))
+    path.chmod(0o600)
+    print(json.dumps(dict(task=dict(id=ticket), claim_id=fields['claim'], generation=generation,
+                          revision=1, resumed=False, context_route=f'/tasks/{ticket}/context/linked',
+                          intake_route=f'/tasks/{ticket}/intake/linked',
+                          context=dict(project='tixology', revision=1, next_cursor=None, rules=[]),
+                          intake=dict(format='rdf-neighborhood-v1', **{
+                              key: fields[key] for key in ('project', 'ticket', 'generation')
+                          }, revision=1, claim_id=fields['claim'], neighborhood={}))))
+elif args == ['detached-review', '--capabilities']:
+    print(json.dumps(dict(protocols=[])))
 elif (args not in (['session', 'check'], ['ready'], ['credentials', 'gc'])
       and args[:2] != ['credentials', 'attach']):
     sys.exit(19)
@@ -521,6 +564,476 @@ elif (args not in (['session', 'check'], ['ready'], ['credentials', 'gc'])
                                   for name in self.files})
         for path in (self.pool / "held_provider.py", self.pool / ".held-provider-rollback", marker):
             self.assertFalse(path.exists())
+
+    def stage_alias(self, *, old_transport=None):
+        if not PATCHED or not (SOURCE / "guardian.py").is_file():
+            self.skipTest("requires source-only guardian and held alias transport")
+        shutil.copy2(SOURCE / "guardian.py", self.pool / "guardian.py")
+        executor = self.root / "fake-executor"
+        executable(executor, EXECUTOR)
+        wrapper = self.pool / "bin/codex"
+        original = wrapper.read_text()
+        replacements = {"host": f"host={str(executor)!r}",
+                        "shared_objects": f"shared_objects=Path({str(self.shared / '.git/objects')!r})"}
+        for node in ast.parse(original).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                if replacement := replacements.pop(node.targets[0].id, None):
+                    original = original.replace(ast.get_source_segment(original, node), replacement, 1)
+        self.assertFalse(replacements)
+        wrapper.write_text(original)
+        self.alias_stage = self.root / "stage"
+        self.alias_stage.mkdir(mode=0o700)
+        home = self.slot / "held-codex-home"
+        home.mkdir(mode=0o700)
+        version = json.loads((self.staged_scripts.parent / "plugin.json").read_text())["version"]
+        self.installed = home / "plugins/cache/tixology/agent-turn" / version
+        shutil.copytree(self.staged_scripts.parent, self.installed,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        if old_transport:
+            source = self.installed / "scripts/codex_preflight.py"
+            source.write_text(source.read_text().replace(
+                "(not held_alias_wrapper(work, wrapper) and wrapper != work.parent.parent / \"bin/codex\")",
+                'wrapper != work.parent.parent / "bin/codex"',
+            ))
+        self.env["FIXTURE_PLUGIN"] = str(self.installed)
+        self.env["PYTHONPATH"] = str(self.installed / "scripts")
+        self.save(self.slot / "plugin-runtime.json", {"version": "0.12.0", "source": "fixture"})
+        archive = self.slot / "checkpoints"
+        archive.mkdir(mode=0o700)
+        self.save(self.slot / "detached-review-runtime.json", {
+            "reviewed_deployed_source": "fixture", "checkpoint_archive": str(archive),
+        })
+        self.approval.pop("transport")
+        self.approval.update(worktree=self.git("rev-parse", "--absolute-git-dir", cwd=self.work),
+                             checkpoint=self.git("rev-parse", "HEAD", cwd=self.work))
+        self.save(self.auth, self.approval)
+        self.evidence["successor_head"] = self.approval["checkpoint"]
+        result = self.alias_install("--stage", "--plugin", self.installed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.auth = self.alias_stage / "approval.json"
+
+    def pin_slot5(self):
+        slot5 = self.pool / "slot-5"
+        slot5.mkdir(mode=0o700)
+        context = slot5 / "fixture-context.json"
+        self.save(context, {"fixture": True})
+        home = self.root / "fixture-provider-home"
+        home.mkdir(mode=0o700)
+        config = home / "config.toml"
+        config.write_bytes(b"# fixture\n")
+        exact = dict(ticket="slot-five-incident", claim="1" * 64, generation="2" * 64, owner="3" * 64)
+        receipt = exact | dict(schema=1, reason="usage_limit_reached", profile="registered-codex-nonproject",
+                               home=str(home), binary=str(self.cli), account_sha256="4" * 64)
+        receipt.update({field: sha256(path.read_bytes()).hexdigest() for field, path in (
+            ("launcher_sha256", self.pool / "launch.py"), ("wrapper_sha256", self.pool / "bin/codex"),
+            ("context_sha256", context), ("config_sha256", config), ("binary_sha256", self.cli),
+        )})
+        self.save(slot5 / "provider-capacity.json", receipt)
+        return slot5, exact, context
+
+    def install_alias_and_reserve(self, **stage_options):
+        self.stage_alias(**stage_options)
+        self.pin_slot5()
+        result = self.alias_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for slot in (self.origin, self.slot):
+            self.save(slot / "detached-reassignment-reservation.json", self.evidence)
+
+    def alias_install(self, *options):
+        return subprocess.run(
+            [sys.executable, "-B", ALIAS_INSTALLER, self.pool, self.alias_stage,
+             "--authorization", self.auth, *options],
+            env=self.env, text=True, capture_output=True, timeout=15,
+        )
+
+    def test_staged_alias_launch_keeps_slot5_sources_pinned(self):
+        self.stage_alias()
+        slot5, exact, context = self.pin_slot5()
+        from runpy import run_path
+        selected_host = run_path(str(self.pool / "provider_capacity.py"))["selected_host"]
+        pinned = tuple(json.loads(self.auth.read_text())["shared"])
+
+        def snapshot():
+            return {name: ((self.pool / name).read_bytes(), (self.pool / name).stat().st_mode,
+                           (self.pool / name).stat().st_ino) for name in pinned}
+
+        before = snapshot()
+        self.assertIsNotNone(selected_host(slot5, exact, context))
+        pin = """
+import fcntl, pathlib, sys
+with pathlib.Path('launch.lock').open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print('pinned', flush=True)
+    sys.stdin.read()
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", pin], cwd=slot5, env=self.env,
+                              start_new_session=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as running:
+            try:
+                self.assertEqual(running.stdout.readline(), "pinned\n")
+                (slot5 / "supervisor.pid").write_text(f"{running.pid}\n")
+                for _ in range(2):
+                    installed = self.alias_install()
+                    self.assertEqual(installed.returncode, 0, installed.stderr)
+                    self.assertEqual(snapshot(), before)
+                    self.assertIsNotNone(selected_host(slot5, exact, context))
+                for slot in (self.origin, self.slot):
+                    self.save(slot / "detached-reassignment-reservation.json", self.evidence)
+                ordinary = subprocess.run([self.pool / "bin/codex", "app-server", "--listen", "stdio://"],
+                                          cwd=self.work, env=self.env, text=True, capture_output=True,
+                                          timeout=5)
+                self.assertIn("invalid native builder slot", ordinary.stderr)
+                self.assertFalse((self.slot / "detached-reassignment-launch.json").exists())
+                result = self.run_alias_operator_start(FIXTURE_BROKER_STOP=str(self.root / "stop"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.wait_for_alias_exit()
+                self.assertTrue(Path(str(self.trace) + ".claim").exists(), result.stderr)
+                [call] = [json.loads(line) for line in self.trace.read_text().splitlines()]
+                self.assertEqual(call["args"][0], "app-server")
+                self.assertFalse(call["inherited"])
+                self.assertFalse(call["lock_env"])
+                self.assertFalse(call["token_present"])
+                self.assertFalse((self.slot / "provider-capacity-launch.json").exists())
+                replay = self.run_alias_launcher()
+                self.assertNotEqual(replay.returncode, 0)
+                self.assertEqual(self.trace.read_text().count("\n"), 1)
+                rolled_back = self.alias_install("--rollback")
+                self.assertEqual(rolled_back.returncode, 0, rolled_back.stderr)
+                self.assertTrue((self.slot / "detached-reassignment-launch.json").is_file())
+                self.assertFalse((self.pool / "held-bin/codex").exists())
+                self.assertEqual(snapshot(), before)
+                self.assertIsNotNone(selected_host(slot5, exact, context))
+            finally:
+                running.stdin.close()
+
+    def run_alias_launcher(self, **overrides):
+        broker = "import subprocess,sys; sys.exit(subprocess.call(sys.argv[1:]))"
+        return subprocess.run(
+            [sys.executable, "-B", "-c", broker, sys.executable, "-B", self.pool / "launch-held.py", "6"],
+            cwd=self.work, env={**self.env, **overrides}, start_new_session=True,
+            text=True, capture_output=True, timeout=25,
+        )
+
+    def run_alias_operator_start(self, **overrides):
+        fixture = """
+import argparse,json,os,runpy,sys,time
+from pathlib import Path
+pool=Path(sys.argv[1])
+sys.path.insert(0,str(pool))
+import guardian
+from held_alias_policy import verify_route
+route=runpy.run_path(str(pool/'recover-held.py'))
+slot=pool/'slot-6'
+approval=verify_route(pool,slot)
+identity=dict(binary=approval['binary'], public_key=approval['signer'], profile='fixture-alias',
+              detached_launch_token=os.environ['TIXOLOGY_DETACHED_LAUNCH_TOKEN'])
+guardian.base_env.update({name: os.environ[name] for name in
+                          ('TIXOLOGY_SESSION_SOCKET','TIXOLOGY_SESSION_CAPABILITY','TIXOLOGY_ORIGIN',
+                           'TIXOLOGY_PROJECT')})
+try:
+    if os.environ.get('FIXTURE_SIGNED_RECOVERY'):
+        import detached_reassignment as recovery
+        origin=pool/'slot-3'
+        signing_slot=pool/'slot-1'
+        head=approval['checkpoint']
+        prior=json.loads((origin/'guardian-slot.json').read_text())
+        checkpoint_owner='1'*64
+        generation='2'*64
+        receipt=dict(task_id=prior['ticket'], owner=checkpoint_owner, claim_id='3'*64,
+                     operation_id=approval['operation'], handoff_operation_id=approval['operation'],
+                     generation=generation, revision=2, state='held', released=True, artifact_head=None,
+                     next_owner='4'*64,
+                     evidence=f"Verified shared Git checkpoint: /fixture/{prior['ticket']}/{generation}/{head}.bundle (head {head}, SHA-256 {'5'*64}).")
+        terminal='6'*64
+        guardian.selected=lambda directory, number: dict(
+            binary=approval['binary'], profile='fixture-alias',
+            public_key=checkpoint_owner if directory == signing_slot else prior['owner'],
+        )
+        def signed(actor,*args):
+            if args == ('pubkey',):
+                if race := os.environ.pop('FIXTURE_OPERATOR_RACE', None):
+                    Path(race).touch()
+                    deadline=time.monotonic()+10
+                    while not Path(race+'.go').exists() and time.monotonic()<deadline:
+                        time.sleep(0.02)
+                    assert Path(race+'.go').exists(), 'fixture did not release the operator'
+                return actor['public_key']
+            if '/receipts/' in args[-1]:
+                return receipt
+            return dict(receipt,protocol='detached-review-v1',supported=True)
+        guardian.signed_command=signed
+        guardian.signed_status=lambda *args: dict(id=prior['ticket'],path=prior['path'],status='held')
+        guardian.keeper_alive=lambda *args: True
+        guardian.expiry.retired=lambda *args: True
+        guardian.expiry.prior_binding=lambda *args: True
+        guardian.expiry.settled=lambda *args: True
+        recovery.retained_terminal_activity=lambda *args: [{'sha256': terminal}]
+        options=argparse.Namespace(original_slot=3,destination_slot=6,successor_slot=1,
+                                   original_head=head,generation=prior['generation'],operation=approval['operation'],
+                                   successor_generation=generation,successor_owner=checkpoint_owner,
+                                   successor_claim=receipt['claim_id'],successor_head=head,revision=2,
+                                   successor_next_owner=receipt['next_owner'],terminal_row_sha256=[terminal],
+                                   check=bool(os.environ.get('FIXTURE_RECOVERY_CHECK')),
+                                   activity_ticket=None,sequence=None,row_sha256=None)
+        print(json.dumps(route['recover_alias'](pool,options,11)))
+    else:
+        print(route['start_alias'](guardian,slot,6,identity,approval))
+finally:
+    if stop := os.environ.get('FIXTURE_BROKER_STOP'):
+        Path(stop).touch()
+"""
+        return subprocess.run(
+            [sys.executable, "-B", "-c", fixture, self.pool], cwd=self.work,
+            env={**self.env, **overrides}, text=True, capture_output=True, timeout=30,
+        )
+
+    def test_alias_operator_start_and_bound_rollover(self):
+        self.stage_alias()
+        self.pin_slot5()
+        self.loop.rmdir()
+        (self.slot / "activity-state").mkdir(mode=0o700)
+        (self.pool / "slot-1").mkdir(mode=0o700)
+        self.git("worktree", "add", "-q", "--detach", str(self.origin / "work"), "HEAD")
+        self.save(self.origin / "guardian-slot.json", dict(
+            ticket=self.approval["ticket"], path="/task/fixture/", owner=SIGNER,
+            generation=self.approval["generation"], expires_at=1, claim="9" * 64, supervisor_pid=123,
+            worktree=self.git("rev-parse", "--absolute-git-dir", cwd=self.origin / "work"),
+        ))
+        (self.origin / "supervisor.pid").write_text("123\n")
+        self.save(self.origin / "active.json", {})
+        installed = self.alias_install()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        check = self.run_alias_operator_start(FIXTURE_SIGNED_RECOVERY="1", FIXTURE_RECOVERY_CHECK="1")
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(json.loads(check.stdout)["successor_head"], self.approval["checkpoint"])
+        self.assertFalse((self.slot / "detached-reassignment-reservation.json").exists())
+        race = self.root / "operator-signed-check"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first = executor.submit(self.run_alias_operator_start, FIXTURE_SIGNED_RECOVERY="1",
+                                    FIXTURE_ALIAS_CLAIM="1", FIXTURE_OPERATOR_RACE=str(race))
+            try:
+                deadline = time.monotonic() + 10
+                while not race.exists() and not first.done():
+                    self.assertLess(time.monotonic(), deadline, "first operator did not reach signed checks")
+                    time.sleep(0.02)
+                self.assertTrue(race.exists(), first.result().stderr if first.done() else "")
+                competing = self.run_alias_operator_start(FIXTURE_SIGNED_RECOVERY="1")
+                self.assertNotEqual(competing.returncode, 0)
+                self.assertIn("BlockingIOError", competing.stderr)
+                self.assertFalse((self.slot / "detached-reassignment-reservation.json").exists())
+            finally:
+                race.with_suffix(".go").touch()
+            result = first.result()
+        self.assertEqual(result.returncode, 0, result.stderr + (self.slot / "worker.err").read_text())
+        pid = json.loads(result.stdout)["supervisor_pid"]
+        self.assertEqual(pid, int((self.slot / "supervisor.pid").read_text()))
+        self.assertEqual((self.origin / "detached-reassignment-reservation.json").read_bytes(),
+                         (self.slot / "detached-reassignment-launch.json").read_bytes())
+        self.wait_for_alias_exit()
+        calls = [json.loads(line) for line in self.trace.read_text().splitlines()]
+        self.assertEqual([line["args"][0] for line in calls], ["app-server", "app-server", "-a"],
+                         (self.slot / "worker.err").read_text())
+        self.assertTrue(all(line["group"] == pid for line in calls))
+        self.assertTrue(all(not (line["inherited"] or line["lock_env"] or line["token_present"])
+                            for line in calls))
+        self.assertEqual(json.loads((self.slot / "active.json").read_text())["ticket"], "new-ticket")
+        self.assertFalse((self.slot / "provider-capacity-launch.json").exists())
+        self.assertFalse((self.slot / "provider-capacity.json").exists())
+
+    def wait_for_alias_exit(self):
+        deadline = time.monotonic() + 10
+        with (self.slot / "launch.lock").open("r") as held:
+            while True:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, (self.slot / "worker.err").read_text())
+                    time.sleep(0.03)
+                else:
+                    break
+        group = int((self.slot / "supervisor.pid").read_text())
+        while True:
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                break
+            self.assertLess(time.monotonic(), deadline, "fixture broker has not exited")
+            time.sleep(0.03)
+
+    def test_alias_operator_refuses_missing_readback_and_preserves_admission(self):
+        self.install_alias_and_reserve()
+        result = self.run_alias_operator_start(FIXTURE_FAIL_PROBE="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("held provider start was not confirmed", result.stderr)
+        self.assertFalse((self.slot / "held-alias-ready.json").exists())
+        self.assertEqual(json.loads((self.slot / "detached-reassignment-launch.json").read_text()),
+                         self.evidence)
+        self.assertEqual(json.loads((self.slot / "detached-reassignment-reservation.json").read_text()),
+                         self.evidence)
+        self.assertNotEqual(self.run_alias_launcher().returncode, 0)
+
+    def test_alias_waits_for_operator_confirmation_before_claiming(self):
+        self.install_alias_and_reserve()
+        result = self.run_alias_launcher()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("alias startup confirmation is missing", result.stderr)
+        self.assertTrue((self.slot / "held-alias-ready.json").is_file())
+        self.assertFalse((self.slot / "held-alias-confirmed.json").exists())
+        self.assertFalse(Path(str(self.trace) + ".claim").exists())
+        self.assertEqual(json.loads((self.slot / "detached-reassignment-launch.json").read_text()),
+                         self.evidence)
+
+    def test_alias_old_transport_refuses_before_admission(self):
+        self.install_alias_and_reserve(old_transport=True)
+        result = self.run_alias_launcher()
+        self.assertIn("invalid native held provider descriptor", result.stderr)
+        self.assertFalse((self.slot / "detached-reassignment-launch.json").exists())
+        self.assertFalse(self.trace.exists())
+
+    def test_alias_refuses_drift_busy_slot_and_wrong_signer_before_admission(self):
+        self.install_alias_and_reserve()
+        admission = self.slot / "detached-reassignment-launch.json"
+        wrapper = self.pool / "held-bin/codex"
+        hook = self.installed / "scripts/turn-update.py"
+        for path, error in ((hook, "plugin differs"), (wrapper, "source digests differ")):
+            with self.subTest(path=path.name):
+                data = path.read_bytes()
+                path.write_bytes(data + b"\n# fixture drift\n")
+                self.assertIn(error, self.run_alias_launcher().stderr)
+                self.assertFalse(admission.exists())
+                path.write_bytes(data)
+        wrapper.rename(wrapper.with_name("saved-codex"))
+        wrapper.symlink_to("saved-codex")
+        self.assertNotEqual(self.run_alias_launcher().returncode, 0)
+        self.assertFalse(admission.exists())
+        wrapper.unlink()
+        wrapper.with_name("saved-codex").rename(wrapper)
+        with (self.slot / "launch.lock").open("a") as locked:
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("BlockingIOError", self.run_alias_launcher().stderr)
+            self.assertNotEqual(self.alias_install("--rollback").returncode, 0)
+            self.assertFalse(admission.exists())
+        pid = self.slot / "supervisor.pid"
+        pid.write_text(f"{os.getpid()}\n")
+        self.assertIn("already has supervisor", self.run_alias_launcher().stderr)
+        self.assertFalse(admission.exists())
+        pid.unlink()
+        self.assertIn("signer differs", self.run_alias_launcher(FIXTURE_SIGNER="1" * 64).stderr)
+        self.assertFalse(admission.exists())
+        wrong_cli = self.root / "wrong-cli"
+        wrong_cli.symlink_to(self.root / "fake-executor")
+        self.assertIn("broker binary differs",
+                      self.run_alias_launcher(TIXOLOGY_TURN_BINARY=str(wrong_cli)).stderr)
+        self.assertFalse(admission.exists())
+        (self.work / "fixture-untracked").touch()
+        self.assertIn("differs from its approved checkpoint", self.run_alias_launcher().stderr)
+        self.assertFalse(admission.exists())
+        self.assertFalse(self.trace.exists())
+
+    def test_alias_refuses_missing_or_different_checkpoint_evidence(self):
+        self.install_alias_and_reserve()
+        admission = self.slot / "detached-reassignment-launch.json"
+        reservation = self.origin / "detached-reassignment-reservation.json"
+        reservation.unlink()
+        self.assertIn("detached-reassignment-reservation.json", self.run_alias_launcher().stderr)
+        self.assertFalse(admission.exists())
+        for slot in (self.origin, self.slot):
+            self.save(slot / reservation.name, self.evidence | {"successor_head": "0" * 40})
+        self.assertIn("reservations differ", self.run_alias_launcher().stderr)
+        self.assertFalse(admission.exists())
+        self.assertFalse(self.trace.exists())
+
+    def test_shared_upgrade_requires_completed_alias_rollback(self):
+        self.stage_alias()
+        self.pin_slot5()
+        installed = self.alias_install()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        alias_auth = self.auth
+        self.auth = self.root / "shared-approval.json"
+        self.save(self.auth, {key: self.approval[key] for key in (
+            "original_slot", "destination", "ticket", "generation", "signer", "operation", "binary",
+        )} | {"transport": {
+            name: sha256((SCRIPTS / name).read_bytes()).hexdigest()
+            for name in ("agent-launch.py", "codex_preflight.py")
+        }})
+        self.save(self.preimages, {name: sha256((self.pool / name).read_bytes()).hexdigest()
+                                   for name in self.files})
+        refused = self.install()
+        self.assertIn("finish the held alias rollback", refused.stderr)
+        self.auth, shared_auth = alias_auth, self.auth
+        rolled_back = self.alias_install("--rollback")
+        self.assertEqual(rolled_back.returncode, 0, rolled_back.stderr)
+        self.auth = shared_auth
+        installed = self.install()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+
+    def test_alias_install_and_rollback_resume_and_refuse_drift(self):
+        self.stage_alias()
+        self.pin_slot5()
+        existing = self.pool / "held-bin"
+        existing.mkdir(mode=0o700)
+        refused = self.alias_install()
+        self.assertIn("already exists outside the transaction", refused.stderr)
+        self.assertTrue(existing.is_dir())
+        existing.rmdir()
+        interrupted = """
+from pathlib import Path
+from runpy import run_path
+import sys
+code = run_path(sys.argv[1])
+update = code['update']
+pool, bundle, approval = map(Path, sys.argv[2:5])
+rollback = sys.argv[5] == 'rollback'
+publish = code['publish']
+sync = code['sync']
+def interrupt_after_publish(path, data, mode, **options):
+    publish(path, data, mode, **options)
+    if path == pool / 'launch-held.py':
+        raise InterruptedError('fixture interrupted after publication')
+def interrupt_after_unlink(path):
+    sync(path)
+    if path == pool / 'slot-6':
+        raise InterruptedError('fixture interrupted after unlink')
+if rollback:
+    update.__globals__['sync'] = interrupt_after_unlink
+else:
+    update.__globals__['publish'] = interrupt_after_publish
+update(pool, bundle, approval, rollback)
+"""
+        def interrupt(phase):
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", interrupted, ALIAS_INSTALLER, self.pool,
+                 self.alias_stage, self.auth, phase],
+                env=self.env, text=True, capture_output=True, timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("fixture interrupted after", result.stderr)
+
+        interrupt("install")
+        ledger = self.pool / ".held-alias-rollback"
+        self.assertEqual(json.loads(ledger.read_text())["phase"], "installing")
+        approval_digest = sha256(self.auth.read_bytes()).hexdigest()
+        pending = self.pool / f".rollover-held.py.{approval_digest}.pending"
+        pending.write_bytes(b"fixture partial write")
+        pending.chmod(0o600)
+        installed = self.alias_install()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertFalse(pending.exists())
+        launch = self.pool / "launch-held.py"
+        data = launch.read_bytes()
+        launch.write_bytes(data + b"\n# unapproved\n")
+        refused = self.alias_install("--rollback")
+        self.assertIn("unapproved held alias file", refused.stderr)
+        self.assertTrue(launch.exists())
+        launch.write_bytes(data)
+        interrupt("rollback")
+        self.assertEqual(json.loads(ledger.read_text())["phase"], "rolling-back")
+        self.assertNotEqual(self.alias_install().returncode, 0)
+        (self.pool / "slot-5/provider-capacity.json").unlink()
+        rolled_back = self.alias_install("--rollback")
+        self.assertEqual(rolled_back.returncode, 0, rolled_back.stderr)
+        self.assertFalse(ledger.exists())
+        self.assertFalse(launch.exists())
 
     def test_install_rejects_live_slot5_and_source_drift(self):
         slot5 = self.pool / "slot-5"

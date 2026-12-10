@@ -132,6 +132,45 @@ install the operator patch and switch one enrolled worker at a time.
 
 ## Stage the held provider repair
 
+### Stage an alias while Slot 5 is active
+
+Use the alias for one independently approved reassignment to an isolated slot.
+Use the approved plugin in the destination slot's private `held-codex-home`.
+Keep the destination's existing detached archive authorization.
+The alias reads the Slot 5 capacity receipt to verify the shared launcher and wrapper.
+
+Create a private scope file with `destination`, `original_slot`, `ticket`,
+`generation`, `signer`, `operation`, and `binary`.
+Set `worktree` to the absolute Git directory of the destination worktree.
+Set `checkpoint` to the full Git SHA from the signed hold checkpoint.
+Use an empty private directory outside the pool for the staged files.
+
+```sh
+python3 deploy/native-pool/install-held-provider-alias.py "$POOL_ROOT" "$ALIAS_STAGE" \
+  --stage --authorization "$ALIAS_SCOPE" --plugin "$APPROVED_PLUGIN"
+```
+
+Review the staged files and `approval.json` before installation.
+Use the approved file for each installation attempt.
+Installation checks the full plugin tree, the aliases, and the shared source files.
+
+```sh
+python3 deploy/native-pool/install-held-provider-alias.py "$POOL_ROOT" "$ALIAS_STAGE" \
+  --authorization "$ALIAS_STAGE/approval.json"
+```
+
+Use `recover-held.py --check` with the approved recovery arguments when the
+guardian lock is free.
+Use the same arguments without `--check` to start the isolated slot.
+The worker waits for the operator to confirm the signing preflight before it
+waits for a claim.
+If the launch has no confirmation, reconcile the preserved reservation and
+admission before you try another launch.
+Use the approved file with `--rollback` to remove the aliases.
+Complete the alias rollback before you install the shared provider repair.
+
+### Install the shared provider repair
+
 Use this package only for an independently approved held reassignment to an
 isolated slot. The authorization file applies to one destination, original
 slot, predecessor ticket, generation, signer, and release operation. Use these

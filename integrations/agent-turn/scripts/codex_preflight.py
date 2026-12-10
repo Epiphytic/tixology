@@ -1,28 +1,60 @@
 """Verify worker signing through Codex's configured command executor."""
 
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 import threading
+import time
 
 from intake import WORKER_BOOTSTRAP
 from turn_binding import read_binding
+
+
+def held_alias_file(path, mode):
+    if path.parent.resolve(strict=True) != path.parent:
+        raise ValueError("invalid native held alias path")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if info.st_mode != stat.S_IFREG | mode or info.st_uid != os.getuid():
+            raise ValueError("invalid native held alias file")
+        limit = 256 * 1024
+        data = stream.read(limit + 1)
+        if len(data) > limit or not os.path.samestat(info, path.lstat()):
+            raise ValueError("native held alias file changed")
+        return data
+
+
+def held_alias_wrapper(work, wrapper):
+    marker = work.parent / "held-alias-authorization.json"
+    alias = work.parent.parent / "held-bin/codex"
+    if not os.path.lexists(marker):
+        return False
+    approval = json.loads(held_alias_file(marker, 0o600))
+    if (approval["destination"] != work.parent.name or wrapper != alias
+            or sha256(held_alias_file(alias, 0o700)).hexdigest() != approval["aliases"]["held-bin/codex"]):
+        raise ValueError("invalid native held alias wrapper")
+    return True
 
 
 def native_launch_fds(host, env=None):
     """Carry only the isolated native provider's launch lock to its wrapper."""
     environment = os.environ if env is None else env
     value = environment.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
-    if value is None:
-        return ()
     wrapper = Path(host[0])
     work = Path.cwd()
+    if value is None:
+        if wrapper == work.parent.parent / "held-bin/codex":
+            raise ValueError("missing native held alias lock descriptor")
+        return ()
     if (not re.fullmatch(r"[3-9]|[1-9][0-9]{1,8}", value) or work.name != "work"
-            or wrapper != work.parent.parent / "bin/codex"):
+            or (not held_alias_wrapper(work, wrapper) and wrapper != work.parent.parent / "bin/codex")):
         raise ValueError("invalid native held provider descriptor")
     fd = int(value)
     info = os.fstat(fd)
@@ -31,6 +63,40 @@ def native_launch_fds(host, env=None):
             or not os.path.samestat(info, lock)):
         raise ValueError("invalid native held provider lock")
     return (fd,)
+
+
+def publish_alias_ready(host):
+    work = Path.cwd()
+    slot = work.parent
+    if not held_alias_wrapper(work, Path(host[0])):
+        raise ValueError("held alias authorization disappeared before readiness")
+    supervisor = json.loads(held_alias_file(slot / "held-provider-supervisor.json", 0o600))
+    value = {name: supervisor[name] for name in ("pid", "started")}
+    with tempfile.TemporaryDirectory(dir=slot) as temporary:
+        draft = Path(temporary) / "ready"
+        with draft.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(draft, slot / "held-alias-ready.json")
+        fd = os.open(slot, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    deadline = time.monotonic() + 10
+    receipt = slot / "held-alias-confirmed.json"
+    while time.monotonic() < deadline:
+        try:
+            confirmed = json.loads(held_alias_file(receipt, 0o600))
+        except FileNotFoundError:
+            time.sleep(0.05)
+            continue
+        if confirmed == value:
+            return
+        raise ValueError("native held alias confirmation differs from startup")
+    raise ValueError("native held alias startup confirmation is missing")
 
 
 class SigningPreflightBlocked(ValueError):
@@ -137,7 +203,7 @@ def exchange(process, method, params=None, request_id=None):
     raise SigningPreflightBlocked("Codex command executor did not respond")
 
 
-def verify_worker_hooks(process, cwd):
+def verify_worker_hooks(process, cwd, *, exact_plugin=False):
     failure = "Codex worker hooks are unavailable; check agent-turn and review its hooks in Codex"
     plugin = Path(__file__).resolve().parents[1]
     try:
@@ -152,6 +218,7 @@ def verify_worker_hooks(process, cwd):
         [source] = {Path(hook["sourcePath"]).resolve() for hook in hooks}
         manifest = (plugin / "hooks/hooks.json").read_bytes()
         if (source.name != "hooks.json" or source.parent.name != "hooks"
+                or exact_plugin and source.parent.parent != plugin
                 or source.read_bytes() != manifest
                 or (source.parent.parent / "plugin.json").read_bytes() != (plugin / "plugin.json").read_bytes()):
             raise ValueError
@@ -168,6 +235,7 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
     if Path(host[0]).name != "codex":
         return
     command = probe_command(host)
+    alias = Path(host[0]) == Path.cwd().parent.parent / "held-bin/codex"
     checks = [
         ([binary, "session", "check"], "scoped signer unavailable in Codex"),
         ([binary, "ready"], "signed project read failed in Codex"),
@@ -215,7 +283,7 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
                     if type(result.get("exitCode")) is not int or result["exitCode"] != 0:
                         raise SigningPreflightBlocked(failure)
                 if worker_hooks:
-                    verify_worker_hooks(process, Path.cwd().resolve())
+                    verify_worker_hooks(process, Path.cwd().resolve(), exact_plugin=alias)
             finally:
                 timer.cancel()
                 process.kill()
@@ -224,3 +292,5 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
                     raise SigningPreflightBlocked("Codex probe timed out")
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise SigningPreflightBlocked("Codex command executor is unavailable") from None
+    if alias and env is None and worker_hooks and expected_signer is not None:
+        publish_alias_ready(host)
