@@ -65,6 +65,12 @@ WHEN NEW.generation <> COALESCE((SELECT MAX(generation) FROM workflow_working_re
 OR EXISTS (SELECT 1 FROM workflow_working_rework_bindings
     WHERE grant_id = NEW.grant_id OR provision_event_id = NEW.provision_event_id
        OR (issuer = NEW.issuer AND provision_key = NEW.provision_key))
+OR EXISTS (SELECT 1 FROM workflow_working_rework_enrollments
+    WHERE task_id = NEW.task_id AND round = NEW.round)
+OR EXISTS (SELECT 1 FROM workflow_transition_receipts
+    WHERE task_id = NEW.task_id AND authority_grant = NEW.grant_id)
+OR EXISTS (SELECT 1 FROM workflow_working_role_leases
+    WHERE task_id = NEW.task_id AND grant_id = NEW.grant_id)
 OR NOT EXISTS (
     SELECT 1 FROM task_workflow_pins pin
     JOIN nodes node ON node.id = pin.task_id AND node.task_open = 1 AND node.accepted_by IS NOT NULL

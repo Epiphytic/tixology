@@ -196,8 +196,7 @@ class WorkingRoleSchema(unittest.TestCase):
         self.artifact()
         self.event(5, "submit", "in-progress", "committed", "commit",
                    artifact_event_id="commit", recorded_at=10)
-        if REWORK_MIGRATION.is_file():
-            self.db.executescript(REWORK_MIGRATION.read_text())
+        self.db.executescript(REWORK_MIGRATION.read_text())
         self.assertEqual(self.db.execute(
             "SELECT generation, expires_at, effective_expires_at, retired_at, active_until "
             "FROM workflow_working_lease_fences WHERE task_id = 'new'"
@@ -341,26 +340,42 @@ class WorkingRoleSchema(unittest.TestCase):
         self.event(8, "request-ontology-changes", "ontology-in-review", "rework-enrollment", "requested-changes",
                    actor="reviewer", role="ontology-reviewer", artifact_event_id="commit", recorded_at=13)
         self.db.executescript(REWORK_MIGRATION.read_text())
-        self.db.execute(
-            "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
-            "VALUES ('new-replacement', 'issuer', 'replacement', 'task', '/task/new/', 4, 0, 1)"
-        )
-        self.db.execute("INSERT INTO workflow_enrollment_grants VALUES ('new-replacement', 'new', ?, 1, '[\"new-replacement\"]')", (DIGEST,))
-        self.db.execute(
-            "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response) "
-            "VALUES ('issuer', 'workflow-working-rework:[\"new\",\"replacement\"]', 'proof', ?)",
-            (json.dumps({"grants": [{"id": "new-replacement"}]}),),
-        )
+        def provision(grant_id):
+            self.db.execute(
+                "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response) "
+                "VALUES ('issuer', ?, 'proof', ?)",
+                (f"workflow-working-rework:{grant_id}", json.dumps({"grants": [{"id": grant_id}]})),
+            )
 
-        def bind(rejection, generation=1):
+        def create_claim_grant(grant_id, builder):
+            self.db.execute(
+                "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
+                "VALUES (?, 'issuer', ?, 'task', '/task/new/', 4, 0, 1)", (grant_id, builder),
+            )
+            self.db.execute("INSERT INTO workflow_enrollment_grants VALUES (?, 'new', ?, 1, ?)",
+                            (grant_id, DIGEST, json.dumps([grant_id])))
+            provision(grant_id)
+
+        def bind(rejection, generation=1, *, grant_id="new-replacement", builder="replacement"):
             self.db.execute(
                 "INSERT INTO workflow_working_rework_bindings "
                 "(task_id, round, generation, rejection_event_id, artifact_event_id, origin_role, digest, "
                 "work_revision, issuer, builder, grant_id, provision_key, provision_event_id, recorded_at) "
-                "VALUES ('new', 1, ?, ?, 'commit', ?, ?, 1, 'issuer', 'replacement', "
-                "'new-replacement', 'workflow-working-rework:[\"new\",\"replacement\"]', 'issue', 14)",
-                (generation, rejection, BUILD + "ontology-reviewer", DIGEST),
+                "VALUES ('new', 1, ?, ?, 'commit', ?, ?, 1, 'issuer', ?, ?, ?, ?, 14)",
+                (generation, rejection, BUILD + "ontology-reviewer", DIGEST, builder, grant_id,
+                 f"workflow-working-rework:{grant_id}", f"issue-{grant_id}"),
             )
+
+        provision("new-builder")
+        with self.subTest("an original enrollment grant is not a replacement"):
+            self.db.execute("SAVEPOINT original_grant")
+            try:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    bind("requested-changes", grant_id="new-builder", builder="builder")
+            finally:
+                self.db.execute("ROLLBACK TO original_grant")
+                self.db.execute("RELEASE original_grant")
+        create_claim_grant("new-replacement", "replacement")
 
         with self.assertRaises(sqlite3.IntegrityError):
             bind("dispatch")
@@ -374,10 +389,10 @@ class WorkingRoleSchema(unittest.TestCase):
             self.db.execute("DELETE FROM workflow_working_rework_bindings")
 
         for sql in (
-            "UPDATE task_handoffs SET response = '{}' WHERE principal = 'issuer'",
-            "DELETE FROM task_handoffs WHERE principal = 'issuer'",
+            "UPDATE task_handoffs SET response = '{}' WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
+            "DELETE FROM task_handoffs WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
             "INSERT OR REPLACE INTO task_handoffs (principal, idempotency_key, request_digest, response) "
-            "SELECT principal, idempotency_key, 'other', '{}' FROM task_handoffs WHERE principal = 'issuer'",
+            "SELECT principal, idempotency_key, 'other', '{}' FROM task_handoffs WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
         ):
             with self.assertRaisesRegex(sqlite3.IntegrityError, "working rework provision receipts are immutable"):
                 self.db.execute(sql)
@@ -401,6 +416,9 @@ class WorkingRoleSchema(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             enroll_event()
         enrollment()
+        create_claim_grant("second-replacement", "second")
+        with self.assertRaises(sqlite3.IntegrityError):
+            bind("requested-changes", generation=2, grant_id="second-replacement", builder="second")
         enroll_event()
         self.assertEqual(self.state(), BUILD + "ready")
         with self.assertRaises(sqlite3.IntegrityError):
