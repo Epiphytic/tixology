@@ -2412,7 +2412,7 @@ tx:fenceBoundHostWithProcessReceipt a tx:Decision ;
     rdfs:label "Fence attachment with a running receipt and keep the lock in the launcher" ;
     rdfs:comment "A verified process identity protects an orphaned running host. A startup gate prevents attachment before the identity is saved. A detached descendant cannot retain the launch lock." ;
     tx:affects tx:exclusiveBoundHostLaunch ;
-    tx:evidence commit:6289e7032e0b7f7ed76c7be1e71d519a422b117d,
+    tx:evidence commit:24246ec34c21895905bb0937c479f297492768e1,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_bound_host_launch.py> ;
     tx:recordedIn tx:nativePoolOverlappingBoundHostReceiptsChange ;
     tx:supersedes tx:inheritExclusiveBoundHostLock .
