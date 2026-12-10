@@ -29,6 +29,10 @@ RESERVED_LOCK = LOCK + """    if number not in ordinary and os.path.lexists(slot
         raise ValueError('detached launch already published a supervisor')
 """
 ACTIVITY = "def activity_settled(git_dir, environment):"
+RUNTIME_RETURN = "    return binary,env\n"
+RUNTIME_ADMISSION = """    if identity.get('detached_launch_token'):
+        env['TIXOLOGY_DETACHED_LAUNCH_TOKEN']=identity['detached_launch_token']
+""" + RUNTIME_RETURN
 
 
 def replace(path, content, mode=0o600):
@@ -76,6 +80,14 @@ def change(runtime, rollback):
         updated = current if rollback else current.replace(TICK, GUARDED)
     else:
         raise ValueError("unexpected guardian tick")
+    if updated.count(RUNTIME_ADMISSION) == 1:
+        if rollback:
+            updated = updated.replace(RUNTIME_ADMISSION, RUNTIME_RETURN)
+    elif "def runtime(" in updated:
+        if updated.count(RUNTIME_RETURN) != 1 or "detached_launch_token" in updated:
+            raise ValueError("unexpected guardian runtime")
+        if not rollback:
+            updated = updated.replace(RUNTIME_RETURN, RUNTIME_ADMISSION)
     if rollback and any(runtime.glob(f"slot-*/{RESERVATION}")):
         raise ValueError("reconcile existing launch reservations before rollback")
     launcher_update = None

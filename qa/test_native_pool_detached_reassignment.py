@@ -100,6 +100,27 @@ class Recovery(unittest.TestCase):
             recovery.launch_once(marker, {"generation": "b" * 64}, lost)
         self.assertEqual(calls, [1])
 
+    def test_held_reservations_are_not_launch_authorization(self):
+        original = self.root / "slot-3"
+        destination = self.root / "slot-6"
+        token = "f" * 64
+        evidence = dict(original_slot=3, destination=destination.name, generation="a" * 64,
+                        operation="b" * 64, signer="c" * 64,
+                        held_launch_sha256=sha256(token.encode()).hexdigest())
+        for slot in (original, destination):
+            slot.mkdir()
+            (slot / recovery.RESERVATION).write_text(json.dumps(evidence))
+        key = "TIXOLOGY_DETACHED_LAUNCH_TOKEN"
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "launch authorization"):
+                recovery.launch_slot(self.root, destination, range(1, 6))
+            os.environ[key] = token
+            self.assertEqual(recovery.launch_slot(self.root, destination, range(1, 6)), 6)
+            self.assertNotIn(key, os.environ)
+            os.environ[key] = token
+            with self.assertRaises(FileExistsError):
+                recovery.launch_slot(self.root, destination, range(1, 6))
+
 
     def test_isolated_recovery_and_duplicate_refusal(self):
         self.exercise_isolated_recovery(4)
@@ -107,7 +128,13 @@ class Recovery(unittest.TestCase):
     def test_five_builder_roster(self):
         self.exercise_isolated_recovery(6)
 
-    def exercise_isolated_recovery(self, destination_number):
+    def test_held_recovery_requires_immutable_receipt_and_exact_terminal_rows(self):
+        self.exercise_isolated_recovery(6, held=True)
+
+    def test_held_recovery_fences_lost_receipt_after_reservations(self):
+        self.exercise_isolated_recovery(6, held=True, lose_receipt=True)
+
+    def exercise_isolated_recovery(self, destination_number, *, held=False, lose_receipt=False):
         guardian = Mock()
         guardian.builder_numbers = None
         if destination_number == 6:
@@ -130,7 +157,7 @@ class Recovery(unittest.TestCase):
         ], check=True)
         state = destination / "activity-state"
         state.mkdir(mode=0o700)
-        self.old.update(supervisor_pid=123, worktree=str(old_slot / "git"))
+        self.old.update(supervisor_pid=123, worktree=str(old_slot / "git"), claim="9" * 64)
         ledger = old_slot / "guardian-slot.json"
         ledger.write_text(json.dumps(self.old))
         (old_slot / "supervisor.pid").write_text("123")
@@ -143,14 +170,22 @@ class Recovery(unittest.TestCase):
         guardian.clean_checkout.return_value = "2" * 40
         guardian.runtime.return_value = ("tix", {})
         guardian.expiry.activity_database.return_value = self.database
+        guardian.expiry.settled.return_value = True
         guardian.signed_status.return_value = self.status
+
+        retired_view_overrides = {}
 
         def signed(identity, *args):
             if args == ("pubkey",):
                 return identity["public_key"]
             if "/receipts/" in args[-1]:
+                if lose_receipt and (destination / recovery.RESERVATION).exists():
+                    return None
                 return self.receipt
-            return dict(self.receipt, protocol="detached-review-v1", supported=True)
+            view = dict(self.receipt, protocol="detached-review-v1", supported=True)
+            if identity["public_key"] == self.old["owner"]:
+                view.update(retired_view_overrides)
+            return view
 
         guardian.signed_command.side_effect = signed
         guardian.start_idle.return_value = 456
@@ -164,6 +199,20 @@ class Recovery(unittest.TestCase):
             activity_ticket="activity-task", row_sha256=sha256(repr([row]).encode()).hexdigest(),
             check=True,
         )
+        if held:
+            options.successor_next_owner = "f" * 64
+            options.terminal_row_sha256 = ["1" * 64, "2" * 64]
+            options.sequence = options.activity_ticket = options.row_sha256 = None
+            self.status["status"] = "held"
+            self.receipt.update(state="held", next_owner=options.successor_next_owner, artifact_head=None)
+            guardian.clean_checkout.side_effect = lambda slot: (
+                options.successor_head if slot == destination else options.original_head
+            )
+            self.enterContext(unittest.mock.patch.object(
+                recovery, "retained_terminal_activity",
+                return_value=[{"sha256": value} for value in options.terminal_row_sha256],
+            ))
+            self.enterContext(unittest.mock.patch.object(recovery, "held_checkpoint_matches", return_value=True))
         with self.assertRaisesRegex(ValueError, "different repository"):
             recovery.recover(guardian, options, 11)
         shutil.rmtree(destination / "work")
@@ -232,16 +281,57 @@ class Recovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "successor release"):
             recovery.recover(guardian, options, 11)
         self.receipt = receipt
+        if held:
+            with unittest.mock.patch.dict(retired_view_overrides, {"evidence": "unmatched checkpoint"}):
+                with self.assertRaisesRegex(ValueError, "current signed detached view"):
+                    recovery.recover(guardian, options, 11)
+            for key, wrong in (("released", False), ("next_owner", "0" * 64),
+                               ("generation", self.old["generation"]), ("owner", self.old["owner"])):
+                with self.subTest(key=key):
+                    with unittest.mock.patch.dict(receipt, {key: wrong}):
+                        with self.assertRaisesRegex(ValueError, "successor release"):
+                            recovery.recover(guardian, options, 11)
+            with unittest.mock.patch.object(guardian.expiry, "settled", return_value=False):
+                with self.assertRaisesRegex(ValueError, "turn journals"):
+                    recovery.recover(guardian, options, 11)
+            with unittest.mock.patch.object(recovery, "retained_terminal_activity",
+                                            return_value=[{"sha256": options.terminal_row_sha256[0]}]):
+                with self.assertRaisesRegex(ValueError, "approved terminal rows"):
+                    recovery.recover(guardian, options, 11)
+            with unittest.mock.patch.object(recovery, "held_checkpoint_matches", return_value=False):
+                with self.assertRaisesRegex(ValueError, "successor release"):
+                    recovery.recover(guardian, options, 11)
+            guardian.start_idle.assert_not_called()
+            self.assertFalse((old_slot / recovery.RESERVATION).exists())
+            self.assertFalse((destination / recovery.RESERVATION).exists())
         recovery.recover(guardian, options, 11)
         guardian.start_idle.assert_not_called()
         options.check = False
-        self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
+        if lose_receipt:
+            with self.assertRaisesRegex(ValueError, "signed release evidence changed"):
+                recovery.recover(guardian, options, 11)
+            guardian.start_idle.assert_not_called()
+            self.assertEqual((old_slot / recovery.RESERVATION).read_bytes(),
+                             (destination / recovery.RESERVATION).read_bytes())
+        else:
+            self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
         with self.assertRaisesRegex(ValueError, "recovery fences"):
             recovery.recover(guardian, options, 11)
-        guardian.start_idle.assert_called_once_with(
-            destination, destination_number, {"public_key": self.old["owner"], "state": str(state)},
-        )
         self.assertEqual([path.read_bytes() for path in preserved], before)
+        if lose_receipt:
+            return
+        launch_identity = {"public_key": self.old["owner"], "state": str(state)}
+        if held:
+            token = guardian.start_idle.call_args.args[2]["detached_launch_token"]
+            launch_identity["detached_launch_token"] = token
+        guardian.start_idle.assert_called_once_with(destination, destination_number, launch_identity)
+        if held:
+            self.assertEqual(guardian.expiry.settled.call_args.kwargs, {})
+            reservation = json.loads((destination / recovery.RESERVATION).read_text())
+            self.assertEqual(reservation["held_launch_sha256"], sha256(token.encode()).hexdigest())
+            self.assertEqual(reservation["successor_next_owner"], options.successor_next_owner)
+            self.assertEqual([row["sha256"] for row in reservation["terminal_activity"]],
+                             options.terminal_row_sha256)
 
 
 class Installer(unittest.TestCase):
@@ -304,6 +394,12 @@ if number>LEGACY_COUNT:
 
 class SignedRelease(unittest.TestCase):
     def test_exact_receipt_and_next_ordinary_claim(self):
+        self.exercise_release(hold=False)
+
+    def test_exact_held_receipt_is_readable_only_by_successor(self):
+        self.exercise_release(hold=True)
+
+    def exercise_release(self, *, hold):
         mode = os.environ.get("DETACHED_RECOVERY_TEST_HOST")
         if not mode:
             self.skipTest("select a disposable signed host")
@@ -356,9 +452,16 @@ class SignedRelease(unittest.TestCase):
                         generation=successor["generation"], revision=successor["revision"],
                         operation_id="f" * 64, artifact_head="1" * 40)
         route = "/tasks/predecessor/detached-review"
-        submitted = request(3, "POST", f"{route}/submit", {
+        evidence = "Disposable recovery test"
+        if hold:
+            head = expected["artifact_head"]
+            expected.update(artifact_head=None, next_owner=signers[1])
+            evidence = (f"Verified shared Git checkpoint: /fixture/predecessor/{successor['generation']}/{head}.bundle "
+                        f"(head {head}, SHA-256 {'b' * 64}).")
+        action = "hold" if hold else "submit"
+        submitted = request(3, "POST", f"{route}/{action}", {
             **{key: value for key, value in expected.items() if key != "owner"},
-            "token": successor["token"], "evidence": "Disposable recovery test",
+            "token": successor["token"], "evidence": evidence,
         })
         receipt_route = f"{route}/receipts/{expected['operation_id']}"
         receipt = request(3, "GET", receipt_route)
@@ -367,8 +470,12 @@ class SignedRelease(unittest.TestCase):
         self.assertIn("HTTP 404", denied.stderr)
         status = json.loads(call(2, "status", "predecessor").stdout)
         old = dict(ticket="predecessor", owner=signers[2], generation=first["generation"],
-                   path=first_status["path"], expires_at=first_status["expires_at"])
-        self.assertTrue(recovery.exact_release(old, expected, status, receipt, int(time.time())))
+                   path=first_status["path"], expires_at=first_status["expires_at"], claim=first["claim_id"])
+        self.assertTrue(recovery.exact_release(old, expected, status, receipt, int(time.time()), hold=hold))
+        if hold:
+            view = request(3, "GET", route)
+            self.assertEqual(request(2, "GET", route), view)
+            self.assertFalse(recovery.exact_release(old, expected, status, view, int(time.time()), hold=True))
         checkout = root / "isolated"
         repository = root / "repository"
         subprocess.run(["git", "init", "-q", str(repository)], check=True)

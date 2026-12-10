@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import stat
 import subprocess
@@ -13,20 +14,34 @@ ORIGIN = "https://tix.dev.epiphytic.org"
 KEY = r"[a-f0-9]{64}"
 HEAD = r"[a-f0-9]{40}"
 RESERVATION = "detached-reassignment-reservation.json"
+ADMISSION = "detached-reassignment-launch.json"
+LAUNCH_TOKEN = "TIXOLOGY_DETACHED_LAUNCH_TOKEN"
 
 
-def exact_release(old, expected, status, receipt, now):
+def exact_release(old, expected, status, receipt, now, *, hold=False):
+    if hold:
+        if (status.get("id") != old["ticket"] or status.get("path") != old["path"]
+                or status.get("status") != "held"
+                or any(status.get(key) is not None for key in ("claimant", "generation", "expires_at"))
+                or not re.fullmatch(KEY, expected.get("next_owner") or "")
+                or expected["next_owner"] in {old["owner"], expected["owner"]}
+                or expected.get("artifact_head") is not None
+                or old.get("claim") == expected["claim_id"]):
+            return False
+    elif (status != {"id": old["ticket"], "path": old["path"], "status": "awaiting_review"}
+          or not re.fullmatch(HEAD, expected.get("artifact_head") or "")):
+        return False
     return (
         type(old["expires_at"]) is int and old["expires_at"] <= now
         and re.fullmatch(r"/task/(?:[A-Za-z0-9_.-]+/)+", old["path"])
-        and status == {"id": old["ticket"], "path": old["path"], "status": "awaiting_review"}
         and all(re.fullmatch(KEY, expected.get(key) or "")
                 for key in ("owner", "claim_id", "generation", "operation_id"))
-        and re.fullmatch(HEAD, expected.get("artifact_head") or "")
         and type(expected.get("revision")) is int and expected["revision"] > 0
         and old["owner"] != expected["owner"] and old["generation"] != expected["generation"]
         and isinstance(receipt, dict) and receipt.get("released") is True
-        and receipt.get("task_id") == old["ticket"] and receipt.get("state") == "awaiting_review"
+        and (not hold or expected.keys() <= receipt.keys())
+        and receipt.get("task_id") == old["ticket"]
+        and receipt.get("state") == ("held" if hold else "awaiting_review")
         and receipt.get("handoff_operation_id") == expected["operation_id"]
         and type(receipt.get("revision")) is int
         and all(receipt.get(key) == value for key, value in expected.items())
@@ -46,6 +61,134 @@ def preserved_activity(database, owner, ticket, sequence, digest):
                 and row[5:] == ("undelivered", "action_stale_claim")
                 and target == [(ORIGIN, owner, "tixology", ticket)]
                 and sha256(repr(rows).encode()).hexdigest() == digest)
+
+
+def held_checkpoint_matches(receipt, exact, head):
+    from detached_release import receipt_matches_checkout
+
+    return receipt_matches_checkout(receipt, exact, head)
+
+
+def _activity_event(raw, run, kind, observed, payload):
+    body = json.loads(raw)
+    event, = body["events"]
+    if (body != {"run_id": run, "events": [event]}
+            or not re.fullmatch(r"[0-9a-f]{32}", event["event_id"])
+            or type(event["version"]) is not int or type(event["observed_at"]) is not int
+            or event != dict(event_id=event["event_id"], version=1, type=kind,
+                             observed_at=observed, payload=payload)):
+        raise ValueError("activity body differs from its queue row")
+    return event
+
+
+def _terminal_activity_rows(database, predecessor, scope, now):
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("BEGIN")
+        return _terminal_activity_snapshot(db, predecessor, scope, database.stem, now)
+
+
+def _terminal_activity_snapshot(db, predecessor, scope, worktree, now):
+    if db.execute("SELECT 1 FROM overflow LIMIT 1").fetchone():
+        return None
+    rows = db.execute("""
+        SELECT q.sequence, q.run, q.kind, q.body, q.observed_at, q.delivery, q.reason,
+               r.origin, r.signer, r.project, r.task, r.outcome, r.registration_error
+          FROM queue q LEFT JOIN runs r ON r.id = q.run
+         WHERE q.delivery IS NOT 'accepted'
+         ORDER BY q.sequence LIMIT 129
+    """).fetchall()
+    if not 1 <= len(rows) <= 128 or len({row[1] for row in rows}) != len(rows):
+        return None
+    verified = []
+    for row in rows:
+        sequence, run, kind, raw, observed, delivery, reason, origin, signer, project, ticket, outcome, error = row
+        if ((origin, signer, project) != scope or ticket == predecessor["ticket"]
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket)
+                or not re.fullmatch(r"[0-9a-f]{32}", run)
+                or (kind, delivery, reason) != ("run_end", "undelivered", "action_stale_claim")
+                or error is not None or outcome not in ("success", "failure", "interrupted", "unknown")
+                or type(observed) is not int or observed > now):
+            return None
+        end = _activity_event(raw, run, kind, observed, {"outcome": outcome})
+        history = db.execute("""
+            SELECT sequence, kind, body, observed_at, delivery, reason FROM queue
+             WHERE run = ? AND kind IN ('registration', 'run_start', 'run_end')
+               AND sequence != ? ORDER BY sequence LIMIT 3
+        """, (run, sequence)).fetchall()
+        if len(history) != 2:
+            return None
+        registration, start = history
+        if (not registration[0] < start[0] < sequence
+                or not registration[3] <= start[3] <= observed
+                or registration[1] != "registration" or start[1] != "run_start"
+                or registration[4:] != ("accepted", None) or start[4:] != ("accepted", None)):
+            return None
+        binding = json.loads(registration[2])
+        if (not re.fullmatch(r"[0-9a-f]{64}", binding["generation"])
+                or binding["generation"] == predecessor["generation"]
+                or any(binding.get(key) != value for key, value in dict(
+                    project=project, task=ticket, run_id=run, worktree_id=worktree,
+                ).items()) or "reporter" in binding):
+            return None
+        event = _activity_event(start[2], run, "run_start", start[3], {})
+        if event["event_id"] == end["event_id"]:
+            return None
+        digest = sha256(json.dumps([row, registration, start]).encode()).hexdigest()
+        verified.append((dict(sequence=sequence, run_id=run, task=ticket, sha256=digest),
+                         {**binding, "reporter": signer}, event))
+    return verified
+
+
+def retained_terminal_activity(activity_database, predecessor, environment, scope, signed_get, now):
+    """Return evidence for retained stale run ends, or None if any proof is missing.
+
+    The caller supplies the exact retired binding and a GET reader authenticated
+    in (origin, signer, project). This read cannot authorize checkout or launch.
+    """
+    try:
+        if (type(now) is not int or type(predecessor["expires_at"]) is not int
+                or predecessor["expires_at"] > now or scope[1] != predecessor["owner"]
+                or not re.fullmatch(r"[0-9a-f]{64}", scope[1])
+                or not re.fullmatch(r"[0-9a-f]{64}", predecessor["generation"])):
+            return None
+        database = activity_database(predecessor["worktree"], environment)
+        if not database:
+            return None
+        rows = _terminal_activity_rows(database, predecessor, scope, now)
+        if not rows:
+            return None
+        proofs = []
+        for evidence, binding, start in rows:
+            route = f"/tasks/{evidence['task']}"
+            status = signed_get(f"{route}/status")
+            if (status["id"] != evidence["task"] or status["status"] != "completed"
+                    or any(status.get(field) is not None
+                           for field in ("claimant", "generation", "expires_at"))):
+                return None
+            view = signed_get(f"{route}/revision/effective")
+            completion = view["completion"]
+            if (view["task"]["id"] != status["id"] or view["task"]["path"] != status["path"]
+                    or not re.fullmatch(r"/task/(?:[A-Za-z0-9_.-]+/)+", status["path"])
+                    or completion["owner"] != scope[1] or completion["generation"] != binding["generation"]
+                    or type(completion["completed_at"]) is not int
+                    or not start["observed_at"] <= completion["completed_at"] <= now):
+                return None
+            action, = signed_get(f"{route}/actions?run_id={evidence['run_id']}&limit=1")["actions"]
+            if (action["binding"] != binding or any(action.get(key) != value for key, value in start.items())
+                    or not re.fullmatch(r"[0-9a-f]{32}", action["cursor"])
+                    or signed_get(f"{route}/status") != status):
+                return None
+            proofs.append(dict(**evidence, generation=binding["generation"], start_event=start["event_id"],
+                               completed_at=completion["completed_at"]))
+        # Deny if a local writer changed the proof while the signed reads ran.
+        if activity_database(predecessor["worktree"], environment) != database:
+            return None
+        if _terminal_activity_rows(database, predecessor, scope, now) != rows:
+            return None
+        return proofs
+    except (KeyError, IndexError, TypeError, ValueError, OSError, RuntimeError,
+            sqlite3.Error, subprocess.SubprocessError):
+        return None
 
 
 def launch_once(marker, evidence, launch):
@@ -77,6 +220,7 @@ def ordinary_slots(guardian):
 
 def launch_slot(root, slot, admitted):
     """Admit a canonical slot with a paired reservation if it is external."""
+    token = os.environ.pop(LAUNCH_TOKEN, "")
     match = re.fullmatch(r"slot-([1-9][0-9]*)", slot.name)
     if slot.parent != root or slot.resolve(strict=True) != slot or not match:
         raise ValueError("invalid native launch slot")
@@ -102,6 +246,11 @@ def launch_slot(root, slot, admitted):
     original = root / f"slot-{original_number}"
     if original.resolve(strict=True) != original or reservation(original) != evidence:
         raise ValueError("detached launch reservations differ")
+    if "held_launch_sha256" in evidence:
+        if (not re.fullmatch(KEY, token)
+                or sha256(token.encode()).hexdigest() != evidence["held_launch_sha256"]):
+            raise ValueError("detached hold launch authorization is missing or invalid")
+        return launch_once(slot / ADMISSION, evidence, lambda: number)
     return number
 
 
@@ -150,6 +299,17 @@ def git_common_directory(workspace):
 
 def recover(guardian, options, now):
     expiry = guardian.expiry
+    next_owner = getattr(options, "successor_next_owner", None)
+    held = next_owner is not None
+    approved_rows = getattr(options, "terminal_row_sha256", None)
+    legacy_activity = (options.activity_ticket, options.sequence, options.row_sha256)
+    if held:
+        if (any(value is not None for value in legacy_activity)
+                or not approved_rows or len(approved_rows) != len(set(approved_rows))
+                or any(not re.fullmatch(KEY, digest) for digest in approved_rows)):
+            raise ValueError("provide only the approved terminal rows for held recovery")
+    elif approved_rows is not None or any(value is None for value in legacy_activity):
+        raise ValueError("provide the approved single activity row for review recovery")
     origin = guardian.root / f"slot-{options.original_slot}"
     destination = guardian.root / f"slot-{options.destination_slot}"
     admitted = ordinary_slots(guardian)
@@ -175,6 +335,12 @@ def recover(guardian, options, now):
     expected = dict(owner=options.successor_owner, generation=options.successor_generation,
                     claim_id=options.successor_claim, operation_id=options.operation,
                     artifact_head=options.successor_head, revision=options.revision)
+    if held:
+        expected.update(artifact_head=None, next_owner=next_owner)
+        if (type(old["expires_at"]) is not int or old["expires_at"] > now
+                or not re.fullmatch(KEY, old.get("claim") or "")
+                or not re.fullmatch(HEAD, options.successor_head)):
+            raise ValueError("invalid expired predecessor or held checkpoint")
     if original["public_key"] != old["owner"] or isolated["public_key"] != old["owner"]:
         raise ValueError("isolated enrollment does not match the retired signer")
     if successor["public_key"] != expected["owner"]:
@@ -188,9 +354,10 @@ def recover(guardian, options, now):
     if original_state == state or original_state.is_relative_to(state):
         raise ValueError("isolated state overlaps the retained state")
 
-    def local_fences():
+    def local_fences(*, reserved=False):
         git_dir = Path(guardian.worktree_signature(destination))
         info = state.lstat()
+        destination_head = guardian.clean_checkout(destination)
         return (
             ordinary_slots(guardian) == admitted
             and int((origin / "supervisor.pid").read_text()) == old["supervisor_pid"]
@@ -199,15 +366,16 @@ def recover(guardian, options, now):
                                      json.loads((origin / "active.json").read_text()))
             and guardian.worktree_signature(origin) == old["worktree"]
             and guardian.clean_checkout(origin) == options.original_head
-            and str(git_dir) != old["worktree"] and bool(guardian.clean_checkout(destination))
+            and str(git_dir) != old["worktree"] and bool(destination_head)
+            and (not held or destination_head == options.successor_head)
             and git_common_directory(destination / "work") == common_directory
             and not os.path.lexists(git_dir / "tixology-activity-worktree")
             and not any(os.path.lexists(destination / name) for name in (
                 "active.json", "loop", "supervisor.pid", "supervisor.next.pid",
-                RESERVATION, "coordinator-reservation.json",
+                ADMISSION, "coordinator-reservation.json",
             ))
-            and not any(os.path.lexists(origin / name)
-                        for name in (RESERVATION, "coordinator-reservation.json"))
+            and not os.path.lexists(origin / "coordinator-reservation.json")
+            and (reserved or not any(os.path.lexists(path) for path in (marker, destination_marker)))
             and signer_available(guardian, old["owner"], origin, destination, admitted)
             and guardian.keeper_alive(destination)
             and state.resolve(strict=True) == state and stat.S_ISDIR(info.st_mode)
@@ -225,40 +393,83 @@ def recover(guardian, options, now):
     receipt_route = f"{route}/receipts/{options.operation}"
     status = lambda ticket: guardian.signed_status(original, ticket)
     read = lambda path: signed(successor, "request", "GET", path)
+    original_read = lambda path: signed(original, "request", "GET", path)
     current = status(old["ticket"])
     receipt = read(receipt_route)
-    if not exact_release(old, expected, current, receipt, now):
+    if (not exact_release(old, expected, current, receipt, now, hold=held)
+            or held and not held_checkpoint_matches(
+                receipt, {**expected, "ticket": old["ticket"]}, options.successor_head)):
         raise ValueError("exact same-path successor release is unavailable")
     view = read(route)
     if (not isinstance(view, dict) or view.get("protocol") != "detached-review-v1"
             or view.get("supported") is not True
+            or held and view.get("evidence") != receipt.get("evidence")
             or any(view.get(key) != receipt.get(key) for key in (
                 "task_id", "owner", "claim_id", "generation", "handoff_operation_id",
-                "artifact_head", "revision", "state",
-            )) or guardian.signed_status(successor, old["ticket"]) != current):
+                "artifact_head", "revision", "state", "next_owner",
+            )) or guardian.signed_status(successor, old["ticket"]) != current
+            or held and original_read(route) != view):
         raise ValueError("current signed detached view differs from the receipt")
-    if not expiry.settled(guardian.common, origin, status,
-                          lambda path: signed(original, "request", "GET", path), old["owner"], now):
+
+    def journals_settled():
+        return expiry.settled(guardian.common, origin, status, original_read, old["owner"], now)
+
+    def terminal_proof():
+        scope = (ORIGIN, old["owner"], "tixology")
+        return retained_terminal_activity(expiry.activity_database, old, original_environment, scope,
+                                          original_read, now)
+
+    if not journals_settled():
         raise ValueError("original turn journals are unsettled")
-    database = expiry.activity_database(old["worktree"], original_environment)
-    if not database or not preserved_activity(database, old["owner"], options.activity_ticket,
-                                              options.sequence, options.row_sha256):
-        raise ValueError("original activity differs from the approved stale row")
-    if read(receipt_route) != receipt or read(route) != view or status(old["ticket"]) != current:
-        raise ValueError("signed release evidence changed")
+    if held:
+        proof = terminal_proof()
+        if not proof or sorted(row["sha256"] for row in proof) != sorted(approved_rows):
+            raise ValueError("original activity differs from the approved terminal rows")
+    else:
+        database = expiry.activity_database(old["worktree"], original_environment)
+        if not database or not preserved_activity(database, old["owner"], *legacy_activity):
+            raise ValueError("original activity differs from the approved stale row")
+
+    def require_release():
+        if (read(receipt_route) != receipt or read(route) != view or status(old["ticket"]) != current
+                or held and (original_read(route) != view
+                             or guardian.signed_status(successor, old["ticket"]) != current)):
+            raise ValueError("signed release evidence changed")
+
+    require_release()
     if json.loads(ledger.read_text()) != old or not local_fences():
         raise ValueError("slot evidence changed")
     evidence = dict(generation=old["generation"], signer=old["owner"], ticket=old["ticket"],
                     operation=options.operation, original_slot=options.original_slot,
-                    original_head=options.original_head, destination=destination.name,
-                    activity_ticket=options.activity_ticket, activity_sequence=options.sequence,
-                    activity_sha256=options.row_sha256)
+                    original_head=options.original_head, destination=destination.name)
+    if held:
+        evidence.update(successor_owner=expected["owner"], successor_claim=expected["claim_id"],
+                        successor_generation=expected["generation"], successor_next_owner=next_owner,
+                        successor_head=options.successor_head, successor_revision=expected["revision"],
+                        original_claim=old["claim"], original_expires_at=old["expires_at"],
+                        terminal_activity=proof)
+    else:
+        evidence.update(activity_ticket=options.activity_ticket, activity_sequence=options.sequence,
+                        activity_sha256=options.row_sha256)
     if options.check:
         return evidence
-    pid = launch_once(marker, evidence, lambda: launch_once(
-        destination_marker, evidence,
-        lambda: guardian.start_idle(destination, options.destination_slot, isolated),
-    ))
+    if held:
+        token = secrets.token_hex(32)
+        evidence["held_launch_sha256"] = sha256(token.encode()).hexdigest()
+        isolated["detached_launch_token"] = token
+
+    def launch():
+        if held:
+            if not journals_settled() or terminal_proof() != proof:
+                raise ValueError("retained journals or activity changed before launch")
+            require_release()
+            if (json.loads(ledger.read_text()) != old or not local_fences(reserved=True)
+                    or any(path.is_symlink() or json.loads(path.read_text()) != evidence
+                           for path in (marker, destination_marker))):
+                raise ValueError("reserved slot evidence changed before launch")
+        return guardian.start_idle(destination, options.destination_slot, isolated)
+
+    pid = launch_once(marker, evidence, lambda: launch_once(destination_marker, evidence, launch))
     return evidence | {"supervisor_pid": pid}
 
 
@@ -270,11 +481,16 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify evidence without launching")
-    for name in ("original-slot", "destination-slot", "successor-slot", "revision", "sequence"):
+    for name in ("original-slot", "destination-slot", "successor-slot", "revision"):
         parser.add_argument(f"--{name}", type=int, required=True)
     for name in ("generation", "original-head", "successor-generation", "successor-owner",
-                 "successor-claim", "operation", "successor-head", "activity-ticket", "row-sha256"):
+                 "successor-claim", "operation", "successor-head"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--sequence", type=int)
+    parser.add_argument("--activity-ticket")
+    parser.add_argument("--row-sha256")
+    parser.add_argument("--successor-next-owner")
+    parser.add_argument("--terminal-row-sha256", action="append")
     options = parser.parse_args()
     try:
         if getattr(guardian, "DETACHED_REASSIGNMENT_FENCE", None) != RESERVATION:
