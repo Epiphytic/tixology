@@ -678,7 +678,14 @@ fn maintain_project(
 
 fn migrate(connection: &mut Connection) -> Result<u32, Box<dyn Error + Send + Sync>> {
     let version = schema_version(connection)?;
-    if version as usize == MIGRATIONS.len() {
+    #[cfg(feature = "mirror-fixture")]
+    let needs_retry_schema = tixology_domain::mirror_delivery::installed(&Sqlite(connection))
+        .map_err(|error| error.body.to_string())?
+        && !tixology_domain::mirror_delivery::retry_installed(&Sqlite(connection))
+            .map_err(|error| error.body.to_string())?;
+    #[cfg(not(feature = "mirror-fixture"))]
+    let needs_retry_schema = false;
+    if version as usize == MIGRATIONS.len() && !needs_retry_schema {
         return Ok(version);
     }
 
@@ -694,6 +701,11 @@ fn migrate(connection: &mut Connection) -> Result<u32, Box<dyn Error + Send + Sy
             .is_ok_and(|url| tixology_domain::mirror_host::valid_fixture_url(&url))
     {
         transaction.execute_batch(tixology_domain::MIRROR_FIXTURE_SQL)?;
+        transaction.execute_batch(tixology_domain::MIRROR_FIXTURE_RETRY_SQL)?;
+    }
+    #[cfg(feature = "mirror-fixture")]
+    if needs_retry_schema {
+        transaction.execute_batch(tixology_domain::MIRROR_FIXTURE_RETRY_SQL)?;
     }
     transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     transaction.commit()?;

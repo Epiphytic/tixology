@@ -5,7 +5,7 @@ use serde_json::Value;
 use tixology_domain::{
     mirror_delivery::{self, Step, Target},
     mirror_github::{head_request, parse_commit, parse_head},
-    mirror_host::{self, Credential},
+    mirror_host::{self, Credential, REMOTE_UNAVAILABLE},
 };
 use wasm_bindgen::JsValue;
 use worker::*;
@@ -95,17 +95,19 @@ impl Delivery {
         credential: &Credential,
         target: &Target,
     ) -> Option<Target> {
-        let Some(head) = self
+        let head = match self
             .request(
                 credential,
                 &head_request(&target.repository, &target.branch),
+                parse_head,
             )
             .await
-            .as_ref()
-            .and_then(parse_head)
-        else {
-            console_error!("GitHub mirror head query failed");
-            return None;
+        {
+            Ok(head) => head,
+            Err(reason) => {
+                record_failure(host, target, reason).await;
+                return None;
+            }
         };
         let prepared = async {
             let _order = host.transaction_order.lock().await;
@@ -147,14 +149,12 @@ impl Delivery {
                 return None;
             }
             Ok(Some(Step::Send { sequence, request })) => {
-                let Some(sha) = self
-                    .request(credential, &request)
-                    .await
-                    .as_ref()
-                    .and_then(parse_commit)
-                else {
-                    console_error!("GitHub mirror commit result unavailable");
-                    return None;
+                let sha = match self.request(credential, &request, parse_commit).await {
+                    Ok(sha) => sha,
+                    Err(reason) => {
+                        record_failure(host, target, reason).await;
+                        return None;
+                    }
                 };
                 Some((sequence, sha))
             }
@@ -183,11 +183,14 @@ impl Delivery {
         next.into_inner()
     }
 
-    async fn request(&self, credential: &Credential, body: &Value) -> Option<Value> {
-        let token = credential.token.as_deref()?;
-        let controller = AbortController::default();
-        let signal = controller.signal();
-        let request = async {
+    async fn request<T>(
+        &self,
+        credential: &Credential,
+        body: &Value,
+        parse: impl FnOnce(&Value) -> Option<T>,
+    ) -> std::result::Result<T, &'static str> {
+        let token = credential.token.as_deref().ok_or(REMOTE_UNAVAILABLE)?;
+        let request = (|| -> Result<Request> {
             let headers = Headers::new();
             headers.set("Authorization", &format!("Bearer {token}"))?;
             headers.set("Content-Type", "application/json")?;
@@ -199,31 +202,60 @@ impl Delivery {
                 redirect: RequestRedirect::Manual,
                 ..RequestInit::default()
             };
-            let request = Request::new_with_init(&self.endpoint, &init)?;
-            let mut response = Fetch::Request(request).send_with_signal(&signal).await?;
-            if !(200..300).contains(&response.status_code()) {
-                return Err(Error::from("GitHub mirror HTTP failure"));
+            Request::new_with_init(&self.endpoint, &init)
+        })()
+        .map_err(|_| REMOTE_UNAVAILABLE)?;
+        let controller = AbortController::default();
+        let signal = controller.signal();
+        let request = async {
+            let mut response = Fetch::Request(request)
+                .send_with_signal(&signal)
+                .await
+                .map_err(|_| REMOTE_UNAVAILABLE)?;
+            let status = response.status_code();
+            if !(200..300).contains(&status) {
+                let remaining = response
+                    .headers()
+                    .get("X-RateLimit-Remaining")
+                    .ok()
+                    .flatten();
+                return Err(mirror_host::http_failure(status, remaining.as_deref()));
             }
             let mut bytes = Vec::new();
-            let mut stream = response.stream()?;
+            let mut stream = response.stream().map_err(|_| REMOTE_UNAVAILABLE)?;
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk?;
+                let chunk = chunk.map_err(|_| REMOTE_UNAVAILABLE)?;
                 if chunk.len() > mirror_host::MAX_RESPONSE_BYTES - bytes.len() {
-                    return Err(Error::from("GitHub mirror response too large"));
+                    return Err(REMOTE_UNAVAILABLE);
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            serde_json::from_slice(&bytes).map_err(Error::from)
+            let response = serde_json::from_slice(&bytes).map_err(|_| REMOTE_UNAVAILABLE)?;
+            parse(&response).ok_or(REMOTE_UNAVAILABLE)
         };
         let timeout = Delay::from(Duration::from_secs(mirror_host::TIMEOUT_SECONDS));
         pin_mut!(request, timeout);
         match future::select(request, timeout).await {
-            future::Either::Left((response, _)) => response.ok(),
+            future::Either::Left((response, _)) => response,
             future::Either::Right(_) => {
                 controller.abort();
-                None
+                Err(REMOTE_UNAVAILABLE)
             }
         }
+    }
+}
+
+async fn record_failure(host: &Project, target: &Target, reason: &'static str) {
+    console_error!("GitHub mirror delivery failed: {reason}");
+    let _order = host.transaction_order.lock().await;
+    let sql = host.storage.sql();
+    if transaction_sync(&host.storage, || {
+        let db = Sqlite(&sql);
+        mirror_delivery::record_failure(&db, target, reason, unix_seconds()).map_err(database_error)
+    })
+    .is_err()
+    {
+        console_error!("GitHub mirror failure record unavailable");
     }
 }
 

@@ -18,6 +18,10 @@ fn setup() -> Sqlite {
         "../../../../../../migrations/provisional/rdf_mirror_delivery_fixture.sql"
     ))
     .unwrap();
+    db.0.execute_batch(include_str!(
+        "../../../../../../migrations/provisional/rdf_mirror_retry_fixture.sql"
+    ))
+    .unwrap();
     db.0.execute_batch(
         "INSERT INTO grants(id,issuer,recipient,tree,branch,actions,delegable,depth)
             VALUES ('root','actor','actor','spec','/spec/',3,1,1);
@@ -105,7 +109,7 @@ fn prepare_and_confirm_release_bytes_and_keep_presence_markers() {
     {
         let sequence = index as i64;
         append(&db, sequence, kind, sources);
-        let target = due(&db).unwrap().pop().unwrap();
+        let target = due(&db, 10).unwrap().pop().unwrap();
         let Step::Send {
             sequence: sent,
             request,
@@ -147,13 +151,14 @@ fn prepare_and_confirm_release_bytes_and_keep_presence_markers() {
     op.append_mirror_event(&op.mirror_binding(SCOPE).unwrap(), "upsert", &[oversized])
         .unwrap();
     assert_eq!(op.mirror_binding(SCOPE).unwrap().used_bytes, 0);
-    assert!(due(&db).unwrap().is_empty());
+    assert!(due(&db, 10).unwrap().is_empty());
     op.unbind_rdf_mirror().unwrap();
     for table in [
         "rdf_mirror_bindings",
         "rdf_mirror_events",
         "rdf_mirror_snapshots",
         "rdf_mirror_delivery",
+        "rdf_mirror_retry",
     ] {
         assert!(
             query(&db, &format!("SELECT 1 FROM {table}"), &[])
@@ -164,10 +169,31 @@ fn prepare_and_confirm_release_bytes_and_keep_presence_markers() {
 }
 
 #[test]
+fn retry_backoff_uses_due_time_and_ignores_stale_attempts() {
+    let db = setup();
+    append(&db, 0, "baseline", &[]);
+    let first = due(&db, 10).unwrap().pop().unwrap();
+    record_failure(&db, &first, "rate_limited", 10).unwrap();
+    record_failure(&db, &first, "remote_unavailable", 11).unwrap();
+    assert!(due(&db, 11).unwrap().is_empty());
+    let second = due(&db, 12).unwrap().pop().unwrap();
+    record_failure(&db, &second, "credentials_denied", 12).unwrap();
+    assert!(due(&db, 15).unwrap().is_empty());
+    let third = due(&db, 16).unwrap().pop().unwrap();
+    clear_retry(&db, SCOPE).unwrap();
+    record_failure(&db, &third, "remote_unavailable", 16).unwrap();
+    assert!(matches!(
+        prepare(&db, "project", &third, &head("stale"), "base", 16).unwrap(),
+        Step::Skip
+    ));
+    assert_eq!(due(&db, 16).unwrap().len(), 1);
+}
+
+#[test]
 fn one_stale_head_does_not_pause_the_binding() {
     let db = setup();
     append(&db, 0, "baseline", &[]);
-    let target = due(&db).unwrap().pop().unwrap();
+    let target = due(&db, 10).unwrap().pop().unwrap();
     let prepare_head = |sha| prepare(&db, "project", &target, &head(sha), "base", 10).unwrap();
     assert!(matches!(
         prepare_head("stale"),
@@ -182,5 +208,5 @@ fn one_stale_head_does_not_pause_the_binding() {
         prepare_head("stale"),
         Step::Stalled("confirmed branch divergence")
     ));
-    assert!(due(&db).unwrap().is_empty());
+    assert!(due(&db, 10).unwrap().is_empty());
 }

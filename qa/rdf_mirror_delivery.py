@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from statistics import median
+from statistics import median, quantiles
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Barrier, Event, Lock, Thread
 from time import monotonic, sleep
@@ -25,6 +25,7 @@ from run import native, worker
 
 SEED = "1" * 40
 FIXTURE_TOKEN = "disposable-fixture-token"
+ROTATED_TOKEN = "rotated-fixture-token"
 RECEIPT = "tixology/receipt.json"
 
 
@@ -44,6 +45,8 @@ class GitHub:
         self.commits = []
         self.external = False
         self.mutations = 0
+        self.credentials = FIXTURE_TOKEN
+        self.rate_limit = False
 
     def read(self):
         with self.lock:
@@ -101,7 +104,13 @@ def github_fixture(hold_first_head):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             assert self.path == "/graphql"
-            assert self.headers["Authorization"] == f"Bearer {FIXTURE_TOKEN}"
+            with github.lock:
+                authorized = self.headers["Authorization"] == f"Bearer {github.credentials}"
+                limited = github.rate_limit
+            if not authorized or limited:
+                self.send_response(429 if authorized else 401)
+                self.end_headers()
+                return
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if "query MirrorHead" in request["query"]:
                 result = github.read()
@@ -209,6 +218,26 @@ def exercise(start, state, signer, github):
         eventually(lambda: checkpoints(db), lambda rows: rows[0][2] == 1)
         assert github.mutations == 4
         assert [e["sequence"] for e in post(MIRROR + "/pending", {"scope": SCOPE})["events"]] == [4]
+        status = post(MIRROR + "/status", {"scope": SCOPE})
+        assert status["delivery"] == "diverged"
+        assert status["baseline_sequence"] == 0
+        assert status["last_sequence"] == 4
+        assert status["confirmed_sequence"] == 3
+        assert status["confirmed_sha"] == confirmed[0][1]
+        assert status["backlog"] == 1
+        assert FIXTURE_TOKEN not in json.dumps(status)
+        retry = {"scope": SCOPE, "generation": status["generation"]}
+        post(MIRROR + "/status", {"scope": SCOPE}, secret=PUBLISHER_SECRET, status=403)
+        post(MIRROR + "/retry", retry, secret=PUBLISHER_SECRET, status=403)
+        post(MIRROR + "/retry", {**retry, "generation": "stale"}, status=409)
+        assert checkpoints(db)[0][2] == 1
+        with github.lock:
+            github.head = github.commits[-1][0]
+        post(MIRROR + "/retry", retry)
+        eventually(lambda: checkpoints(db), lambda rows: rows[0][0] == 4)
+        assert github.mutations == 5
+        status = post(MIRROR + "/status", {"scope": SCOPE})
+        assert status["delivery"] == "current" and status["backlog"] == 0
     print(f"2 stalled writes, p50 {median(samples):.2f} ms, max {max(samples):.2f} ms")
     print(f"Recovered baseline and drained 3 more events after restart in {drain_seconds:.2f} s")
 
@@ -328,7 +357,7 @@ def exercise_large(start, state, signer, github):
 
 
 def exercise_profile(start, state, signer, github):
-    size = 20
+    size = 64
     with start(state) as origin:
         post = partial(signed_post, origin, signer)
         post("/bootstrap", {"recipient": OPERATOR}, status=201)
@@ -340,7 +369,7 @@ def exercise_profile(start, state, signer, github):
                 write(post, f"{label}-{index}")
                 timings.append((monotonic() - started) * 1000)
             print(f"{label}: {size} one-triple writes, p50={median(timings):.2f} ms "
-                  f"p95={sorted(timings)[18]:.2f} ms")
+                  f"p95={quantiles(timings, n=20, method='inclusive')[18]:.2f} ms")
 
         measure("disabled")
         post(MIRROR + "/bind", binding(OPERATOR))
@@ -357,6 +386,80 @@ def exercise_profile(start, state, signer, github):
         measure("enabled")
 
 
+def exercise_rotation(args, url, state, signer, github):
+    with fixture_host(args, url) as start, start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "baseline")
+        with github.lock:
+            github.rate_limit = True
+        post(MIRROR + "/bind", binding(OPERATOR))
+        status = lambda: post(MIRROR + "/status", {"scope": SCOPE})
+        limited = eventually(status, lambda result: result["last_error"] == "rate_limited")
+        assert limited["retry_at"] > 0
+        with github.lock:
+            github.rate_limit = False
+            github.credentials = ROTATED_TOKEN
+        write(post, "during rate limit")
+        denied = eventually(status, lambda result: result["last_error"] == "credentials_denied")
+        assert denied["backlog"] == 2 and github.mutations == 0
+
+    with fixture_host(args, url, ROTATED_TOKEN) as start, start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post(MIRROR + "/retry", {"scope": SCOPE, "generation": denied["generation"]})
+        assert github.received_commit.wait(12)
+        github.release_response.set()
+        status = lambda: post(MIRROR + "/status", {"scope": SCOPE})
+        current = eventually(status, lambda result: result["delivery"] == "current")
+        assert current["last_error"] is None and current["retry_at"] is None
+        assert current["confirmed_sequence"] == 1 and github.mutations == 2
+        assert all(token not in json.dumps(current) for token in (FIXTURE_TOKEN, ROTATED_TOKEN))
+    print("Rate limit, credential expiry and restart with a rotated token preserved both events")
+
+
+def exercise_corrupt_restore(start, state, signer, github):
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "baseline")
+        post(MIRROR + "/bind", binding(OPERATOR))
+        assert github.stale_head.wait(12)
+        db = project_db(state)
+        with closing(sqlite3.connect(db, timeout=5)) as connection, connection:
+            original, = connection.execute(
+                "SELECT inline_turtle FROM rdf_mirror_snapshots WHERE scope=? AND sequence=0",
+                (SCOPE,),
+            ).fetchone()
+            connection.execute(
+                "UPDATE rdf_mirror_snapshots SET inline_turtle='invalid RDF' WHERE scope=? AND sequence=0",
+                (SCOPE,),
+            )
+        github.release_head.set()
+        status = partial(post, MIRROR + "/status", {"scope": SCOPE})
+        blocked = eventually(status, lambda result: result["last_error"] == "snapshot_unavailable")
+        assert blocked["backlog"] == 1 and github.mutations == 0
+        assert "invalid RDF" not in json.dumps(blocked)
+
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute(
+            "UPDATE rdf_mirror_snapshots SET inline_turtle=? WHERE scope=? AND sequence=0",
+            (original, SCOPE),
+        )
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post(MIRROR + "/retry", {"scope": SCOPE, "generation": blocked["generation"]})
+        status = partial(post, MIRROR + "/status", {"scope": SCOPE})
+        eventually(status, lambda result: result["delivery"] == "current")
+        assert github.mutations == 1
+        _, files = github.commits[0]
+        revision, = json.loads(files[RECEIPT])["revisions"]
+        assert files[revision["path"]] == original.encode()
+        post(MIRROR + "/unbind", {"scope": SCOPE})
+        post(MIRROR + "/bind", binding(OPERATOR))
+        post(MIRROR + "/retry", {"scope": SCOPE, "generation": blocked["generation"]}, status=409)
+    print("Corrupt durable snapshot stayed queued until restore. Rebinding rejected a stale retry.")
+
+
 def exercise_migration_guard(inactive, start, state, signer, github):
     with inactive(state) as origin:
         post = partial(signed_post, origin, signer)
@@ -366,6 +469,9 @@ def exercise_migration_guard(inactive, start, state, signer, github):
     with start(state) as origin:
         post = partial(signed_post, origin, signer)
         assert post(MIRROR + "/pending", {"scope": SCOPE})["events"][0]["sequence"] == 0
+        status = post(MIRROR + "/status", {"scope": SCOPE})
+        assert status["delivery"] == "disabled" and status["backlog"] == 1
+        post(MIRROR + "/retry", {"scope": SCOPE, "generation": status["generation"]}, status=409)
         with closing(sqlite3.connect(project_db(state))) as db:
             assert schema_version(db) == latest_schema_version()
             assert db.execute(
@@ -377,10 +483,10 @@ def exercise_migration_guard(inactive, start, state, signer, github):
 
 
 @contextmanager
-def fixture_host(args, url):
+def fixture_host(args, url, token=FIXTURE_TOKEN):
     opt_in = json.dumps([{
         "project": PROJECT.rsplit("/", 1)[1], "repository": binding(OPERATOR)["repository"],
-        "branch": binding(OPERATOR)["branch"], "base_sha": SEED, "token": FIXTURE_TOKEN,
+        "branch": binding(OPERATOR)["branch"], "base_sha": SEED, "token": token,
     }])
     env = {"TIXOLOGY_GITHUB_MIRROR_TARGETS": opt_in, "TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL": url}
     if url is None:
@@ -416,6 +522,8 @@ if __name__ == "__main__":
     scenario_args.add_argument("--withdrawal", action="store_true")
     scenario_args.add_argument("--large", action="store_true")
     scenario_args.add_argument("--migration-guard", action="store_true")
+    scenario_args.add_argument("--rotation", action="store_true")
+    scenario_args.add_argument("--corrupt-restore", action="store_true")
     args = parser.parse_args()
     if not (args.native if args.host == "native" else args.worker_config):
         parser.error("supply a mirror-fixture build for the requested host")
@@ -433,16 +541,21 @@ if __name__ == "__main__":
         scenario = exercise_withdrawal
     elif args.large:
         scenario = exercise_large
-    hold_first_head = args.competition or args.authority or args.withdrawal
+    elif args.corrupt_restore:
+        scenario = exercise_corrupt_restore
+    hold_first_head = args.competition or args.authority or args.withdrawal or args.corrupt_restore
     with TemporaryDirectory(prefix="tix-rdf-delivery-") as temp, github_fixture(hold_first_head) as (github, url):
         directory = Path(temp)
         if args.host == "workerd":
             os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
             os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(directory / "registry")
             os.environ["WRANGLER_LOG_PATH"] = str(directory / "logs")
-        with fixture_host(args, url) as start:
-            if args.migration_guard:
-                with fixture_host(args, None) as inactive:
-                    exercise_migration_guard(inactive, start, directory / "database", signer, github)
-            else:
-                scenario(start, directory / "database", signer, github)
+        if args.rotation:
+            exercise_rotation(args, url, directory / "database", signer, github)
+        else:
+            with fixture_host(args, url) as start:
+                if args.migration_guard:
+                    with fixture_host(args, None) as inactive:
+                        exercise_migration_guard(inactive, start, directory / "database", signer, github)
+                else:
+                    scenario(start, directory / "database", signer, github)

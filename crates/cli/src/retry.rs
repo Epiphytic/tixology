@@ -38,7 +38,11 @@ impl Replay {
             | ["history", "query"]
             | ["search"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
-            ["imports", "rdf-stage", "version" | "read"] if path == request.route => Self::ReadOnly,
+            ["imports", "rdf-stage", "version" | "read"] | ["imports", "rdf-mirror", "status"]
+                if path == request.route =>
+            {
+                Self::ReadOnly
+            }
             // These endpoints compare a stored request digest for replay.
             ["tasks", "handoff" | "provision"] | ["tasks", _, "turn"] => Self::Idempotent,
             // Begin rediscovers the manifest-bound upload. Advance continues
