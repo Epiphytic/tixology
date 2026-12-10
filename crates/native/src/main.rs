@@ -1,4 +1,5 @@
 mod federation;
+mod mirror;
 mod relay;
 mod store;
 mod watch;
@@ -105,8 +106,10 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let store = Store::with_authority(directory, cold_root.clone())?;
+    mirror::start(store.clone())?;
     let app = Router::new().fallback(handle).with_state(Server {
-        store: Store::with_authority(directory, cold_root.clone())?,
+        store,
         cold_mode: cold_root.is_some(),
         origin,
         operator,

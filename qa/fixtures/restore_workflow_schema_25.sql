@@ -1,4 +1,5 @@
 -- Remove mirror queue rows before the retained RDF publications they pin.
+DROP TABLE IF EXISTS rdf_mirror_delivery;
 DROP TABLE IF EXISTS rdf_mirror_snapshots;
 DROP TABLE IF EXISTS rdf_mirror_events;
 DROP TABLE IF EXISTS rdf_mirror_bindings;

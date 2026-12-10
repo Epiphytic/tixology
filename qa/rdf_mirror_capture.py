@@ -13,7 +13,7 @@ from threading import Barrier
 from time import monotonic
 
 from rdf_revision_index import (
-    OPERATOR, PROJECT, ROUTE as STAGE, build_signer, manifest, project_db, signed_post,
+    OPERATOR, PROJECT, ROUTE as STAGE, build_signer, latest_schema_version, manifest, project_db, signed_post,
     schema_version, validate_signed,
 )
 from run import native, worker
@@ -366,7 +366,7 @@ def exercise_upgrade(previous, host, state, signer):
         result = post(MIRROR + "/pending", {"scope": SCOPE})
         assert [event["snapshots"][0]["version"] for event in result["events"]] == [1, 2]
     with closing(sqlite3.connect(project_db(state))) as db:
-        assert schema_version(db) == 61
+        assert schema_version(db) == latest_schema_version()
 
 
 def exercise_equivalent_proposal(host, state, signer):

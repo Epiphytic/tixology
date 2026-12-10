@@ -857,4 +857,4 @@ pub(super) fn action_mask(actions: &[String]) -> Result<u8, Failure> {
 }
 
 #[cfg(test)]
-mod rdf_validation_tests;
+pub(crate) mod rdf_validation_tests;

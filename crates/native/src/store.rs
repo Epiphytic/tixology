@@ -115,6 +115,43 @@ impl Store {
         })
     }
 
+    pub(crate) fn mirror_transaction<T>(
+        &self,
+        project: &str,
+        authorize: bool,
+        action: impl FnOnce(&dyn Db) -> Result<T, Failure>,
+    ) -> StoreResult<Option<T>> {
+        let path = self.path(project);
+        if !path.try_exists()? {
+            return Ok(Ok(None));
+        }
+        let mut connection = open_project(&path, OPEN_PROJECT)?;
+        self.migrate_project(&mut connection, &path)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if authorize {
+            match self.reconcile_project(&Sqlite(&transaction), project) {
+                Ok(Projection::Pending) => {
+                    self.commit_changes(transaction, &path)?;
+                    return Ok(Ok(None));
+                }
+                Ok(Projection::Changed) => {
+                    self.commit_changes(transaction, &path)?;
+                    // Check that the most recent authority is available before taking action.
+                    return Ok(Ok(None));
+                }
+                Ok(Projection::Current) => {}
+                Err(failure) => return Ok(Err(failure)),
+            }
+        }
+        match action(&Sqlite(&transaction)) {
+            Ok(result) => {
+                transaction.commit()?;
+                Ok(Ok(Some(result)))
+            }
+            Err(failure) => Ok(Err(failure)),
+        }
+    }
+
     pub fn deployment_request(&self, mut request: Request) -> StoreResult<Reply> {
         let Some(cold_root) = self.cold_root.as_deref() else {
             return Ok(Err(project_failure(404, "route not found")));
@@ -650,6 +687,13 @@ fn migrate(connection: &mut Connection) -> Result<u32, Box<dyn Error + Send + Sy
     let version = schema_version(&transaction)?;
     for migration in pending_project_migrations(&Sqlite(&transaction), version as usize)? {
         transaction.execute_batch(migration)?;
+    }
+    #[cfg(feature = "mirror-fixture")]
+    if version == 0
+        && std::env::var(tixology_domain::mirror_host::FIXTURE_URL)
+            .is_ok_and(|url| tixology_domain::mirror_host::valid_fixture_url(&url))
+    {
+        transaction.execute_batch(tixology_domain::MIRROR_FIXTURE_SQL)?;
     }
     transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     transaction.commit()?;

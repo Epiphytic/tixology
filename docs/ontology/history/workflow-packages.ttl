@@ -3145,17 +3145,21 @@ tx:history tx:includes tx:workflowW2aQualificationMatrixChange .
 
 tx:workflowW2aQualificationMatrixChange a tx:PullRequest ;
     tx:number 202 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:a8b75c93f4fc32fefd6e64d1bc02173971941684 ;
+    tx:mergedAt "2026-12-10T05:26:24Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/202> ;
     rdfs:label "test(workflow): qualify staged builder hold resume selection" ;
-    rdfs:comment "The draft pull request uses the PR 200 merge as its base. Its qualification matrix and selector test are byte identical to those in the original Slot 4 artifact. Signed W2a turn 2200 records that artifact at revision 5. Claude Opus independently approved the original artifact.",
+    rdfs:comment "PR 202 merged on the PR 200 base. Its qualification matrix and selector test are byte identical to those in the original Slot 4 artifact. Signed W2a turn 2200 records that artifact at revision 5. Claude Opus independently approved the original artifact.",
         "The qualification matrix identifies the package, host and review evidence for each lifecycle stage. It records the signed build-start receipt replay separately from the staged working-role ledger. It records the outstanding cases for the full lifecycle qualification.",
         "The evaluator test uses the shipped 0.5.0-preview Turtle package. It denies resume without resolvedHold evidence. A permitted resume selects ready from builder-hold-unconfirmed. The repeated resume returns Denied::Unavailable because ready has no matching resume transition. In ready the evaluator denies a builder claim with the old lease generation. It also denies a builder claim that reuses the resume request ID. It selects claimed when the builder claim uses the new generation and a fresh request ID.",
-        "The signed builder hold lifecycle still requires qualification on native SQLite and local workerd. The remaining cases include resume through a new role claim, exact receipt replay, lease settlement and denial of stale operations." ;
+        "W2a remains open. The signed builder hold lifecycle still requires qualification on native SQLite and local workerd. The remaining cases include resume through a new role claim, exact receipt replay, lease settlement and denial of stale operations." ;
     tx:affects tx:repositoryOntologies,
         tx:workflowLifecycleQualification,
         tx:workflowStagedWorkingRolesPreview ;
-    tx:evidence commit:646071758bbedfbcc3df8edb4f88c48968cd473b,
+    tx:evidence commit:a8b75c93f4fc32fefd6e64d1bc02173971941684,
+        commit:1a0999355d12ba35180dcd35506e93ffbbc0b37f,
+        commit:646071758bbedfbcc3df8edb4f88c48968cd473b,
         commit:126caf09dbadccc98c6079893f6e35bb10fef1f7,
         commit:1883bdc20515529f15ad4a78c7593df26b7832ff,
         commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
@@ -3169,7 +3173,8 @@ tx:workflowW2aQualificationMatrixChange a tx:PullRequest ;
         tx:workflowBuildStartSequenceChange,
         tx:workflowLifecycleQualificationChange,
         tx:workflowStagedWorkingReworkChange ;
-    tx:verification "The independent review of the original Slot 4 artifact passed the default workflow suite, the workflow-role-preview suite and both repository ontology tests. The Slot 4 package log records 10 passing lifecycle conformance tests with workflow-role-preview, including staged_unconfirmed_builder_hold_resumes_to_a_fresh_claim.",
+    tx:verification "The PR 202 merge receipt identifies head 1a0999355d12ba35180dcd35506e93ffbbc0b37f. That head has the same Git tree as the merge.",
+        "The independent review of the original Slot 4 artifact passed the default workflow suite, the workflow-role-preview suite and both repository ontology tests. The Slot 4 package log records 10 passing lifecycle conformance tests with workflow-role-preview, including staged_unconfirmed_builder_hold_resumes_to_a_fresh_claim.",
         "Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. Run cargo test --locked --offline --manifest-path qa/Cargo.toml --test repository_ontology." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
