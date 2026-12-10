@@ -714,9 +714,11 @@ tx:workflowPinMigration a tx:Capability ;
         "Match the current pin digest, state, effective work revision and migration generation. Use the node version if a work revision does not exist. Match the target digest to the current explicit activation and its generation. Both packages must qualify for the same workflow IRI and contract digest. The source and target states must be identical.",
         "Provisioning and enrollment use the original independent reviewer and authority lineage. The private enrollment evidence records the migration generation and event ID, the original intake event ID, and the original package and evidence digests.",
         "Scoped GET /tasks/{id}/workflow returns pin_migration_generation and ordered pin_migrations after the first migration. A migration receipt records the task and workflow IDs, old and new digests, state, work revision, activation and migration generations, actor, event ID and time. A reviewed migration also shows the source transition, source event ID and original workflow digest. Private approval evidence, authority lineage, evidence digests, operation keys and request fingerprints stay in server storage.",
-        "Signed POST /projects/{project}/tasks/{id}/workflow/migrate requires current project administrator authority. The request supplies expected_workflow_digest, expected_state, expected_work_revision, expected_migration_generation, expected_activation_generation, target_workflow_digest, target_state and idempotency_key. The tix must be open and accepted. It must have no pending work revision, current lease, prior claim acquisition or enrollment grant record, including a revoked grant." ;
+        "Signed POST /projects/{project}/tasks/{id}/workflow/migrate requires current project administrator authority. The request supplies expected_workflow_digest, expected_state, expected_work_revision, expected_migration_generation, expected_activation_generation, target_workflow_digest, target_state and idempotency_key. The tix must be open and accepted. It must have no pending work revision, current lease, prior claim acquisition or enrollment grant record, including a revoked grant.",
+        "The native upgrade test uses the first 24 migrations to create the schema for a historical receipt. The receipt insert activates the schema 24 trigger that updates the pin. After upgrade, the test checks that exact replay returns the same receipt. It also checks the migrated pin digest, generation and enrollment issuer." ;
     rdfs:seeAlso tx:authority,
         tx:cliWorkflowPinMigration,
+        tx:historicalWorkflowPinFixtureChange,
         tx:migrations,
         tx:w2bInitialSourceInventoryChange,
         tx:workflowBuilderRoleLeasePreview,
@@ -738,6 +740,7 @@ tx:workflowPinMigration a tx:Capability ;
     tx:partOf tx:workflowRuntimePinning ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_activation.rs>,
         tx:migrateReviewedWorkflowPinsUnderFrozenContracts .
 
@@ -1095,6 +1098,7 @@ tx:workflowRuntimePinning a tx:Capability ;
         "The optional phase-only preview.3 adds signed rejection and replacement enrollment at the same approved effective revision. Scoped status retains prior attempts and their receipts and shows the current attempt and state.",
         "The optional phase-only review lease preview adds independent ontology and technical approvals to the first attempt. Each approval requires the exact current artifact and its own reviewer lease. Preview.2 requires a signed request-body credential for intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Preview.2 status adds reviewer leases and approval receipts." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/50>,
+        tx:historicalWorkflowPinFixtureChange,
         tx:legacyWorkflowUpgradeFixtureChange,
         tx:migrations,
         tx:phaseAcceptanceGates,
