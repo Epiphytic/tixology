@@ -904,3 +904,47 @@ tx:keepStagedRdfRetryIdentity a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
     tx:recordedIn tx:stagedRdfCliRecoveryChange .
+
+tx:history tx:includes tx:rdfNeighborhoodChange .
+
+tx:rdfNeighborhoodChange a tx:Change ;
+    rdfs:label "Retrieve and verify scoped RDF neighborhoods" ;
+    rdfs:comment "Add bounded indexed RDF traversal and digest verification across readable source revisions. Register schema 59 after the shipped schema 58 role ledger. Add a CLI command and signed request routes for traversal and exact-version index backfill.",
+        "Apply the pinned D1 allowance of 4,096 distinct provenance rows per direction, entity and visibility partition to new staged publications and their archive fallback. Preserve independent allowance for each partition. Existing publication routes retain access to earlier revisions outside the new adjacency limits." ;
+    tx:affects tx:committedRdfSourceChecksum,
+        tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1> ;
+    tx:follows tx:committedRdfSourceChecksumChange,
+        tx:immutableRdfRevisionIndexChange,
+        tx:stagedRdfCliRecoveryChange ;
+    tx:verification "Run qa/rdf_neighborhood.py with the native SQLite and local workerd hosts, signed CLI, exact schema 58 predecessor builds and archive limit checks. Fresh split and combined named data and the actual schema 58 upgrade yielded SHA-256 8ba8ad53d46d4d3aa3e38e4072d64da2f59d0e7686b4819317cdbc187d96bb25. Both hosts accepted 4,096 distinct assertions plus a duplicate and returned HTTP 413 for 4,097 distinct assertions in one archive-backed partition.",
+        "An exact schema 58 predecessor staged 4,097 assertions. Both upgraded hosts preserved the byte-identical Turtle export. After 171 bounded backfill advances, adjacency reported unavailable. A normal staged replacement advanced the source to version 2 and yielded SHA-256 87b7fcd6831f982270bcb9f6574a3192193a0bc8cfc1f08b4e12d05434cfc8f9 on both hosts.",
+        "Run locked domain authority tests for scope, cursor expiry and replacement, the 32/33 and 256/257 visibility boundaries, and stage compatibility. One batched lookup across 33 authorized sources reduced degree-column authorization checks from 594 to 24. The signed writer qualified 256 distinct visibility groups within 394,000 SQLite VM steps. The signed diamond fixture kept 17 visible entities with 16 parents sharing a candidate that had 8,000 private partitions. The per-walk presence cache kept the read within 377,000 SQLite VM steps.",
+        "In a synthetic workload with up to 100,000 hidden metadata partitions and one visible partition, every signed result matched the baseline digest 871f97378264d3b483503cd3361276c00de48f6a19818c41cb40e1702af8f5cb. At 100,000 hidden partitions the five-read medians were 308.37 ms on SQLite and 127.42 ms on local workerd. The fixture seeds metadata without hidden assertion payloads." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py> ;
+    tx:workItem "rdf-publication-d1" .
+
+tx:separateRdfNeighborhoodVisibilityPartitions a tx:Decision ;
+    rdfs:label "Keep source and visibility partition budgets independent" ;
+    rdfs:comment "Use the complete set of local reference IDs on an assertion as its visibility partition within one source revision. Evaluate their current paths before reading adjacency. Count authorized partitions and statements toward traversal limits. Cache repeated subject visibility probes only within the current authenticated walk." ;
+    tx:affects tx:rdfNeighborhood,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood_partitions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
+    tx:recordedIn tx:rdfNeighborhoodChange .
+
+tx:bindRdfNeighborhoodDigestToCompleteVisibleResult a tx:Decision ;
+    rdfs:label "Commit complete visible traversal independently of named source layout" ;
+    rdfs:comment "Commit the deterministic breadth-first result under a versioned digest profile. Deduplicate named assertions across sources and keep blank identities scoped to each source revision. Bind cursors to snapshot and scope separately. Recheck authority at read time and withhold the digest for partial coverage." ;
+    tx:affects tx:rdfNeighborhood ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md> ;
+    tx:recordedIn tx:rdfNeighborhoodChange .
