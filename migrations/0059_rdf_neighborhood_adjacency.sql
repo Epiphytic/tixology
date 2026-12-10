@@ -1,6 +1,8 @@
 -- Existing sources and index writers require explicit adjacency qualification.
 ALTER TABLE rdf_index_revisions ADD COLUMN adjacency_ready INTEGER NOT NULL DEFAULT 0
     CHECK (adjacency_ready IN (0,1));
+ALTER TABLE rdf_index_revisions ADD COLUMN adjacency_blocked INTEGER NOT NULL DEFAULT 0
+    CHECK (adjacency_blocked IN (0,1) AND adjacency_blocked+adjacency_ready<=1);
 
 CREATE TABLE rdf_neighborhood_partitions (
     id INTEGER PRIMARY KEY,

@@ -304,6 +304,12 @@ impl Operation<'_> {
                 &[],
             )?
             .is_empty()
+            && !self
+                .query(
+                    "SELECT 1 FROM rdf_index_revisions WHERE id=?1 AND adjacency_blocked=0",
+                    &[json!(revision)],
+                )?
+                .is_empty()
         {
             self.assign_rdf_adjacency(revision, triples)?;
         }
@@ -334,6 +340,24 @@ impl Operation<'_> {
             ]));
         }
         let args = [json!(revision), json!(json!(jobs).to_string())];
+        if let Some(overflow) = self
+            .query(include_str!("rdf_neighborhood_degree_check.sql"), &args)?
+            .pop()
+        {
+            if overflow["staged"] == 1 {
+                return Err(Failure::new(
+                    413,
+                    "RDF adjacency partition exceeds its degree limit",
+                ));
+            }
+            // A retained revision can exceed the D1 limits even when its
+            // existing publication and transport indexes are valid.
+            self.query(
+                "UPDATE rdf_index_revisions SET adjacency_blocked=1 WHERE id=?1",
+                &[json!(revision)],
+            )?;
+            return Ok(());
+        }
         self.query(
             "INSERT INTO rdf_neighborhood_partitions(revision,fingerprint,required_count)
              SELECT DISTINCT ?1, value->>3, json_array_length(value->>3)
@@ -365,7 +389,7 @@ impl Operation<'_> {
             "UPDATE rdf_index_revisions
              SET adjacency_ready=NOT EXISTS (
                  SELECT 1 FROM rdf_assertions WHERE revision=?1 AND neighborhood_partition IS NULL
-             ) WHERE id=?1",
+             ) WHERE id=?1 AND adjacency_blocked=0",
             &[json!(revision)],
         )?;
         Ok(())
