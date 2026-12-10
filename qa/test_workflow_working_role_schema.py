@@ -254,8 +254,8 @@ class WorkingRoleSchema(unittest.TestCase):
         self.db.execute(
             "INSERT INTO workflow_working_reviews "
             "(task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, "
-            "actor, grant_id, disposition, base, head, sha256, findings, recorded_at) "
-            "VALUES ('new', ?, 'commit', ?, 1, ?, ?, ?, 'approve', ?, ?, ?, 'evidence', ?)",
+            "actor, grant_id, authority_lineage, disposition, base, head, sha256, findings, recorded_at) "
+            "VALUES ('new', ?, 'commit', ?, 1, ?, ?, ?, '[]', 'approve', ?, ?, ?, 'evidence', ?)",
             (event_id, ontology_event_id, BUILD + role, actor, "new-" + actor,
              "a" * 40, "b" * 40, sha256 or "c" * 64, recorded_at),
         )

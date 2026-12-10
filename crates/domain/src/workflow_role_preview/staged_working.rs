@@ -9,6 +9,8 @@ use crate::{
 };
 
 use super::build_dispatch::BuildStart;
+
+mod reviews;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
 
 const NS: &str = "https://tixology.dev/workflows/reviewed-build#";
@@ -98,6 +100,7 @@ impl Operation<'_> {
         task: &str,
         request: &str,
         claim: bool,
+        name: &str,
     ) -> Result<Option<Value>, Failure> {
         let fields = if claim { CLAIM_FIELDS } else { EVENT_FIELDS };
         let mut row = self
@@ -114,7 +117,7 @@ impl Operation<'_> {
             .pop();
         if let Some(row) = row.as_mut() {
             if row["request_digest"] != self.body_fingerprint()
-                || (row["saved_transition"] == format!("{NS}claim-build-transition")) != claim
+                || row["saved_transition"] != format!("{NS}{name}-transition")
             {
                 return Err(key_conflict());
             }
@@ -241,7 +244,7 @@ impl Operation<'_> {
         )?
         .pop()
         .ok_or_else(Failure::internal)?;
-        self.working_receipt(&binding.task, event.request_id, claim)?
+        self.working_receipt(&binding.task, event.request_id, claim, event.name)?
             .ok_or_else(Failure::internal)
     }
 }
@@ -263,7 +266,9 @@ impl Operation<'_> {
             &input.idempotency_key,
         )?;
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;
-        if let Some(prior) = self.working_receipt(&binding.task, &input.idempotency_key, true)? {
+        if let Some(prior) =
+            self.working_receipt(&binding.task, &input.idempotency_key, true, "claim-build")?
+        {
             return Ok(prior);
         }
         let grant_deadline = grant.expires_at;
@@ -334,7 +339,9 @@ impl Operation<'_> {
             &input.idempotency_key,
         )?;
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;
-        if let Some(prior) = self.working_receipt(&binding.task, &input.idempotency_key, false)? {
+        if let Some(prior) =
+            self.working_receipt(&binding.task, &input.idempotency_key, false, "start-build")?
+        {
             return Ok(prior);
         }
         let evidence = self.enrollment_evidence(&binding, node, grant)?;
@@ -388,7 +395,9 @@ impl Operation<'_> {
         )?;
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;
         input.artifact.validate()?;
-        if let Some(prior) = self.working_receipt(&binding.task, &input.idempotency_key, false)? {
+        if let Some(prior) =
+            self.working_receipt(&binding.task, &input.idempotency_key, false, "submit")?
+        {
             return Ok(prior);
         }
         let evidence = self.enrollment_evidence(&binding, node, grant)?;
@@ -485,7 +494,12 @@ impl Operation<'_> {
             &input.idempotency_key,
         )?;
         let grant = self.scoped_workflow_approval_grant(&input.dispatch_grant_id, &node.path)?;
-        if let Some(prior) = self.working_receipt(&binding.task, &input.idempotency_key, false)? {
+        if let Some(prior) = self.working_receipt(
+            &binding.task,
+            &input.idempotency_key,
+            false,
+            "dispatch-artifact",
+        )? {
             return Ok(prior);
         }
         if self.restricted_dispatch_grant(&grant)? {

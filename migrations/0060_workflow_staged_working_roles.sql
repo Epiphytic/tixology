@@ -87,6 +87,7 @@ CREATE TABLE workflow_working_reviews (
                                        'https://tixology.dev/workflows/reviewed-build#technical-reviewer')),
     actor TEXT NOT NULL,
     grant_id TEXT NOT NULL REFERENCES grants(id),
+    authority_lineage TEXT NOT NULL CHECK (json_valid(authority_lineage) AND json_type(authority_lineage) = 'array'),
     disposition TEXT NOT NULL CHECK (disposition IN ('approve', 'request-changes')),
     base TEXT NOT NULL,
     head TEXT NOT NULL,

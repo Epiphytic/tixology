@@ -100,6 +100,10 @@ def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
                 "branch": BRANCH, "actions": ["read", "approve"], "delegable": False,
             }, status=201)
             send("POST", PROJECT + "/workflow/review-authority", {"grant": grant_id, "stage": stage}, status=201)
+        stored_artifact = send("GET", attempt + "/artifact/" + patch["sha256"], actor=4)
+        assert {name: stored_artifact[name] for name in patch} == patch
+        assert stored_artifact["event_id"] == committed["event_id"]
+        send("GET", attempt + "/artifact/" + "0" * 64, actor=4, status=404)
         previous = None
         for stage, actor, ready, active, sequence in [
             ("ontology", 4, "ontology-ready", "ontology-in-review", 7),
