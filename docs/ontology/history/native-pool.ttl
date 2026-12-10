@@ -2353,7 +2353,9 @@ tx:history tx:includes tx:nativePoolRetainedClaimEvidenceChange .
 
 tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
     tx:number 177 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:4d2ca3de057561e82e41c4c23efb0573bd83f6cd ;
+    tx:mergedAt "2026-12-10T00:32:42Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/177> ;
     rdfs:label "docs(pool): reconcile retained claim and lease evidence" ;
     rdfs:comment "Signed expiry reads establish that the original reserved Slot 2 claim renewed. The host receipt reports its own last recorded renewal. Together those records leave the identity of the process that requested renewal undetermined.",

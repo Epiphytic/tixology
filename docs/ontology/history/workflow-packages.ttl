@@ -2938,6 +2938,7 @@ tx:history tx:includes tx:workflowLifecycleEnrollmentChange .
 tx:workflowLifecycleEnrollmentChange a tx:Change ;
     rdfs:label "Admit the second staged lifecycle event" ;
     rdfs:comment "Extend the build-qualified predetermined-tree lifecycle from phase review through signed worktree enrollment. Keep the first phase receipt and the original package pin and issue sequence 2 in the same lifecycle.",
+        "Require a signed provisioning body under the staged pin and enrolled issuer. Use actor-scoped request keys so the next role can submit the same string without colliding with the prior phase reviewer.",
         "Keep the staged ready state separate from ordinary claim eligibility. The source, digest and evidence gates remain in effect." ;
     tx:affects tx:workflowLifecycleEnrollment,
         tx:workflowLifecycleFirstPhaseEvent,
@@ -2947,6 +2948,6 @@ tx:workflowLifecycleEnrollmentChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
     tx:follows tx:workflowLifecycleFirstPhaseEventChange ;
-    tx:verification "Run qa/workflow_lifecycle_first_event.py on disposable SQLite and local workerd. Compare the two sequence receipts and handoff notifications. Check restart replay, wrong actor, stale revision, wrong sequence, and ordinary claim denial." ;
+    tx:verification "Run qa/workflow_lifecycle_first_event.py on disposable SQLite and local workerd. Compare the two sequence receipts and handoff notifications. Check restart replay, wrong actor, unsigned provisioning, stale revision, wrong sequence, reuse of the phase reviewer request key string by the enrolled builder, and ordinary claim denial." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py> ;
     tx:workItem "workflow-handoffs-2a" .

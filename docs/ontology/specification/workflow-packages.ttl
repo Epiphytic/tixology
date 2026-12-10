@@ -254,8 +254,8 @@ tx:workflowLifecycleFirstPhaseEvent a tx:Capability ;
 
 tx:workflowLifecycleEnrollment a tx:Capability ;
     rdfs:label "Enroll a builder in the staged predetermined-tree lifecycle" ;
-    rdfs:comment "A build-qualified preview host reports sequence 2 for the worktree enrollment step on the same staged predetermined-tree digest. Provisioning uses the signed enrollment issuer and the current work revision. The builder submits the matching scoped grant with the signed enrollment event after the first phase receipt.",
-        "The event rechecks the pinned digest, enrollment state, work revision, sequence and grant. Success moves the workflow pin to ready and records the immutable sequence-2 receipt and notification. An authorized exact replay after restart returns the same receipt.",
+    rdfs:comment "A build-qualified preview host reports sequence 2 for the worktree enrollment step on the same staged predetermined-tree digest. Provisioning requires a signature over the exact request body, the qualified staged pin, the authorized enrollment issuer and the current work revision. The builder submits the matching scoped grant with the signed enrollment event after the first phase receipt.",
+        "The event rechecks the pinned digest, enrollment state, work revision, sequence and grant. Success moves the workflow pin to ready and records the immutable sequence-2 receipt and notification. An authorized exact replay after restart returns the same receipt. Request-key freshness is scoped to the signing actor. An enrollment builder and the prior phase reviewer can use the same key string in their own requests.",
         "The workflow ready state leaves ordinary claim gated. The later staged builder dispatch step still requires an adapter. Default hosts can read stored receipts within scope and refuse fresh staged enrollment." ;
     rdfs:seeAlso tx:workflowLifecycleEnrollmentChange,
         tx:workflowLifecycleFirstPhaseEvent,
