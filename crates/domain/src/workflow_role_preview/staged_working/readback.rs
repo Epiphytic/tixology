@@ -30,14 +30,27 @@ impl Operation<'_> {
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
             Some("ontology-in-review") => ("approve-ontology", "attempts/1/reviews"),
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
+            Some("rework-enrollment") if self.working_rework_schema()? => {
+                ("enroll-rework", "attempts/1/enroll")
+            }
             _ => return Ok(()),
         };
+        let rejection = match stage.strip_prefix(NS) {
+            Some("ontology-in-review") => "request-ontology-changes",
+            Some("technical-in-review") => "request-technical-changes",
+            _ => "",
+        };
+        let rejection =
+            (!rejection.is_empty() && self.working_rework_schema()?).then_some(rejection);
         if self.work_state(&node.id)?.is_none_or(|work| {
             work.effective_revision != revision || work.pending_revision.is_some()
         }) || !self.workflow_phase_ready(&node.id)?
         {
             for step in steps.as_array_mut().ok_or_else(Failure::internal)? {
-                if step["transition"] == format!("{NS}{}-transition", entry.0) {
+                if step["transition"] == format!("{NS}{}-transition", entry.0)
+                    || rejection
+                        .is_some_and(|name| step["transition"] == format!("{NS}{name}-transition"))
+                {
                     step["unavailable"] = json!("prerequisite_or_revision_blocked");
                 }
             }
@@ -76,7 +89,19 @@ impl Operation<'_> {
             else {
                 continue;
             };
-            if name == "dispatch-artifact" {
+            if name == "enroll-rework" {
+                let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
+                    step["unavailable"] = json!("replacement_enrollment_required");
+                    continue;
+                };
+                step["grant_id"] = scope["grant_id"].clone();
+                step["expected_binding_generation"] = scope["generation"].clone();
+                step["rejected_attempt"] = scope["round"].clone();
+                step["rejection_event_id"] = scope["event_id"].clone();
+                step["artifact_event_id"] = scope["artifact_event_id"].clone();
+                step["rejecting_role"] = scope["role"].clone();
+                step["findings"] = scope["findings"].clone();
+            } else if name == "dispatch-artifact" {
                 if let Some(witness) = self.dispatch_step_witness(node, &binding)? {
                     step["artifact_event_id"] = witness["event_id"].clone();
                     step["artifact_sha256"] = witness["sha256"].clone();
@@ -91,7 +116,14 @@ impl Operation<'_> {
                     | "claim-technical-review"
                     | "approve-ontology"
                     | "approve-technical"
-            ) {
+            ) || rejection == Some(name.as_str())
+            {
+                if rejection == Some(name.as_str())
+                    && !self.working_rejection_available(&node.id)?
+                {
+                    step["unavailable"] = json!("rework_round_limit");
+                    continue;
+                }
                 let role = step["role"].as_str().ok_or_else(Failure::internal)?;
                 if let Some(witness) = self.working_review_step_witness(
                     node,
@@ -118,11 +150,13 @@ impl Operation<'_> {
                     step["unavailable"] = json!("builder_enrollment_required");
                     continue;
                 };
-                let lease = self.working_lease(&node.id, BUILDER)?;
+                let lease = if claim {
+                    self.working_claim_lease(&node.id, BUILDER)?
+                } else {
+                    self.working_lease(&node.id, BUILDER)?
+                };
                 let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-                let active = lease
-                    .as_ref()
-                    .is_some_and(|lease| lease.effective_expires_at > now);
+                let active = lease.as_ref().is_some_and(|lease| lease.active_until > now);
                 if claim == active {
                     step["unavailable"] = json!(if active {
                         "lease_active"
@@ -130,6 +164,19 @@ impl Operation<'_> {
                         "lease_expired"
                     });
                     continue;
+                }
+                if self.working_rework_schema()?
+                    && let Some(rework) = self.query(
+                        "SELECT binding.round AS rejected_attempt, binding.rejection_event_id,
+                                binding.artifact_event_id, binding.origin_role AS rejecting_role, review.findings
+                         FROM workflow_working_rework_bindings binding
+                         JOIN workflow_working_reviews review ON review.task_id = binding.task_id
+                             AND review.event_id = binding.rejection_event_id
+                         WHERE binding.task_id = ?1 AND binding.grant_id = ?2",
+                        &[json!(binding.task), json!(enrollment)],
+                    )?.pop()
+                {
+                    step["rework"] = rework;
                 }
                 step["grant_id"] = json!(enrollment);
                 if claim {
@@ -158,25 +205,51 @@ impl Operation<'_> {
         Ok(())
     }
 
+    fn working_replacement_step_witness(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(scope) = self.current_working_replacement(binding)? else {
+            return Ok(None);
+        };
+        if scope["builder"] != self.req.principal
+            || scope["recorded_at"]
+                .as_i64()
+                .is_none_or(|at| at > self.now_micros)
+        {
+            return Ok(None);
+        }
+        let grant_id = scope["grant_id"].as_str().ok_or_else(Failure::internal)?;
+        match self
+            .enrollment_grant(binding, node, grant_id)
+            .and_then(|grant| self.authorize_working_replacement(node, binding, &scope, &grant))
+        {
+            Ok(()) => Ok(Some(scope)),
+            Err(error) if matches!(error.status, 403 | 409) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn working_builder_grant(
         &self,
         node: &StoredNode,
         binding: &EnrollmentBinding,
     ) -> Result<Option<String>, Failure> {
-        let row = self.query(
-            "SELECT authority_grant FROM workflow_transition_receipts
-             WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3 AND actor = ?4 AND transition = ?5",
-            &[json!(node.id), json!(binding.digest), json!(binding.revision), json!(self.req.principal), json!(format!("{NS}enroll-transition"))],
-        )?.pop();
-        let Some(row) = row else { return Ok(None) };
-        let id = row["authority_grant"]
+        let Some(enrollment) = self.current_working_enrollment(binding)? else {
+            return Ok(None);
+        };
+        let id = enrollment["grant_id"]
             .as_str()
             .ok_or_else(Failure::internal)?;
+        if enrollment["actor"] != self.req.principal {
+            return Ok(None);
+        }
         match self
             .enrollment_grant(binding, node, id)
-            .and_then(|grant| self.enrollment_evidence(binding, node, grant))
+            .and_then(|grant| self.require_current_working_builder(node, binding, grant))
         {
-            Ok(evidence) => Ok(Some(evidence.grant)),
+            Ok(()) => Ok(Some(id.to_owned())),
             Err(error) if matches!(error.status, 403 | 409) => Ok(None),
             Err(error) => Err(error),
         }
@@ -191,7 +264,7 @@ impl Operation<'_> {
             return Ok(None);
         };
         let builder = artifact["actor"].as_str().ok_or_else(Failure::internal)?;
-        let lineage = stored_lineage(&artifact, "lineage")?;
+        let lineage = stored_lineage(&artifact, "authority_lineage")?;
         for grant in self.workflow_approval_grants(&node.path)? {
             if self.restricted_dispatch_grant(&grant)? {
                 continue;
@@ -242,13 +315,13 @@ impl Operation<'_> {
         } else {
             Value::Null
         };
-        let lease = self.working_lease(&node.id, role)?;
+        let lease = if claim {
+            self.working_claim_lease(&node.id, role)?
+        } else {
+            self.working_lease(&node.id, role)?
+        };
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-        if claim
-            == lease
-                .as_ref()
-                .is_some_and(|lease| lease.effective_expires_at > now)
-        {
+        if claim == lease.as_ref().is_some_and(|lease| lease.active_until > now) {
             return Ok(None);
         }
         let leased_grant = if !claim {
@@ -278,8 +351,9 @@ impl Operation<'_> {
                     enrollment,
                     artifact_event: artifact_id,
                     ontology_event: &ontology,
-                    grant_id: &grant.id,
                 },
+                &grant,
+                false,
             ) {
                 Ok(_) => {
                     let mut hints = serde_json::Map::new();

@@ -8,6 +8,7 @@ from contextlib import closing
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 WORKING_MIGRATION = MIGRATIONS / "0060_workflow_staged_working_roles.sql"
+REWORK_MIGRATION = MIGRATIONS / "0062_workflow_working_rework.sql"
 BUILD = "https://tixology.dev/workflows/reviewed-build#"
 DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
 OLD_DIGEST = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
@@ -160,7 +161,7 @@ class WorkingRoleSchema(unittest.TestCase):
             (sequence, DIGEST, BUILD + transition + "-transition", BUILD + start, BUILD + end,
              actor, "new-" + (grant or actor), event_id, request_id or event_id, "request-hash",
              BUILD + role if role else None, generation, artifact_event_id,
-             lineage if role else json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]),
+             lineage if role or transition == "enroll-rework" else json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]),
              recorded_at),
         )
 
@@ -187,6 +188,19 @@ class WorkingRoleSchema(unittest.TestCase):
             "VALUES ('new', 'commit', ?, 1, 'builder', ?, ?, ?, 5, 'patch', ?)",
             (start_event_id, "a" * 40, "b" * 40, "c" * 64, recorded_at),
         )
+
+    def test_signed_submission_retires_builder_fence_and_keeps_deadline(self):
+        self.apply_working_migration()
+        self.start()
+        self.renew()
+        self.artifact()
+        self.event(5, "submit", "in-progress", "committed", "commit",
+                   artifact_event_id="commit", recorded_at=10)
+        self.db.executescript(REWORK_MIGRATION.read_text())
+        self.assertEqual(self.db.execute(
+            "SELECT generation, expires_at, effective_expires_at, retired_at, active_until "
+            "FROM workflow_working_lease_fences WHERE task_id = 'new'"
+        ).fetchone(), (1, 12, 20, 10, 10))
 
     def test_new_pin_starts_at_design_scope(self):
         self.apply_working_migration()
@@ -294,15 +308,151 @@ class WorkingRoleSchema(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def review(self, *, event_id="ontology-approval", recorded_at=13, ontology_event_id=None,
-               role="ontology-reviewer", actor="reviewer", sha256=None):
+               role="ontology-reviewer", actor="reviewer", sha256=None, disposition="approve"):
         self.db.execute(
             "INSERT INTO workflow_working_reviews "
             "(task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, "
             "actor, grant_id, authority_lineage, disposition, base, head, sha256, findings, recorded_at) "
-            "VALUES ('new', ?, 'commit', ?, 1, ?, ?, ?, '[]', 'approve', ?, ?, ?, 'evidence', ?)",
-            (event_id, ontology_event_id, BUILD + role, actor, "new-" + actor,
+            "VALUES ('new', ?, 'commit', ?, 1, ?, ?, ?, '[]', ?, ?, ?, ?, 'evidence', ?)",
+            (event_id, ontology_event_id, BUILD + role, actor, "new-" + actor, disposition,
              "a" * 40, "b" * 40, sha256 or "c" * 64, recorded_at),
         )
+
+    def test_rejected_decision_projects_exact_rework_round(self):
+        self.apply_working_migration()
+        self.commit_artifact()
+        self.claim_review()
+        self.review(event_id="requested-changes", disposition="request-changes")
+        self.event(8, "request-ontology-changes", "ontology-in-review", "rework-enrollment", "requested-changes",
+                   actor="reviewer", role="ontology-reviewer", artifact_event_id="commit", recorded_at=13)
+        self.assertEqual(self.state(), BUILD + "rework-enrollment")
+        self.db.executescript(REWORK_MIGRATION.read_text())
+        self.assertEqual(self.db.execute(
+            "SELECT round, sequence, event_id, artifact_event_id, role, actor, work_revision "
+            "FROM workflow_working_rework_rounds WHERE task_id = 'new'"
+        ).fetchone(), (1, 8, "requested-changes", "commit", BUILD + "ontology-reviewer", "reviewer", 1))
+
+    def test_working_replacement_binding_requires_latest_rejection_and_scoped_grant(self):
+        self.apply_working_migration()
+        self.commit_artifact()
+        self.claim_review()
+        self.review(event_id="requested-changes", disposition="request-changes")
+        self.event(8, "request-ontology-changes", "ontology-in-review", "rework-enrollment", "requested-changes",
+                   actor="reviewer", role="ontology-reviewer", artifact_event_id="commit", recorded_at=13)
+        self.db.executescript(REWORK_MIGRATION.read_text())
+        def provision(grant_id):
+            self.db.execute(
+                "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response) "
+                "VALUES ('issuer', ?, 'proof', ?)",
+                (f"workflow-working-rework:{grant_id}", json.dumps({"grants": [{"id": grant_id}]})),
+            )
+
+        def create_claim_grant(grant_id, builder):
+            self.db.execute(
+                "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
+                "VALUES (?, 'issuer', ?, 'task', '/task/new/', 4, 0, 1)", (grant_id, builder),
+            )
+            self.db.execute("INSERT INTO workflow_enrollment_grants VALUES (?, 'new', ?, 1, ?)",
+                            (grant_id, DIGEST, json.dumps([grant_id])))
+            provision(grant_id)
+
+        def bind(rejection, generation=1, *, grant_id="new-replacement", builder="replacement"):
+            self.db.execute(
+                "INSERT INTO workflow_working_rework_bindings "
+                "(task_id, round, generation, rejection_event_id, artifact_event_id, origin_role, digest, "
+                "work_revision, issuer, builder, grant_id, provision_key, provision_event_id, recorded_at) "
+                "VALUES ('new', 1, ?, ?, 'commit', ?, ?, 1, 'issuer', ?, ?, ?, ?, 14)",
+                (generation, rejection, BUILD + "ontology-reviewer", DIGEST, builder, grant_id,
+                 f"workflow-working-rework:{grant_id}", f"issue-{grant_id}"),
+            )
+
+        provision("new-builder")
+        with self.subTest("an original enrollment grant is not a replacement"):
+            self.db.execute("SAVEPOINT original_grant")
+            try:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    bind("requested-changes", grant_id="new-builder", builder="builder")
+            finally:
+                self.db.execute("ROLLBACK TO original_grant")
+                self.db.execute("RELEASE original_grant")
+        create_claim_grant("new-replacement", "replacement")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            bind("dispatch")
+        with self.assertRaises(sqlite3.IntegrityError):
+            bind("requested-changes", generation=2)
+        bind("requested-changes")
+        self.assertEqual(self.db.execute(
+            "SELECT round, generation, grant_id FROM workflow_working_rework_bindings"
+        ).fetchall(), [(1, 1, "new-replacement")])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM workflow_working_rework_bindings")
+
+        for sql in (
+            "UPDATE task_handoffs SET response = '{}' WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
+            "DELETE FROM task_handoffs WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
+            "INSERT OR REPLACE INTO task_handoffs (principal, idempotency_key, request_digest, response) "
+            "SELECT principal, idempotency_key, 'other', '{}' FROM task_handoffs WHERE idempotency_key = 'workflow-working-rework:new-replacement'",
+        ):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "working rework provision receipts are immutable"):
+                self.db.execute(sql)
+
+        def enrollment(grant="new-replacement", generation=1):
+            self.db.execute(
+                "INSERT INTO workflow_working_rework_enrollments VALUES "
+                "('new', 1, ?, ?, 1, 'replacement', ?, 'enroll-replacement', 15)",
+                (generation, DIGEST, grant),
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            enrollment("new-builder")
+        with self.assertRaises(sqlite3.IntegrityError):
+            enrollment(generation=2)
+
+        def enroll_event():
+            self.event(9, "enroll-rework", "rework-enrollment", "ready", "enroll-replacement",
+                       actor="replacement", role=None, generation=None, recorded_at=15)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            enroll_event()
+        enrollment()
+        create_claim_grant("second-replacement", "second")
+        with self.assertRaises(sqlite3.IntegrityError):
+            bind("requested-changes", generation=2, grant_id="second-replacement", builder="second")
+        enroll_event()
+        self.assertEqual(self.state(), BUILD + "ready")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lease(generation=2, event_id="old-again", recorded_at=16, expires_at=25)
+        self.lease(generation=2, actor="replacement", event_id="replacement-claim", recorded_at=16, expires_at=25)
+        self.event(10, "claim-build", "ready", "claimed", "replacement-claim",
+                   actor="replacement", generation=2, recorded_at=16)
+        self.assertEqual(self.state(), BUILD + "claimed")
+        self.event(11, "start-build", "claimed", "in-progress", "replacement-start",
+                   actor="replacement", generation=2, recorded_at=17)
+
+        def submit_replacement_artifact(head, sha256):
+            self.db.execute(
+                "INSERT INTO workflow_working_artifacts VALUES "
+                "('new', 'replacement-artifact', 'replacement-start', 1, 'replacement', "
+                "?, ?, ?, 5, 'patch', 18)",
+                ("a" * 40, head, sha256),
+            )
+
+        for head, sha256 in (("b" * 40, "d" * 64), ("d" * 40, "c" * 64)):
+            with self.subTest(head=head, sha256=sha256):
+                self.db.execute("SAVEPOINT repeated_artifact")
+                try:
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "fresh head and patch"):
+                        submit_replacement_artifact(head, sha256)
+                finally:
+                    self.db.execute("ROLLBACK TO repeated_artifact")
+                    self.db.execute("RELEASE repeated_artifact")
+        submit_replacement_artifact("d" * 40, "d" * 64)
+        self.event(12, "submit", "in-progress", "committed", "replacement-artifact",
+                   actor="replacement", generation=2, artifact_event_id="replacement-artifact",
+                   recorded_at=18)
+        self.assertEqual(self.state(), BUILD + "committed")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_claim_lease_checks_direct_reviewer_separation(self):
         self.apply_working_migration()

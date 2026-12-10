@@ -1011,7 +1011,9 @@ tx:history tx:includes tx:rdfMirrorCaptureChange .
 
 tx:rdfMirrorCaptureChange a tx:PullRequest ;
     tx:number 194 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:51d7264d1407a5d96aee4acd8428fb992552ffb6 ;
+    tx:mergedAt "2026-12-10T04:18:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/194> ;
     rdfs:label "feat(ontology): capture scoped RDF mirror baselines and revision queues" ;
     rdfs:comment "Add the M1 RDF mirror binding and its durable queue. Store the baseline, accepted changes, deletions and opaque withdrawals in the project database. Register schema 61 after the staged working-role ledger in schema 60. M2 covers background publication separately.",

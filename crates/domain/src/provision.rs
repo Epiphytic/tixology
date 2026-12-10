@@ -18,9 +18,12 @@ use crate::{
 #[cfg(feature = "workflow-role-preview")]
 use crate::{
     workflow_events::digest_json,
-    workflow_registry::rework_preview_digest,
+    workflow_registry::{LIFECYCLE_WORKING_DIGEST, rework_preview_digest},
     workflow_rework_preview::{BUILDER_ROLE, ReworkBinding},
 };
+
+#[cfg(feature = "workflow-role-preview")]
+mod working_rework;
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "workflow-role-preview", derive(Serialize))]
@@ -75,7 +78,14 @@ fn provision_grant_id(issuer: &str, key: &str, index: usize) -> String {
 impl Provision {
     fn scoped_receipt(&self, op: &Operation<'_>, binding: &EnrollmentBinding) -> ScopedReceipt {
         let (namespace, domain): (&str, &[u8]) = if self.workflow_rework.is_some() {
-            ("workflow-rework", b"workflow-preview-rework-provision/v1\0")
+            if binding.digest == LIFECYCLE_WORKING_DIGEST {
+                (
+                    "workflow-working-rework",
+                    b"workflow-working-rework-provision/v1\0",
+                )
+            } else {
+                ("workflow-rework", b"workflow-preview-rework-provision/v1\0")
+            }
         } else {
             (
                 "workflow-enrollment",
@@ -183,6 +193,12 @@ impl Operation<'_> {
             .transpose()?;
         #[cfg(feature = "workflow-role-preview")]
         let enrollment_binding = enrollment_binding.or(rework_binding.as_ref());
+        #[cfg(feature = "workflow-role-preview")]
+        let is_working_rework = rework_binding
+            .as_ref()
+            .is_some_and(|binding| binding.digest == LIFECYCLE_WORKING_DIGEST);
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let is_working_rework = false;
 
         let enrollment_node = enrollment_binding
             .map(|binding| self.enrollment_issuer_node(binding))
@@ -207,7 +223,11 @@ impl Operation<'_> {
             .zip(enrollment_node.as_ref())
             .filter(|_| is_rework || is_initial_preview)
         {
-            self.rework_preview_package(&binding.task, &binding.digest)?;
+            if is_working_rework {
+                self.require_working_rework_package(binding)?;
+            } else {
+                self.rework_preview_package(&binding.task, &binding.digest)?;
+            }
             input.validate_enrollment_scope(&node.path, is_rework)?;
             Some(input.scoped_receipt(self, binding))
         } else {
@@ -225,7 +245,8 @@ impl Operation<'_> {
             },
             |receipt| (receipt.key.clone(), receipt.digest.clone()),
         );
-        let prior = if let Some(receipt) = &scoped_receipt {
+        let legacy_receipt = scoped_receipt.as_ref().filter(|_| !is_working_rework);
+        let prior = if let Some(receipt) = legacy_receipt {
             self.query(
                 "SELECT request_digest, response, workflow_event_id FROM task_handoffs
                   WHERE principal = ?1 AND idempotency_key = ?2
@@ -256,7 +277,21 @@ impl Operation<'_> {
                     .map_err(|_| Failure::internal())?;
             #[cfg(feature = "workflow-role-preview")]
             if let Some(binding) = &input.workflow_rework {
-                self.require_bound_rework_provision(binding, &operation_key, &prior, &response)?;
+                if is_working_rework {
+                    self.require_bound_working_rework_provision(
+                        binding,
+                        &operation_key,
+                        &input.assignee,
+                        &response,
+                    )?;
+                } else {
+                    self.require_bound_rework_provision(
+                        binding,
+                        &operation_key,
+                        &prior,
+                        &response,
+                    )?;
+                }
             }
             if enrollment_binding.is_some() {
                 for grant in response["grants"]
@@ -272,7 +307,7 @@ impl Operation<'_> {
             return Ok(response);
         }
         #[cfg(feature = "workflow-role-preview")]
-        if let Some(receipt) = &scoped_receipt {
+        if let Some(receipt) = legacy_receipt {
             self.require_unused_preview_key(&[
                 json!(receipt.task),
                 json!(self.req.principal),
@@ -280,9 +315,21 @@ impl Operation<'_> {
             ])?;
         }
         #[cfg(feature = "workflow-role-preview")]
+        let working_issuance = input
+            .workflow_rework
+            .as_ref()
+            .filter(|_| is_working_rework)
+            .zip(rework_binding.as_ref())
+            .zip(enrollment_node.as_ref())
+            .map(|((rework, binding), node)| {
+                self.authorize_working_rework_issuance(rework, binding, node, &input.assignee)
+            })
+            .transpose()?;
+        #[cfg(feature = "workflow-role-preview")]
         let mut rework_generation = None;
-        let enrollment_reviewer = if let Some((binding, node)) =
-            enrollment_binding.zip(enrollment_node.as_ref())
+        let enrollment_reviewer = if let Some((binding, node)) = enrollment_binding
+            .zip(enrollment_node.as_ref())
+            .filter(|_| !is_working_rework)
         {
             #[cfg(feature = "workflow-role-preview")]
             let reviewer = if let Some(rework) = input.workflow_rework.as_ref() {
@@ -356,6 +403,16 @@ impl Operation<'_> {
             if let Some(reviewer) = enrollment_reviewer.as_deref() {
                 self.require_independent_enrollment_parent(&parent_id, reviewer, &input.assignee)?;
             }
+            #[cfg(feature = "workflow-role-preview")]
+            if let Some(issuance) = &working_issuance {
+                for reviewer in &issuance.reviewers {
+                    self.require_independent_enrollment_parent(
+                        &parent_id,
+                        reviewer,
+                        &input.assignee,
+                    )?;
+                }
+            }
             let key = scoped_receipt
                 .as_ref()
                 .map_or(input.idempotency_key.as_str(), |scope| &scope.key);
@@ -389,7 +446,9 @@ impl Operation<'_> {
             grants.push(grant);
         }
 
-        if let Some(binding) = &input.workflow_enrollment {
+        if let Some(binding) =
+            enrollment_binding.filter(|_| input.workflow_enrollment.is_some() || is_working_rework)
+        {
             let claim = grants
                 .iter()
                 .find(|grant| grant["actions"] == json!(["claim"]))
@@ -402,7 +461,7 @@ impl Operation<'_> {
             )?;
         }
         let response = json!({"task":task,"grants":grants});
-        if let Some(receipt) = scoped_receipt {
+        if let Some(receipt) = legacy_receipt {
             self.query(
                 "INSERT INTO task_handoffs
                  (principal, idempotency_key, request_digest, response,
@@ -428,6 +487,15 @@ impl Operation<'_> {
                     json!(digest),
                     json!(response.to_string()),
                 ],
+            )?;
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if let Some(issuance) = &working_issuance {
+            self.record_working_rework_provision(
+                issuance,
+                &operation_key,
+                &input.assignee,
+                &response,
             )?;
         }
         #[cfg(feature = "workflow-role-preview")]

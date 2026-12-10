@@ -3101,3 +3101,40 @@ tx:bindStagedWorkingRolesToExactWitnesses a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/crates/domain/src/workflow_role_preview/staged_working/expiry.rs>,
         <https://github.com/Epiphytic/tixology/blob/76aee6bcbca88196cac464576c28ccab10f15596/migrations/0060_workflow_staged_working_roles.sql> ;
     tx:recordedIn tx:workflowStagedWorkingRolesPreviewChange .
+
+tx:history tx:includes tx:workflowStagedWorkingReworkChange .
+
+tx:workflowStagedWorkingReworkChange a tx:PullRequest ;
+    tx:number 197 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/197> ;
+    rdfs:label "feat(workflow): qualify signed staged rework and replacement enrollment" ;
+    rdfs:comment "The schema 62 candidate uses the schema 61 merge of PR 194 as its base. It adds signed rejection for either review stage and replacement enrollment for the exact predetermined-tree 0.5.0-preview pin. It keeps the evidence for authorized receipt replay and artifact readback. The readback fix gives the eligible replacement builder the original rejection findings on the claim, start and submit steps after enrollment at the same work revision." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedWorkingRework,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:51d7264d1407a5d96aee4acd8428fb992552ffb6,
+        commit:57714b9c620446928f14fd19ffd5343761090e9c,
+        commit:76f21220aa9d8eba22ed1512e4d145711f07f6e8,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/migrations/0062_workflow_working_rework.sql>,
+        <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs> ;
+    tx:follows tx:rdfMirrorCaptureChange,
+        tx:workflowStagedWorkingRolesPreviewChange ;
+    tx:verification "On candidate 57714b9c620446928f14fd19ffd5343761090e9c, python3 -B qa/test_workflow_working_role_schema.py passed all 14 SQLite tests in 21.427 seconds. A later run of python3 -m unittest -q qa.test_workflow_working_role_schema passed the same 14 tests in 18.764 seconds. These tests include lease retirement, rejection round selection, replacement binding guards and the schema 25 rewind and rebuild.",
+        "The local signed qualification run on the product changes in 76f21220aa9d8eba22ed1512e4d145711f07f6e8 passed fresh installation and schema 61 to 62 restart cases for ontology and technical rejection on native SQLite and local workerd. The fresh cases sent 115 ontology and 119 technical requests per host. The upgrade cases sent 78 ontology and 82 technical requests on schema 61, then 38 requests per case on schema 62. The upgrade reused each host's database and checked the active review state, work revision and review lease event before rejection.",
+        "The signed fixture checked replacement enrollment, stale grants and leases, exact receipt replay and artifact identity. It checked the exact rejection tuple on the replacement builder's claim, start and submit steps and checked that an unrelated actor's steps did not contain that tuple." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py> .
+
+tx:bindStagedWorkingReplacementToSignedRejection a tx:Decision ;
+    rdfs:label "Require signed enrollment for each staged replacement round" ;
+    rdfs:comment "Use the accepted review event to identify the rejection round, artifact and rejecting role. Store the provision receipt and binding for the exact grant. Require a signed enrollment event before a new builder claim can use that grant. Use the current enrollment for new actions. Keep the historical enrollment, lease deadline and artifact for authorized receipt replay. Use the current enrollment grant to find the bound rejection review when the eligible builder reads the next action." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedWorkingRework ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/provision/working_rework.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/crates/domain/src/workflow_role_preview/staged_working/rework.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/migrations/0062_workflow_working_rework.sql>,
+        <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/crates/domain/src/workflow_role_preview/staged_working/readback.rs> ;
+    tx:follows tx:bindStagedWorkingRolesToExactWitnesses ;
+    tx:recordedIn tx:workflowStagedWorkingReworkChange .

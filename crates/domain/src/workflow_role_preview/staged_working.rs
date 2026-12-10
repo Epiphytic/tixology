@@ -15,6 +15,7 @@ mod expiry;
 mod readback;
 mod renewals;
 mod reviews;
+mod rework;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
 
 const NS: &str = "https://tixology.dev/workflows/reviewed-build#";
@@ -61,6 +62,7 @@ struct WorkingLease {
     recorded_at: u64,
     effective_expires_at: u64,
     event_id: String,
+    active_until: u64,
 }
 
 fn required_sequence(input: Option<i64>) -> Result<u64, Failure> {
@@ -148,10 +150,27 @@ impl Operation<'_> {
     }
 
     fn working_lease(&self, task: &str, role: &str) -> Result<Option<WorkingLease>, Failure> {
+        self.working_lease_row(task, role, false)
+    }
+
+    fn working_claim_lease(&self, task: &str, role: &str) -> Result<Option<WorkingLease>, Failure> {
+        self.working_lease_row(task, role, self.working_rework_schema()?)
+    }
+
+    fn working_lease_row(
+        &self,
+        task: &str,
+        role: &str,
+        fenced: bool,
+    ) -> Result<Option<WorkingLease>, Failure> {
+        let (view, active) = if fenced {
+            ("workflow_working_lease_fences", "active_until")
+        } else {
+            ("workflow_working_effective_leases", "effective_expires_at")
+        };
         self.query(
-            "SELECT generation, recorded_at, effective_expires_at, event_id
-             FROM workflow_working_effective_leases WHERE task_id = ?1 AND role = ?2
-             ORDER BY generation DESC LIMIT 1",
+            &format!("SELECT generation, recorded_at, effective_expires_at, event_id, {active} AS active_until
+                     FROM {view} WHERE task_id = ?1 AND role = ?2 ORDER BY generation DESC LIMIT 1"),
             &[json!(task), json!(role)],
         )?
         .pop()
@@ -160,13 +179,58 @@ impl Operation<'_> {
         .map_err(|_| Failure::internal())
     }
 
+    fn current_working_enrollment(
+        &self,
+        binding: &EnrollmentBinding,
+    ) -> Result<Option<Value>, Failure> {
+        let sql = if self.working_rework_schema()? {
+            "SELECT actor, grant_id, event_id, recorded_at FROM workflow_working_current_enrollments
+             WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3"
+        } else {
+            "SELECT actor, authority_grant AS grant_id, event_id, recorded_at FROM workflow_transition_receipts
+             WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3
+               AND transition = 'https://tixology.dev/workflows/reviewed-build#enroll-transition'"
+        };
+        Ok(self
+            .query(
+                sql,
+                &[
+                    json!(binding.task),
+                    json!(binding.digest),
+                    json!(binding.revision),
+                ],
+            )?
+            .pop())
+    }
+
+    fn require_current_working_builder(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        grant: crate::authority::Grant,
+    ) -> Result<(), Failure> {
+        let enrollment = self
+            .current_working_enrollment(binding)?
+            .ok_or_else(stale)?;
+        if enrollment["actor"] != self.req.principal
+            || enrollment["grant_id"] != grant.id
+            || enrollment["recorded_at"]
+                .as_i64()
+                .is_none_or(|at| at > self.now_micros)
+        {
+            return Err(stale());
+        }
+        self.enrollment_evidence(binding, node, grant)?;
+        Ok(())
+    }
+
     fn select_working(
         &self,
         binding: &EnrollmentBinding,
         event: &WorkingEvent<'_>,
         lease: Option<&WorkingLease>,
         proof: &[Evidence],
-        independent: bool,
+        facts: Facts,
     ) -> Result<(), Failure> {
         let last = self
             .query(
@@ -242,7 +306,7 @@ impl Operation<'_> {
                         generation.as_deref()
                     },
                 },
-                Facts::new(true, true, independent),
+                facts,
                 &proof.iter().copied().collect(),
             )
             .map_err(|_| stale())?;
@@ -329,15 +393,15 @@ impl Operation<'_> {
             return Ok(prior);
         }
         let grant_deadline = grant.expires_at;
-        let evidence = self.enrollment_evidence(&binding, node, grant)?;
-        let previous = self.working_lease(&binding.task, BUILDER)?;
+        self.require_current_working_builder(node, &binding, grant)?;
+        let previous = self.working_claim_lease(&binding.task, BUILDER)?;
         if previous.as_ref().map_or(0, |lease| lease.generation) != input.expected_generation {
             return Err(stale());
         }
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
         if previous
             .as_ref()
-            .is_some_and(|lease| lease.effective_expires_at > now)
+            .is_some_and(|lease| lease.active_until > now)
         {
             return Err(conflict("working workflow builder lease is still active"));
         }
@@ -374,9 +438,15 @@ impl Operation<'_> {
                 authority_lineage: None,
                 sequence,
                 request_id: &expiry_id,
-                grant: &evidence.grant,
+                grant: &input.enrollment_grant_id,
             };
-            self.select_working(&binding, &expiry, Some(previous), &[], false)?;
+            self.select_working(
+                &binding,
+                &expiry,
+                Some(previous),
+                &[],
+                Facts::new(true, true, false),
+            )?;
             self.persist_working(
                 &binding,
                 &expiry,
@@ -391,6 +461,7 @@ impl Operation<'_> {
             generation,
             recorded_at: now,
             effective_expires_at: expires_at as u64,
+            active_until: expires_at as u64,
             event_id: self.req.event_id.clone(),
         };
         let event = WorkingEvent {
@@ -403,15 +474,21 @@ impl Operation<'_> {
             authority_lineage: None,
             sequence,
             request_id: &input.idempotency_key,
-            grant: &evidence.grant,
+            grant: &input.enrollment_grant_id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[], false)?;
+        self.select_working(
+            &binding,
+            &event,
+            Some(&lease),
+            &[],
+            Facts::new(true, true, false),
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             &[json!(binding.task), json!(BUILDER), json!(generation), json!(binding.digest), json!(binding.revision),
-              json!(self.req.principal), json!(evidence.grant), json!(self.req.event_id), json!(self.now_micros), json!(expires_at)],
+              json!(self.req.principal), json!(input.enrollment_grant_id), json!(self.req.event_id), json!(self.now_micros), json!(expires_at)],
         )?;
         self.record_working(&binding, &event, true)
     }
@@ -438,7 +515,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
-        let evidence = self.enrollment_evidence(&binding, node, grant)?;
+        self.require_current_working_builder(node, &binding, grant)?;
         let lease = self
             .working_lease(&binding.task, BUILDER)?
             .filter(|lease| {
@@ -456,14 +533,14 @@ impl Operation<'_> {
             authority_lineage: None,
             sequence: required_sequence(input.expected_sequence)?,
             request_id: &input.idempotency_key,
-            grant: &evidence.grant,
+            grant: &input.enrollment_grant_id,
         };
         self.select_working(
             &binding,
             &event,
             Some(&lease),
             &[Evidence::BuilderStart],
-            false,
+            Facts::new(true, true, false),
         )?;
         self.record_working(&binding, &event, false)
     }
@@ -495,7 +572,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
-        let evidence = self.enrollment_evidence(&binding, node, grant)?;
+        self.require_current_working_builder(node, &binding, grant)?;
         let lease = self
             .working_lease(&binding.task, BUILDER)?
             .filter(|lease| {
@@ -515,13 +592,30 @@ impl Operation<'_> {
                     json!(BUILDER),
                     json!(lease.generation),
                     json!(self.req.principal),
-                    json!(evidence.grant),
+                    json!(input.enrollment_grant_id),
                 ],
             )?
             .pop()
             .ok_or_else(stale)?;
         if start["event_id"] != input.start_event_id {
             return Err(stale());
+        }
+        if self.working_rework_schema()?
+            && !self
+                .query(
+                    "SELECT 1 FROM workflow_working_artifacts
+                 WHERE task_id = ?1 AND (head = ?2 OR sha256 = ?3) LIMIT 1",
+                    &[
+                        json!(binding.task),
+                        json!(input.artifact.head),
+                        json!(input.artifact.sha256),
+                    ],
+                )?
+                .is_empty()
+        {
+            return Err(conflict(
+                "workflow rework requires a fresh head and patch SHA-256",
+            ));
         }
         let to = format!("{NS}committed");
         let event = WorkingEvent {
@@ -534,14 +628,14 @@ impl Operation<'_> {
             authority_lineage: None,
             sequence: input.expected_sequence,
             request_id: &input.idempotency_key,
-            grant: &evidence.grant,
+            grant: &input.enrollment_grant_id,
         };
         self.select_working(
             &binding,
             &event,
             Some(&lease),
             &[Evidence::Artifact, Evidence::BuilderStart],
-            false,
+            Facts::new(true, true, false),
         )?;
         self.query(
             "INSERT INTO workflow_working_artifacts
@@ -614,7 +708,7 @@ impl Operation<'_> {
             &self.req.principal,
             &lineage,
             artifact["actor"].as_str().ok_or_else(Failure::internal)?,
-            Some(stored_lineage(&artifact, "lineage")?),
+            Some(stored_lineage(&artifact, "authority_lineage")?),
         )?;
         let role = format!("{NS}phase-reviewer");
         let to = format!("{NS}ontology-ready");
@@ -630,24 +724,88 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
-        self.select_working(&binding, &event, None, &[Evidence::CommittedArtifact], true)?;
+        self.select_working(
+            &binding,
+            &event,
+            None,
+            &[Evidence::CommittedArtifact],
+            Facts::new(true, true, true),
+        )?;
         self.record_working(&binding, &event, false)
     }
     fn working_dispatch_artifact(
         &self,
         binding: &EnrollmentBinding,
     ) -> Result<Option<Value>, Failure> {
-        Ok(self.query(
-            "SELECT artifact.actor, artifact.sha256, artifact.event_id, enrollment.event_id AS enrollment_event, enrollment.authority_lineage AS lineage
+        self.working_artifact(binding, None, false)
+    }
+
+    fn working_artifact(
+        &self,
+        binding: &EnrollmentBinding,
+        historical: Option<(&str, &str)>,
+        dispatched: bool,
+    ) -> Result<Option<Value>, Failure> {
+        let (artifact_event, enrollment_event) = historical.unzip();
+        let Some(mut artifact) = self.query(
+            "SELECT artifact.actor, artifact.event_id, artifact.base, artifact.head, artifact.sha256, submitted.grant_id
              FROM workflow_working_artifacts artifact
-             JOIN workflow_working_role_events event ON event.task_id = artifact.task_id AND event.event_id = artifact.event_id
-             JOIN workflow_transition_receipts enrollment ON enrollment.task_id = artifact.task_id
-                  AND enrollment.work_revision = artifact.work_revision AND enrollment.digest = event.digest
-                  AND enrollment.transition = ?3 AND enrollment.actor = artifact.actor
-                  AND enrollment.authority_grant = event.grant_id
+             JOIN workflow_working_role_events submitted ON submitted.task_id = artifact.task_id
+                AND submitted.event_id = artifact.event_id AND submitted.digest = ?3
              WHERE artifact.task_id = ?1 AND artifact.work_revision = ?2
-             ORDER BY event.sequence DESC LIMIT 1",
-            &[json!(binding.task), json!(binding.revision), json!(format!("{NS}enroll-transition"))],
-        )?.pop())
+               AND (?4 IS NULL OR artifact.event_id = ?4)
+               AND (NOT ?5 OR EXISTS (
+                   SELECT 1 FROM workflow_working_role_events dispatch
+                   WHERE dispatch.task_id = submitted.task_id AND dispatch.artifact_event_id = submitted.event_id
+                     AND dispatch.transition = 'https://tixology.dev/workflows/reviewed-build#dispatch-artifact-transition'))
+             ORDER BY submitted.sequence DESC LIMIT 1",
+            &[json!(binding.task), json!(binding.revision), json!(binding.digest),
+              json!(artifact_event), json!(dispatched)],
+        )?.pop() else {
+            return Ok(None);
+        };
+        let original = self.query(
+            "SELECT actor, authority_grant AS grant_id, event_id, authority_lineage, acceptance_actor
+             FROM workflow_transition_receipts WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3
+               AND transition = 'https://tixology.dev/workflows/reviewed-build#enroll-transition'",
+            &[json!(binding.task), json!(binding.digest), json!(binding.revision)],
+        )?.pop().ok_or_else(stale)?;
+        let enrollment = if let Some(event_id) = enrollment_event {
+            if original["event_id"] == event_id {
+                Some(original.clone())
+            } else if self.working_rework_schema()? {
+                self.query(
+                    "SELECT proof.builder AS actor, proof.grant_id, proof.event_id
+                     FROM workflow_working_rework_enrollments proof
+                     JOIN workflow_working_role_events signed ON signed.task_id = proof.task_id
+                       AND signed.event_id = proof.event_id AND signed.transition = ?5
+                     WHERE proof.task_id = ?1 AND proof.digest = ?2 AND proof.work_revision = ?3 AND proof.event_id = ?4",
+                    &[json!(binding.task), json!(binding.digest), json!(binding.revision),
+                      json!(event_id), json!(format!("{NS}enroll-rework-transition"))],
+                )?.pop()
+            } else {
+                None
+            }
+        } else {
+            self.current_working_enrollment(binding)?
+        };
+        let Some(enrollment) = enrollment.filter(|enrollment| {
+            enrollment["actor"] == artifact["actor"]
+                && enrollment["grant_id"] == artifact["grant_id"]
+        }) else {
+            return Ok(None);
+        };
+        let lineage = if enrollment["event_id"] == original["event_id"] {
+            original["authority_lineage"].clone()
+        } else {
+            let grant = enrollment["grant_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            json!(self.claim_lineage(grant)?.to_string())
+        };
+        artifact["enrollment_event"] = enrollment["event_id"].clone();
+        artifact["acceptance_actor"] = original["acceptance_actor"].clone();
+        artifact["authority_lineage"] = lineage;
+        Ok(Some(artifact))
     }
 }

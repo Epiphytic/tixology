@@ -17,7 +17,7 @@ from workflow_lifecycle_first_event import (
 )
 from workflow_staged_builder_claim import CLAIM_DIGEST, claim_new_package, retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
-from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
+from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, enrollment_request, grant_request
 from signing import OPERATOR, build_signer
 
 PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
@@ -58,9 +58,120 @@ def reject_artifact_notification(host_state):
             conn.executescript("DROP TRIGGER reject_working_submit_notification;")
 
 
+def replace_rejected_round(send, context):
+    name = context["name"]
+    workflow = context["workflow"]
+    attempt = workflow + "/attempts/1"
+    revision = context["revision"]
+    grant = context["grant"]
+    lease = context["lease"]
+    sequence = context["sequence"]
+    actor = context["actor"]
+    review = context["review"]
+    start = context["start"]
+    start_raw = context["start_raw"]
+    patch = context["patch"]
+    rejection_step = next(step for step in send("GET", workflow, actor=actor)["steps"]
+                          if step["transition"] == review["transition"])
+    assert rejection_step["unavailable"] is None and rejection_step["route"] == (
+        attempt + "/reviews").removeprefix(PROJECT), rejection_step
+    assert rejection_step["expected_sequence"] == review["expected_sequence"]
+    assert rejection_step["artifact_event_id"] == review["review"]["artifact_event_id"]
+    assert rejection_step["lease_event_id"] == review["lease_event_id"]
+    raw = send("POST", attempt + "/reviews", review, actor=actor, raw=True)
+    assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
+    rejection = json.loads(raw)
+    state = send("GET", workflow)
+    assert rejection["to_state"] == state["workflow"]["state"] == BUILD + "rework-enrollment"
+    assert [event["sequence"] for event in state["receipts"]] == list(range(1, sequence + 2))
+    assert state["receipts"][-1]["event_id"] == rejection["event_id"]
+    def enrollment_step(actor):
+        return next(step for step in send("GET", workflow, actor=actor)["steps"]
+                    if step["transition"] == BUILD + "enroll-rework-transition")
+
+    assert "route" not in enrollment_step(3)
+    basis = {**rejection, "attempt": 1}
+    grant_body = grant_request(name, revision, basis, digest=DIGEST)
+    send("POST", PROJECT + "/tasks/provision", grant_body, actor=2, status=403)
+    replacement = send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201)
+    assert send("POST", PROJECT + "/tasks/provision", grant_body, actor=6, status=201) == replacement
+    altered_scope = {**grant_body["workflow_rework"], "rejection_event_id": json.loads(start_raw)["event_id"]}
+    send("POST", PROJECT + "/tasks/provision", {**grant_body, "workflow_rework": altered_scope},
+         actor=6, status=409)
+    replacement_grant = next(item["id"] for item in replacement["grants"] if item["actions"] == ["claim"])
+    assert replacement_grant != grant
+    reenroll = {**enrollment_request(revision, basis, replacement_grant), "workflow_digest": DIGEST,
+                "expected_sequence": sequence + 2, "expected_binding_generation": 1}
+    route = attempt + "/enroll"
+    assert "route" not in enrollment_step(2)
+    step = enrollment_step(3)
+    assert step["unavailable"] is None and step["route"] == route.removeprefix(PROJECT), step
+    for field in ("expected_sequence", "expected_binding_generation", "rejected_attempt", "rejection_event_id"):
+        assert step[field] == reenroll[field]
+    assert step["grant_id"] == replacement_grant
+    assert step["artifact_event_id"] == review["review"]["artifact_event_id"]
+    assert step["findings"] == review["review"]["findings"]
+    send("POST", route, {**reenroll, "enrollment_grant_id": grant}, actor=3, status=409)
+    send("POST", route, {**reenroll, "expected_sequence": sequence + 1}, actor=3, status=409)
+    send("POST", route, {**reenroll, "expected_binding_generation": 0}, actor=3, status=409)
+    reenrolled = send("POST", route, reenroll, actor=3, raw=True)
+    assert send("POST", route, reenroll, actor=3, raw=True) == reenrolled
+    assert json.loads(reenrolled)["to_state"] == BUILD + "ready"
+    rework = {"rejected_attempt": 1, "rejection_event_id": rejection["event_id"],
+              "artifact_event_id": review["review"]["artifact_event_id"],
+              "rejecting_role": review["role"], "findings": review["review"]["findings"]}
+
+    def check_replacement_step(name):
+        transition = BUILD + f"{name}-transition"
+        step = next(step for step in send("GET", workflow, actor=3)["steps"]
+                    if step["transition"] == transition)
+        assert step.get("rework") == rework, step
+        assert all("rework" not in step for step in send("GET", workflow, actor=2)["steps"])
+
+    check_replacement_step("claim-build")
+    replacement_claim = {
+        "idempotency_key": "claim-replacement-round", "workflow_digest": DIGEST, "attempt": 1,
+        "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
+        "expected_sequence": sequence + 3, "expected_generation": lease["generation"], "lease_seconds": 60,
+        "enrollment_grant_id": replacement_grant,
+    }
+    send("POST", workflow + "/leases", {**replacement_claim, "enrollment_grant_id": grant},
+         actor=3, status=409)
+    fresh = send("POST", workflow + "/leases", replacement_claim, actor=3)
+    assert fresh["generation"] == lease["generation"] + 1
+    check_replacement_step("start-build")
+    assert send("POST", attempt + "/start", start, actor=3, raw=True) == start_raw
+    assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
+    new_start = {**start_body(DIGEST, revision, replacement_grant, fresh, "start-replacement-round"),
+                 "expected_state": BUILD + "claimed", "expected_sequence": sequence + 4}
+    send("POST", attempt + "/start", {**new_start, "lease_event_id": lease["event_id"],
+         "lease_generation": lease["generation"], "enrollment_grant_id": grant}, actor=3, status=409)
+    started_again = send("POST", attempt + "/start", new_start, actor=3, raw=True)
+    assert json.loads(started_again)["to_state"] == BUILD + "in-progress"
+    assert send("POST", attempt + "/start", new_start, actor=3, raw=True) == started_again
+    check_replacement_step("submit")
+    state = send("GET", workflow)
+    assert state["workflow"]["state"] == BUILD + "in-progress"
+    previous_route = attempt + "/artifact/" + patch["sha256"]
+    previous_artifact = send("GET", previous_route, actor=3, raw=True)
+    assert json.loads(previous_artifact)["event_id"] == review["review"]["artifact_event_id"]
+    fresh_patch = artifact(2)
+    submit = {**commit_body(DIGEST, revision, replacement_grant, fresh, fresh_patch, "replacement-submit"),
+              "expected_state": BUILD + "in-progress", "expected_sequence": sequence + 5,
+              "lease_event_id": fresh["event_id"], "start_event_id": json.loads(started_again)["event_id"]}
+    for repeated in ({**fresh_patch, "head": patch["head"]}, {**patch, "head": fresh_patch["head"]}):
+        send("POST", attempt + "/events", {**submit, "artifact": repeated}, actor=3, status=409)
+    submitted = send("POST", attempt + "/events", submit, actor=3, raw=True)
+    assert send("POST", attempt + "/events", submit, actor=3, raw=True) == submitted
+    assert send("GET", previous_route, actor=3, raw=True) == previous_artifact
+    state = send("GET", workflow)
+    assert state["workflow"]["state"] == BUILD + "committed"
+    return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
+
+
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
                                     expire=False, hints=False, keys=False, rollback_state=None,
-                                    prepare=None, previous_pin=None):
+                                    prepare=None, previous_pin=None, rework_stage=None, pause_rework=False):
     stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
     if prepare is not None:
         prepare()
@@ -224,7 +335,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "enrollment_event_id": enrollment["event_id"]}
             claim = {**common, "expected_state": BUILD + ready, "expected_sequence": sequence,
                      "attempt": 1, "artifact_event_id": committed["event_id"],
-                     "expected_generation": 0, "lease_seconds": 60, "idempotency_key": f"claim-{stage}"}
+                     "expected_generation": 0, "lease_seconds": 300 if rework_stage else 60,
+                     "idempotency_key": f"claim-{stage}"}
             proof = {field: patch[field] for field in ("base", "head", "sha256")}
             proof.update(artifact_event_id=committed["event_id"], verification="localGitDiff", findings="Review fixture")
             if previous is not None:
@@ -260,10 +372,22 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
                       "review": proof, "idempotency_key": f"approve-{stage}"}
+            if rework_stage == stage:
+                review["transition"] = BUILD + f"request-{stage}-changes-transition"
+                review["idempotency_key"] = f"reject-{stage}"
+                send("POST", attempt + "/reviews", {**review, "lease_event_id": "another-lease"},
+                     actor=actor, status=409)
+                context = {
+                    "name": name, "workflow": workflow, "revision": revision, "grant": grant, "lease": lease,
+                    "sequence": sequence, "actor": actor, "review": review, "start": start,
+                    "start_raw": start_raw, "patch": patch,
+                }
+                return context if pause_rework else replace_rejected_round(send, context)
             send("POST", attempt + "/reviews", {**review, "lease_event_id": "another-lease"}, actor=actor, status=409)
             raw = send("POST", attempt + "/reviews", review, actor=actor, raw=True)
             assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
             previous = json.loads(raw)
+
         state = send("GET", workflow)
         assert state["workflow"]["state"] == BUILD + "ready-to-push"
         assert [event["sequence"] for event in state["receipts"]] == list(range(1, start_sequence + 7))
@@ -298,7 +422,7 @@ def check_prior_state(send, state, before):
     assert send("GET", node, actor=3) == pin
     assert send("POST", node + "/attempts/1/start", body, actor=3, raw=True) == receipt
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == 60
+        assert schema_version(conn) == 62
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     return earlier
 
@@ -318,18 +442,44 @@ def main():
     parser.add_argument("--hints", action="store_true")
     parser.add_argument("--keys", action="store_true")
     parser.add_argument("--rollback", action="store_true")
+    parser.add_argument("--rework-stage", choices=["ontology", "technical"])
     args = parser.parse_args()
-    if args.expire and (args.reclaim or args.renew or args.reviews):
+    if args.expire and (args.reclaim or args.renew or args.reviews or args.rework_stage):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
-    if (args.predecessor_native_bin or args.predecessor_worker_config) and not args.working:
-        parser.error("predecessor qualification requires --working")
+    if (args.predecessor_native_bin or args.predecessor_worker_config) and not (args.working or args.rework_stage):
+        parser.error("predecessor qualification requires --working or --rework-stage")
+
+    def predecessor(send, state):
+        if not args.rework_stage:
+            return record_prior_state(send, state)
+        context = builder_to_independent_dispatch(send, reviews=True, rework_stage=args.rework_stage,
+                                                  pause_rework=True)
+        with closing(sqlite3.connect(project_db(state))) as conn:
+            assert schema_version(conn) == 61
+        return context
 
     def exercise(send, state, prior):
+        if args.rework_stage and prior:
+            before = send("GET", prior["workflow"])
+            assert before["workflow"]["state"] == prior["review"]["expected_state"]
+            assert before["work_revision"] == prior["revision"]
+            assert before["receipts"][-1]["event_id"] == prior["review"]["lease_event_id"]
+            result = replace_rejected_round(send, prior)
+            with closing(sqlite3.connect(project_db(state))) as conn:
+                assert schema_version(conn) == 62
+                assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            return result
         previous_pin = check_prior_state(send, state, prior) if prior else None
-        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
-                                                   rollback_state=state if args.rollback else None, previous_pin=previous_pin)
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback or args.rework_stage:
+            result = builder_to_independent_dispatch(send, reviews=args.reviews or args.rework_stage is not None, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
+                                                     rollback_state=state if args.rollback else None, previous_pin=previous_pin,
+                                                     rework_stage=args.rework_stage)
+            if args.rework_stage:
+                with closing(sqlite3.connect(project_db(state))) as conn:
+                    assert schema_version(conn) == 62
+                    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            return result
         return stage_working_package(send)
     signer = build_signer()
     results = []
@@ -340,7 +490,7 @@ def main():
             previous = None
             if args.predecessor_native_bin:
                 with native(state, executable=args.predecessor_native_bin, workflow_role_preview=True) as origin:
-                    previous = record_prior_state(request(origin, signer), state)
+                    previous = predecessor(request(origin, signer), state)
             with native(state, executable=args.native_bin, workflow_role_preview=True) as origin:
                 results.append(exercise(request(origin, signer), state, previous))
             print("SQLite signed 0.5 qualification passed")
@@ -349,7 +499,7 @@ def main():
             previous = None
             if args.predecessor_worker_config:
                 with worker(state, config=args.predecessor_worker_config, workflow_role_preview=True) as origin:
-                    previous = record_prior_state(request(origin, signer), state)
+                    previous = predecessor(request(origin, signer), state)
             with worker(state, config=args.worker_config, workflow_role_preview=True) as origin:
                 results.append(exercise(request(origin, signer), state, previous))
             print("workerd signed 0.5 qualification passed")

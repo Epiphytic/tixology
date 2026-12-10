@@ -178,6 +178,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0059_rdf_neighborhood_adjacency.sql"),
     include_str!("../../../migrations/0060_workflow_staged_working_roles.sql"),
     include_str!("../../../migrations/0061_rdf_mirror_capture.sql"),
+    include_str!("../../../migrations/0062_workflow_working_rework.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -962,7 +963,7 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "enroll"] => {
-            operation.enroll_rework_preview(id, workflow_role_preview::attempt_number(attempt)?)
+            operation.enroll_workflow_attempt(id, workflow_role_preview::attempt_number(attempt)?)
         }
         #[cfg(feature = "workflow-role-preview")]
         ["workflow", "integration-authority"] => operation.designate_integration_authority(),

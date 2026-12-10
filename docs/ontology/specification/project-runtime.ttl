@@ -46,7 +46,8 @@ tx:migrations a tx:Capability ;
         "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database.",
         "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.",
         "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses.",
-        "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots, deletion markers and withdrawal markers after the staged working-role ledger. The schema pins staged snapshots and requires each withdrawal marker to have zero bytes and no publication pin." ;
+        "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots, deletion markers and withdrawal markers after the staged working-role ledger. The schema pins staged snapshots and requires each withdrawal marker to have zero bytes and no publication pin.",
+        "The schema 62 candidate adds staged working-role rework after RDF mirror capture. The migration adds immutable replacement bindings and enrollment records. It calculates the current enrollment, rejection round and lease retirement from recorded evidence. It adds guards for the exact grant, rejection and artifact. The migration retains the earlier pin, review, lease and artifact records." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
         tx:orderPriorityAndWorkflowMigrations,
@@ -64,6 +65,7 @@ tx:migrations a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowRuntimePinning,
+        tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/migrations/0035_workflow_changed_head_rework.sql>,
@@ -117,6 +119,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/migrations/0062_workflow_working_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
@@ -124,6 +127,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/tests/workflow_role_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/domain/tests/workflow_integration_storage/phase_child.rs>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/fixtures/restore_workflow_schema_25.sql>,

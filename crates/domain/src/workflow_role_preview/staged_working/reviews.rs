@@ -1,11 +1,16 @@
 use super::{NS, WorkingEvent, WorkingLease, conflict, stale};
 use crate::{
-    Failure, Operation, forest::StoredNode, workflow_enrollment::EnrollmentBinding,
-    workflow_registry::WorkflowAdapter, workflow_reviews::Review,
+    Failure, Operation, authority::Grant, forest::StoredNode,
+    workflow_enrollment::EnrollmentBinding, workflow_registry::WorkflowAdapter,
+    workflow_reviews::Review,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tixology_workflow::Evidence;
+use tixology_workflow::{Evidence, Facts};
+
+const REQUEST_ONTOLOGY_CHANGES: &str = "request-ontology-changes";
+const REQUEST_TECHNICAL_CHANGES: &str = "request-technical-changes";
+const MAX_WORKING_REJECTIONS: u64 = 7;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,13 +92,30 @@ impl Stage {
             ),
         }
     }
+
+    fn decision(
+        self,
+        transition: &str,
+    ) -> Result<(&'static str, &'static str, &'static str), Failure> {
+        let (_, approval, _, _, next) = self.names();
+        let rejection = match self {
+            Self::Ontology => REQUEST_ONTOLOGY_CHANGES,
+            Self::Technical => REQUEST_TECHNICAL_CHANGES,
+        };
+        if transition == format!("{NS}{approval}-transition") {
+            Ok((approval, "approve", next))
+        } else if transition == format!("{NS}{rejection}-transition") {
+            Ok((rejection, "request-changes", "rework-enrollment"))
+        } else {
+            Err(stale())
+        }
+    }
 }
 
 pub(super) struct ReviewWitness<'a> {
     pub(super) enrollment: &'a str,
     pub(super) artifact_event: &'a str,
     pub(super) ontology_event: &'a Value,
-    pub(super) grant_id: &'a str,
 }
 
 impl Operation<'_> {
@@ -103,36 +125,21 @@ impl Operation<'_> {
         node: &StoredNode,
         stage: Stage,
         witness: ReviewWitness<'_>,
+        grant: &Grant,
+        historical: bool,
     ) -> Result<(Value, Value), Failure> {
         let ReviewWitness {
             enrollment,
             artifact_event,
             ontology_event,
-            grant_id,
         } = witness;
-        let grant = self
-            .scoped_preview_review_grants(&node.path, stage.technical(), Some(grant_id))?
-            .pop()
-            .ok_or_else(Failure::forbidden)?;
-        let artifact = self.query(
-            "SELECT artifact.*, pin.enrollment_issuer, enrollment.acceptance_actor,
-                    enrollment.authority_lineage, enrollment.event_id AS enrollment_event
-             FROM workflow_working_artifacts artifact
-             JOIN task_workflow_pins pin ON pin.task_id = artifact.task_id
-             JOIN workflow_working_role_events submitted ON submitted.task_id = artifact.task_id
-                AND submitted.event_id = artifact.event_id AND submitted.digest = pin.digest
-             JOIN workflow_transition_receipts enrollment ON enrollment.task_id = artifact.task_id
-                AND enrollment.digest = pin.digest AND enrollment.work_revision = artifact.work_revision
-                AND enrollment.transition = ?3 AND enrollment.authority_grant = submitted.grant_id
-                AND enrollment.actor = artifact.actor
-             WHERE artifact.task_id = ?1 AND artifact.work_revision = ?2
-               AND EXISTS(SELECT 1 FROM workflow_working_role_events dispatched
-                   WHERE dispatched.task_id = submitted.task_id AND dispatched.artifact_event_id = submitted.event_id
-                     AND dispatched.transition = ?4)
-             ORDER BY submitted.sequence DESC LIMIT 1",
-            &[json!(binding.task), json!(binding.revision), json!(format!("{NS}enroll-transition")),
-              json!(format!("{NS}dispatch-artifact-transition"))],
-        )?.pop().ok_or_else(stale)?;
+        // Receipt replay uses the enrollment that signed this artifact, even after a later round.
+        let historical_witness = historical.then_some((artifact_event, enrollment));
+        let mut artifact = self
+            .working_artifact(binding, historical_witness, true)?
+            .ok_or_else(stale)?;
+        let pin = self.workflow_pin(&node.id)?.ok_or_else(stale)?;
+        artifact["enrollment_issuer"] = pin["enrollment_issuer"].clone();
         if artifact["event_id"] != artifact_event || artifact["enrollment_event"] != enrollment {
             return Err(stale());
         }
@@ -163,7 +170,13 @@ impl Operation<'_> {
             }
             None
         };
-        let lineage = self.preview_reviewer_lineage(node, &artifact, previous.as_ref(), &grant)?;
+        let lineage = self.preview_reviewer_lineage(node, &artifact, previous.as_ref(), grant)?;
+        if !historical && self.working_rework_schema()? && !self.query(
+            "SELECT 1 FROM workflow_working_role_leases WHERE task_id = ?1 AND role = ?2 AND holder = ?3 LIMIT 1",
+            &[json!(binding.task), json!(super::BUILDER), json!(self.req.principal)],
+        )?.is_empty() {
+            return Err(Failure::forbidden());
+        }
         Ok((artifact, lineage))
     }
 
@@ -185,6 +198,15 @@ impl Operation<'_> {
             input.expected_revision,
             &input.idempotency_key,
         )?;
+        let grant = self
+            .scoped_preview_review_grants(
+                &node.path,
+                stage.technical(),
+                Some(&input.review_grant_id),
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        let prior = self.working_receipt(&binding.task, &input.idempotency_key, true, name)?;
         self.working_review_evidence(
             &binding,
             node,
@@ -193,18 +215,17 @@ impl Operation<'_> {
                 enrollment: &input.enrollment_event_id,
                 artifact_event: &input.artifact_event_id,
                 ontology_event: &json!(input.ontology_event_id),
-                grant_id: &input.review_grant_id,
             },
+            &grant,
+            prior.is_some(),
         )?;
-        if let Some(prior) =
-            self.working_receipt(&binding.task, &input.idempotency_key, true, name)?
-        {
+        if let Some(prior) = prior {
             return Ok(prior);
         }
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
-        let previous = self.working_lease(&binding.task, &input.role)?;
+        let previous = self.working_claim_lease(&binding.task, &input.role)?;
         if previous.as_ref().map_or(0, |lease| lease.generation) != input.expected_generation
-            || previous.is_some_and(|lease| lease.effective_expires_at > now)
+            || previous.is_some_and(|lease| lease.active_until > now)
         {
             return Err(conflict("working reviewer lease is stale or active"));
         }
@@ -213,9 +234,6 @@ impl Operation<'_> {
             .now_micros
             .checked_add(input.lease_seconds * super::MICROS_PER_SECOND)
             .ok_or_else(Failure::internal)?;
-        let grant = self
-            .live_grant(&input.review_grant_id)?
-            .ok_or_else(Failure::forbidden)?;
         if grant
             .expires_at
             .is_some_and(|deadline| (expiration - 1) / super::MICROS_PER_SECOND >= deadline)
@@ -226,6 +244,7 @@ impl Operation<'_> {
             generation,
             recorded_at: now,
             effective_expires_at: expiration as u64,
+            active_until: expiration as u64,
             event_id: self.req.event_id.to_owned(),
         };
         let event = WorkingEvent {
@@ -240,7 +259,13 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[], true)?;
+        self.select_working(
+            &binding,
+            &event,
+            Some(&lease),
+            &[],
+            Facts::new(true, true, true),
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
@@ -258,13 +283,11 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let input: Decision = self.parse()?;
         let stage = Stage::parse(&input.role)?;
-        let (_, name, _, active, next) = stage.names();
-        if attempt != 1
-            || input.expected_state != format!("{NS}{active}")
-            || input.transition != format!("{NS}{name}-transition")
-        {
+        let (_, _, _, active, _) = stage.names();
+        if attempt != 1 || input.expected_state != format!("{NS}{active}") {
             return Err(stale());
         }
+        let (name, disposition, next) = stage.decision(&input.transition)?;
         let binding = self.working_binding(
             node,
             &input.workflow_digest,
@@ -281,6 +304,15 @@ impl Operation<'_> {
         let artifact_id = attestation["artifact_event_id"]
             .as_str()
             .ok_or_else(Failure::internal)?;
+        let grant = self
+            .scoped_preview_review_grants(
+                &node.path,
+                stage.technical(),
+                Some(&input.review_grant_id),
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        let prior = self.working_receipt(&binding.task, &input.idempotency_key, false, name)?;
         let (artifact, lineage) = self.working_review_evidence(
             &binding,
             node,
@@ -289,8 +321,9 @@ impl Operation<'_> {
                 enrollment: &input.enrollment_event_id,
                 artifact_event: artifact_id,
                 ontology_event: &attestation["ontology_event_id"],
-                grant_id: &input.review_grant_id,
             },
+            &grant,
+            prior.is_some(),
         )?;
         if ["base", "head", "sha256"]
             .into_iter()
@@ -298,9 +331,7 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
-        if let Some(prior) =
-            self.working_receipt(&binding.task, &input.idempotency_key, false, name)?
-        {
+        if let Some(prior) = prior {
             return Ok(prior);
         }
         let lease = self
@@ -326,17 +357,41 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &input.review_grant_id,
         };
-        self.select_working(&binding, &event, Some(&lease), &[proof], true)?;
+        let mut facts = Facts::new(true, true, true);
+        if disposition == "request-changes" {
+            facts.rework_available = self.working_rejection_available(&binding.task)?;
+        }
+        self.select_working(&binding, &event, Some(&lease), &[proof], facts)?;
         self.query(
             "INSERT INTO workflow_working_reviews
              (task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, actor, grant_id,
               authority_lineage, disposition, base, head, sha256, findings, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'approve', ?10, ?11, ?12, ?13, ?14)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             &[json!(binding.task), json!(self.req.event_id), json!(artifact_id), attestation["ontology_event_id"].clone(),
               json!(binding.revision), json!(input.role), json!(self.req.principal), json!(input.review_grant_id),
-              json!(lineage.to_string()), attestation["base"].clone(), attestation["head"].clone(),
+              json!(lineage.to_string()), json!(disposition), attestation["base"].clone(), attestation["head"].clone(),
               attestation["sha256"].clone(), attestation["findings"].clone(), json!(self.now_micros)],
         )?;
         self.record_working(&binding, &event, false)
+    }
+
+    pub(super) fn working_rejection_available(&self, task: &str) -> Result<bool, Failure> {
+        if !self.working_rework_schema()? {
+            return Ok(false);
+        }
+        let count = self
+            .query(
+                "SELECT COUNT(*) AS total FROM workflow_working_role_events
+                 WHERE task_id = ?1 AND transition IN (?2, ?3)",
+                &[
+                    json!(task),
+                    json!(format!("{NS}{REQUEST_ONTOLOGY_CHANGES}-transition")),
+                    json!(format!("{NS}{REQUEST_TECHNICAL_CHANGES}-transition")),
+                ],
+            )?
+            .pop()
+            .and_then(|row| row["total"].as_u64())
+            .ok_or_else(Failure::internal)?;
+        Ok(count < MAX_WORKING_REJECTIONS)
     }
 }
