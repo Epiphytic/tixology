@@ -39,7 +39,7 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, hints=False, prepare=None):
+def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False, expire=False, hints=False, keys=False, prepare=None):
     stage_working_package(send, allow_pin=True)
     if prepare is not None:
         prepare()
@@ -79,6 +79,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
         "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 3 if reclaim or expire else 60, "enrollment_grant_id": grant,
     }
+    if keys:
+        send("POST", workflow + "/leases", {**claim, "idempotency_key": "enrollment"}, actor=3, status=409)
     claim_raw = send("POST", workflow + "/leases", claim, actor=3, raw=True)
     lease = json.loads(claim_raw)
     if reclaim:
@@ -215,13 +217,14 @@ def main():
     parser.add_argument("--renew", action="store_true")
     parser.add_argument("--expire", action="store_true")
     parser.add_argument("--hints", action="store_true")
+    parser.add_argument("--keys", action="store_true")
     args = parser.parse_args()
     if args.expire and (args.reclaim or args.renew or args.reviews):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
     def exercise(send):
-        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints:
-            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints)
+        if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys:
+            return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys)
         return stage_working_package(send)
     signer = build_signer()
     results = []

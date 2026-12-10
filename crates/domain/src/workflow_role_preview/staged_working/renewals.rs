@@ -80,11 +80,7 @@ impl Operation<'_> {
             receipt.remove("work_revision");
             return Ok(prior);
         }
-        if !self.query(
-            "SELECT request_id FROM workflow_working_request_keys WHERE task_id = ?1 AND actor = ?2 AND request_id = ?3
-             UNION ALL SELECT idempotency_key FROM workflow_transition_receipts
-               WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3", &key,
-        )?.is_empty() { return Err(key_conflict()); }
+        self.require_unused_working_request(id, &input.idempotency_key)?;
         let active = self.query(
             "SELECT lease.effective_expires_at FROM workflow_working_effective_leases lease
              JOIN task_workflow_pins pin ON pin.task_id = lease.task_id AND pin.digest = lease.digest
