@@ -118,6 +118,26 @@ tx:resolveLocalRepositoryOntologyModules a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py> ;
     tx:recordedIn tx:aggregateRepositoryOntologyModulesChange .
 
+tx:repositoryOntologySyncChange a tx:Change ;
+    rdfs:label "Plan checksummed repository synchronization and reviewable reverse patches" ;
+    rdfs:comment "The repository planner fingerprints the import closure and its canonical RDF separately. Its three-way comparison accepts compatible changes, preserves unchanged source bytes and reports overlapping edits and ambiguous placement. The tests check literal SHA-256 vectors, unchanged graph content after module relocation, and the resulting graph after applying a generated patch in a disposable repository.",
+        "The design also specifies authorized committed-revision checksum lookups, signed publication with a version precondition, and bounded graph retrieval across modules. The local planner accepts an authoritative graph supplied by its caller." ;
+    tx:affects tx:repositoryOntologyModules,
+        tx:repositoryOntologyPatchPlanning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-09-repository-ontology-sync.md> ;
+    tx:follows tx:aggregateRepositoryOntologyModulesChange ;
+    tx:verification "Run the repository ontology sync tests with RDFLib. The fixture checks that Git accepts the planned patch and that the patched repository resolves to the intended RDF graph." ;
+    tx:workItem "rdf-publication-c4" .
+
+tx:reviewRepositoryOntologyPatches a tx:Decision ;
+    rdfs:label "Review reverse synchronization as a Git patch" ;
+    rdfs:comment "Compare the agreed base, current local modules and authoritative remote assertions. Present compatible changes for review and report conflicts before applying them. Keep file-layout checksums separate from checksums of logical RDF content." ;
+    tx:affects tx:repositoryOntologyPatchPlanning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-09-repository-ontology-sync.md> ;
+    tx:recordedIn tx:repositoryOntologySyncChange .
+
 tx:continuousOntologyReviewChange a tx:PullRequest ;
     rdfs:label "docs(plugin): guide continuous independent ontology review" ;
     rdfs:comment "Extends the phase dependency review skill and task-loop guidance with versioned worker proposals, independent reviewer wait and recovery, and coordinator supervision. Updates the phase dispatch ticket and plugin manifests and reconciles both repository graphs." ;

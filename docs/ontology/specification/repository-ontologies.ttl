@@ -57,6 +57,17 @@ tx:repositoryOntologyModules a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
+tx:repositoryOntologyPatchPlanning a tx:Capability ;
+    rdfs:label "Fingerprint repository ontology modules and plan reviewable patches" ;
+    rdfs:comment "The local planner reads one family from a pinned Git tree or the worktree. It computes a versioned SHA-256 manifest from reachable module paths in UTF-8 byte order and the exact bytes of each file. It separately hashes canonical RDF. Moving an assertion between modules can change the manifest while preserving the graph digest.",
+        "Given an agreed base, current local modules and an authorized remote graph supplied by the caller, the planner returns a deterministic Git patch for compatible changes. It preserves the bytes of untouched files, keeps existing statement owners when the ownership is unambiguous, and places a new named subject in its configured module, a reachable incoming module or the family root in that order. It keeps connected blank-node components intact and checks the proposed result before returning it.",
+        "Overlapping edits or ambiguous ownership produce structured conflicts. Invalid inputs and work beyond configured bounds are rejected. Planning leaves the checkout unchanged." ;
+    rdfs:seeAlso tx:repositoryOntologyModules ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/repository_ontology_sync.py> ;
+    tx:partOf tx:repositoryOntologyModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
 tx:repositoryOntologies a tx:Capability ;
     rdfs:label "Repository specification and history ontologies" ;
     rdfs:comment "Ontology work follows the repository cleanup instructions. Remove temporary worktrees and scratch artifacts when their last user finishes. Check them for uncommitted work and current or scheduled users, keep required evidence, and record any paths still in use together with their cleanup owners.",
@@ -64,7 +75,8 @@ tx:repositoryOntologies a tx:Capability ;
         "Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs." ;
     rdfs:seeAlso tx:concurrentOntologyMergePreview,
         tx:repositoryHistorySnapshots,
-        tx:repositoryOntologyModules ;
+        tx:repositoryOntologyModules,
+        tx:repositoryOntologyPatchPlanning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl>,
