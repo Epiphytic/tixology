@@ -2,11 +2,13 @@
 
 import argparse
 from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 from statistics import median
 import tempfile
+from threading import Thread
 from time import monotonic
 
 from rdf_neighborhood import PROJECT, RELATION, ROOT, check_schema, commands
@@ -65,6 +67,33 @@ def check_legacy(cli, origin, directory):
     assert claim["task"]["id"] == TASK
     assert "neighborhood" not in claim["intake"]
     assert len(claim["intake"]["project_ontologies"]) == 2
+
+
+def verify_no_external_fetch(publish, intake, query):
+    requests = []
+
+    class Trap(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_error(404)
+
+        def log_message(self, *_):
+            pass
+
+    root = "urn:fixture:no-fetch"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Trap) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            publish(REPOSITORY, "external-reference", [
+                f"<{root}> <{RELATION}> <http://127.0.0.1:{server.server_port}/rdf> .",
+            ])
+            result = intake(**{**query, "root": root})
+            assert [entity["iri"] for entity in result["entities"]] == [root]
+        finally:
+            server.shutdown()
+            thread.join()
+    assert requests == [], requests
 
 
 def exercise(cli, origin, directory):
@@ -166,8 +195,10 @@ def exercise(cli, origin, directory):
     first = intake(**{**exact, "root": fanout, "depth": 1}, page_size=16)
     assert len(first["entities"]) == 16 and first["cursor"]
     assert first["sha256"] is None
+    verify_no_external_fetch(publish, intake, exact)
     return {"sha256": complete["sha256"], "entities": len(complete["entities"]),
             "fanout": 120, "page_size": 16, "staged_replacement_pinned": True,
+            "external_requests": 0,
             "p50_ms": round(median(times), 2)}
 
 
