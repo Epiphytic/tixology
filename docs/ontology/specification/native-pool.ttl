@@ -249,6 +249,7 @@ tx:recoverNativeSlotAfterDetachedSuccessor a tx:Capability ;
         tx:nativePoolDetachedSuccessorRecoveryChange,
         tx:nativePoolHeldReassignmentLoopInitializationChange,
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
+        tx:runExactHeldNativeProvider,
         tx:ordinaryDetachedWorkerHandoff,
         tx:recoverNativeSlotAfterDetachedHold ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
@@ -271,7 +272,8 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
     rdfs:seeAlso tx:boundHostActivity,
         tx:nativePoolHeldReassignmentLoopInitializationChange,
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
-        tx:nativePoolTerminalActivityReattachmentChange ;
+        tx:nativePoolTerminalActivityReattachmentChange,
+        tx:runExactHeldNativeProvider ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/native-pool/detached_reassignment.py#L495>,
         <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/agent-turn/scripts/worker_loop.py#L23> ;
@@ -279,6 +281,30 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L136>,
         <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_terminal_activity.py> .
+
+tx:runExactHeldNativeProvider a tx:Capability ;
+    rdfs:label "Run the exact signed held recovery through the native provider" ;
+    rdfs:comment "Require independent approval for one held recovery. Bind the approval to the original roster slot, isolated destination, predecessor tix, generation, signer, release operation, and canonical scoped CLI. For the alias, also bind the approval to the exact destination Git directory and full signed hold checkpoint. Require a clean checkout at that checkpoint.",
+        "Use the existing signed hold and activity checks under the guardian lock. Compare the signed recovery evidence with the approval before creating the paired reservations. Check both reservations again before launch. Require the same one-use admission, current supervisor ancestry and process start, and inherited slot launch lock at the provider entry points.",
+        "Pin the SHA-256 digests of launch-held.py, held-bin/codex, rollover-held.py, recover-held.py, held_alias_policy.py and held_alias_provider.py. Also pin launch.py, bin/codex, rollover.py, guardian.py, builder_roster.py, detached_reassignment.py, plugin_runtime.py, detached_release.py, expired_reassignment.py, recovery-common.py and provider_capacity.py. Compare launch.py and bin/codex with launcher_sha256 and wrapper_sha256 in the Slot 5 capacity receipt. Compare the shared digests, modes and inodes before and after installation or resumption. Rollback removes the approved alias files and keeps the shared sources and incident records in place.",
+        "Use the approved agent-turn tree in the private held-codex-home of the destination slot. Check its source selector, cache and manifest version, and full tree digest. Reject a pending plugin cutover, source changes, unsafe files, and bytecode in the plugin tree. Keep the existing detached archive authorization. Use the existing scoped signing session. Copy no credentials from another slot. The Codex executor must report enabled and trusted hooks from the exact installed plugin, with the approved manifests and hook counts.",
+        "Check the exact plugin transport and scoped signer before consuming admission. The wrapper permits one startup signing probe and one bound signing probe. Confirm the alias startup against the live supervisor and admission before claim wait. If confirmation fails, preserve the reservation and admission for reconciliation.",
+        "Permit one new claim and one rollover. For the bound operations, require the exact binding in the private loop and current signed unexpired claim status under the approved signer. Rollover requires the wrapper's one-use record and process-bound pipe. Reject a replay or a different scope. Close the launch lock descriptor in the wrapper before starting Codex. The alias writes no ordinary provider-capacity receipt. Keep the ordinary roster and capacity receipt rules in force.",
+        "For the later shared installation, complete alias rollback first. Wait for signed Slot 5 settlement and supervisor exit. Stop the guardian and all pool supervisors. Reconcile the previous destination attempt. Verify the reviewed preimages of launch.py, bin/codex and rollover.py and the installed agent-launch.py and codex_preflight.py digests. Use the saved installation state to resume or to restore the original bytes and modes with the pool stopped." ;
+    rdfs:seeAlso tx:nativePoolHeldProviderExecutorAdmissionChange,
+        tx:recoverNativeSlotAfterDetachedSuccessor ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/install-held-provider-alias.py#L244>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/install-held-provider.py#L153>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/codex_preflight.py#L234>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/git_activity_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held-provider.patch>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held_alias_policy.py#L140>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held_provider.py#L199>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/recover-held.py#L80> ;
+    tx:partOf tx:recoverNativeSlotAfterDetachedHold ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/test_native_pool_held_wrapper.py> .
 
 tx:rejectedDetachedReviewRecovery a tx:Capability ;
     rdfs:label "Recover an armed submission for a rejected legacy review head" ;
