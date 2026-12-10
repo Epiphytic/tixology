@@ -262,10 +262,41 @@ def exercise_visibility_loss(host, state, signer):
         assert post(MIRROR + "/delete", {**hidden_source, "expected_version": 2})["version"] == 3
         assert pending(post) == before
         post("/imports", private_graph)
-        after = pending(post)
-        assert after["coverage"] == "interrupted", after
-        assert after["last_sequence"] == before["last_sequence"]
-        assert after["events"] == before["events"]
+        visible = before["events"][-1]["snapshots"][0]
+        after = pending(post, after_sequence=before["last_sequence"])
+        assert after["last_sequence"] == before["last_sequence"] + 1
+        [event] = after["events"]
+        assert event["operation"] == "withdraw"
+        assert event["snapshots"] == [{**GRAPH, "version": visible["version"], "bytes": 0, "withdrawn": 1}]
+        post("/imports", private_graph)
+        post(MIRROR + "/delete", {**GRAPH, "expected_version": visible["version"] + 1})
+        assert pending(post, after_sequence=before["last_sequence"]) == after
+
+        recreated = visible["version"] + 3
+        write(post, "public-again")
+        proposal_secret = f"{3:064x}"
+        proposer = subprocess.check_output(
+            [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": proposal_secret}, text=True,
+        ).strip()
+        post("/grants", {
+            "id": "mirror-mixed-proposer", "parent_id": "root-spec", "recipient": proposer,
+            "branch": "/spec/", "actions": ["read", "suggest"], "delegable": False,
+        }, status=201)
+        proposal = post("/proposals", {
+            "kind": "ontology_edit",
+            "edits": [
+                {**GRAPH, "expected_version": recreated, "content": private_graph["content"]},
+                {**GRAPH, "source": "readable-edit", "expected_version": 0, "content": content("new")},
+            ],
+        }, status=201, secret=proposal_secret)
+        last = pending(post)["last_sequence"]
+        post(f"/proposals/{proposal['id']}/approve", {})
+        [event] = pending(post, after_sequence=last)["events"]
+        assert event["operation"] == "upsert"
+        assert event["snapshots"] == [
+            {**GRAPH, "source": "readable-edit", "version": 1, "bytes": len(content("new"))},
+            {**GRAPH, "version": recreated, "bytes": 0, "withdrawn": 1},
+        ]
 
 
 def exercise_delete_after_visibility_loss(host, state, signer):
@@ -296,10 +327,13 @@ def exercise_delete_after_visibility_loss(host, state, signer):
         assert post(MIRROR + "/delete", {**GRAPH, "expected_version": 1})["version"] == 2
         post(MIRROR + "/pending", {"scope": SCOPE}, status=403, secret=PUBLISHER_SECRET)
         metadata = pending(post, after_sequence=0)
-        assert metadata["coverage"] == "interrupted" and metadata["events"] == []
+        [event] = metadata["events"]
+        assert metadata["last_sequence"] == 1
+        assert event["operation"] == "withdraw"
+        assert event["snapshots"] == [{**GRAPH, "version": 1, "bytes": 0, "withdrawn": 1}]
     with closing(sqlite3.connect(project_db(state))) as db:
         assert db.execute("SELECT interrupted, last_sequence FROM rdf_mirror_bindings WHERE scope=?",
-                          (SCOPE,)).fetchone() == (1, 0)
+                          (SCOPE,)).fetchone() == (0, 1)
 
 
 def exercise_upgrade(previous, host, state, signer):

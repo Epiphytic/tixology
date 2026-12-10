@@ -46,7 +46,7 @@ tx:migrations a tx:Capability ;
         "Version 52 adds an index to find detached release receipts by task, signer, claim and generation. It uses the receipt data already in the database.",
         "Version 53 adds the append-only journal for new handoff receipts of preview.7 through preview.11. Existing receipts stay readable and exact replay keeps their original result.",
         "Version 60 adds the staged working-role ledger after the RDF adjacency migration. It preserves existing package pins and receipts and records exact working lease, artifact, review and expiry witnesses.",
-        "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots and deletion markers after the staged working-role ledger. It adds storage for staged publication pins." ;
+        "Version 61 adds RDF mirror authority, bindings, coverage records, queue events, snapshots, deletion markers and withdrawal markers after the staged working-role ledger. The schema pins staged snapshots and requires each withdrawal marker to have zero bytes and no publication pin." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
         tx:orderPriorityAndWorkflowMigrations,

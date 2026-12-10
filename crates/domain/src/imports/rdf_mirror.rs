@@ -97,10 +97,16 @@ struct Snapshot {
     source: String,
     version: i64,
     bytes: i64,
+    #[serde(skip_serializing_if = "withdrawal_absent")]
+    withdrawn: u8,
     #[serde(skip_serializing)]
     inline_turtle: Option<String>,
     #[serde(skip_serializing)]
     staged_version: Option<i64>,
+}
+
+fn withdrawal_absent(withdrawn: &u8) -> bool {
+    *withdrawn == 0
 }
 
 impl Snapshot {
@@ -374,7 +380,7 @@ impl Operation<'_> {
         for event in &mut events {
             let mut snapshots = Vec::new();
             for row in self.query(
-                "SELECT destination,source,version,inline_turtle,staged_version,bytes
+                "SELECT destination,source,version,inline_turtle,staged_version,bytes,withdrawn
                  FROM rdf_mirror_snapshots WHERE scope=?1 AND sequence=?2 ORDER BY destination,source",
                 &[json!(input.scope), event["sequence"].clone()],
             )? {
@@ -386,7 +392,8 @@ impl Operation<'_> {
                 } else {
                     snapshot.inline_turtle.as_deref().unwrap_or_default()
                 };
-                if !self.mirror_snapshot_readable(&binding.publishing_actor, &snapshot.destination, document)?
+                if (snapshot.withdrawn == 0
+                    && !self.mirror_snapshot_readable(&binding.publishing_actor, &snapshot.destination, document)?)
                     || (self.req.principal != binding.publishing_actor
                         && !self.mirror_snapshot_readable(&self.req.principal, &snapshot.destination, document)?)
                 {
@@ -471,6 +478,7 @@ impl Operation<'_> {
             source: source.to_owned(),
             version: head.version,
             bytes: head.document.len() as i64,
+            withdrawn: 0,
             inline_turtle: (!staged).then_some(head.document),
             staged_version: staged.then_some(head.version),
         }))
@@ -503,12 +511,12 @@ impl Operation<'_> {
         snapshot: &Snapshot,
     ) -> Result<(), Failure> {
         self.query(
-            "INSERT INTO rdf_mirror_snapshots(scope,sequence,destination,source,version,inline_turtle,staged_version,bytes)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            "INSERT INTO rdf_mirror_snapshots(scope,sequence,destination,source,version,inline_turtle,staged_version,bytes,withdrawn)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             &[
                 json!(scope), json!(sequence), json!(snapshot.destination), json!(snapshot.source),
                 json!(snapshot.version), json!(snapshot.inline_turtle), json!(snapshot.staged_version),
-                json!(snapshot.bytes),
+                json!(snapshot.bytes), json!(snapshot.withdrawn),
             ],
         )?;
         Ok(())
@@ -574,31 +582,59 @@ impl Operation<'_> {
         Ok(active)
     }
 
-    fn interrupt_mirror_if_previously_captured(
+    fn mirror_withdrawal(
         &self,
         binding: &Binding,
         destination: &str,
         source: &str,
-    ) -> Result<bool, Failure> {
+    ) -> Result<Option<Snapshot>, Failure> {
         let latest = self.query(
-            "SELECT event.operation FROM rdf_mirror_snapshots snapshot
-             JOIN rdf_mirror_events event USING (scope, sequence)
-             WHERE snapshot.scope=?1 AND snapshot.destination=?2 AND snapshot.source=?3
-             ORDER BY snapshot.sequence DESC LIMIT 1",
+            "SELECT operation, version, withdrawn FROM rdf_mirror_snapshots
+             JOIN rdf_mirror_events USING (scope, sequence)
+             WHERE scope=?1 AND destination=?2 AND source=?3
+             ORDER BY sequence DESC LIMIT 1",
             &[json!(binding.scope), json!(destination), json!(source)],
         )?;
-        let was_captured = latest
-            .first()
-            .is_some_and(|row| row["operation"] != "delete");
-        if was_captured {
-            self.update_mirror_progress(
-                &binding.scope,
-                binding.last_sequence,
-                binding.used_bytes,
-                true,
-            )?;
+        let Some(row) = latest.first() else {
+            return Ok(None);
+        };
+        if row["operation"] == "delete" || row["withdrawn"] == 1 {
+            return Ok(None);
         }
-        Ok(was_captured)
+        Ok(Some(Snapshot {
+            destination: destination.to_owned(),
+            source: source.to_owned(),
+            version: row["version"].as_i64().ok_or_else(Failure::internal)?,
+            bytes: 0,
+            withdrawn: 1,
+            inline_turtle: None,
+            staged_version: None,
+        }))
+    }
+
+    fn capture_mirror_change(
+        &self,
+        binding: &Binding,
+        destination: &str,
+        source: &str,
+    ) -> Result<Option<Snapshot>, Failure> {
+        match self.capture_mirror_snapshot(binding, destination, source)? {
+            Some(snapshot) => Ok(Some(snapshot)),
+            None => self.mirror_withdrawal(binding, destination, source),
+        }
+    }
+
+    fn append_mirror_changes(
+        &self,
+        binding: &Binding,
+        snapshots: &[Snapshot],
+    ) -> Result<(), Failure> {
+        let operation = if snapshots.iter().all(|snapshot| snapshot.withdrawn == 1) {
+            "withdraw"
+        } else {
+            "upsert"
+        };
+        self.append_mirror_event(binding, operation, snapshots)
     }
 
     pub(super) fn capture_rdf_mirror_revision(
@@ -607,10 +643,8 @@ impl Operation<'_> {
         source: &str,
     ) -> Result<(), Failure> {
         for binding in self.active_mirror_bindings(destination)? {
-            if let Some(snapshot) = self.capture_mirror_snapshot(&binding, destination, source)? {
-                self.append_mirror_event(&binding, "upsert", &[snapshot])?;
-            } else {
-                self.interrupt_mirror_if_previously_captured(&binding, destination, source)?;
+            if let Some(snapshot) = self.capture_mirror_change(&binding, destination, source)? {
+                self.append_mirror_changes(&binding, &[snapshot])?;
             }
         }
         Ok(())
@@ -623,25 +657,17 @@ impl Operation<'_> {
         let mut captures: BTreeMap<String, (Binding, Vec<Snapshot>)> = BTreeMap::new();
         for (destination, source) in changes {
             for binding in self.active_mirror_bindings(destination)? {
-                if let Some(snapshot) =
-                    self.capture_mirror_snapshot(&binding, destination, source)?
-                {
+                if let Some(snapshot) = self.capture_mirror_change(&binding, destination, source)? {
                     captures
                         .entry(binding.scope.clone())
                         .or_insert_with(|| (binding, Vec::new()))
                         .1
                         .push(snapshot);
-                } else if self.interrupt_mirror_if_previously_captured(
-                    &binding,
-                    destination,
-                    source,
-                )? {
-                    captures.remove(&binding.scope);
                 }
             }
         }
         for (binding, snapshots) in captures.into_values() {
-            self.append_mirror_event(&binding, "upsert", &snapshots)?;
+            self.append_mirror_changes(&binding, &snapshots)?;
         }
         Ok(())
     }
@@ -669,6 +695,7 @@ impl Operation<'_> {
             source: input.source,
             version,
             bytes: 0,
+            withdrawn: 0,
             inline_turtle: None,
             staged_version: None,
         };
@@ -694,12 +721,10 @@ impl Operation<'_> {
                 &head.document,
             )? {
                 self.append_mirror_event(&binding, "delete", std::slice::from_ref(&snapshot))?;
-            } else {
-                self.interrupt_mirror_if_previously_captured(
-                    &binding,
-                    &snapshot.destination,
-                    &snapshot.source,
-                )?;
+            } else if let Some(withdrawal) =
+                self.mirror_withdrawal(&binding, &snapshot.destination, &snapshot.source)?
+            {
+                self.append_mirror_changes(&binding, &[withdrawal])?;
             }
         }
         self.sweep_rdf_index()?;
