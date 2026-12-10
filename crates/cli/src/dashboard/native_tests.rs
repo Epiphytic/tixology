@@ -796,6 +796,28 @@ fn dashboard_browser_fixture() {
             _ => view.reply(path, Some(&fixture.viewer)),
         });
     });
+    run_chrome(&launch_url);
+}
+
+#[test]
+#[ignore = "requires the signed loopback command qualification fixture and Chrome"]
+fn dashboard_browser_signed_commands() {
+    let origin = env::var("TIX_QA_COMMAND_HISTORY_ORIGIN").unwrap();
+    let url = url::Url::parse(&origin).unwrap();
+    assert_eq!(url.scheme(), "http");
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert!(url.port().is_some());
+    let (listener, session, launch_url) = bind().unwrap();
+    std::thread::spawn(move || {
+        let viewer = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 3)));
+        let mut view = View::new(&origin, "dashboard-command-fixture", "first", None);
+        view.projection.pin_root("/task/visible/first/");
+        serve(listener, session, |path| view.reply(path, Some(&viewer))).unwrap();
+    });
+    run_chrome(&json!({"launch": launch_url.as_str()}).to_string());
+}
+
+fn run_chrome(input: &str) {
     let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa/dashboard_browser.mjs");
     let mut node = Command::new("node")
         .arg(driver)
@@ -811,7 +833,7 @@ fn dashboard_browser_fixture() {
     node.stdin
         .take()
         .unwrap()
-        .write_all(launch_url.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     assert!(node.wait().unwrap().success());
 }

@@ -59,6 +59,7 @@ tx:boundCodexCommandActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_command_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
 
 tx:boundFileActivity a tx:Capability ;

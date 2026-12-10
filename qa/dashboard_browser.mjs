@@ -36,7 +36,7 @@ async function until(action, message) {
 
 const buffers = [];
 for await (const chunk of process.stdin) buffers.push(chunk);
-const launch = Buffer.concat(buffers).toString("utf8");
+const input = Buffer.concat(buffers).toString("utf8");
 const browser = await findBrowser();
 const profile = await mkdtemp(path.join(os.tmpdir(), "tix-dashboard-fixture-"));
 const chrome = spawn(browser, [
@@ -101,6 +101,46 @@ try {
         return performance.now() - start;
     };
 
+    const actions = { call, click, commands, evaluate, fixture, has, measure, read };
+    if (input.startsWith("{")) {
+        await checkQualifiedCommands(actions, JSON.parse(input));
+    } else {
+        await checkDashboardFixture(actions, input);
+    }
+} finally {
+    socket?.close();
+    chrome.kill();
+    await Promise.race([exited, delay(5000, undefined, { ref: false })]);
+    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
+
+async function checkQualifiedCommands({ call, click, commands, evaluate, has, measure, read }, input) {
+    const msPhase = await measure(
+        () => call("Page.navigate", { url: input.launch }),
+        has(".task-row .latest-command pre", "git [redacted]"),
+    );
+    assert.equal(await evaluate('document.querySelectorAll(".task-row").length'), 1);
+    assert.equal(await evaluate(has(".latest-command", "Exit code 0")), true);
+    const msTask = await measure(
+        () => click("first"),
+        'document.querySelectorAll(".command-history li").length === 9',
+    );
+    assert.deepEqual(await commands(), Array(9).fill("git [redacted]"));
+    assert.deepEqual(
+        await evaluate('Array.from(document.querySelectorAll(".command-history li strong"), node => node.textContent)'),
+        [0, 7, 0, 0, 0, 0, 7, 0, 0].map(code => "Exit code " + code),
+    );
+    assert.equal(await evaluate('document.body.innerText.includes("sk-fixture-command-qualification-000000")'), false);
+    assert.equal(await evaluate('fetch("api/task/second").then(response => response.status)'), 404);
+    await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await read('document.documentElement.scrollWidth <= 390');
+    console.log(JSON.stringify({
+        rendered_commands: 9, sibling_http_status: 404,
+        phase_ms: Math.round(msPhase), detail_ms: Math.round(msTask),
+    }));
+}
+
+async function checkDashboardFixture({ call, click, commands, evaluate, fixture, has, measure, read }, launch) {
     await call("Emulation.setDeviceMetricsOverride", { width: 1250, height: 850, deviceScaleFactor: 1, mobile: false });
     const msPhase = await measure(
         () => call("Page.navigate", { url: launch }),
@@ -228,9 +268,4 @@ try {
     await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
     console.log(`Fixture browser passed. Visible tix 52, comments 101, accepted runs 2, accepted actions 4. Phase ${msPhase.toFixed(1)} ms, task ${msTask.toFixed(1)} ms, agent ${msAgents.toFixed(1)} ms.`);
-} finally {
-    socket?.close();
-    chrome.kill();
-    await Promise.race([exited, delay(5000, undefined, { ref: false })]);
-    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }

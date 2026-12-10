@@ -1172,10 +1172,12 @@ tx:history tx:includes tx:rdfMirrorStatusReadOnlyChange .
 
 tx:rdfMirrorStatusReadOnlyChange a tx:PullRequest ;
     tx:number 210 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:68695fd6e27da1409a8cd9b254e898605f515594 ;
+    tx:mergedAt "2026-12-10T06:41:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/210> ;
     rdfs:label "fix(rdf): treat mirror status as a read-only request" ;
-    rdfs:comment "Draft PR 210 classifies the exact POST /imports/rdf-mirror/status request as read-only in the shared classifier. The match uses the full route, with no trailing slash or query string. The CLI and both hosts use the shared classifier. A valid unbound Bearer token can read status for its exact binding. The actor must be the binding's publishing identity and must have current mirror scope authority.",
+    rdfs:comment "PR 210 classifies the exact POST /imports/rdf-mirror/status request as read-only in the shared classifier. The match uses the full route, with no trailing slash or query string. The CLI and both hosts use the shared classifier. A valid unbound Bearer token can read status for its exact binding. The actor must be the binding's publishing identity and must have current mirror scope authority.",
         "POST /imports/rdf-mirror/retry remains a write. It requires write authentication, the publishing identity, current mirror scope authority and the current binding generation. JWT write authentication requires a bound access token and a DPoP proof for the request." ;
     tx:affects tx:cli,
         tx:jwt,
