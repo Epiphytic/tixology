@@ -326,6 +326,28 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         json: Option<std::path::PathBuf>,
     },
+    /// Retrieve a signed RDF neighborhood across readable project sources
+    Neighborhood {
+        root: String,
+        /// An IRI to follow when expanding edges. Repeat to include more predicates
+        #[arg(long = "predicate")]
+        predicates: Vec<String>,
+        #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing", "both"])]
+        direction: String,
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
+        depth: u8,
+        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
+        page_size: u8,
+        /// Resume a snapshot using the same query arguments
+        #[arg(long, conflicts_with = "hash_only")]
+        cursor: Option<String>,
+        /// Return only the SHA-256 of the authorized result
+        #[arg(long)]
+        hash_only: bool,
+        /// Verify this SHA-256 against the current authorized result
+        #[arg(long, requires = "hash_only")]
+        expected_sha256: Option<String>,
+    },
     /// Import a source file (- for standard input) at a hierarchy path
     Import {
         #[arg(value_parser = ["turtle", "beads"])]
@@ -826,6 +848,28 @@ impl Command {
                 route,
                 json.as_deref().map(read_json).transpose()?,
             ),
+            Self::Neighborhood {
+                root,
+                predicates,
+                direction,
+                depth,
+                page_size,
+                cursor,
+                hash_only,
+                expected_sha256,
+            } => {
+                let mut body = json!({
+                    "root": root, "predicates": predicates, "direction": direction,
+                    "depth": depth, "page_size": page_size, "hash_only": hash_only,
+                });
+                if let Some(cursor) = cursor {
+                    body["cursor"] = json!(cursor);
+                }
+                if let Some(expected_sha256) = expected_sha256 {
+                    body["expected_sha256"] = json!(expected_sha256);
+                }
+                Request::post("/imports/rdf-neighborhood", body)
+            }
             Self::Import { .. } => {
                 unreachable!("imports are prepared before selecting credentials")
             }
@@ -1879,6 +1923,18 @@ mod tests {
 
     use super::{Duration, watch_runtime::configure_watch_keepalive};
     use socket2::SockRef;
+
+    #[test]
+    fn neighborhood_command_accepts_scoped_checksum_arguments() {
+        use clap::Parser;
+        use super::Options;
+        let command = ["tix", "neighborhood", "urn:fixture:root", "--predicate", "urn:fixture:link",
+                       "--direction", "both", "--depth", "2", "--page-size", "16", "--hash-only"];
+        assert!(Options::try_parse_from(command).is_ok());
+        assert!(Options::try_parse_from(command.into_iter().chain(["--cursor","opaque"])).is_err());
+        assert!(Options::try_parse_from(["tix","neighborhood","urn:fixture:root","--depth","3"]).is_err());
+        assert!(Options::try_parse_from(["tix","neighborhood","urn:fixture:root","--page-size","0"]).is_err());
+    }
 
     #[test]
     fn watch_configures_tcp_keepalive_on_a_connected_socket() {
