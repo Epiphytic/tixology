@@ -78,9 +78,12 @@ tx:submitAttendedRecoveryWithOriginalSigner a tx:Decision ;
 
 tx:history tx:includes tx:slot5AttendedReviewedTransformationChange .
 
-tx:slot5AttendedReviewedTransformationChange a tx:Change ;
+tx:slot5AttendedReviewedTransformationChange a tx:PullRequest ;
+    tx:number 236 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/236> ;
     rdfs:label "Verify an original capture and a reviewed transformation for attended recovery" ;
-    rdfs:comment "This pending change records product revision 8abd2421afb244e343c17ed20e18ba279b3e33a9 on base 983aac37c3907fcb54fcfd7ff4b4913abf88e682. It updates both repository ontology graphs.",
+    rdfs:comment "The product revision is d438a9c2aba7ebb1fb1369de2645d0de513cc6ef. Its base is the PR 234 merge acb3b6a414aa73c407e40ac1a789165a56d47952. The first local product evidence was recorded on the PR 232 merge. It updates both repository ontology graphs.",
         "The original Slot 5 capture is 6f72efbecfd768672428b09ee69d81e5420f6da1. Its sole parent is 800ecd38692cdc8e5878f238e035db6637a49ac9. The complete capture diff includes both new files and both ontology changes. Its SHA-256 is 1aa3f183aa939d8222f0aa1564c8373c414608b6e002754812e08808996c9dee.",
         "PR 198 used transformation e1682d72d7187383bbe0848ba35da7e43629a09e and reviewed head b1a9ee25441dfaa4fd11455ff8ff28385c1d5383. The original capture is outside the ancestry of the reviewed head and the squash. Later product changes altered both whole-file additions. The saved diff must be reversible at its original capture in the two-checkpoint proof.",
         "Git gives d279ba08e59f022cd25603305227498eb68438d7 as the sole parent of the transformation and squash. This is the corrected base for the retained plan. The reviewed head and squash 7471b324f99bb91180113eca35f0f8f3b9f1ba4d have tree 3dc9e2d13cb5017473cfba81d95c0014f3249627.",
@@ -89,6 +92,8 @@ tx:slot5AttendedReviewedTransformationChange a tx:Change ;
         tx:attendedRecoveryReviewedTransformation,
         tx:repositoryOntologies ;
     tx:evidence commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
+        commit:d438a9c2aba7ebb1fb1369de2645d0de513cc6ef,
+        commit:acb3b6a414aa73c407e40ac1a789165a56d47952,
         commit:8abd2421afb244e343c17ed20e18ba279b3e33a9,
         commit:800ecd38692cdc8e5878f238e035db6637a49ac9,
         commit:6f72efbecfd768672428b09ee69d81e5420f6da1,
@@ -102,8 +107,8 @@ tx:slot5AttendedReviewedTransformationChange a tx:Change ;
     tx:verification "The retained product log slot5-reviewed-transform.jsonl has SHA-256 2dfa96e760f5baa5168c9ca887dba1a8fe47521977672907a3d9addd8c31fb54. The retained plan slot5-preservation-proof-operational-plan.md has SHA-256 9438899f93d170268de2594193b2c926685fa36046d189ea6237f0e42cd61326.",
         "The product log records 8 passing helper tests and 120 passing agent-turn tests. Signed fixtures with a mocked keystore passed in both checkpoint modes on disposable SQLite and local workerd. The fixtures lost the response after commit. Exact replay verified the original signed receipt and retired the fixture lease. Separate signed review and closeout used fixture identities.",
         "Unsigned prepare used the historical Git objects for the original capture and exact PR 198 head and squash. It reproduced the complete capture digest and the transformation diff SHA-256 f04005847f0238b8184a2dc59d20edc22eb6324077981ee0ed6d27b78e48142d. The run verified the two bundles separately. The original bundle was 4737321 bytes. The reviewed bundle was 4645101 bytes. Repeated preparation produced identical JSON bytes." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery_hosts.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> ;
     tx:workItem "pool-slot5-retained-phase2-custody-c56f2709" .
 
 tx:proveAttendedRecoveryTransformationWithTwoCheckpoints a tx:Decision ;
@@ -111,8 +116,8 @@ tx:proveAttendedRecoveryTransformationWithTwoCheckpoints a tx:Decision ;
     rdfs:comment "Keep the single-checkpoint proof as the default. For a reviewed transformation, verify the saved diff at the original capture. Verify the delivered tree at the exact reviewed head and squash. Record the paths, sizes and SHA-256 values of both verified bundles in the manifest. Bind the manifest to the existing signed approval evidence. Require independent review of the changes between the two checkpoints. Use the existing original-signer submission and exact replay procedure." ;
     tx:affects tx:attendedOriginalSignerRecovery,
         tx:attendedRecoveryReviewedTransformation ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
-        <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/integrations/agent-turn/scripts/attended-recovery.py> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py> ;
     tx:recordedIn tx:slot5AttendedReviewedTransformationChange .
 
 tx:history tx:includes tx:nativePoolDetachedReassignmentFenceRecheckChange .

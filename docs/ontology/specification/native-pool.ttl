@@ -960,12 +960,12 @@ tx:attendedOriginalSignerRecovery a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/domain/src/task_detached_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/integrations/agent-turn/scripts/attended-recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/detached_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/lease_heartbeat.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery_hosts.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/tests/detached_claim_review.rs> .
 
 tx:attendedRecoveryReviewedTransformation a tx:Capability ;
@@ -975,12 +975,12 @@ tx:attendedRecoveryReviewedTransformation a tx:Capability ;
         "The transformation and the landed squash must each have one parent. The transformation must be an ancestor of the reviewed head. The landing base must be the transformation base or one of its descendants. The landed squash must have the same tree as the reviewed head. The manifest records the other ancestry results, which can be false.",
         "The command verifies a bundle for each checkpoint separately. The manifest records bundle paths, sizes, heads, trees, and SHA-256 values. It also records the Git bases, ancestry results, transformation diff digests, and independent review reference. The evidence contains the deterministic manifest JSON and its SHA-256. The evidence SHA-256 in the signed approval covers both.",
         "The independent review checks the changes from the original capture through the transformation to the exact reviewed head. The approver records this decision with the manifest SHA-256. Use the exact reviewed head for artifact_head at closeout. Use the verified squash for merge_commit." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/README.md#use-a-landed-derivative-for-attended-recovery>,
         tx:slot5AttendedReviewedTransformationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/integrations/agent-turn/scripts/attended-recovery.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/integrations/agent-turn/scripts/attended-recovery.py> ;
     tx:partOf tx:attendedOriginalSignerRecovery ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/8abd2421afb244e343c17ed20e18ba279b3e33a9/qa/attended_recovery_hosts.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
     rdfs:label "Release the ordinary builder after an acknowledged handoff" ;

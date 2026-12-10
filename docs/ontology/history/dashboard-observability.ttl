@@ -11,7 +11,9 @@ tx:history tx:includes tx:dashboardAssignedFixturesChange,
 
 tx:dashboardScopedCommandActionResponseLossChange a tx:PullRequest ;
     tx:number 234 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:acb3b6a414aa73c407e40ac1a789165a56d47952 ;
+    tx:mergedAt "2026-12-10T10:16:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/234> ;
     rdfs:label "Test recovery after loss of a committed command action response" ;
     rdfs:comment "The product revision is d14a268bde3aa3ed9efe98d3de6e7f2046110d60. Its base is the PR 235 merge 9a5cc4dfc945ad33540d4697bf5abd4cb12ff832. PR 233 changed the hourly observer. PR 235 rewrote the existing mirror inspection guard with the same short-circuit behavior. This entry also records the edits to both repository ontology graphs.",
