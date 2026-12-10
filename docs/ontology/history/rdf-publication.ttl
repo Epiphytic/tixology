@@ -1105,7 +1105,9 @@ tx:history tx:includes tx:scopedRdfRetrievalChange .
 
 tx:scopedRdfRetrievalChange a tx:PullRequest ;
     tx:number 198 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d ;
+    tx:mergedAt "2026-12-10T04:54:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/198> ;
     rdfs:label "feat(rdf): qualify scoped knowledge retrieval and linked assertions" ;
     rdfs:comment "Add signed find, follow and explain requests and CLI commands. Identify the readable source revision for each row. Return a named target that the caller can follow into other readable files. Use the neighborhood read permissions and cursor storage.",
