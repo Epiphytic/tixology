@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::rdf::iris;
 use crate::{Db, Failure, Operation};
 use tixology::rdf::packing::MAX_PART_STATEMENTS;
 
@@ -297,8 +298,165 @@ impl Operation<'_> {
              WHERE excluded.first_part<rdf_assertions.first_part",
             &[json!(revision), json!(rows.to_string()), json!(part)],
         )?;
+        if self.has_rdf_adjacency()?
+            && !self
+                .query(
+                    "SELECT 1 FROM rdf_index_revisions WHERE id=?1 AND adjacency_blocked=0",
+                    &[json!(revision)],
+                )?
+                .is_empty()
+        {
+            self.assign_rdf_adjacency(revision, triples)?;
+        }
         Ok(())
     }
+
+    pub(super) fn has_rdf_adjacency(&self) -> Result<bool, Failure> {
+        self.query(
+            "SELECT 1 FROM sqlite_schema WHERE name='rdf_neighborhood_partitions'",
+            &[],
+        )
+        .map(|rows| !rows.is_empty())
+    }
+
+    pub(super) fn prove_archived_rdf_adjacency(
+        &self,
+        stage: &str,
+        part: usize,
+        triples: &[Triple],
+    ) -> Result<(), Failure> {
+        let prefix = format!("urn:tixology:node:{}:", self.project);
+        let rows = triples
+            .iter()
+            .map(|triple| {
+                let requirements =
+                    adjacency_fingerprint(&prefix, triple).ok_or_else(Failure::internal)?;
+                let statement = format!("{:x}", Sha256::digest(triple.to_string()));
+                let forward = adjacency_archive_key(&triple.subject.to_string(), &requirements);
+                let reverse = match &triple.object {
+                    oxrdf::Term::Literal(_) => None,
+                    resource => Some(adjacency_archive_key(&resource.to_string(), &requirements)),
+                };
+                Ok(json!([statement, forward, reverse]))
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        let args = [json!(stage), json!(json!(rows).to_string())];
+        if !self
+            .query(
+                include_str!("rdf_neighborhood_archive_degree_check.sql"),
+                &args,
+            )?
+            .is_empty()
+        {
+            return Err(adjacency_degree_limit());
+        }
+        self.query(
+            "INSERT INTO rdf_validation_named(stage_id,statement,slice,sides,adjacency_forward,adjacency_reverse)
+             SELECT ?1,value->>0,?3,1,value->>1,value->>2 FROM json_each(?2)
+             WHERE true ON CONFLICT(stage_id,statement) DO NOTHING",
+            &[args[0].clone(),args[1].clone(),json!(part)],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn assign_rdf_adjacency(
+        &self,
+        revision: &str,
+        triples: &[Triple],
+    ) -> Result<(), Failure> {
+        let prefix = format!("urn:tixology:node:{}:", self.project);
+        let mut jobs = Vec::with_capacity(triples.len());
+        for triple in triples {
+            let Some(requirements) = adjacency_fingerprint(&prefix, triple) else {
+                // Staged bytes can be indexed before validation runs.
+                return Ok(());
+            };
+            jobs.push(json!([
+                triple.subject.to_string(),
+                triple.predicate.as_str(),
+                triple.object.to_string(),
+                requirements
+            ]));
+        }
+        let args = [json!(revision), json!(json!(jobs).to_string())];
+        if let Some(overflow) = self
+            .query(include_str!("rdf_neighborhood_degree_check.sql"), &args)?
+            .pop()
+        {
+            if overflow["staged"] == 1 {
+                return Err(adjacency_degree_limit());
+            }
+            // A retained revision can exceed the D1 limits even when its
+            // existing publication and transport indexes are valid.
+            self.query(
+                "UPDATE rdf_index_revisions SET adjacency_blocked=1 WHERE id=?1",
+                &[json!(revision)],
+            )?;
+            return Ok(());
+        }
+        self.query(
+            "INSERT INTO rdf_neighborhood_partitions(revision,fingerprint,required_count)
+             SELECT DISTINCT ?1, value->>3, json_array_length(value->>3)
+             FROM json_each(?2) WHERE true
+             ON CONFLICT(revision,fingerprint) DO NOTHING",
+            &args,
+        )?;
+        self.query(
+            "INSERT INTO rdf_neighborhood_requirements(partition,node_id)
+             SELECT DISTINCT partition.id, requirement.value
+             FROM json_each(?2) AS item
+             CROSS JOIN rdf_neighborhood_partitions AS partition
+               ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+             CROSS JOIN json_each(partition.fingerprint) AS requirement
+             WHERE true ON CONFLICT(partition,node_id) DO NOTHING",
+            &args,
+        )?;
+        self.query(
+            "WITH assignments AS MATERIALIZED (
+                 SELECT item.value->>0 AS subject,item.value->>1 AS predicate,
+                        item.value->>2 AS object,partition.id
+                 FROM json_each(?2) AS item
+                 CROSS JOIN rdf_neighborhood_partitions AS partition
+                   ON partition.revision=?1 AND partition.fingerprint=item.value->>3
+             )
+             UPDATE rdf_assertions AS assertion SET neighborhood_partition=(
+                 SELECT id FROM assignments WHERE subject=assertion.subject
+                   AND predicate=assertion.predicate AND object=assertion.object
+             )
+             WHERE assertion.revision=?1 AND assertion.neighborhood_partition IS NULL
+               AND (assertion.subject,assertion.predicate,assertion.object) IN (
+                   SELECT subject,predicate,object FROM assignments
+               )",
+            &args,
+        )?;
+        self.query(
+            "UPDATE rdf_index_revisions
+             SET adjacency_ready=NOT EXISTS (
+                 SELECT 1 FROM rdf_assertions WHERE revision=?1 AND neighborhood_partition IS NULL
+             ) WHERE id=?1 AND adjacency_blocked=0",
+            &[json!(revision)],
+        )?;
+        Ok(())
+    }
+}
+
+fn adjacency_fingerprint(prefix: &str, triple: &Triple) -> Option<String> {
+    let mut references = std::collections::BTreeSet::new();
+    for (iri, _) in iris(triple.as_ref()) {
+        if iri.starts_with("urn:tixology:node:") {
+            references.insert(iri.strip_prefix(prefix)?);
+        }
+    }
+    Some(json!(references).to_string())
+}
+
+fn adjacency_archive_key(entity: &str, requirements: &str) -> String {
+    let key = json!([entity, requirements]).to_string();
+    format!("{:x}", Sha256::digest(key))
+}
+
+fn adjacency_degree_limit() -> Failure {
+    Failure::new(413, "RDF adjacency partition exceeds its degree limit")
 }
 
 fn assertion_rows<'a>(triples: impl Iterator<Item = &'a Triple>) -> Value {

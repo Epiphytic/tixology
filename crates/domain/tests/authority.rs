@@ -2151,11 +2151,13 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
         "/exports/turtle",
         "/history/query",
         "/search?q=x",
+        "/imports/rdf-neighborhood",
     ] {
         assert!(is_read_only("POST", route), "{route}");
     }
     for route in [
         "/exports/nonexistent",
+        "/imports/rdf-neighborhood/backfill",
         "/exports/jsonld/other",
         "/search/rebuild",
         "/tasks/claim-next",
@@ -3094,3 +3096,6 @@ mod phase_acceptance;
 
 #[path = "authority/rdf_stage.rs"]
 mod rdf_stage;
+#[path = "authority/rdf_neighborhood.rs"]
+
+mod rdf_neighborhood;
