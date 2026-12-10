@@ -231,6 +231,7 @@ tx:queue a tx:Capability ;
         tx:queueRecoveryGuidance,
         tx:taskPriority,
         tx:workflowLegacyFencing,
+        tx:exactReservedClaimAcquisition,
         tx:workflowStagedTerminalCloseout,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>,
@@ -247,6 +248,23 @@ tx:queue a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_closeout_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py> .
+
+tx:exactReservedClaimAcquisition a tx:Capability ;
+    rdfs:label "Acquire and recover an exact claim" ;
+    rdfs:comment "To request an exact claim, supply the exact object in a signed POST /tasks/{id}/claim. The request identifies one tix. The server rejects exact on claim-next and force. The server rejects an exact claim with linked_intake enabled.",
+        "Supply operation_id, path, signer, grant, version and previous_generation. Use null for previous_generation only if the tix has no recorded acquisition. For a new acquisition, the preceding generation must match the latest recorded acquisition, including an acquisition with an ended lease.",
+        "The signer must match the authenticated caller. The path and version must match the current tix. The grant must match the grant that the server selects for the claim. This live grant must give both READ and CLAIM on the tix. The existing assignment, dependency and workflow checks apply. The tix must be open and have no pending work revision. A new acquisition requires no live lease.",
+        "The server records the operation ID and request digest with the acquisition in the lease transaction. The operation ID is unique for the signer in the project. The response gives the tix ID and path, token, claim ID, generation, grant ID, work revision and lease expiry.",
+        "A signed repeat with the same operation ID and request values returns the same lease and its current expiry. The stored acquisition must still be the latest generation. Its lease, owner, grant and effective work revision must still match. The repeat makes no new acquisition and does not extend the lease.",
+        "The server refuses reuse of an operation ID with different request values. It also refuses a repeat after the lease expires, the lease ends, a later generation exists or the tix completes. To acquire an eligible tix again, use a new operation ID and the current preceding generation." ;
+    rdfs:seeAlso tx:boundClaimEnrollmentProof,
+        tx:exactReservedClaimAcquisitionChange,
+        tx:leaseRecovery,
+        tx:qualifySlotTwoReservedAdmission ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/migrations/0068_exact_claim_acquisitions.sql> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/qa/slot2_exact_claim.py> .
 
 tx:tasks a tx:Capability ;
     rdfs:label "Agent tix handoff and leasing" ;

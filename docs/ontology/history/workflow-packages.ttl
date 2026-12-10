@@ -3313,10 +3313,12 @@ tx:history tx:includes tx:workflowStagedTerminalCloseoutChange .
 
 tx:workflowStagedTerminalCloseoutChange a tx:PullRequest ;
     tx:number 222 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d ;
+    tx:mergedAt "2026-12-10T08:38:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/222> ;
     rdfs:label "feat(workflow): close out a signed staged integration" ;
-    rdfs:comment "The draft product revision is 2897bbee4019ef59960f21bfc1dcbfa3206ae9d9. Its exact base is 13c156f04209d699dc58f1f1745b00b7001b6a1b, the PR 221 merge. This base includes PR 218 and the schema 66 reconciliation from PR 219. Schema 67 applies the existing closeout-ready to done transition for the same predetermined-tree 0.5.0-preview pin. This change also updates both repository ontology graphs.",
+    rdfs:comment "The reviewed product revision is 2897bbee4019ef59960f21bfc1dcbfa3206ae9d9. The final PR head is 8b4c39c50a0ccc752aa66c368aad02a852e5e5dc. The exact base is 13c156f04209d699dc58f1f1745b00b7001b6a1b, the PR 221 merge. This base includes PR 218 and the schema 66 reconciliation from PR 219. Schema 67 applies the existing closeout-ready to done transition for the same predetermined-tree 0.5.0-preview pin. This change also updates both repository ontology graphs.",
         "Qualification of historical grant ancestry across deployment projection changes is pending. Changed-head return to rework, a replacement integration claim after expiry, and CLI collection of staged GitHub evidence remain pending. Full W2a acceptance and managed activation require separate qualification." ;
     tx:affects tx:claimedTicketRevisions,
         tx:migrations,
@@ -3328,6 +3330,8 @@ tx:workflowStagedTerminalCloseoutChange a tx:PullRequest ;
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:2897bbee4019ef59960f21bfc1dcbfa3206ae9d9,
         commit:13c156f04209d699dc58f1f1745b00b7001b6a1b,
+        commit:8b4c39c50a0ccc752aa66c368aad02a852e5e5dc,
+        <https://github.com/Epiphytic/tixology/pull/222>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/crates/domain/src/workflow_role_preview/staged_working/closeout.rs>,
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
     tx:follows tx:workflowStagedIntegrationReconciliationChange ;
