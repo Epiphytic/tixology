@@ -183,6 +183,90 @@ fn reusable_read_tokens_expire_on_watch_and_mutation_proofs_cannot_be_replayed()
 }
 
 #[test]
+fn rdf_mirror_status_accepts_read_only_bearer_with_binding_authority() {
+    const MIRROR: &str = "/imports/rdf-mirror";
+    const SCOPE: &str = "/spec/mirror/";
+
+    let p = Project::new();
+    p.bootstrap();
+    for subject in [1, 2] {
+        let actor = principal(&p, subject);
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("mirror-read-{subject}"), "parent_id":"root-spec",
+                "recipient":actor, "branch":SCOPE, "actions":["read"], "delegable":false
+            })),
+            201,
+        );
+        p.check(
+            1,
+            "POST",
+            &format!("{MIRROR}/authority"),
+            Some(json!({"scope":SCOPE,"publishing_actor":actor,"enabled":true})),
+            200,
+        );
+    }
+    let bind = format!("{MIRROR}/bind");
+    let binding = json!({
+        "scope":SCOPE,"repository":"example/graph-mirror","branch":"mirror",
+        "publishing_actor":principal(&p, 1)
+    });
+    let bound = token(1, true, now() + 120);
+    expect_selected(
+        &p,
+        "POST",
+        &bind,
+        binding.clone(),
+        &format!("DPoP {bound}"),
+        Some(&proof(
+            1,
+            &bound,
+            "POST",
+            &format!("{}{bind}", p.0),
+            &binding.to_string(),
+        )),
+        None,
+        200,
+    );
+
+    let bearer = format!("Bearer {}", token(1, false, now() + 120));
+    let other = format!("Bearer {}", token(2, false, now() + 120));
+    let read = |route: &str, payload, auth: &str, expected| {
+        expect_selected(&p, "POST", route, payload, auth, None, None, expected)
+    };
+    let status = format!("{MIRROR}/status");
+    let payload = json!({"scope":SCOPE});
+    let result = read(&status, payload.clone(), &bearer, 200);
+    assert_eq!(result["scope"], SCOPE);
+    assert_eq!(result["publishing_actor"], principal(&p, 1));
+    read(&status, payload, &other, 403);
+    read(
+        &status,
+        json!({"scope":"/spec/mirror-private/"}),
+        &bearer,
+        403,
+    );
+    read(
+        &format!("{MIRROR}/retry"),
+        json!({"scope":SCOPE,"generation":result["generation"]}),
+        &bearer,
+        401,
+    );
+    for route in [
+        bind,
+        format!("{MIRROR}/status/retry"),
+        format!("{MIRROR}/status-retry"),
+        format!("{MIRROR}/status/"),
+        format!("{MIRROR}/status?unexpected=1"),
+    ] {
+        read(&route, json!({"scope":SCOPE}), &bearer, 401);
+    }
+}
+
+#[test]
 #[ignore = "release-profile signature verification latency"]
 fn signed_request_verification_profile() {
     use std::hint::black_box;

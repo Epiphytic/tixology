@@ -419,6 +419,7 @@ tx:rdfMirrorDelivery a tx:Capability ;
         tx:rdfMirrorDeliveryChange,
         tx:rdfMirrorOperations,
         tx:rdfMirrorOperationsChange,
+        tx:rdfMirrorStatusReadOnlyChange,
         tx:runtime ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
@@ -437,18 +438,24 @@ tx:rdfMirrorDelivery a tx:Capability ;
 tx:rdfMirrorOperations a tx:Capability ;
     rdfs:label "Scoped RDF mirror status and retry" ;
     rdfs:comment "Use tix mirror status SCOPE or signed POST /imports/rdf-mirror/status with scope to read binding status. The response includes scope, repository, branch, publishing_actor, coverage and previous_coverage_ended. The coverage is active or interrupted. The response also includes generation, baseline_sequence, last_sequence, confirmed_sequence and confirmed_sha. Before the first confirmation, confirmed_sequence is -1 and confirmed_sha is null. The backlog is last_sequence minus confirmed_sequence. The delivery states are disabled, diverged, checking_branch, retrying, current and pending.",
-        "Use tix mirror retry SCOPE GENERATION or signed POST /imports/rdf-mirror/retry with scope and generation. Use the baseline event ID from the status response as the generation. Both requests require the publishing identity of the exact binding. Both require current mirror scope authority. A subtree requires mirror-manage authority and read access. A whole-project binding requires live project-local roots for the specification and history trees. The service returns HTTP 403 if the signer fails an authority check.",
+        "An unbound Bearer token can use the exact read-only route POST /imports/rdf-mirror/status. The route match uses the full request route, with no trailing slash or query string.",
+        "Use tix mirror retry SCOPE GENERATION or signed POST /imports/rdf-mirror/retry with scope and generation. Use the baseline event ID from the status response as the generation. Retry is a write. JWT write authentication requires a bound access token and a DPoP proof for the request. A read-only Bearer token receives HTTP 401 for retry.",
+        "Both requests require the publishing identity of the exact binding. Both require current mirror scope authority. A subtree requires mirror-manage authority and read access. A whole-project binding requires live project-local roots for the specification and history trees. The service returns HTTP 403 if the authenticated actor fails an authority check.",
         "A retry returns HTTP 409 if the binding generation changed or retry storage is absent. An accepted retry clears the branch mismatch state and the retry delay and diagnostic. It keeps the confirmed sequence and SHA, the queued events and the recorded commit marker. The publisher checks the remote branch head on a subsequent pass before sending an event. A successful response returns scope, generation and retry set to true.",
         "Status reports disabled when delivery or retry storage is absent. It still reports any checkpoint in earlier delivery storage. For a failed delivery attempt, last_error contains a fixed diagnostic code and retry_at gives the earliest retry time in Unix seconds. The codes are credentials_denied, rate_limited, remote_unavailable, scope_authority_missing, snapshot_read_denied, snapshot_unavailable and event_limit_exceeded. The first delay is two seconds. It doubles with each successive failure up to 300 seconds. Confirmation or signed retry clears the delay and diagnostic." ;
     rdfs:seeAlso tx:cli,
-        tx:rdfMirrorOperationsChange ;
+        tx:jwt,
+        tx:rdfMirrorOperationsChange,
+        tx:rdfMirrorStatusReadOnlyChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/mirror_host.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/mirror_host.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
     tx:partOf tx:rdfMirrorDelivery ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py> .
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .

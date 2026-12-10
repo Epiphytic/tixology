@@ -45,14 +45,18 @@ tx:federatedTrust a tx:Capability ;
 
 tx:jwt a tx:Capability ;
     rdfs:label "ES256 access tokens and proof-bound writes" ;
-    rdfs:comment "Optional TIXOLOGY_JWT_CONFIG pins the issuer, audience and public P-256 keys. Tokens use typ=at+jwt, alg=ES256 and a configured kid. The verifier checks issuer, subject, audience, issue time, expiration and optional not-before. Expiration is exclusive. The token lifetime defaults to 3,600 seconds and can be configured from 1 to 86,400. Exact issuer, subject and project map to a jwt: principal by SHA-256 with domain separation and length-prefixed fields. Unbound Bearer tokens can read, query, export and watch. Mutations require a DPoP proof bound by cnf.jkt, covering the method, query-free htu, issue time, proof ID and token hash plus the exact target URL including its query and body_sha256 for the exact body. Successful mutations consume proof IDs transactionally." ;
+    rdfs:comment "Optional TIXOLOGY_JWT_CONFIG pins the issuer, audience and public P-256 keys. Tokens use typ=at+jwt, alg=ES256 and a configured kid. The verifier checks issuer, subject, audience, issue time, expiration and optional not-before. Expiration is exclusive. The token lifetime defaults to 3,600 seconds and can be configured from 1 to 86,400. Exact issuer, subject and project map to a jwt: principal by SHA-256 with domain separation and length-prefixed fields. Unbound Bearer tokens can read, query, export and watch. Mutations require a DPoP proof bound by cnf.jkt, covering the method, query-free htu, issue time, proof ID and token hash plus the exact target URL including its query and body_sha256 for the exact body. Successful mutations consume proof IDs transactionally.",
+        "The exact POST /imports/rdf-mirror/status request accepts an unbound Bearer token. The service also checks the binding's publishing identity and the actor's current mirror scope authority. POST /imports/rdf-mirror/retry requires a bound access token and a DPoP proof when it uses JWT authentication." ;
+    rdfs:seeAlso tx:rdfMirrorOperations ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/jwt.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
     tx:partOf tx:authority ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/jwt.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
 
 tx:nostr a tx:Capability ;
     rdfs:label "NIP-98 signed requests" ;
