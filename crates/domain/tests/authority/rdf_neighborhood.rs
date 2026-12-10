@@ -756,6 +756,12 @@ fn signed_rdf_neighborhood_serves_ready_sources_without_claiming_complete_covera
     assert_eq!(result["complete"], false);
     assert!(result["sha256"].is_null());
     assert_eq!(result["entities"][0]["iri"], ROOT_ENTITY);
+    let mut unavailable = input.clone();
+    unavailable["root"] = json!("urn:fixture:missing");
+    assert_eq!(
+        host.invoke(ROOT, "POST", ROUTE, unavailable, 503)["error"],
+        "RDF neighborhood index unavailable; qualify pending sources"
+    );
     input["hash_only"] = json!(true);
     host.invoke(ROOT, "POST", ROUTE, input, 409);
 }

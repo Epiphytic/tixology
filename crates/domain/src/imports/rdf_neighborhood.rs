@@ -264,6 +264,13 @@ struct TraversalSession {
     position: usize,
 }
 
+fn unavailable_index() -> Failure {
+    Failure::new(
+        503,
+        "RDF neighborhood index unavailable; qualify pending sources",
+    )
+}
+
 fn traversal_restart() -> Failure {
     Failure::new(
         409,
@@ -445,6 +452,8 @@ impl Operation<'_> {
         .map_err(|error| {
             if session.is_some() && matches!(error.status, 404 | 429 | 503) {
                 traversal_restart()
+            } else if !complete && error.status == 404 {
+                unavailable_index()
             } else {
                 error
             }
@@ -525,10 +534,7 @@ impl Operation<'_> {
             }
         }
         if sources.is_empty() && !complete {
-            return Err(Failure::new(
-                503,
-                "RDF neighborhood index unavailable; qualify pending sources",
-            ));
+            return Err(unavailable_index());
         }
         Ok((sources, complete))
     }

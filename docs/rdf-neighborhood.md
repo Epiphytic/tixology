@@ -58,3 +58,11 @@ a time and permits 256 visible partitions per entity. A partition is tied to
 one source revision and the full set of local references needed to read its
 statements. Publication reserves up to 4,096 assertions per direction and entity
 in each partition.
+
+New staged publications reject a partition above the per-entity degree limit
+before activation. The existing 8,192-statement publication limit still
+applies. A concentrated incoming term, such as a class used by more than 4,096
+assertions in one visibility partition, can require independent source
+bindings. Existing committed bytes remain readable through the export routes.
+An authorized expected-version replacement within the limit can make an
+over-limit legacy source available to the neighborhood API.
