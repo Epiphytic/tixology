@@ -10,6 +10,8 @@ DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 DROP TRIGGER IF EXISTS workflow_working_pin_guard;
 DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
 DROP TRIGGER IF EXISTS workflow_working_legacy_key_guard;
+DROP VIEW IF EXISTS workflow_working_current_enrollments;
+DROP TABLE IF EXISTS workflow_working_rework_enrollments;
 DROP TABLE IF EXISTS workflow_working_rework_bindings;
 DROP VIEW IF EXISTS workflow_working_rework_rounds;
 DROP VIEW IF EXISTS workflow_working_lease_fences;

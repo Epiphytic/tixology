@@ -161,7 +161,7 @@ class WorkingRoleSchema(unittest.TestCase):
             (sequence, DIGEST, BUILD + transition + "-transition", BUILD + start, BUILD + end,
              actor, "new-" + (grant or actor), event_id, request_id or event_id, "request-hash",
              BUILD + role if role else None, generation, artifact_event_id,
-             lineage if role else json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]),
+             lineage if role or transition == "enroll-rework" else json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]),
              recorded_at),
         )
 
@@ -372,6 +372,35 @@ class WorkingRoleSchema(unittest.TestCase):
         ).fetchall(), [(1, 1, "new-replacement")])
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("DELETE FROM workflow_working_rework_bindings")
+
+        def enrollment(grant="new-replacement", generation=1):
+            self.db.execute(
+                "INSERT INTO workflow_working_rework_enrollments VALUES "
+                "('new', 1, ?, ?, 1, 'replacement', ?, 'enroll-replacement', 15)",
+                (generation, DIGEST, grant),
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            enrollment("new-builder")
+        with self.assertRaises(sqlite3.IntegrityError):
+            enrollment(generation=2)
+
+        def enroll_event():
+            self.event(9, "enroll-rework", "rework-enrollment", "ready", "enroll-replacement",
+                       actor="replacement", role=None, generation=None, recorded_at=15)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            enroll_event()
+        enrollment()
+        enroll_event()
+        self.assertEqual(self.state(), BUILD + "ready")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lease(generation=2, event_id="old-again", recorded_at=16, expires_at=25)
+        self.lease(generation=2, actor="replacement", event_id="replacement-claim", recorded_at=16, expires_at=25)
+        self.event(10, "claim-build", "ready", "claimed", "replacement-claim",
+                   actor="replacement", generation=2, recorded_at=16)
+        self.assertEqual(self.state(), BUILD + "claimed")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_claim_lease_checks_direct_reviewer_separation(self):
         self.apply_working_migration()
