@@ -183,7 +183,7 @@ def replace_rejected_round(send, context):
 
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
                                     expire=False, hints=False, keys=False, rollback_state=None,
-                                    prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False):
+                                    prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False, pause_builder=False, builder_lease_seconds=None):
     stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
     if prepare is not None:
         prepare()
@@ -221,7 +221,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     claim = {
         "idempotency_key": "builder-claim", "workflow_digest": DIGEST, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
-        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": 3 if reclaim or expire else 60, "enrollment_grant_id": grant,
+        "expected_sequence": 3, "expected_generation": 0, "lease_seconds": builder_lease_seconds or (3 if reclaim or expire else 60), "enrollment_grant_id": grant,
     }
     if keys:
         send("POST", workflow + "/leases", {**claim, "idempotency_key": "enrollment"}, actor=3, status=409)
@@ -251,6 +251,9 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
              "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
     started = json.loads(start_raw)
+    if pause_builder:
+        return dict(task=name, workflow=workflow, claim=claim, lease=lease, start=start, started=started,
+                    grant=grant)
     if expire:
         route = workflow + "/working-role-expiry"
         expiry = {
@@ -457,7 +460,7 @@ def check_resume_schema(state, expected):
         assert actual == expected, f"expected schema {expected}, got {actual}"
         objects = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema")}
         for name in ("workflow_working_ontology_expiries", "workflow_working_ontology_resume_guard"):
-            assert (name in objects) == (expected == RESUME_SCHEMA), name
+            assert (name in objects) == (expected >= RESUME_SCHEMA), name
         assert "rdf_mirror_delivery" not in objects
         assert "accepted_by" not in {row[1] for row in conn.execute("PRAGMA table_info(rdf_mirror_events)")}
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -684,7 +687,7 @@ def main():
         with host(state, crash_on_exit=True, **options) as origin:
             send = request(origin, signer)
             assert held_evidence(send, context) == held
-            check_resume_schema(state, RESUME_SCHEMA)
+            check_resume_schema(state, latest_schema_version())
 
             def run_cli(actor, *parts):
                 return cli_hold(args.cli_bin, origin, state.parent, actor, *parts, project=PROJECT)
@@ -700,7 +703,7 @@ def main():
                 send = request(origin, signer)
                 # The same controller and body can replay on the preview host.
                 send("POST", resume_route, body, actor=7, status=404)
-            check_resume_schema(state, RESUME_SCHEMA)
+            check_resume_schema(state, latest_schema_version())
             print(f"{host.__name__}: default build denied the signed schema 64 resume replay")
         with host(state, **options) as origin:
             send = request(origin, signer)
@@ -721,7 +724,7 @@ def main():
                 (context["task"], BUILD + "ontology-reviewer"),
             ).fetchall() == [(generation, ONTOLOGY, context["claim"]["review_grant_id"])
                              for generation in (previous, previous + 1)]
-        check_resume_schema(state, RESUME_SCHEMA)
+        check_resume_schema(state, latest_schema_version())
         return snapshots
 
     def exercise(send, state, prior):

@@ -11,6 +11,7 @@ use crate::{
 
 use super::build_dispatch::BuildStart;
 
+mod builder_hold;
 mod expiry;
 mod readback;
 mod renewals;
@@ -278,9 +279,8 @@ impl Operation<'_> {
         } else if event.name == resume::RESUME_NAME {
             "resume-role-hold"
         } else {
-            event.name
+            builder_hold::selector_event(event.name)
         };
-        let controller = format!("{NS}hold-controller");
         let next = package
             .evaluate_event(
                 SelectionState {
@@ -293,7 +293,11 @@ impl Operation<'_> {
                     lease: window,
                 },
                 SelectionEvent {
-                    role: if automatic { &controller } else { event.role },
+                    role: if automatic {
+                        builder_hold::CONTROLLER
+                    } else {
+                        event.role
+                    },
                     event: &format!("{NS}{event_name}"),
                     kind: if automatic {
                         EventKind::Automatic
@@ -344,7 +348,10 @@ impl Operation<'_> {
         event_id: &str,
         request_digest: &str,
     ) -> Result<(), Failure> {
-        let lease_role = event.lease_generation.map(|_| event.role);
+        let generation = event
+            .lease_generation
+            .filter(|_| event.role != builder_hold::CONTROLLER);
+        let lease_role = generation.map(|_| event.role);
         self.query(
             "INSERT INTO workflow_working_role_events
              (task_id, sequence, digest, work_revision, transition, from_state, to_state, actor, grant_id,
@@ -353,7 +360,7 @@ impl Operation<'_> {
             &[json!(binding.task), json!(event.sequence), json!(binding.digest), json!(binding.revision),
               json!(format!("{NS}{}-transition", event.name)), json!(event.from), json!(event.to),
               json!(actor), json!(event.grant), json!(event_id), json!(event.request_id),
-              json!(request_digest), json!(lease_role), json!(event.lease_generation),
+              json!(request_digest), json!(lease_role), json!(generation),
               json!(event.artifact_event_id), json!(event.authority_lineage.map(Value::to_string)), json!(self.now_micros)],
         )?;
         self.query(
@@ -395,6 +402,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.require_fresh_builder_claim_key(&binding, &input.idempotency_key)?;
         let grant_deadline = grant.expires_at;
         self.require_current_working_builder(node, &binding, grant)?;
         let previous = self.working_claim_lease(&binding.task, BUILDER)?;

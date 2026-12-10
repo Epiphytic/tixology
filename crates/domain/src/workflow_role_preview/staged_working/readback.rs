@@ -26,6 +26,7 @@ impl Operation<'_> {
             Some("ready") => ("claim-build", "leases"),
             Some("claimed") => ("expire-builder-claim", "leases"),
             Some("in-progress") => ("submit", "attempts/1/events"),
+            Some("hold-requested" | "on-hold" | "builder-hold-unconfirmed") => ("", ""),
             Some("committed") => ("dispatch-artifact", "attempts/1/dispatch"),
             Some("ontology-ready") => ("claim-ontology-review", "review-leases"),
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
@@ -51,7 +52,10 @@ impl Operation<'_> {
         }) || !self.workflow_phase_ready(&node.id)?
         {
             for step in steps.as_array_mut().ok_or_else(Failure::internal)? {
-                if step["transition"] == format!("{NS}{}-transition", entry.0)
+                if matches!(
+                    stage.strip_prefix(NS),
+                    Some("hold-requested" | "on-hold" | "builder-hold-unconfirmed")
+                ) || step["transition"] == format!("{NS}{}-transition", entry.0)
                     || rejection
                         .is_some_and(|name| step["transition"] == format!("{NS}{name}-transition"))
                 {
@@ -93,6 +97,9 @@ impl Operation<'_> {
             else {
                 continue;
             };
+            if self.add_builder_hold_step(node, &binding, stage, sequence, &name, step)? {
+                continue;
+            }
             if name == RESUME_NAME {
                 let Some(witness) = self.working_resume_step_witness(node, &binding, sequence)?
                 else {
@@ -200,6 +207,9 @@ impl Operation<'_> {
                     step["lease_generation"] = json!(lease.generation);
                     step["lease_expires_at"] = json!(lease.effective_expires_at);
                 }
+                if name == "claim-build" {
+                    self.add_builder_checkpoint_hint(&binding, step)?;
+                }
                 if name == "submit" {
                     step["start_event_id"] = last["event_id"].clone();
                 }
@@ -244,7 +254,7 @@ impl Operation<'_> {
         }
     }
 
-    fn working_builder_grant(
+    pub(super) fn working_builder_grant(
         &self,
         node: &StoredNode,
         binding: &EnrollmentBinding,
