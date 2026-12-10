@@ -9,16 +9,16 @@ tx:history tx:includes tx:dashboardAssignedFixturesChange,
 
 tx:dashboardAssignedFixturesChange a tx:PullRequest ;
     rdfs:label "test(dashboard): atomically assign and settle Dev fixtures" ;
-    rdfs:comment "PR 220 has product revision c260299f98d95b036cc3ef12b563955cddaa77fc on base b9afb66137a609f94de0faf427879df06d2fc6de. The runner uses one signed handoff to create each direct child, assign it to the producer, and delegate its leaf grant. The same producer works on the two fixtures in sequence with different claim generations.",
+    rdfs:comment "PR 220 has product revision f7d5631aa22da5de18e1ceb544673883c9479e44 on base b9afb66137a609f94de0faf427879df06d2fc6de. The runner uses one signed handoff to create each direct child, assign it to the producer, and delegate its leaf grant. The same producer works on the two fixtures in sequence with different claim generations.",
         "The runner checks the bound runtime context and current claim before it starts Codex. It checks the signed completion record for the exact revision, producer, and generation. It revokes each worker grant and records the signed fixture status before it creates the next fixture.",
         "Dev execution, standalone dashboard credential checks, a real post-commit Dev transport disconnect, and managed detached handoff remain pending. Keep both milestone tix open until the operator reviews the live evidence." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardLiveQualification,
         tx:repositoryOntologies ;
     tx:evidence commit:b9afb66137a609f94de0faf427879df06d2fc6de,
-        commit:c260299f98d95b036cc3ef12b563955cddaa77fc,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard-live-qualification.md>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
+        commit:f7d5631aa22da5de18e1ceb544673883c9479e44,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
     tx:follows tx:dashboardLiveQualificationChange ;
     tx:number 220 ;
     tx:state "draft" ;
@@ -27,9 +27,9 @@ tx:dashboardAssignedFixturesChange a tx:PullRequest ;
         "A signed SQLite run reproduced the exposure of unassigned work in the PR 217 runner. With the PR 220 runner, an ordinary signer with read and claim authority on the parent can read the child's open status. Its ready queue omits the assigned child. A direct claim returns HTTP 409. Signed context and intake checks use an independently claimed sibling.",
         "The signed SQLite fixture verifies three exact handoff replays, including one after loss of a committed receipt. It rejects a changed request under the same key. Both normal fixtures remain completed after grant revocation. SQLite records four handoffs, four handoff grants, no remaining leases, and three completions including the independent control. The interrupted fixture remains open and assigned after its grant is revoked. It has no completion.",
         "The reported qualification also passed the pinned local Codex and Chrome matrix on disposable SQLite. The matrix checks the enabled, disabled, SIGKILL, reconnect, and second-tix cases, exact command receipt recovery after response loss, and scoped browser reads." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/test_dashboard_live_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/tests/repository_ontology.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/test_dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/tests/repository_ontology.rs>,
         <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dev_command_history.py> ;
     tx:workItem "b2-codex-startup-receipt-missing",
         "dashboard-command-history-qualification" .
@@ -39,8 +39,8 @@ tx:assignDashboardFixturesInSignedHandoff a tx:Decision ;
     rdfs:comment "Use one transaction for child creation, assignment, and the leaf grant. Use the same request bytes and idempotency key to recover an uncertain write. Check the returned child and grant before revocation. Use normal bound completion for each finished fixture. If an interrupted fixture remains open after revocation, preserve its assignment and record its signed status." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardLiveQualification ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
     tx:follows tx:atomicHandoff ;
     tx:recordedIn tx:dashboardAssignedFixturesChange .
 

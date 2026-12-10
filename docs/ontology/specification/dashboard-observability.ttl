@@ -23,7 +23,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/file_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
@@ -32,7 +32,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard-command-qualification.md>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
 
@@ -53,12 +53,12 @@ tx:dashboardLiveQualification a tx:Capability ;
         tx:taskCommandExecutionHistory ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dashboard_live_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
     tx:partOf tx:agentActivityDashboardQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dashboard_live_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
-        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/test_dashboard_live_qualification.py> .
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/test_dashboard_live_qualification.py> .
 
 tx:dashboardCommandHistoryDisplay a tx:Capability ;
     rdfs:label "Display completed command history for authorized tix" ;
