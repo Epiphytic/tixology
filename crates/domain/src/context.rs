@@ -87,22 +87,45 @@ LIMIT ?5 OFFSET ?6";
 impl Operation<'_> {
     pub(super) fn get_claim_context(&self, id: &str, intake: bool) -> Result<Value, Failure> {
         let cursor = context_cursor_parameter(&self.req.route)?;
-        let node = self.load_node(id)?;
-        if !self.permitted("task", &node.path, READ)?
-            || !self.permitted("task", &node.path, CLAIM)?
-        {
-            return Err(not_found());
-        }
-        let lease = self.query(
-            "SELECT token FROM task_leases WHERE task_id = ?1 AND owner = ?2 AND expires_at > ?3",
-            &[json!(id), json!(self.req.principal), json!(self.req.now)],
-        )?.pop().ok_or_else(not_found)?;
+        let lease = self.owned_context_lease(id)?;
         let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
         if intake {
             self.claim_intake(id, token, cursor)
         } else {
             self.claim_context(id, token, cursor)
         }
+    }
+
+    fn owned_context_lease(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        if !self.permitted("task", &node.path, READ)?
+            || !self.permitted("task", &node.path, CLAIM)?
+        {
+            return Err(not_found());
+        }
+        self.query(
+            "SELECT token,generation,expires_at FROM task_leases
+             WHERE task_id=?1 AND owner=?2 AND expires_at>?3",
+            &[json!(id), json!(self.req.principal), json!(self.req.now)],
+        )?
+        .pop()
+        .ok_or_else(not_found)
+    }
+
+    pub(super) fn linked_claim_intake(&self, id: &str) -> Result<Value, Failure> {
+        let lease = self.owned_context_lease(id)?;
+        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
+        let claim_id = crate::tasks::claim_id(token);
+        let generation = lease["generation"].as_str().ok_or_else(Failure::internal)?;
+        let expires_at = lease["expires_at"].as_i64().ok_or_else(Failure::internal)?;
+        let revision = self.effective_work_revision(id)?;
+        let binding = json!([id, claim_id, generation, revision]);
+        let neighborhood = self.intake_rdf_neighborhood(self.parse()?, &binding, expires_at)?;
+        Ok(
+            json!({"format":"rdf-neighborhood-v1","project":self.project,"ticket":id,
+                  "claim_id":claim_id,"generation":generation,"revision":revision,
+                  "neighborhood":neighborhood}),
+        )
     }
 
     pub(super) fn claim_intake(

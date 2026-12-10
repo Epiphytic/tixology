@@ -811,6 +811,11 @@ fn dispatch_with_context(
                 .rdf_stage_status(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["tasks", id, "intake", "linked"]) if req.route == path => {
+            return operation
+                .linked_claim_intake(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["imports", "rdf-neighborhood", "backfill"]) if req.route == path => {
             return operation
                 .backfill_rdf_neighborhood()

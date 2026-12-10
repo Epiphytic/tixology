@@ -401,14 +401,41 @@ impl Operation<'_> {
     }
 
     pub(crate) fn rdf_neighborhood(&self) -> Result<Value, Failure> {
+        self.rdf_neighborhood_page(self.parse()?, None)
+    }
+
+    pub(crate) fn intake_rdf_neighborhood(
+        &self,
+        body: Value,
+        binding: &Value,
+        expires_at: i64,
+    ) -> Result<Value, Failure> {
+        self.rdf_neighborhood_page(body, Some((binding, expires_at)))
+    }
+
+    fn rdf_neighborhood_page(
+        &self,
+        body: Value,
+        intake: Option<(&Value, i64)>,
+    ) -> Result<Value, Failure> {
         let TraversalRequest {
             query,
             cursor,
             hash_only,
             expected,
-        } = TraversalRequest::parse(self.parse()?)?;
+        } = TraversalRequest::parse(body)?;
         let current = read_ranges(self.read_branches()?)?;
         let scope_key = self.neighborhood_scope_key()?;
+        let scope_key = if let Some((binding, _)) = intake {
+            format!("intake-v1:{}", stable_key(&(scope_key, binding))?)
+        } else {
+            scope_key
+        };
+        let expires_at = self
+            .req
+            .now
+            .saturating_add(300)
+            .min(intake.map_or(i64::MAX, |(_, deadline)| deadline));
         let query_key = stable_key(&query)?;
         let session = cursor
             .map(|token| self.load_neighborhood_cursor(&token, &scope_key, &query_key))
@@ -425,7 +452,8 @@ impl Operation<'_> {
                 session.coverage_complete == 1,
             )
         } else {
-            let (sources, complete) = self.active_neighborhood_sources(&current)?;
+            let (sources, complete) =
+                self.active_neighborhood_sources(&current, intake.is_some())?;
             (sources, current, 0, complete)
         };
         if !complete && hash_only {
@@ -474,7 +502,7 @@ impl Operation<'_> {
             let id = match session {
                 Some(session) => session.id,
                 None => self.save_neighborhood_session(
-                    &sources, &ranges, &scope_key, &query_key, &sha256, complete,
+                    &sources, &ranges, &scope_key, &query_key, &sha256, complete, expires_at,
                 )?,
             };
             Some(self.neighborhood_cursor(&id, next)?)
@@ -508,24 +536,29 @@ impl Operation<'_> {
     fn active_neighborhood_sources(
         &self,
         current: &ReadRanges,
+        intake: bool,
     ) -> Result<(Vec<String>, bool), Failure> {
+        let binding_limit = if intake { 16 } else { MAX_SOURCE_BINDINGS };
         let rows = self.query(
             "SELECT revision.id,revision.ready,revision.adjacency_ready
              FROM import_graphs AS head
              LEFT JOIN rdf_index_revisions AS revision
                ON revision.destination=head.destination AND revision.source=head.source
               AND revision.version=head.version AND revision.retired=0
-             WHERE EXISTS (
-                 SELECT 1 FROM json_each(?1) AS branch
-                 WHERE head.destination>=branch.value->>0 AND head.destination<branch.value->>1
-             )
+             WHERE (?3=0 OR head.destination='/spec/' OR head.destination GLOB '/spec/project/*'
+                    OR head.destination GLOB '/spec/repository/*' OR head.destination GLOB '/spec/rules/*')
+               AND EXISTS (
+                   SELECT 1 FROM json_each(?1) AS branch
+                   WHERE head.destination>=branch.value->>0 AND head.destination<branch.value->>1
+               )
              ORDER BY head.destination,head.source LIMIT ?2",
             &[
                 json!(json!(current).to_string()),
-                json!(MAX_SOURCE_BINDINGS + 1),
+                json!(binding_limit + 1),
+                json!(i64::from(intake)),
             ],
         )?;
-        if rows.len() > MAX_SOURCE_BINDINGS {
+        if rows.len() > binding_limit {
             return Err(Failure::new(429, "RDF neighborhood source limit reached"));
         }
         let mut sources = Vec::new();
@@ -573,6 +606,7 @@ impl Operation<'_> {
         query: &str,
         digest: &str,
         complete: bool,
+        expires_at: i64,
     ) -> Result<String, Failure> {
         let sources = json!(sources).to_string();
         let ranges = json!(ranges).to_string();
@@ -596,7 +630,7 @@ impl Operation<'_> {
                AND (SELECT count(*) FROM rdf_neighborhood_sessions WHERE actor=?1)<8
              RETURNING id",
             &[json!(self.req.principal),json!(scope),json!(query),json!(sources),json!(ranges),
-              json!(digest),json!(i64::from(complete)),json!(self.req.now.saturating_add(300))],
+              json!(digest),json!(i64::from(complete)),json!(expires_at)],
         )?.pop().and_then(|row| row["id"].as_str().map(str::to_owned)).ok_or_else(full)
     }
 
