@@ -9,7 +9,10 @@ const MAX_ENTITIES: usize = 256;
 const MAX_ASSERTIONS: usize = 4_096;
 const MAX_ASSERTION_BYTES: usize = 512 * 1024;
 
-/// A lookup must return only currently readable statements and neighbors.
+/// Results contain only statements readable under the current scope.
+/// Neighbors are local RDF entities reached by those statements through the
+/// requested direction and predicates. Literal and external references remain
+/// statements. Pass no neighbors when the walk cannot expand the layer.
 struct Adjacent {
     neighbors: Vec<String>,
     assertions: Vec<String>,
@@ -22,10 +25,12 @@ struct Entity {
     assertions: Vec<String>,
 }
 
+/// The first lookup must return the same not-found failure for hidden, unknown
+/// or empty roots. Later lookups may return an empty adjacency.
 fn walk(
     root: String,
     depth: usize,
-    mut lookup: impl FnMut(&str) -> Result<Adjacent, Failure>,
+    mut lookup: impl FnMut(&str, bool) -> Result<Adjacent, Failure>,
 ) -> Result<Vec<Entity>, Failure> {
     if depth > MAX_DEPTH {
         return Err(Failure::bad_request("RDF neighborhood depth exceeds 2"));
@@ -45,7 +50,7 @@ fn walk(
             let Adjacent {
                 neighbors,
                 mut assertions,
-            } = lookup(&key)?;
+            } = lookup(&key, layer < depth)?;
             assertions.sort_unstable();
             assertions.dedup();
             assertions_seen += assertions.len();
@@ -74,6 +79,8 @@ fn walk(
     Ok(result)
 }
 
+/// Hash canonical N-Triples lines without trailing LF, each framed as one
+/// field. This orders complete encoded lines, including their delimiters.
 fn digest(entities: &[Entity]) -> String {
     fn length(hash: &mut Sha256, value: usize) {
         let wire = u32::try_from(value).expect("bounded RDF neighborhood field");
@@ -105,7 +112,7 @@ mod tests {
 
     #[test]
     fn logical_named_digest_has_fixed_framing() {
-        let graph = walk("urn:fixture:root".into(), 0, |_| {
+        let graph = walk("urn:fixture:root".into(), 0, |_, _| {
             Ok(Adjacent {
                 neighbors: Vec::new(),
                 assertions: vec![r#"<urn:fixture:root> <urn:fixture:name> "root" ."#.into()],
@@ -119,9 +126,64 @@ mod tests {
     }
 
     #[test]
+    fn digest_orders_complete_canonical_statements_and_encodes_entity_depth() {
+        let graph = walk("urn:fixture:root".into(), 1, |key, expand| {
+            Ok(if expand {
+                assert_eq!(key, "urn:fixture:root");
+                Adjacent {
+                    neighbors: vec!["urn:fixture:leaf".into()],
+                    assertions: vec![
+                        r#"<urn:fixture:root> <urn:p> "label" ."#.into(),
+                        "<urn:fixture:root> <urn:p:x> <urn:fixture:leaf> .".into(),
+                    ],
+                }
+            } else {
+                assert_eq!(key, "urn:fixture:leaf");
+                Adjacent {
+                    neighbors: Vec::new(),
+                    assertions: vec![r#"<urn:fixture:leaf> <urn:p> "leaf" ."#.into()],
+                }
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            digest(&graph),
+            "9bd306607c0a069f2090c4ae4d51812b6f66e4860a005080058b85b750f5eda9"
+        );
+    }
+
+    #[test]
+    fn exact_entity_and_depth_boundaries() {
+        let graph = walk("root".into(), 1, |key, expand| {
+            let neighbors = if expand {
+                assert_eq!(key, "root");
+                (1..MAX_ENTITIES)
+                    .map(|index| format!("visible-{index:03}"))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Ok(Adjacent {
+                neighbors,
+                assertions: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(graph.len(), MAX_ENTITIES);
+        assert_eq!(
+            walk("root".into(), MAX_DEPTH + 1, |_, _| panic!(
+                "invalid depth reached lookup"
+            ))
+            .unwrap_err()
+            .status,
+            400,
+        );
+    }
+
+    #[test]
     fn breadth_first_uses_global_tie_breaks_and_visits_a_cycle_once() {
         let mut queries = Vec::new();
-        let graph = walk("root".into(), 2, |key| {
+        let graph = walk("root".into(), 2, |key, _| {
             queries.push(key.to_owned());
             let (neighbors, assertions): (&[&str], &[&str]) = match key {
                 "root" => (&["b", "a", "a"], &["label", "link-b", "label", "link-a"]),
@@ -155,7 +217,8 @@ mod tests {
                 .collect(),
             assertions: vec!["root-label".into()],
         };
-        let graph = walk("root".into(), 0, |_| {
+        let graph = walk("root".into(), 0, |_, expand| {
+            assert!(!expand);
             queries += 1;
             Ok(adjacent())
         })
@@ -164,13 +227,13 @@ mod tests {
         assert_eq!(graph.len(), 1);
         assert_eq!(graph[0].assertions, ["root-label"]);
         assert_eq!(
-            walk("root".into(), 1, |_| Ok(adjacent()))
+            walk("root".into(), 1, |_, _| Ok(adjacent()))
                 .unwrap_err()
                 .status,
             429,
         );
         assert_eq!(
-            walk("root".into(), 1, |_| Ok(Adjacent {
+            walk("root".into(), 1, |_, _| Ok(Adjacent {
                 neighbors: vec!["root".into(); MAX_ENTITIES * 2],
                 assertions: vec![],
             }))
