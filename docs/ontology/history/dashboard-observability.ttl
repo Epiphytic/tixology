@@ -3,6 +3,52 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:dashboardCommandHistoryQualificationChange .
+
+tx:dashboardCommandHistoryQualificationChange a tx:PullRequest ;
+    rdfs:label "test(dashboard): qualify signed command history across reconnect" ;
+    rdfs:comment "Draft PR 209 adds command history tests for Codex PTY launches, HTTP response loss, two successive tix and Chrome. The existing single-tix harness uses Dev by default.",
+        "The signed acceptance receipt for revision 2 identifies archive source 74060cb7b45dff6754fb12bf9986cb8b0cf6c793. The original harness has Git blob 6db06582fbfee85e4efbaecd120a59a135527f81. The archive bundle has SHA-256 696c91089178cfa662550cf0f55a73866248c9cce0422b9d73dbf8a7aaf91885.",
+        "The draft product revision is efabfc831cd03717925b02a6b4e110869ecbac24 on PR base 488b6ba63c4d9ccf803e703968d31fd07490fa30. The loopback service uses revision d264cea1486d651b657f8c26c585348ca2a0b2e2. The fixture uses agent-turn 0.13.6 from the accepted source." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:boundCodexCommandActivity,
+        tx:dashboardCommandHistoryDisplay,
+        tx:localAgentActivityDashboard,
+        tx:repositoryOntologies,
+        tx:taskCommandExecutionHistory ;
+    tx:evidence commit:488b6ba63c4d9ccf803e703968d31fd07490fa30,
+        commit:74060cb7b45dff6754fb12bf9986cb8b0cf6c793,
+        commit:d264cea1486d651b657f8c26c585348ca2a0b2e2,
+        commit:efabfc831cd03717925b02a6b4e110869ecbac24,
+        <https://github.com/Epiphytic/tixology/blob/74060cb7b45dff6754fb12bf9986cb8b0cf6c793/qa/dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard-command-qualification.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-qualification/detached-review> ;
+    tx:follows tx:boundCodexCommandActivityChange,
+        tx:dashboardCommandHistoryDisplayChange ;
+    tx:number 209 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/209> ;
+    tx:verification "The disposable SQLite matrix added 4, 0, 1 and 4 command records for the enabled, disabled, SIGKILL and reconnect cases. The first tix kept nine records. The second tix received one record. Each tix used its own run IDs, event IDs and claim generation. The signed access checks denied six reads outside the permitted scope.",
+        "The relay discarded three HTTP responses after commit. The outbox recovered the original receipt in 125 ms without duplicate event IDs. Tests with the socket close disabled or with records from the wrong tix failed as expected.",
+        "Chrome showed the latest command and all nine redacted command records with their exit codes. It passed the mobile layout check. A dashboard request for the second tix returned HTTP 404. The matrix and Chrome check passed in 64.010 s with offline builds and in 32.688 s with prebuilt binaries. The repeat recovered the receipt in 122 ms.",
+        "The regression checks passed 11 Python command activity tests, 21 Rust dashboard unit tests, eight native SQLite dashboard command tests and the existing Chrome dashboard fixture.",
+        "Live Dev qualification remains open for native credential access by the standalone dashboard. The same managed native worker must still run on two authorized Dev tix. A transport interruption and recovery must still be checked on the deployed service." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py> ;
+    tx:workItem "dashboard-command-history-qualification" .
+
+tx:qualifyCommandHistoryWithScopedLoopback a tx:Decision ;
+    rdfs:label "Use a scoped loopback fixture for command history qualification" ;
+    rdfs:comment "Use a temporary debug CLI that accepts only the three public fixture keys for the fixture project on the loopback HTTP origin. Use the normal scoped signing broker for the worker session. Use a separate read-only test identity in the dashboard projection. Close the HTTP connection after the service accepts a command batch. Use the product outbox sender to retry that batch. Compare the returned receipt with the original receipt." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:boundCodexCommandActivity,
+        tx:dashboardCommandHistoryDisplay ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py> ;
+    tx:recordedIn tx:dashboardCommandHistoryQualificationChange .
+
 tx:dashboardCommandHistoryDisplayChange a tx:PullRequest ;
     rdfs:label "feat(cli): show scoped command history in the dashboard" ;
     rdfs:comment "A compatibility test against the actual schema 47 service from PR 112 exposed unnecessary status rechecks during older-service fallback. Phase rows now distinguish 401 and 403 and perform the extra scope check only for an ambiguous 404.",
