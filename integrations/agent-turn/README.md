@@ -708,6 +708,42 @@ Save the JSON output as `prepared.json`. The output includes the evidence and it
 The command checks the saved diff against the preservation commit.
 The command also checks that the saved diff can be reversed at the reviewed head.
 
+### Use a landed derivative for attended recovery
+
+Use this option only when an earlier tested capture has an independently reviewed transformation.
+Keep the original capture and its complete binary, full-index Git diff.
+Keep the SHA-256 that was confirmed for that diff at capture.
+Use the original capture commit for `--preservation`.
+Use the original capture parent for `--base`.
+Use a clean checkout at the exact independently reviewed product head.
+Keep the checkpoint archive outside the original binding directory.
+Make sure that the checkout has the original capture, transformation, reviewed head, and landed squash in its Git history or object database.
+Add all three arguments to `prepare_args`.
+
+- `--saved-diff-sha256` gives the full SHA-256 confirmed at capture.
+- `--transformation` gives the full commit ID of the preservation change on the product branch.
+- `--landed` gives the full commit ID of the landed squash.
+
+Use `--review-evidence` to identify the independent review of the transformation and the exact product head.
+The command checks the saved diff bytes and checks reversal at the original capture.
+It finds the parents of the transformation commit and the squash.
+It checks that the reviewed head includes the transformation in its history.
+It also checks that the squash has the same tree as the reviewed head.
+The command verifies the two checkpoint bundles separately.
+The evidence contains the manifest JSON and its SHA-256.
+The manifest records the two checkpoints, their paths, sizes, heads, trees, and digests.
+It also records the Git bases, the ancestry checks, and the transformation diff digests.
+
+Before approval, compare the original checkpoint with the retained capture evidence.
+Review the changes from that capture through the transformation and any later product or qualification changes.
+Verify the exact review head and the squash against the merge record.
+Record this independent decision with the manifest SHA-256 in the approval statement.
+Use the same approval and submission steps for either checkpoint option.
+For closeout, use the exact reviewed head for `artifact_head`.
+Use the verified squash for `merge_commit`.
+
+### Approve and submit attended recovery
+
 The approval signer must have `read` and `approve` authority on the task path.
 Verify the attendance, saved diff, checkpoint, and independent review record.
 Use a unique approval operation ID.
