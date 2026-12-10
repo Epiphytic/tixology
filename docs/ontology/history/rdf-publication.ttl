@@ -804,3 +804,33 @@ tx:pinStagedRdfProposalRevisions a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs> ;
     tx:recordedIn tx:rdfPublicationC3Change .
+
+tx:history tx:includes tx:committedRdfSourceChecksumChange .
+
+tx:committedRdfSourceChecksumChange a tx:Change ;
+    rdfs:label "Attest committed RDF source transport checksums" ;
+    rdfs:comment "Store server-verified part commitments against the committed source version. Provide a payload-free signed lookup, a verified exact-version part read and bounded backfill for retained revisions.",
+        "Keep C3 approval and publication in the same transaction. A staged proposal captures the verified reference set for its new revision. Schema 57 can still approve an earlier pending proposal whose pin lacks that set. The resulting proof becomes available after bounded backfill." ;
+    tx:affects tx:committedRdfSourceChecksum,
+        tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:stagedRdfProposals ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_checksum.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0057_rdf_committed_proofs.sql>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c4> ;
+    tx:follows tx:immutableRdfRevisionIndexChange,
+        tx:rdfPublicationC3Change ;
+    tx:verification "Run qa/rdf_source_checksum.py both with schema 56 predecessor fixtures, schema 57 hosts and a disposable signer. Both hosts passed version-bound proof lookup, independent digest calculation, scoped reads, verified part reads, legacy archive backfill and approval of both new and retained staged proposals.",
+        "The signed benchmark published 8,192 statements in 1,777,664 bytes across 37 parts. Each lookup returned 2,691 response bytes and transferred zero RDF payload bytes. The median of 12 checks was 74.75 ms on native SQLite and 35.0 ms on workerd. The transport digest matched across hosts.",
+        "Run the locked domain staged authority tests and the native schema tests. They passed 46 and seven cases respectively, including the rejected staged-row replacement and the preserved existing migration cases." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_source_checksum.py> ;
+    tx:workItem "rdf-publication-c4" .
+
+tx:attestStoredRdfTransportIdentity a tx:Decision ;
+    rdfs:label "Bind server transport checksums to ordered committed revision parts" ;
+    rdfs:comment "Use a versioned digest profile and store verified part hashes at commit. A client can compare a compact proof for the current or an explicit retained revision and verify each requested part independently." ;
+    tx:affects tx:committedRdfSourceChecksum ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_checksum.rs> ;
+    tx:recordedIn tx:committedRdfSourceChecksumChange .

@@ -2937,7 +2937,9 @@ tx:history tx:includes tx:workflowLifecycleEnrollmentChange .
 
 tx:workflowLifecycleEnrollmentChange a tx:PullRequest ;
     tx:number 178 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:1bce8d4bfb3a33cbf9eac7056867338df7fcee57 ;
+    tx:mergedAt "2026-12-10T00:39:06Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/178> ;
     rdfs:label "feat(workflow): admit staged lifecycle worktree enrollment" ;
     rdfs:comment "Extend the build-qualified predetermined-tree lifecycle from phase review through signed worktree enrollment. Keep the first phase receipt and the original package pin and issue sequence 2 in the same lifecycle.",

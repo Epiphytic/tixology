@@ -111,7 +111,8 @@ tx:immutableRdfRevisionIndex a tx:Capability ;
         "Schema 46 stores ordered N-Triples parts by source revision. It shares identical content bytes within the project and scopes blank labels to each revision. The assertion index records subject, predicate and object with an inverse index by object and predicate. A complete staged index can become the source revision in the same transaction as publication.",
         "Staged validation compares the two revisions before commit. It reads the current source from its index, retained parts or legacy source document. If a duplicate assertion occurs in more than one part, the assertion index records the lowest part number for any part arrival order.",
         "The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope." ;
-    rdfs:seeAlso tx:immutableRdfRevisionIndexChange,
+    rdfs:seeAlso tx:committedRdfSourceChecksum,
+        tx:immutableRdfRevisionIndexChange,
         tx:migrations,
         tx:resumableRdfPublication,
         tx:semanticRdfRevisionComparisonChange ;
@@ -216,6 +217,7 @@ tx:rdfImports a tx:Capability ;
         tx:planRepeatableRdfUpload,
         tx:proposeExternalRecordReferences,
         tx:proposeOutboundGitHubMirror,
+        tx:committedRdfSourceChecksum,
         tx:resumableRdfPublication,
         tx:scopedKnowledgePlan,
         tx:semanticRdfRevisionComparisonChange,
@@ -257,7 +259,7 @@ tx:stagedRdfProposals a tx:Capability ;
         "The proposal deadline is 14 days after submission. Upload and receipt deadlines do not change the proposal deadline. Rejection and expiry release the revision pins without publication. Maintenance records expiry in batches of at most 256 proposals. A decision on an expired proposal gives HTTP 409.",
         "Approval uses the existing proposal authority checks. It also checks the current base version and the paths of referenced local nodes. Successful approval publishes the pinned revision and uses the server time as the source timestamp.",
         "Replay of the submission commit returns the original receipt during the receipt retention period. A replay does not create another proposal or publication. Read the decision with GET /proposals/{id}." ;
-    rdfs:seeAlso tx:immutableRdfRevisionIndex, tx:resumableRdfPublication, tx:stagedRdfValidation, tx:rdfPublicationC3Change ;
+    rdfs:seeAlso tx:committedRdfSourceChecksum, tx:immutableRdfRevisionIndex, tx:resumableRdfPublication, tx:stagedRdfValidation, tx:rdfPublicationC3Change ;
     tx:partOf tx:reviewedProposals ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
@@ -265,3 +267,21 @@ tx:stagedRdfProposals a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0056_rdf_proposal_pins.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage_proposal.py> .
+
+tx:committedRdfSourceChecksum a tx:Capability ;
+    rdfs:label "Check the transport identity of a committed RDF source revision" ;
+    rdfs:comment "GET /imports/rdf-stage advertises source_checksum with profile tix-rdf-committed-parts-v1. Signed POST /imports/rdf-stage/checksum selects the current or an explicit retained version by destination and source. The response returns the resolved version and verified or unverified state. A verified response includes the ordered part hashes and the lowercase hexadecimal SHA-256 of the ASCII TIXRDFCP1 prefix, the four-byte big-endian part count and the ordered 32-byte part digests.",
+        "Lookup reads only proof and authorization metadata. It requires current read authority at the task, specification and history roots and checks that the attested local node references still exist. A restricted caller gets the missing-source response. POST /imports/rdf-stage/checksum/part requires an exact version and zero-based part number. It hashes the selected stored bytes again and refuses unverifiable bytes.",
+        "New inline and staged publications record their proof in the publication transaction. Approval of a staged proposal with verified reference evidence records its committed proof. A retained schema 56 proposal can still be approved. The resulting revision can establish its proof through backfill.",
+        "POST /imports/rdf-stage/checksum/backfill requires an exact version. Each request attests at most one bounded retained part and persists progress until it can return a complete proof. Legacy inline data with an existing ready assertion index must agree with the indexed part hashes. For archives without an independent digest, backfill attests the stored bytes at backfill time. An explicit revision is readable only while its matching payload remains available.",
+        "The profile commits to ordered transport bytes. RDF graph equivalence and repository file manifests use their own checks." ;
+    rdfs:seeAlso tx:committedRdfSourceChecksumChange,
+        tx:immutableRdfRevisionIndex,
+        tx:resumableRdfPublication,
+        tx:stagedRdfProposals ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_checksum.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/proposal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0057_rdf_committed_proofs.sql> ;
+    tx:partOf tx:rdfImports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_source_checksum.py> .
