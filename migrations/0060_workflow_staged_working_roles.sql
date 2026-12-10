@@ -186,6 +186,26 @@ OR NOT EXISTS (
               AND enrollment.actor = NEW.holder AND enrollment.authority_grant = NEW.grant_id
               AND enrollment.recorded_at <= NEW.recorded_at
           )
+        WHEN NEW.role IN ('https://tixology.dev/workflows/reviewed-build#ontology-reviewer',
+                          'https://tixology.dev/workflows/reviewed-build#technical-reviewer') THEN
+          (grant.actions & 32) = 32 AND EXISTS (
+            SELECT 1 FROM workflow_working_role_events submitted
+            JOIN workflow_working_artifacts artifact ON artifact.task_id = submitted.task_id
+              AND artifact.event_id = submitted.artifact_event_id AND artifact.actor <> NEW.holder
+            WHERE submitted.task_id = NEW.task_id AND submitted.work_revision = NEW.work_revision
+              AND submitted.transition = 'https://tixology.dev/workflows/reviewed-build#submit-transition'
+              AND submitted.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events
+                WHERE task_id = NEW.task_id AND transition = submitted.transition)
+              AND (NEW.role = 'https://tixology.dev/workflows/reviewed-build#ontology-reviewer' OR EXISTS (
+                SELECT 1 FROM workflow_working_role_events approval
+                WHERE approval.task_id = NEW.task_id AND approval.work_revision = NEW.work_revision
+                  AND approval.transition = 'https://tixology.dev/workflows/reviewed-build#approve-ontology-transition'
+                  AND approval.artifact_event_id = artifact.event_id AND approval.actor <> NEW.holder
+                  AND approval.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events
+                    WHERE task_id = NEW.task_id AND transition = approval.transition
+                      AND artifact_event_id = artifact.event_id)
+              ))
+          )
         ELSE (grant.actions & 32) = 32 END)
 )
 BEGIN SELECT RAISE(ABORT, 'working role lease conflicts with the current pin or grant'); END;

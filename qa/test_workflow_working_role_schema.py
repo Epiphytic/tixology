@@ -138,13 +138,13 @@ class WorkingRoleSchema(unittest.TestCase):
         ).fetchone()[0]
 
     def lease(self, role="builder", generation=1, *, task="new", actor="builder",
-              event_id="claim", recorded_at=2, expires_at=12):
+              event_id="claim", recorded_at=2, expires_at=12, grant=None):
         digest = DIGEST if task == "new" else OLD_DIGEST
         self.db.execute(
             "INSERT INTO workflow_working_role_leases "
             "(task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at) "
             "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
-            (task, BUILD + role, generation, digest, actor, f"{task}-{actor}", event_id,
+            (task, BUILD + role, generation, digest, actor, f"{task}-{grant or actor}", event_id,
              recorded_at, expires_at),
         )
 
@@ -283,6 +283,30 @@ class WorkingRoleSchema(unittest.TestCase):
             (event_id, ontology_event_id, BUILD + role, actor, "new-" + actor,
              "a" * 40, "b" * 40, sha256 or "c" * 64, recorded_at),
         )
+
+    def test_claim_lease_checks_direct_reviewer_separation(self):
+        self.apply_working_migration()
+        self.commit_artifact()
+        self.event(6, "dispatch-artifact", "committed", "ontology-ready", "dispatch",
+                   actor="dispatch", role=None, generation=None, artifact_event_id="commit", recorded_at=11)
+        self.db.execute(
+            "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
+            "VALUES ('new-builder-review', 'issuer', 'builder', 'task', '/task/new/', 32, 0, 1)"
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lease("ontology-reviewer", actor="builder", grant="builder-review", event_id="bad-claim",
+                       recorded_at=12, expires_at=24)
+        self.lease("ontology-reviewer", actor="reviewer", event_id="review-claim", recorded_at=12, expires_at=24)
+        self.event(7, "claim-ontology-review", "ontology-ready", "ontology-in-review", "review-claim",
+                   actor="reviewer", role="ontology-reviewer", artifact_event_id="commit", recorded_at=12)
+        self.review()
+        self.event(8, "approve-ontology", "ontology-in-review", "technical-review-ready", "ontology-approval",
+                   actor="reviewer", role="ontology-reviewer", artifact_event_id="commit", recorded_at=13)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lease("technical-reviewer", actor="reviewer", event_id="other-review-claim",
+                       recorded_at=14, expires_at=25)
+        self.lease("technical-reviewer", actor="technical", event_id="technical-claim",
+                   recorded_at=14, expires_at=25)
 
     def test_decision_requires_exact_artifact_and_technical_causal_approval(self):
         self.apply_working_migration()
