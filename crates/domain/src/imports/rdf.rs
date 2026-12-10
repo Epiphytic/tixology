@@ -22,10 +22,10 @@ pub(super) const MAX_LOCAL_REFERENCES: usize = 256;
 pub(super) const MAX_ISOMORPHISM_STEPS: usize = 65_536;
 
 #[derive(Deserialize)]
-struct StoredGraph {
-    document: String,
+pub(super) struct StoredGraph {
+    pub(super) document: String,
     updated_at: Option<i64>,
-    version: i64,
+    pub(super) version: i64,
     assertion_index: Option<String>,
 }
 
@@ -47,9 +47,7 @@ pub(crate) struct PreparedRdf {
 
 impl Operation<'_> {
     pub(crate) fn rdf_version(&self, edit: &RdfEdit) -> Result<i64, Failure> {
-        Ok(self
-            .load_import_graph(&edit.destination, &edit.source)?
-            .map_or(0, |graph| graph.version))
+        self.import_version(&edit.destination, &edit.source)
     }
 
     pub(crate) fn prepare_rdf_edit(&self, edit: &RdfEdit) -> Result<PreparedRdf, Failure> {
@@ -91,7 +89,10 @@ impl Operation<'_> {
         prepared: PreparedRdf,
     ) -> Result<Value, Failure> {
         self.prune_rdf_head_history()?;
-        let version = edit.expected_version + 1;
+        let version = edit
+            .expected_version
+            .checked_add(1)
+            .ok_or_else(Failure::internal)?;
         self.supersede_rdf_publication(&edit.destination, &edit.source)?;
         self.query(
             "INSERT INTO import_graphs (destination, source, document, updated_at, version, staged)
@@ -181,9 +182,16 @@ impl Operation<'_> {
         if outcome != Outcome::Skipped {
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
+            let first_version = if outcome == Outcome::Created {
+                self.import_version(&input.destination, &input.source)?
+                    .checked_add(1)
+                    .ok_or_else(Failure::internal)?
+            } else {
+                1
+            };
             self.query(
-                "INSERT INTO import_graphs (destination, source, document, updated_at, staged)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO import_graphs (destination, source, document, updated_at, staged, version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (destination, source) DO UPDATE SET
                      document = excluded.document, updated_at = excluded.updated_at,
                      version = import_graphs.version + 1,
@@ -194,10 +202,12 @@ impl Operation<'_> {
                     json!(document.as_deref().unwrap_or_default()),
                     json!(input.updated_at),
                     json!(u8::from(document.is_none())),
+                    json!(first_version),
                 ],
             )?;
             if let Some(document) = document {
                 self.record_inline_checksum(&input.destination, &input.source, &document)?;
+                self.capture_rdf_mirror_revision(&input.destination, &input.source)?;
             }
         }
         let mut counts = Counts::default();
@@ -285,7 +295,11 @@ impl Operation<'_> {
             .collect())
     }
 
-    fn supersede_rdf_publication(&self, destination: &str, source: &str) -> Result<(), Failure> {
+    pub(super) fn supersede_rdf_publication(
+        &self,
+        destination: &str,
+        source: &str,
+    ) -> Result<(), Failure> {
         self.query(
             "UPDATE rdf_publications SET superseded_at=?3
              WHERE destination=?1 AND source=?2 AND version=(
@@ -296,7 +310,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn load_import_graph(
+    pub(super) fn load_import_graph(
         &self,
         destination: &str,
         source: &str,
@@ -319,7 +333,24 @@ impl Operation<'_> {
         let mut stored: StoredGraph =
             serde_json::from_value(row).map_err(|_| Failure::internal())?;
         if staged {
-            let rows = self.query(
+            stored.document = self.load_rdf_publication(destination, source, stored.version)?;
+        }
+        if !staged
+            && let Some(document) = self.indexed_inline_rdf(destination, source, stored.version)?
+        {
+            stored.document = document;
+        }
+        Ok(Some(stored))
+    }
+
+    pub(super) fn load_rdf_publication(
+        &self,
+        destination: &str,
+        source: &str,
+        version: i64,
+    ) -> Result<String, Failure> {
+        let mut document = String::new();
+        let rows = self.query(
                 "SELECT publication.parts, coalesce(content.turtle,legacy.turtle,prepared.turtle) AS turtle
                  FROM rdf_publications publication
                  LEFT JOIN rdf_index_revisions revision ON revision.destination=publication.destination
@@ -333,27 +364,19 @@ impl Operation<'_> {
                      AND revision.id IS NULL
                  WHERE publication.destination=?1 AND publication.source=?2 AND publication.version=?3
                  ORDER BY coalesce(part.part,legacy.part,prepared.part)",
-                &[json!(destination), json!(source), json!(stored.version)],
+                &[json!(destination), json!(source), json!(version)],
             )?;
-            let count = rows
-                .first()
-                .and_then(|row| row["parts"].as_u64())
-                .ok_or_else(Failure::internal)? as usize;
-            if count > 0 && rows.len() != count {
-                return Err(Failure::internal());
-            }
-            for part in rows.into_iter().take(count) {
-                stored
-                    .document
-                    .push_str(part["turtle"].as_str().ok_or_else(Failure::internal)?);
-            }
+        let count = rows
+            .first()
+            .and_then(|row| row["parts"].as_u64())
+            .ok_or_else(Failure::internal)? as usize;
+        if count > 0 && rows.len() != count {
+            return Err(Failure::internal());
         }
-        if !staged
-            && let Some(document) = self.indexed_inline_rdf(destination, source, stored.version)?
-        {
-            stored.document = document;
+        for part in rows.into_iter().take(count) {
+            document.push_str(part["turtle"].as_str().ok_or_else(Failure::internal)?);
         }
-        Ok(Some(stored))
+        Ok(document)
     }
 
     fn indexed_inline_rdf(
@@ -389,7 +412,11 @@ impl Operation<'_> {
         Ok(Some(document))
     }
 
-    fn check_graph_terms(&self, graph: &HashSet<Triple>, destination: &str) -> Result<(), Failure> {
+    pub(super) fn check_graph_terms(
+        &self,
+        graph: &HashSet<Triple>,
+        destination: &str,
+    ) -> Result<(), Failure> {
         let mut terms = HashMap::new();
         let mut subjects = HashSet::new();
         for triple in graph {

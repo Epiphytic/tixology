@@ -8,6 +8,7 @@ use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1, PartV1};
 use super::{
     Import, Policy, conflict, parse_time,
     rdf_index::{parse_rdf_part, sweep_retired_rdf_index},
+    rdf_mirror::has_mirror_schema,
     validate_binding,
 };
 use crate::{
@@ -36,11 +37,23 @@ const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
 const ARCHIVE_GC_BATCH: usize = 1;
 const OBSOLETE_STAGE_BATCH: i64 = 16;
-const OBSOLETE_AUTOMATIC_STAGE: &str = "stage.automatic=1 AND stage.version IS NULL
-    AND stage.expected_version<>coalesce((
-        SELECT version FROM import_graphs
-        WHERE destination=stage.destination AND source=stage.source
-    ),0)";
+const ACTIVE_HEAD: &str = "(SELECT version FROM import_graphs
+    WHERE destination=stage.destination AND source=stage.source)";
+const DELETED_HEAD: &str = "(SELECT version FROM rdf_mirror_deleted_heads
+    WHERE destination=stage.destination AND source=stage.source)";
+
+fn obsolete_automatic_stage(has_deleted_heads: bool) -> String {
+    let deleted = if has_deleted_heads {
+        DELETED_HEAD
+    } else {
+        "NULL"
+    };
+    format!(
+        "stage.automatic=1 AND stage.version IS NULL
+        AND stage.expected_version<>coalesce({ACTIVE_HEAD},{deleted},0)"
+    )
+}
+
 const UNPUBLISHED_PAYLOAD: &str = "NOT EXISTS (
     SELECT 1 FROM rdf_publications WHERE payload_stage=stage.id
 ) AND EXISTS (
@@ -185,6 +198,7 @@ fn transport_bytes(manifest: &ManifestV1) -> usize {
 
 /// Return the next idle expiry or indicate that obsolete or retired transfers need cleanup.
 pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
+    let obsolete = obsolete_automatic_stage(has_mirror_schema(db)?);
     let has_proposals = super::rdf_index::has_proposal_pins(db)?;
     let unbound_index = super::rdf_index::proposal_index_filter(has_proposals);
     let proposal_deadline = if has_proposals {
@@ -217,7 +231,7 @@ pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Fai
                 SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 {unbound_index}
             ) OR EXISTS (
                 SELECT 1 FROM rdf_stages stage
-                WHERE stage.expires_at>?1 AND {OBSOLETE_AUTOMATIC_STAGE}
+                WHERE stage.expires_at>?1 AND {obsolete}
             ) {garbage}
         )"
             ),
@@ -238,11 +252,12 @@ fn has_validation_storage(db: &dyn Db) -> Result<bool, Failure> {
 }
 
 fn expire_obsolete_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    let obsolete = obsolete_automatic_stage(has_mirror_schema(db)?);
     db.query(
         &format!(
             "UPDATE rdf_stages SET expires_at=?1 WHERE id IN (
             SELECT stage.id FROM rdf_stages stage
-            WHERE stage.expires_at>?1 AND {OBSOLETE_AUTOMATIC_STAGE}
+            WHERE stage.expires_at>?1 AND {obsolete}
             ORDER BY stage.expires_at,stage.id LIMIT ?2
         )"
         ),
@@ -414,9 +429,19 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn import_version(&self, destination: &str, source: &str) -> Result<i64, Failure> {
+    pub(super) fn import_version(&self, destination: &str, source: &str) -> Result<i64, Failure> {
+        let deleted = if has_mirror_schema(self.db)? {
+            "(SELECT version FROM rdf_mirror_deleted_heads WHERE destination=?1 AND source=?2)"
+        } else {
+            "NULL"
+        };
         self.query(
-            "SELECT version FROM import_graphs WHERE destination = ?1 AND source = ?2",
+            &format!(
+                "SELECT coalesce(
+                (SELECT version FROM import_graphs WHERE destination=?1 AND source=?2),
+                {deleted}, 0
+             ) AS version"
+            ),
             &[json!(destination), json!(source)],
         )?
         .pop()
@@ -692,6 +717,7 @@ impl Operation<'_> {
         // Obsolete transfers release slots even when the marking batch is
         // full. Keep their reservation until the stage and fallback parts
         // are deleted. The index budget separately charges retired rows.
+        let obsolete = obsolete_automatic_stage(has_mirror_schema(self.db)?);
         let quotas = self
             .query(
                 &format!(
@@ -701,7 +727,7 @@ impl Operation<'_> {
                    coalesce(sum(bytes) FILTER (WHERE reserved),0) AS reserved
                  FROM (
                     SELECT owner,bytes,(
-                        version IS NULL AND expires_at>?2 AND NOT ({OBSOLETE_AUTOMATIC_STAGE})
+                        version IS NULL AND expires_at>?2 AND NOT ({obsolete})
                     ) AS live, (version IS NULL OR {LEGACY_PAYLOAD} OR ({UNPUBLISHED_PAYLOAD})) AS reserved
                     FROM rdf_stages stage
                  )"
@@ -996,13 +1022,23 @@ impl Operation<'_> {
         if let Some(references) = checksum_references {
             self.record_staged_checksum(destination, source, version, manifest, references)?;
         }
+        self.capture_rdf_mirror_revision(destination, source)?;
         Ok(())
     }
 
     fn reap_unpinned_rdf_publications(&self) -> Result<(), Failure> {
         let cutoff = self.req.now.saturating_sub(ARCHIVE_GRACE);
+        let mirror_pin = if has_mirror_schema(self.db)? {
+            "AND NOT EXISTS (
+                SELECT 1 FROM rdf_mirror_snapshots pin
+                WHERE pin.destination=archived.destination AND pin.source=archived.source
+                  AND pin.staged_version=archived.version
+            )"
+        } else {
+            ""
+        };
         self.query(
-            "DELETE FROM rdf_publications WHERE (destination,source,version) IN (
+            &format!("DELETE FROM rdf_publications WHERE (destination,source,version) IN (
                 SELECT archived.destination,archived.source,archived.version FROM rdf_publications archived
                 WHERE archived.superseded_at <= ?1
                 AND NOT EXISTS (
@@ -1018,8 +1054,9 @@ impl Operation<'_> {
                       AND json_extract(pin.content,'$.source')=archived.source
                       AND json_extract(pin.content,'$.version')=archived.version
                 )
+                {mirror_pin}
                 ORDER BY archived.superseded_at,archived.destination,archived.source,archived.version LIMIT ?2
-            )",
+            )"),
             &[json!(cutoff),json!(ARCHIVE_GC_BATCH)],
         )?;
         Ok(())

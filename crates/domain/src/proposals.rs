@@ -614,10 +614,19 @@ impl Operation<'_> {
                 Ok(vec![json!({"id":id,"version":result["version"]})])
             }
             Approval::StagedRdf(id) => Ok(vec![self.apply_staged_proposal(&id)?]),
-            Approval::Rdf(graphs) => graphs
-                .into_iter()
-                .map(|(edit, graph)| self.apply_rdf_edit(&edit, graph))
-                .collect(),
+            Approval::Rdf(graphs) => {
+                let mut outputs = Vec::with_capacity(graphs.len());
+                let mut changed = Vec::new();
+                for (edit, graph) in graphs {
+                    let output = self.apply_rdf_edit(&edit, graph)?;
+                    if output["version"].as_i64() != Some(edit.expected_version) {
+                        changed.push((edit.destination, edit.source));
+                    }
+                    outputs.push(output);
+                }
+                self.capture_rdf_mirror_revisions(&changed)?;
+                Ok(outputs)
+            }
         }
     }
 }
