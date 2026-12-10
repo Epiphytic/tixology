@@ -3560,8 +3560,11 @@ tx:bindStagedIntegratorSuccessorToExpiredClaim a tx:Decision ;
 
 tx:history tx:includes tx:workflowStagedIntegratorHoldRecoveryChange .
 
-tx:workflowStagedIntegratorHoldRecoveryChange a tx:Change ;
-    rdfs:label "Recover a staged integration hold from signed provider evidence" ;
+tx:workflowStagedIntegratorHoldRecoveryChange a tx:PullRequest ;
+    tx:number 244 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/244> ;
+    rdfs:label "fix(workflow): reconcile expired integration holds with signed provider evidence" ;
     rdfs:comment "Schema 73 adds recovery after explicit expiry on the same approved working-role pin. It uses the package’s existing controller resume transition. This entry also records the edits to both repository ontology graphs.",
         "The original approving maintainer records either an unchanged open pull request or a valid already-merged proof. An independent hold controller consumes the fresh observation. The resume advances the sequence and an eligible independent successor claims a fresh lease. An already-merged observation pins the proof used in the existing signed reconciliation event." ;
     tx:affects tx:migrations,
@@ -3573,6 +3576,7 @@ tx:workflowStagedIntegratorHoldRecoveryChange a tx:Change ;
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:98d7049dc28c17f3e2d0ad0a9afeb60b3465ea0e,
+        commit:b0fb3aff95037512135a70cea5fdfc1d6d1041dc,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
     tx:follows tx:workflowStagedExpiredIntegratorSuccessorChange ;
