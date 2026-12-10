@@ -10,7 +10,7 @@ tx:slotTwoReservedAdmissionQualificationChange a tx:PullRequest ;
     tx:state "draft" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/218> ;
     rdfs:label "feat(pool): qualify a reserved Slot 2 intake" ;
-    rdfs:comment "Draft PR 218 adds a read-only check for the existing Slot 2 reservation. The reviewed product revision is 3b34962e048153b195fe2775bd6721b997c1dce0. The base is PR 217 merge 46a13bf92a0f61186b66a553d6de9de7fb206c76. This entry also records the review of the two repository ontology graphs.",
+    rdfs:comment "Draft PR 218 adds a read-only check for the existing Slot 2 reservation. The reviewed product revision is 3b34962e048153b195fe2775bd6721b997c1dce0. The base is PR 219 merge 1fbaed94616e53628e1c80070f0130d13c313320. This entry also records the review of the two repository ontology graphs.",
         "The rework uses the installed guardian and enrolled Tix identities to read signed readiness, status, coordinator turns and detached release receipts. It checks the retained process state, the original pending journal and the independent destination. It repeats the signed and local reads before it returns.",
         "Signed custody comment 2088 records the coordinator as the exact successor for the fail-closed investigation. It keeps the W2a review gate separate and leaves Slot 2 reattachment pending an operations-verified checkpoint. The guardian ledger identifies dashboard generation 69109bc0. The active marker identifies W2a generation 21c98edc. Keep both records under their separate custody controls.",
         "Signed custody comment 1910 reserves the dashboard generation, its checkout and the undelivered RDF A3 row. Comment 1930 supplies the checkpoint for that investigation hold. The retained RDF A3 idle checkpoint has settled_wait=false. The earlier isolated launcher refers to a prior guardian process and has used its one-use authorization.",
@@ -19,7 +19,7 @@ tx:slotTwoReservedAdmissionQualificationChange a tx:PullRequest ;
         tx:qualifySlotTwoReservedAdmission,
         tx:repositoryOntologies ;
     tx:evidence commit:3b34962e048153b195fe2775bd6721b997c1dce0,
-        commit:46a13bf92a0f61186b66a553d6de9de7fb206c76,
+        commit:1fbaed94616e53628e1c80070f0130d13c313320,
         <https://github.com/Epiphytic/tixology/pull/218>,
         <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/README.md#check-the-slot-2-reservation-in-dry-mode>,
         <https://github.com/Epiphytic/tixology/blob/3b34962e048153b195fe2775bd6721b997c1dce0/integrations/native-pool/slot2_qualification.py>,
