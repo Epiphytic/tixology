@@ -2332,7 +2332,10 @@ tx:nativePoolSignedSweepChange a tx:PullRequest ;
 
 tx:history tx:includes tx:historicalDetachedReleaseMigrationFixtureChange .
 
-tx:historicalDetachedReleaseMigrationFixtureChange a tx:Change ;
+tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
+    tx:number 238 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/238> ;
     rdfs:label "Repair the native detached release migration test" ;
     rdfs:comment "This test repair is a prerequisite for E1 make check. It changes no release runtime behavior. This entry also records the updates to both repository ontology graphs.",
         "Before the repair, the test used the current dispatcher to create a claim in a legacy database. The dispatcher tried to read the schema 63 table rdf_linked_claim_context. The test failed with HTTP 500 during setup on schema 50.",
