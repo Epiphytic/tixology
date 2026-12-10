@@ -1,11 +1,13 @@
 const PREVIEW: &str = include_str!("fixtures/predetermined-tree-lifecycle.ttl");
 const CLAIM_PREVIEW: &str =
     include_str!("../packages/predetermined-tree-lifecycle-claim-preview.ttl");
+const WORKING_PREVIEW: &str =
+    include_str!("../packages/predetermined-tree-lifecycle-working-preview.ttl");
 
 #[cfg(not(feature = "workflow-role-preview"))]
 #[test]
 fn default_grammar_rejects_the_lifecycle_qualification_package() {
-    for source in [PREVIEW, CLAIM_PREVIEW] {
+    for source in [PREVIEW, CLAIM_PREVIEW, WORKING_PREVIEW] {
         assert_eq!(
             tixology_workflow::Package::parse_turtle(source).unwrap_err(),
             tixology_workflow::ValidationError::Schema
@@ -15,7 +17,7 @@ fn default_grammar_rejects_the_lifecycle_qualification_package() {
 
 #[cfg(feature = "workflow-role-preview")]
 mod preview {
-    use super::{CLAIM_PREVIEW, PREVIEW};
+    use super::{CLAIM_PREVIEW, PREVIEW, WORKING_PREVIEW};
     use std::collections::BTreeSet;
 
     use tixology_workflow::{
@@ -132,10 +134,20 @@ mod preview {
 
     #[test]
     fn expired_working_roles_require_an_unconfirmed_hold() {
-        let package = Package::parse_turtle(include_str!(
-            "../packages/predetermined-tree-lifecycle-working-preview.ttl"
-        ))
-        .unwrap();
+        let package = Package::parse_turtle(WORKING_PREVIEW).unwrap();
+        assert_eq!(package.version(), "0.5.0-preview");
+        assert_eq!(
+            package.id(),
+            "https://tixology.dev/workflows/predetermined-tree-lifecycle-preview"
+        );
+        assert_eq!(
+            package
+                .digest()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+            "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
+        );
         let controller = iri("hold-controller");
         let expiry = iri("expire-working-role");
         let accepted_requests = ["started-6".to_owned()].into();
@@ -174,6 +186,11 @@ mod preview {
                 evaluate(state, event, proof).unwrap().next_state(),
                 iri(held)
             );
+            let replayed = SelectionEvent {
+                request_id: "started-6",
+                ..event
+            };
+            assert_eq!(evaluate(state, replayed, proof).unwrap_err(), Denied::Guard);
             assert_eq!(
                 evaluate(state, event, &BTreeSet::new()).unwrap_err(),
                 Denied::Evidence
@@ -210,7 +227,7 @@ mod preview {
 
     #[test]
     fn start_build_leaves_the_claimed_state() {
-        for source in [PREVIEW, CLAIM_PREVIEW] {
+        for source in [PREVIEW, CLAIM_PREVIEW, WORKING_PREVIEW] {
             assert_start_build_requires_current_lease_and_evidence(
                 &Package::parse_turtle(source).unwrap(),
             );

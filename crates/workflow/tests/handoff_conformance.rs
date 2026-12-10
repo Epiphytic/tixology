@@ -154,6 +154,7 @@ fn every_shipped_package_has_a_named_conformance_path() {
         .chain([
             "predetermined-tree-lifecycle-preview".to_owned(),
             "predetermined-tree-lifecycle-claim-preview".to_owned(),
+            "predetermined-tree-lifecycle-working-preview".to_owned(),
             "suggestion-pool-lifecycle-preview".to_owned(),
         ])
         .collect();
