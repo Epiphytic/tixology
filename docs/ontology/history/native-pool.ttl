@@ -2339,8 +2339,12 @@ tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
     rdfs:label "Repair the native detached release migration test" ;
     rdfs:comment "This test repair is a prerequisite for E1 make check. It changes no release runtime behavior. This entry also records the updates to both repository ontology graphs.",
         "Before the repair, the test used the current dispatcher to create a claim in a legacy database. The dispatcher tried to read the schema 63 table rdf_linked_claim_context. The test failed with HTTP 500 during setup on schema 50.",
-        "The test now loads records from separately compiled schema 50 and schema 51 dispatchers. It then runs the native SQLite migrations to the current schema." ;
-    tx:affects tx:detachedReleaseReceiptByClaim,
+        "The test now loads records from separately compiled schema 50 and schema 51 dispatchers. It then runs the native SQLite migrations to the current schema.",
+        "PR 231 added attended-detached-recovery-v1 to the local CLI capability list. The CLI test still expected only detached-review-v1. This test repair requires both protocols and keeps the checks for operation without credentials, network access or changes to local configuration and state.",
+        "The PR 234 test-only transport predicate now expresses the same requirement directly. The selected response must be an object with exactly one key." ;
+    tx:affects tx:dashboardScopedCommandActionResponseLoss,
+        tx:detachedReleaseReceiptByClaim,
+        tx:ordinaryDetachedWorkerHandoff,
         tx:repositoryOntologies ;
     tx:evidence commit:7d08dff3a5f375f6ee10851327de83ad3189d9aa,
         commit:ca5d28c7b75a3c7143dff55ea40f7d1861052112,
@@ -2348,10 +2352,16 @@ tx:historicalDetachedReleaseMigrationFixtureChange a tx:PullRequest ;
         commit:5323ffe37fdda4fa293a230aabc2c7bf11a3586c,
         <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/tests/fixtures/detached-release-schema-50.sql>,
         <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/tests/fixtures/detached-release-schema-51.sql> ;
-    tx:follows tx:poolRolloverReplacedReviewReceiptChange ;
+    tx:follows tx:dashboardScopedCommandActionResponseLossChange,
+        tx:poolRolloverReplacedReviewReceiptChange,
+        tx:slot5AttendedOriginalSignerRecoveryChange ;
     tx:verification "After migration, the test checks exact receipt bytes for both claim bindings. It adds a duplicate release receipt and checks that lookup by claim returns HTTP 409. Lookup by operation ID still returns the exact original hold receipt bytes.",
-        "The retained log legacy-detached-migration-fixture.jsonl has SHA-256 bc5424447c851aba84ad89d1ce8a2fb6e0a02778476bc5425549476f7aeed502. It records the initial failure and the passing migration test. The native unit test run passed 32 tests and skipped the existing signed fixture test. Native formatting and Clippy checks passed." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/src/store.rs#L775> .
+        "The retained log legacy-detached-migration-fixture.jsonl has SHA-256 bc5424447c851aba84ad89d1ce8a2fb6e0a02778476bc5425549476f7aeed502. It records the initial failure and the passing migration test. The native unit test run passed 32 tests and skipped the existing signed fixture test. Native formatting and Clippy checks passed.",
+        "The log 238-full-make-check.log has SHA-256 c829b0c7aad7fd8343924317a275fbbee2162cae590cbb6dc80ebc61cfadb02e. The SQLite migration test passed. The CLI test failed because the actual list had both protocols and the expected list had only detached-review-v1.",
+        "The log 238-cli-capabilities-focused.log has SHA-256 d52defef24cfd3d58cc6c68829845eba207a2799cfc8855535d43509aa5b17f0. It records two passing CLI tests after the expected list changed.",
+        "The CLI lint rerun passed. The signed SQLite transport fixture recorded two events, two selected requests and one blocked attempt before the exact replay." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ca5d28c7b75a3c7143dff55ea40f7d1861052112/crates/native/src/store.rs#L775>,
+        <https://github.com/Epiphytic/tixology/pull/238/files> .
 
 tx:poolRolloverReplacedReviewReceiptChange a tx:PullRequest ;
     rdfs:label "fix(pool): recover the original release when a later handoff replaces it" ;

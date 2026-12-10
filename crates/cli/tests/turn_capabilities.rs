@@ -23,7 +23,7 @@ fn turn_capabilities_are_local_without_configuration_or_signing() {
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-        json!({"protocols":["detached-review-v1"]})
+        json!({"protocols": ["detached-review-v1", "attended-detached-recovery-v1"]})
     );
     assert!(output.stderr.is_empty());
     assert!(!root.path().join("state").exists());
