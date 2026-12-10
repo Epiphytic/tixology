@@ -1146,7 +1146,9 @@ tx:rdfMirrorOperationsChange a tx:PullRequest ;
         tx:runtime ;
     tx:evidence commit:013e716ffa83c5559a716f799bf702e2dcafded5,
         commit:04648cddf3b54dd9bc867a7763d30e016540ea51,
+        commit:488b6ba63c4d9ccf803e703968d31fd07490fa30,
         commit:8570be75672e686ca5ccd60a111c30c210bdcc9b,
+        commit:91f41399f373cd8f05e41aca6b64b108220af67f,
         commit:d264cea1486d651b657f8c26c585348ca2a0b2e2,
         commit:91f41399f373cd8f05e41aca6b64b108220af67f,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-73931e5d1c314a996d076f935dba682c91374a0f9b247ce54f6e42838b90915b> ;
@@ -1157,13 +1159,35 @@ tx:rdfMirrorOperationsChange a tx:PullRequest ;
         "The schema 63 M2 predecessor returned HTTP 404 for both signed routes. The schema 64 upgrade preserved the confirmed Git SHA and the queued event in the fixture database. The test discarded the retry response and replayed the signed request. Each host produced one publication effect. Ordinary databases kept their exact queued baseline through the upgrade. Both hosts kept delivery disabled when the database lacked delivery storage.",
         "The loopback GitHub fixture passed the default, authority, withdrawal, rotation, corrupt-restore, profile, large and migration-guard cases on both hosts. The native competition case also passed. Both hosts confirmed a 3,934,582-byte baseline from 64 sources and rejected an oversized baseline. SQLite and local workerd drained 64 distinct-source events in 15.52 and 10.03 seconds. A separate 64-write same-source profile drained in 13.47 and 9.86 seconds.",
         "Both hosts kept the signed D2 assignment archive and pre-upgrade page cursor at SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. Fresh linked reads returned the replacement graph. The D2 linked intake suite passed on schema 64. The CLI HTTP suite passed 58 tests. The domain mirror delivery suite passed three tests.",
-        "Qualification used Wrangler 4.170.0 in local mode with synthetic keys. Live GitHub, production credential providers, deployment, container-volume recovery and R2 recovery were outside its scope." ;
+        "Qualification used Wrangler 4.170.0 in local mode with synthetic keys. Live GitHub, production credential providers, deployment, container-volume recovery and R2 recovery were outside its scope.",
+        "GitHub records PR head 91f41399f373cd8f05e41aca6b64b108220af67f and merge commit 488b6ba63c4d9ccf803e703968d31fd07490fa30. The signed M3 completion receipt records revision 2 in state completed. It names that merge commit and accepted artifact 013e716ffa83c5559a716f799bf702e2dcafded5. Its handoff operation ID is de60741c1606f3dfe4a5eab3d1ec24aa0de804e6ba9ab4dd23c72d9972c4f507." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_linked_intake.py>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/tests/repository_ontology.rs> ;
     tx:workItem "tixology-cr2" .
+
+tx:history tx:includes tx:rdfMirrorStatusReadOnlyChange .
+
+tx:rdfMirrorStatusReadOnlyChange a tx:PullRequest ;
+    tx:number 210 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/210> ;
+    rdfs:label "fix(rdf): treat mirror status as a read-only request" ;
+    rdfs:comment "Draft PR 210 classifies the exact POST /imports/rdf-mirror/status request as read-only in the shared classifier. The match uses the full route, with no trailing slash or query string. The CLI and both hosts use the shared classifier. A valid unbound Bearer token can read status for its exact binding. The actor must be the binding's publishing identity and must have current mirror scope authority.",
+        "POST /imports/rdf-mirror/retry remains a write. It requires write authentication, the publishing identity, current mirror scope authority and the current binding generation. JWT write authentication requires a bound access token and a DPoP proof for the request." ;
+    tx:affects tx:cli,
+        tx:jwt,
+        tx:rdfMirrorOperations ;
+    tx:evidence commit:488b6ba63c4d9ccf803e703968d31fd07490fa30,
+        commit:d5b8169ee96d1ef0aca73913dab9eafd1f799b2a,
+        <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
+    tx:follows tx:rdfMirrorOperationsChange ;
+    tx:verification "On native SQLite before the classifier change, the regression test received HTTP 401 instead of HTTP 200 for the exact publishing actor's Bearer request. The same test passed on disposable native SQLite and local workerd after the change. Both hosts returned HTTP 200 with the expected scope and publishing actor. Both returned HTTP 403 for a different actor and for a scope outside the actor's authority.",
+        "Both hosts returned HTTP 401 for read-only Bearer requests to POST /imports/rdf-mirror/retry and POST /imports/rdf-mirror/bind. Both also returned HTTP 401 for POST requests to /imports/rdf-mirror/status/retry, /imports/rdf-mirror/status-retry, /imports/rdf-mirror/status/ and /imports/rdf-mirror/status?unexpected=1.",
+        "The Bearer regression qualification applies to disposable local hosts. A dev deployment and live Durable Object route propagation are outside its scope." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
 
 tx:fenceMirrorRetryWithBindingGeneration a tx:Decision ;
     rdfs:label "Require the current binding generation for mirror retry" ;
