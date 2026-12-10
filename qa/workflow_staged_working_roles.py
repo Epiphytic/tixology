@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
-    BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
+    BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
     refused_pin, request,
 )
 from workflow_staged_builder_claim import retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
-from workflow_rework_profile import ISSUER, grant_request
+from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
 from signing import build_signer
 
 DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
@@ -38,8 +38,10 @@ def stage_working_package(send, *, allow_pin=False):
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
 
-def builder_to_independent_dispatch(send):
+def builder_to_independent_dispatch(send, *, reviews=False, prepare=None):
     stage_working_package(send, allow_pin=True)
+    if prepare is not None:
+        prepare()
     name = "working-role-admission-candidate"
     node = f"{PROJECT}/tasks/{name}"
     workflow = node + "/workflow"
@@ -54,7 +56,7 @@ def builder_to_independent_dispatch(send):
     grants = send("POST", PROJECT + "/tasks/provision", grant_request(name, revision, digest=DIGEST),
                   actor=6, status=201)
     grant = grants["grants"][0]["id"]
-    send("POST", workflow + "/events", {
+    enrollment = send("POST", workflow + "/events", {
         "idempotency_key": "enrollment", "workflow_digest": DIGEST,
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2, "enrollment_grant_id": grant,
@@ -90,6 +92,41 @@ def builder_to_independent_dispatch(send):
     assert state["workflow"]["state"] == BUILD + "ontology-ready"
     assert [event["sequence"] for event in state["receipts"]] == list(range(1, 7))
     assert state["receipts"][-1]["event_id"] == json.loads(dispatched_raw)["event_id"]
+    if reviews:
+        for stage, principal in [("ontology", ONTOLOGY), ("technical", TECHNICAL)]:
+            grant_id = f"{stage}-review"
+            send("POST", PROJECT + "/grants", {
+                "id": grant_id, "parent_id": "root-task", "recipient": principal,
+                "branch": BRANCH, "actions": ["read", "approve"], "delegable": False,
+            }, status=201)
+            send("POST", PROJECT + "/workflow/review-authority", {"grant": grant_id, "stage": stage}, status=201)
+        previous = None
+        for stage, actor, ready, active, sequence in [
+            ("ontology", 4, "ontology-ready", "ontology-in-review", 7),
+            ("technical", 5, "technical-review-ready", "technical-in-review", 9),
+        ]:
+            common = {"workflow_digest": DIGEST, "expected_revision": revision,
+                      "role": BUILD + f"{stage}-reviewer", "review_grant_id": f"{stage}-review",
+                      "enrollment_event_id": enrollment["event_id"]}
+            claim = {**common, "expected_state": BUILD + ready, "expected_sequence": sequence,
+                     "attempt": 1, "artifact_event_id": committed["event_id"],
+                     "expected_generation": 0, "lease_seconds": 60, "idempotency_key": f"claim-{stage}"}
+            proof = {field: patch[field] for field in ("base", "head", "sha256")}
+            proof.update(artifact_event_id=committed["event_id"], verification="localGitDiff", findings="Review fixture")
+            if previous is not None:
+                claim["ontology_event_id"] = proof["ontology_event_id"] = previous["event_id"]
+            review_lease = send("POST", workflow + "/review-leases", claim, actor=actor)
+            review = {**common, "transition": BUILD + f"approve-{stage}-transition",
+                      "expected_state": BUILD + active, "expected_sequence": sequence + 1,
+                      "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
+                      "review": proof, "idempotency_key": f"approve-{stage}"}
+            send("POST", attempt + "/reviews", {**review, "lease_event_id": "another-lease"}, actor=actor, status=409)
+            raw = send("POST", attempt + "/reviews", review, actor=actor, raw=True)
+            assert send("POST", attempt + "/reviews", review, actor=actor, raw=True) == raw
+            previous = json.loads(raw)
+        state = send("GET", workflow)
+        assert state["workflow"]["state"] == BUILD + "ready-to-push"
+        assert [event["sequence"] for event in state["receipts"]] == list(range(1, 11))
     return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
 
 
@@ -99,8 +136,13 @@ def main():
     parser.add_argument("--native-bin", type=Path)
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--working", action="store_true")
+    parser.add_argument("--reviews", action="store_true")
     args = parser.parse_args()
-    exercise = builder_to_independent_dispatch if args.working else stage_working_package
+
+    def exercise(send):
+        if args.working or args.reviews:
+            return builder_to_independent_dispatch(send, reviews=args.reviews)
+        return stage_working_package(send)
     signer = build_signer()
     results = []
     with TemporaryDirectory(prefix="workflow-staged-working-roles-") as temp:
