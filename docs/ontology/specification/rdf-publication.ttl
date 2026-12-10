@@ -160,6 +160,7 @@ tx:resumableRdfPublication a tx:Capability ;
         "GET imports/rdf-stage returns the protocol rdf-stage-v1 and the publication limits of 64 parts, 2 MiB, 8,192 statements and 2,048 local specification links. It also returns the transfer reservation limits and the wire limits of the lowercase hexadecimal manifest. The begin body limit of 65,536 bytes gives an upper bound of 817 parts and 40,157,184 data bytes for one transfer.",
         "Direct staged specification publication requires current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, mode, destination, source, policy, update time, expected source version and exact publication input. An explicit operation also binds its operation name. A retry of the same operation with a different expected source version returns HTTP 409. Each new upload gets a random ID. An upload that is revoked, unreadable or outside the caller scope returns the same HTTP 404 response as a missing upload. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.",
         "The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.",
+        "After an interrupted response, stage version and read requests use read recovery. Begin and advance reuse the request method, route and body with a fresh signed event. Part and commit retry with the same signed event. An explicit DPoP nonce challenge can require a new signature. Abort uses the generic pre-send-only retry rule.",
         "The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries." ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:explicitRdfSourceVersionPublication,
@@ -169,9 +170,12 @@ tx:resumableRdfPublication a tx:Capability ;
         tx:orderedRdfPackingV1,
         tx:repositoryHistorySnapshots,
         tx:resumableRdfPublicationChange,
+        tx:stagedRdfCliRecoveryChange,
         tx:stagedRdfProposals,
         tx:stagedRdfValidation ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
@@ -191,6 +195,7 @@ tx:resumableRdfPublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql> ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_multipart.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
