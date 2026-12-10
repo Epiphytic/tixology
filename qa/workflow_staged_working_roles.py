@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import sleep, time_ns
 
 from rdf_revision_index import project_db, schema_version
+from test_lifecycle_staged_admission import WORKING_DIGEST as DIGEST, WORKING_SOURCE_FILE
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
@@ -19,8 +20,7 @@ from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body
 from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
 from signing import build_signer
 
-DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
-PACKAGE = ROOT / "crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl"
+PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
 
 
 def stage_working_package(send, *, allow_pin=False, previous_pin=None):

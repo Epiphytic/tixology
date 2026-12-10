@@ -175,6 +175,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0057_rdf_committed_proofs.sql"),
     include_str!("../../../migrations/0058_workflow_staged_role_ledger.sql"),
     include_str!("../../../migrations/0059_rdf_neighborhood_adjacency.sql"),
+    include_str!("../../../migrations/0060_workflow_staged_working_roles.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -803,7 +804,9 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports", "rdf-neighborhood", "backfill"]) if req.route == path => {
-            return operation.backfill_rdf_neighborhood().map(|body| Reply { status: 200, body });
+            return operation
+                .backfill_rdf_neighborhood()
+                .map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports", "rdf-neighborhood"]) if req.route == path => {
             return operation

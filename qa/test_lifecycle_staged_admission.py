@@ -37,11 +37,15 @@ PACKAGES = {
 CLAIM_DIGEST = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
 CLAIM_SOURCE_HASH = "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641"
 CLAIM_SOURCE_FILE = "predetermined-tree-lifecycle-claim-preview.ttl"
+WORKING_DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
+WORKING_SOURCE_HASH = "16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2"
+WORKING_SOURCE_FILE = "predetermined-tree-lifecycle-working-preview.ttl"
 ADMISSION_FIXTURES = [
     (family, f"{family}-lifecycle-preview.ttl", "0.3.0-preview", *details)
     for family, details in PACKAGES.items()
 ] + [
     ("predetermined-tree", CLAIM_SOURCE_FILE, "0.4.0-preview", CLAIM_DIGEST, CLAIM_SOURCE_HASH),
+    ("predetermined-tree", WORKING_SOURCE_FILE, "0.5.0-preview", WORKING_DIGEST, WORKING_SOURCE_HASH),
 ]
 WORKFLOW_IRI = "https://tixology.dev/workflows/"
 PACKAGES_ROUTE = PROJECT + "/workflow/packages"
@@ -319,7 +323,7 @@ class StagedLifecycleAdmission(unittest.TestCase):
                 "workflow": workflow, "digest": digest, "expected_generation": 0,
                 "idempotency_key": f"activate-{family}-{version}",
             }, expected=400)
-            if family == "suggestion-pool" or not preview or runtime_only:
+            if family == "suggestion-pool" or digest == WORKING_DIGEST or not preview or runtime_only:
                 refused = send("POST", CANDIDATE + "/accept", {"workflow_digest": digest}, expected=400)
                 self.assertEqual(refused, {"error": "unknown workflow package digest"})
                 self.assertIsNone(send("GET", CANDIDATE + "/workflow")["workflow"])
