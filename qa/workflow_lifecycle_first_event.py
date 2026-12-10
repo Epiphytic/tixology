@@ -119,7 +119,7 @@ def enroll(send, revision):
     send("POST", PROJECT + "/tasks/provision", scope, actor=2, status=403)
     granted = send("POST", PROJECT + "/tasks/provision", scope, actor=6, status=201)
     body = {
-        "idempotency_key": "enroll-worktree", "workflow_digest": DIGEST,
+        "idempotency_key": "phase-review", "workflow_digest": DIGEST,
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2,
         "enrollment_grant_id": granted["grants"][0]["id"],

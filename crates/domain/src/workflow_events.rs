@@ -800,7 +800,7 @@ impl Operation<'_> {
     ) -> Result<&'a str, Failure> {
         let stage = pin["state"].as_str().ok_or_else(Failure::internal)?;
         let checkpoints = self.query(
-            "SELECT transition, recorded_at, idempotency_key FROM workflow_transition_receipts
+            "SELECT transition, actor, recorded_at, idempotency_key FROM workflow_transition_receipts
              WHERE task_id = ?1 AND digest = ?2 LIMIT 3",
             &[json!(id), json!(LIFECYCLE_PHASE_DIGEST)],
         )?;
@@ -817,12 +817,14 @@ impl Operation<'_> {
         let mut accepted_requests = std::collections::BTreeSet::new();
         let mut last_event_at = intake.accepted_at;
         for receipt in &checkpoints {
-            accepted_requests.insert(
-                receipt["idempotency_key"]
-                    .as_str()
-                    .ok_or_else(Failure::internal)?
-                    .to_owned(),
-            );
+            if receipt["actor"] == self.req.principal {
+                accepted_requests.insert(
+                    receipt["idempotency_key"]
+                        .as_str()
+                        .ok_or_else(Failure::internal)?
+                        .to_owned(),
+                );
+            }
             last_event_at = last_event_at.max(
                 receipt["recorded_at"]
                     .as_u64()
