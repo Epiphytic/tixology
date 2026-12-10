@@ -97,6 +97,7 @@ impl Operation<'_> {
             role: &role,
             lease_generation: Some(lease.generation),
             artifact_event_id: None,
+            authority_lineage: None,
             sequence: input.expected_sequence,
             request_id: &event_id,
             grant,

@@ -65,6 +65,7 @@ CREATE TABLE workflow_working_role_events (
     lease_role TEXT,
     lease_generation INTEGER,
     artifact_event_id TEXT,
+    authority_lineage TEXT CHECK (authority_lineage IS NULL OR (json_valid(authority_lineage) AND json_type(authority_lineage) = 'array')),
     recorded_at INTEGER NOT NULL CHECK (recorded_at >= 0),
     PRIMARY KEY (task_id, sequence),
     UNIQUE (task_id, event_id),
@@ -343,6 +344,8 @@ OR NOT EXISTS (
       AND work.effective_revision = NEW.work_revision
       AND (CASE edge.lease_rule
         WHEN 'authority' THEN NEW.lease_generation IS NULL AND (grant.actions & 32) = 32
+          AND json_extract(NEW.authority_lineage, '$[0].recipient') = NEW.actor
+          AND json_extract(NEW.authority_lineage, '$[0].id') = NEW.grant_id
           AND grant.tree = 'task' AND substr(node.path, 1, length(grant.branch)) = grant.branch
           AND NEW.actor <> artifact.actor
         ELSE lease.work_revision = NEW.work_revision AND lease.digest = NEW.digest

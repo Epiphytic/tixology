@@ -1,5 +1,6 @@
 """Fast SQLite contract checks for the 0.5 append-only working role ledger."""
 
+import json
 import sqlite3
 import unittest
 from pathlib import Path
@@ -155,10 +156,12 @@ class WorkingRoleSchema(unittest.TestCase):
             "INSERT INTO workflow_working_role_events "
             "(task_id, sequence, digest, work_revision, transition, from_state, to_state, actor, "
             "grant_id, event_id, request_id, request_digest, lease_role, lease_generation, "
-            "artifact_event_id, recorded_at) VALUES ('new', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "artifact_event_id, authority_lineage, recorded_at) VALUES ('new', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (sequence, DIGEST, BUILD + transition + "-transition", BUILD + start, BUILD + end,
              actor, "new-" + (grant or actor), event_id, request_id or event_id, "request-hash",
-             BUILD + role if role else None, generation, artifact_event_id, recorded_at),
+             BUILD + role if role else None, generation, artifact_event_id,
+             json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]) if role is None else None,
+             recorded_at),
         )
 
     def claim(self):
@@ -249,6 +252,15 @@ class WorkingRoleSchema(unittest.TestCase):
         self.event(7, "claim-ontology-review", "ontology-ready", "ontology-in-review",
                    "review-claim", actor="reviewer", role="ontology-reviewer",
                    artifact_event_id="commit", recorded_at=12)
+
+    def test_dispatch_receipt_carries_authority_lineage(self):
+        self.apply_working_migration()
+        self.commit_artifact()
+        self.event(6, "dispatch-artifact", "committed", "ontology-ready", "dispatch",
+                   actor="dispatch", role=None, generation=None, artifact_event_id="commit", recorded_at=11)
+        self.assertEqual(self.db.execute(
+            "SELECT json_extract(authority_lineage, '$[0].recipient') FROM workflow_working_role_events WHERE event_id = 'dispatch'"
+        ).fetchone(), ("dispatch",))
 
     def test_submit_and_dispatch_require_the_current_proven_artifact(self):
         self.apply_working_migration()

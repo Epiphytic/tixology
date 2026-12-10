@@ -49,6 +49,7 @@ struct WorkingEvent<'a> {
     role: &'a str,
     lease_generation: Option<i64>,
     artifact_event_id: Option<&'a str>,
+    authority_lineage: Option<&'a Value>,
     sequence: u64,
     request_id: &'a str,
     grant: &'a str,
@@ -266,13 +267,13 @@ impl Operation<'_> {
         self.query(
             "INSERT INTO workflow_working_role_events
              (task_id, sequence, digest, work_revision, transition, from_state, to_state, actor, grant_id,
-              event_id, request_id, request_digest, lease_role, lease_generation, artifact_event_id, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+              event_id, request_id, request_digest, lease_role, lease_generation, artifact_event_id, authority_lineage, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             &[json!(binding.task), json!(event.sequence), json!(binding.digest), json!(binding.revision),
               json!(format!("{NS}{}-transition", event.name)), json!(event.from), json!(event.to),
               json!(actor), json!(event.grant), json!(event_id), json!(event.request_id),
               json!(request_digest), json!(lease_role), json!(event.lease_generation),
-              json!(event.artifact_event_id), json!(self.now_micros)],
+              json!(event.artifact_event_id), json!(event.authority_lineage.map(Value::to_string)), json!(self.now_micros)],
         )?;
         self.query(
             "INSERT INTO workflow_handoff_notifications
@@ -356,6 +357,7 @@ impl Operation<'_> {
                 role: BUILDER,
                 lease_generation: Some(previous.generation),
                 artifact_event_id: None,
+                authority_lineage: None,
                 sequence,
                 request_id: &expiry_id,
                 grant: &evidence.grant,
@@ -384,6 +386,7 @@ impl Operation<'_> {
             role: BUILDER,
             lease_generation: Some(generation),
             artifact_event_id: None,
+            authority_lineage: None,
             sequence,
             request_id: &input.idempotency_key,
             grant: &evidence.grant,
@@ -436,6 +439,7 @@ impl Operation<'_> {
             role: BUILDER,
             lease_generation: Some(lease.generation),
             artifact_event_id: None,
+            authority_lineage: None,
             sequence: required_sequence(input.expected_sequence)?,
             request_id: &input.idempotency_key,
             grant: &evidence.grant,
@@ -513,6 +517,7 @@ impl Operation<'_> {
             role: BUILDER,
             lease_generation: Some(lease.generation),
             artifact_event_id: Some(&self.req.event_id),
+            authority_lineage: None,
             sequence: input.expected_sequence,
             request_id: &input.idempotency_key,
             grant: &evidence.grant,
@@ -590,9 +595,10 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        let lineage = self.claim_lineage(&grant.id)?;
         independent_of(
             &self.req.principal,
-            &self.claim_lineage(&grant.id)?,
+            &lineage,
             artifact["actor"].as_str().ok_or_else(Failure::internal)?,
             Some(stored_lineage(&artifact, "lineage")?),
         )?;
@@ -605,6 +611,7 @@ impl Operation<'_> {
             role: &role,
             lease_generation: None,
             artifact_event_id: Some(&input.artifact_event_id),
+            authority_lineage: Some(&lineage),
             sequence: input.expected_sequence,
             request_id: &input.idempotency_key,
             grant: &grant.id,
