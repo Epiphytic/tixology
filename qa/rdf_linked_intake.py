@@ -44,6 +44,8 @@ def fixture(cli, origin, directory):
         f"<{ROOT}> <{RELATION}> <urn:fixture:b> .",
         f"<{ROOT}> <{RELATION}> <https://fixture.invalid/no-network> .",
         f"<{ROOT}> <urn:fixture:title> \"root\" .",
+        '<urn:fixture:a> <urn:fixture:title> "a" .',
+        '<urn:fixture:b> <urn:fixture:title> "b" .',
     ])
     publish(PROJECT_SPEC, "linked-rules", [
         f"<urn:fixture:a> <{RELATION}> <urn:fixture:c> .",
