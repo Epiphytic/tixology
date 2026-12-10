@@ -331,12 +331,12 @@ tx:rdfNeighborhood a tx:Capability ;
         tx:rdfNeighborhoodChange,
         tx:rdfNeighborhoodReferenceReconciliation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood_partitions.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
     tx:partOf tx:rdfImports ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
@@ -382,10 +382,11 @@ tx:scopedRdfRetrieval a tx:Capability ;
         "The cursor identifies the query, caller scope and source snapshot. The service checks current read authority on each page. Start a new query if the cursor expires or the service cannot reproduce its visible result after a replacement or revocation." ;
     rdfs:seeAlso tx:externalRecordReferences,
         tx:immutableRdfRevisionIndex,
+        tx:linkedOntologyIntake,
         tx:scopedRdfRetrievalChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/99295da19e2da7dfb878cab9241759ed5d1f1b17/crates/domain/src/imports/rdf_neighborhood/retrieval.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2bf6c2b99c025d3264d16966b6d8b81435864b3/src/lib.rs> ;
     tx:partOf tx:rdfNeighborhood ;

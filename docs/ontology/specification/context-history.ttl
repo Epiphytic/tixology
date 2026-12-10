@@ -14,9 +14,9 @@ tx:currentOntologyIntake a tx:Capability ;
         tx:planDepthLimitedRdfRetrieval,
         tx:projectPurpose,
         tx:resumableRdfPublication ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/tasks.rs> ;
     tx:partOf tx:claimContext ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
 
@@ -40,22 +40,22 @@ tx:linkedOntologyIntake a tx:Capability ;
         tx:migrations,
         tx:rdfNeighborhood,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood_default_root.sql>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/stage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/task_revisions.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_neighborhood_default_root.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/task_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql> ;
     tx:partOf tx:currentOntologyIntake ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/bound_claim_next.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/codex_first_prompt.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/codex_first_prompt.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/rdf_linked_intake.py> .
 
 tx:exportHistory a tx:Capability ;
     rdfs:label "History limits independent of graph depth" ;
@@ -161,8 +161,8 @@ tx:claimContext a tx:Capability ;
         tx:delegateScopedSecretManagement,
         tx:linkedOntologyIntake,
         tx:proposeExternalRecordReferences ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;

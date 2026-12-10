@@ -52,18 +52,18 @@ tx:workflowRoleStartupIntake a tx:Capability ;
         tx:workflowRoleStartupIntakeChange,
         tx:workflowStatusRoleGuidanceChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#give-each-workflow-agent-its-next-tix-commands>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#give-a-scoped-role-its-next-tix-commands>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/review-apply.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_guidance.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_review_apply.py>,

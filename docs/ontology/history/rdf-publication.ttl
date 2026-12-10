@@ -1159,8 +1159,8 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/200> ;
     rdfs:label "Deliver linked project RDF at claim intake" ;
     rdfs:comment "D2 adds a negotiated indexed RDF view for a live claim. The effective work revision supplies the pinned assignment and rules. Legacy clients can still use the paginated RDF context.",
-        "The product revision 5e6e3dca610d0bda12ac9603b79c30ea4d72bd47 includes compatibility with the ordinary retrieval cursor from PR 198. Its base is the PR 198 merge 7471b324f99bb91180113eca35f0f8f3b9f1ba4d. The base includes schema 62 from PR 197.",
-        "The original signed D2 tix remains open. The Phase 3 dependency is separate." ;
+        "The product revision 99295da19e2da7dfb878cab9241759ed5d1f1b17 preserves the ordinary retrieval cursor behavior from PR 198. The branch starts at the PR 199 merge 8b29d019f3dc01faf58924a8d4eecec8030ffebb. This base also includes schema 62 from PR 197.",
+        "The original signed D2 tix remains open. The schema-aware intake work in tixology-q18 still requires Phase 3, tixology-49j, to publish and activate versioned schemas. Phase 3 requires Phase 2 scoped retrieval, tixology-epk." ;
     tx:affects tx:boundHostIntake,
         tx:claimContext,
         tx:claimResume,
@@ -1169,25 +1169,30 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
         tx:linkedOntologyIntake,
         tx:migrations,
         tx:rdfNeighborhood,
+        tx:scopedRdfRetrieval,
         tx:workflowRoleStartupIntake ;
-    tx:evidence commit:5e6e3dca610d0bda12ac9603b79c30ea4d72bd47,
-        commit:6218fa5b45310f8d209a70fa647fd4464b52f20b,
-        commit:89b52ca2f0c6159a95002e4ca1e517646e91fd5f,
+    tx:evidence commit:99295da19e2da7dfb878cab9241759ed5d1f1b17,
+        commit:0b15cfc86474dd512b91eba53209df89b131b789,
+        commit:85e58b9631386667a2e1599d7117fdc7ff2e46c9,
+        commit:8b29d019f3dc01faf58924a8d4eecec8030ffebb,
         commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
         commit:d279ba08e59f022cd25603305227498eb68438d7,
+        <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d2> ;
     tx:follows tx:freshTixIntakeChange,
+        tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:rdfNeighborhoodChange,
         tx:scopedRdfRetrievalChange,
         tx:workflowStagedWorkingReworkChange ;
     tx:verification "The integration handoff records 15 passing SQLite authority tests on an earlier schema 63 snapshot. The tests deny SQL reads of graph documents, archive documents and Turtle parts during a negotiated fresh claim. They also cover visible link limits, incomplete sources, and exact inline archive reads after replacement and deletion. One test recreates a source with the original version number and checks both vintages. The workerd fixture checks observable behavior without a SQL authorizer.",
         "The pre-Phase 2 signed run records native SQLite and local workerd on the actual schema 62 base and schema 63 candidate. Both hosts preserved the schema 62 inline pins through upgrade. The schema 62 host gave HTTP 500 after upgrade. The run checked this rewind guard. To rewind, restore the schema 62 backup with its corresponding host.",
         "The signed fixture checks older-host fallback, unnegotiated legacy reads, legacy Turtle parity with the source export, exact inline assignment vintages, staged replacement, heartbeat, cursor tampering and revocation. Both pre-Phase 2 hosts reported zero external requests. Both returned 16 entities on the first page of the 120-neighbor fixture.",
-        "Both pre-Phase 2 hosts reported four entities and SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. The fixture compares this result with tix neighborhood. It also checks the same digest on the last page of the original traversal after replacement. The final composition passed the same exact signed 62-to-63 checks on both hosts, with the same SHA-256 and zero external requests. The 120-neighbor traversal used 16 entries per page. Its measured median was 14.46 ms on native and 14.99 ms on workerd. Signed ordinary retrieval also passed the pinned Geas and the scoped Engineering and Legal fixtures on the composed hosts. SQLite passed all 15 linked-intake and all 19 neighborhood authority tests." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/bound_claim_next.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/codex_first_prompt.py>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/qa/rdf_linked_intake.py> ;
+        "Both pre-Phase 2 hosts reported four entities and SHA-256 cd72022d3cca00595dbdab615227334a475c89d4347b9cdb5346a33ddfc439e4. The fixture compares this result with tix neighborhood. It also checks the same digest on the last page of the original traversal after replacement. The reviewed product tree before the rebase passed the same signed 62-to-63 checks on both hosts. The digest and zero external requests matched the earlier result. The 120-neighbor traversal used 16 entries per page. Its measured median was 14.46 ms on native and 14.99 ms on workerd. Signed ordinary retrieval also passed the pinned Geas and the scoped Engineering and Legal fixtures on the composed hosts. SQLite passed all 15 linked-intake and all 19 neighborhood authority tests." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/codex_first_prompt.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/rdf_linked_intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/99295da19e2da7dfb878cab9241759ed5d1f1b17/qa/rdf_retrieval.py> ;
     tx:workItem "rdf-publication-d2" .
 
 tx:negotiateLinkedIntakeForLiveClaim a tx:Decision ;
@@ -1197,9 +1202,9 @@ tx:negotiateLinkedIntakeForLiveClaim a tx:Decision ;
         tx:claimContext,
         tx:claimResume,
         tx:linkedOntologyIntake ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/tasks.rs> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/tasks.rs> ;
     tx:recordedIn tx:linkedOntologyIntakeChange .
 
 tx:pinLinkedClaimInlineSourceVintages a tx:Decision ;
@@ -1208,9 +1213,9 @@ tx:pinLinkedClaimInlineSourceVintages a tx:Decision ;
     tx:affects tx:claimContext,
         tx:linkedOntologyIntake,
         tx:migrations ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql> ;
     tx:recordedIn tx:linkedOntologyIntakeChange .
 
 tx:reportLinkedClaimSourceLinkCoverage a tx:Decision ;
@@ -1218,17 +1223,19 @@ tx:reportLinkedClaimSourceLinkCoverage a tx:Decision ;
     rdfs:comment "Check both local endpoints before applying the 64-link limit. Report a gap for each visible source that exceeds the limit or has no ready index. Keep the direct assignment rules available." ;
     tx:affects tx:claimContext,
         tx:linkedOntologyIntake ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/tests/authority/rdf_linked_intake.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/migrations/0063_linked_claim_context.sql> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql> ;
     tx:recordedIn tx:linkedOntologyIntakeChange .
 
 tx:retainLinkedIntakeSourceRevisions a tx:Decision ;
     rdfs:label "Keep linked source revisions for the cursor lifetime" ;
-    rdfs:comment "Keep retired index revisions until their linked session pins expire. Check the live lease and current read access on each page. Compare the visible result with its original digest. Apply the original cursor deadline after heartbeat. Give linked sessions separate capacity from standalone D1 sessions." ;
+    rdfs:comment "Keep retired index revisions until their linked session pins expire. Check the live lease and current read access on each page. Compare the visible result with its original digest. Apply the original cursor deadline after heartbeat. Give linked sessions separate capacity from standalone D1 sessions. Keep the ordinary find, follow and explain cursor rules." ;
     tx:affects tx:linkedOntologyIntake,
-        tx:rdfNeighborhood ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_index.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/rdf_neighborhood.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/imports/stage.rs> ;
+        tx:rdfNeighborhood,
+        tx:scopedRdfRetrieval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/99295da19e2da7dfb878cab9241759ed5d1f1b17/crates/domain/src/imports/rdf_neighborhood/retrieval.rs> ;
     tx:recordedIn tx:linkedOntologyIntakeChange .

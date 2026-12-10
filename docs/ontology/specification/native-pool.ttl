@@ -15,10 +15,10 @@ tx:detachedReviewFeedbackIntake a tx:Capability ;
         tx:nativePoolAutomatedDetachedReviewFeedbackChange,
         tx:nativePoolDetachedSubmissionReview,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/crates/domain/src/context.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/6218fa5b45310f8d209a70fa647fd4464b52f20b/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_guidance.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
