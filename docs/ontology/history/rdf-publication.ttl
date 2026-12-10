@@ -807,8 +807,11 @@ tx:pinStagedRdfProposalRevisions a tx:Decision ;
 
 tx:history tx:includes tx:committedRdfSourceChecksumChange .
 
-tx:committedRdfSourceChecksumChange a tx:Change ;
-    rdfs:label "Attest committed RDF source transport checksums" ;
+tx:committedRdfSourceChecksumChange a tx:PullRequest ;
+    tx:number 179 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/179> ;
+    rdfs:label "feat(api): expose verified committed RDF checksums" ;
     rdfs:comment "Store server-verified part commitments against the committed source version. Provide a payload-free signed lookup, a verified exact-version part read and bounded backfill for retained revisions.",
         "Keep C3 approval and publication in the same transaction. A staged proposal captures the verified reference set for its new revision. Schema 57 can still approve an earlier pending proposal whose pin lacks that set. The resulting proof becomes available after bounded backfill." ;
     tx:affects tx:committedRdfSourceChecksum,
