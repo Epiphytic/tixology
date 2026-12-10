@@ -3039,7 +3039,9 @@ tx:history tx:includes tx:workflowLifecycleClaimPreviewConformanceChange .
 
 tx:workflowLifecycleClaimPreviewConformanceChange a tx:PullRequest ;
     tx:number 187 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:44754c139b3e34017aa4b3c45209c79db66ffe7e ;
+    tx:mergedAt "2026-12-10T01:58:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/187> ;
     rdfs:label "test(workflow): cover the shipped builder-claim preview" ;
     rdfs:comment "On the PR 186 merge commit, every_shipped_package_has_a_named_conformance_path found predetermined-tree-lifecycle-claim-preview in the shipped files but not in the coverage inventory.",
