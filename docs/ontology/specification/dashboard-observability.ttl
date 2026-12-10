@@ -5,12 +5,14 @@ tx:agentActivityDashboardQualification a tx:Capability ;
     rdfs:label "Agent activity dashboard qualification" ;
     rdfs:comment "Use separate scoped claims and worktrees to check Codex and Claude Code activity. Check the accepted comment, commit and file paths in the dashboard with a separate read-only viewer. Check that each file batch stays with its original claim generation when the worker changes tasks before the file timer expires. After service and collector restart, check that a pending batch is sent and that a replay returns its original cursor.",
         "Use disposable loopback SQLite to check command history from new Codex PTY launches. Check collection with the setting enabled and disabled. Check that a completed command remains after SIGKILL. After SQLite accepts a command batch, close the HTTP connection before the worker receives the response. Check that the outbox retries the pending batch and receives the original receipt. Check that replay preserves the event IDs.",
-        "In the same scoped worker signing session, complete the first tix and claim the second tix. Check that each launch receives only its current assignment marker. Check that the two tix retain separate event IDs, run IDs and claim generations. Use a separate viewer with read access to the first tix. In Chrome, check the latest command, redacted history, exit codes, mobile layout and HTTP 404 for the second tix." ;
+        "In the same scoped worker signing session, complete the first tix and claim the second tix. Check that each launch receives only its current assignment marker. Check that the two tix retain separate event IDs, run IDs and claim generations. Use a separate viewer with read access to the first tix. In Chrome, check the latest command, redacted history, exit codes, mobile layout and HTTP 404 for the second tix.",
+        "For scoped Dev qualification, create and assign each fixture and delegate its leaf grant in one signed handoff. Use one worker identity to produce evidence for both fixtures in sequence under distinct claim generations. Confirm completion for the exact first claim and revoke its grant before creating the second fixture. Preserve the assignment and record the signed status when cleanup leaves an interrupted fixture open." ;
     rdfs:seeAlso tx:agentActivityDashboardQualificationChange,
         tx:boundFileActivity,
         tx:boundGitActivity,
         tx:boundHostActivity,
         tx:boundCodexCommandActivity,
+        tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualification,
         tx:localAgentActivityDashboard,
@@ -20,7 +22,8 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/file_activity.py>,
-        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dev_command_history.py> ;
+        <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
@@ -29,25 +32,33 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard-command-qualification.md>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
 
 tx:dashboardLiveQualification a tx:Capability ;
     rdfs:label "Qualify dashboard command history and Codex startup on scoped Dev fixtures" ;
-    rdfs:comment "Use the loopback fixture by default. Select Dev explicitly to use two child tix under an authorized fixture parent in project tixology. Confirm that the operator cannot read either milestone tix. Confirm that the first leaf grant has non-root ancestry before creating the child tix. Record the full revision of the clean checkout in a private journal. Load the plugin from the PR 209 merge revision.",
-        "Use one worker public key with two successive leaf grants. Check each claim against its grant, tix, claim ID and generation. Require a different generation for the second tix. Check that initial Codex intake contains only the current assignment marker. Deny signed reads of the sibling tix.",
+    rdfs:comment "Use the loopback fixture by default. Select Dev explicitly to use two child tix under an authorized fixture parent in project tixology. Confirm that the operator cannot read either milestone tix. Confirm non-root ancestry from the reviewed parent grant receipt before the run. Record the full revision of the clean checkout in a private journal. Load the plugin from the PR 209 merge revision.",
+        "Use tix handoff - to send one signed request that creates a direct child, assigns it to the worker and delegates one non-delegable leaf grant for read and claim in the same transaction. Record the exact request before sending it. Verify the assignment and leaf grant in the receipt. Check grant ancestry before starting the worker.",
+        "In the signed loopback test, give a competing signer ordinary read and claim access to the parent branch. Check that the assigned child stays out of that signer's ready queue. Check that a direct claim by that signer returns HTTP 409.",
+        "Use one worker public key to produce command records for both fixtures. Check that the worker queue contains only the current fixture. Match each claim to its grant, tix, claim ID and generation. Match bound runtime context to the exact work revision and assignment. Require a different generation for the second tix. Check that initial Codex intake contains only the current assignment marker. During the second stage, confirm that the first fixture exists and deny the worker's signed reads of its history, latest command, enriched status, turns, context and intake.",
         "Check the exact Codex session and binding on each successful launch. Before retrying a pending Stop update, confirm the committed Stop effect and the current claim. Check that two exact replays give the same receipt and leave the signed turn history unchanged. Confirm that the tix remains claimed by the same worker with the same generation.",
         "Use a separate read-only identity to check the first tix. Compare its signed history, latest command and enriched status with the worker records. Deny reads of the sibling tix.",
-        "Revoke each fixture grant and confirm that access ends. Check that each worker tix returns to the open state. For recovery, require the exact journal revision. Use exact grant replay to confirm an uncertain grant write before revocation." ;
+        "Complete each fixture with the bound lease and the normal review and workflow checks. Require a signed completion record for the exact worker, claim generation and work revision. Revoke the fixture grant. Confirm that access ends. Record the signed status. Require completed status after revocation. Confirm completion and grant revocation for the first fixture before creating the second fixture.",
+        "For recovery, require the exact runner revision in the journal. Replay an uncertain handoff with the same request bytes and idempotency key. Verify the exact child and grant receipt before revocation. Use exact grant replay for an uncertain reader grant write. If the interrupted fixture remains open, preserve its worker assignment and record its open status. Require a matching completion record to count a fixture as completed." ;
     rdfs:seeAlso tx:boundHostIntake,
+        tx:dashboardAssignedFixturesChange,
         tx:dashboardLiveQualificationChange,
         tx:dashboardCommandHistoryDisplay,
         tx:taskCommandExecutionHistory ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dashboard_live_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dev_command_history.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_live_qualification.py> ;
     tx:partOf tx:agentActivityDashboardQualification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dashboard_live_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dev_command_history.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dev_command_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/dashboard_assigned_fixtures.py>,
+        <https://github.com/Epiphytic/tixology/blob/c260299f98d95b036cc3ef12b563955cddaa77fc/qa/test_dashboard_live_qualification.py> .
 
 tx:dashboardCommandHistoryDisplay a tx:Capability ;
     rdfs:label "Display completed command history for authorized tix" ;
