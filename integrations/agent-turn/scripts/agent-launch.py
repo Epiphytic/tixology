@@ -18,14 +18,21 @@ from intake import (
     CONTEXT, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
     require_startup, resume_target, save_payload,
 )
-from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready
+from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
 from worker_loop import serve
 
 
+START_GATE_FD = "TIXOLOGY_HOST_START_GATE_FD"
+
+
 def attached_host(binary, command):
+    if (gate := os.environ.pop(START_GATE_FD, None)) is not None:
+        with os.fdopen(int(gate), "rb") as authorization:
+            if authorization.read(1) != b"1":
+                return 1
     try:
         path = os.environ.get("TIXOLOGY_TURN_BINDING")
         binding = read_binding(Path(path)) if path else None
@@ -47,37 +54,61 @@ def attached_host(binary, command):
 
 
 def launch(binary, runner, command, env=None, *, activity_host=None, binding=None):
+    if binding is None:
+        return launch_host(binary, runner, command, env, activity_host, binding)
+
+    path = Path(env["TIXOLOGY_TURN_BINDING"])
+    if read_binding(path, activity=True) != binding:
+        raise ValueError("the launch binding changed after verified intake")
+    with lock_host(path):
+        if read_binding(path, activity=True) != binding:
+            raise ValueError("the launch binding changed after verified intake")
+        require_idle_host(path)
+        return launch_host(binary, runner, command, env, activity_host, binding)
+
+
+def launch_host(binary, runner, command, env, activity_host, binding):
     activity = None
     commands = None
     capture_stdout = False
     heartbeat = None
-    read_fd = write_fd = None
+    read_fd = write_fd = gate_read = gate_write = None
     if binding is not None:
         path = Path(env["TIXOLOGY_TURN_BINDING"])
-        if read_binding(path, activity=True) != binding:
-            raise ValueError("the launch binding changed after verified intake")
         activity = begin_host(binary, activity_host, binding, env)
         capture_stdout = activity is not None and capture_commands(activity_host, env)
+    child = None
     try:
+        fds = ()
         if binding is not None:
             heartbeat = LeaseHeartbeat(binary, env, binding)
             read_fd, write_fd = os.pipe()
-            env = {**env, ATTACHED_FD: str(write_fd)}
+            gate_read, gate_write = os.pipe()
+            env = {**env, ATTACHED_FD: str(write_fd), START_GATE_FD: str(gate_read)}
             env.pop("TIXOLOGY_LEASE_TOKEN", None)
-        fds = () if write_fd is None else (write_fd,)
+            fds = (write_fd, gate_read)
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
             env=env, pass_fds=fds, stdout=subprocess.PIPE if capture_stdout else None,
         )
+        if heartbeat is not None:
+            if not heartbeat.record("running", child.pid) or not heartbeat.host_identity:
+                raise ValueError("could not publish the running bound host receipt")
+            os.write(gate_write, b"1")
     except BaseException:
+        if child is not None:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
         if read_fd is not None:
             os.close(read_fd)
         if activity is not None:
             activity.finish(None)
         raise
     finally:
-        if write_fd is not None:
-            os.close(write_fd)
+        for descriptor in (write_fd, gate_read, gate_write):
+            if descriptor is not None:
+                os.close(descriptor)
 
     def forward(signum, _frame):
         if child.poll() is None:
@@ -96,7 +127,6 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         if heartbeat is None:
             status = child.wait()
         else:
-            heartbeat.record("running", child.pid)
             status = heartbeat.wait(child, read_fd)
     except BaseException:
         if child.poll() is None:
