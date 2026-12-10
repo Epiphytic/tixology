@@ -21,7 +21,9 @@ tx:rustFormattingGateRepairChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/b47312a76c2c5a9265018e09916734164e707804/Makefile> ;
     tx:follows tx:rdfNeighborhoodChange ;
     tx:number 190 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:928259c9c03a17d7018e8af04c2ad40e5b281715 ;
+    tx:mergedAt "2026-12-10T02:26:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/190> ;
     tx:verification "On b47312a76c2c5a9265018e09916734164e707804, cargo fmt --manifest-path MANIFEST -- --check failed for crates/domain/Cargo.toml and qa/Cargo.toml. On 940de0c79b0cfdb9673d00f11fd9b57c280f9ff2, the format check passed for all nine manifests in the Makefile.",
         "The same format checks on the retargeted tree before 4e61ebc9071fcf1a7354cd16bac23874d8df643a reported diffs in crates/cli/src/main.rs, crates/domain/src/lib.rs, crates/domain/tests/authority.rs and crates/native/src/store.rs. At that revision, all nine Makefile manifests passed." ;
