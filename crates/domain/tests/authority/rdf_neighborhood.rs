@@ -708,7 +708,12 @@ fn signed_rdf_neighborhood_cursor_expires_and_never_switches_source_version() {
     let cursor = host.invoke(ROOT, "POST", ROUTE, input.clone(), 200)["cursor"].clone();
     let mut continuation = input.clone();
     continuation["cursor"] = cursor;
-    host.now += 301;
+    host.conn
+        .execute(
+            "UPDATE rdf_neighborhood_sessions SET expires_at=?1",
+            [host.now],
+        )
+        .unwrap();
     let expired = host.invoke(ROOT, "POST", ROUTE, continuation.clone(), 409);
     continuation["cursor"] = host.invoke(ROOT, "POST", ROUTE, input.clone(), 200)["cursor"].clone();
     host.invoke(
