@@ -151,7 +151,7 @@ class WorkingRoleSchema(unittest.TestCase):
 
     def event(self, sequence, transition, start, end, event_id, *,
               actor="builder", grant=None, role="builder", generation=1,
-              artifact_event_id=None, recorded_at=2, request_id=None):
+              artifact_event_id=None, recorded_at=2, request_id=None, lineage=None):
         self.db.execute(
             "INSERT INTO workflow_working_role_events "
             "(task_id, sequence, digest, work_revision, transition, from_state, to_state, actor, "
@@ -160,7 +160,7 @@ class WorkingRoleSchema(unittest.TestCase):
             (sequence, DIGEST, BUILD + transition + "-transition", BUILD + start, BUILD + end,
              actor, "new-" + (grant or actor), event_id, request_id or event_id, "request-hash",
              BUILD + role if role else None, generation, artifact_event_id,
-             json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]) if role is None else None,
+             lineage if role else json.dumps([{"id": "new-" + (grant or actor), "recipient": actor}]),
              recorded_at),
         )
 
@@ -252,6 +252,14 @@ class WorkingRoleSchema(unittest.TestCase):
         self.event(7, "claim-ontology-review", "ontology-ready", "ontology-in-review",
                    "review-claim", actor="reviewer", role="ontology-reviewer",
                    artifact_event_id="commit", recorded_at=12)
+
+    def test_non_dispatch_events_cannot_claim_authority_lineage(self):
+        self.apply_working_migration()
+        self.claim()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.event(4, "start-build", "claimed", "in-progress", "start", recorded_at=4,
+                       lineage='[{"recipient":"builder"}]')
+        self.assertEqual(self.state(), BUILD + "claimed")
 
     def test_dispatch_receipt_carries_authority_lineage(self):
         self.apply_working_migration()
@@ -357,8 +365,9 @@ class WorkingRoleSchema(unittest.TestCase):
         def hold(recorded_at, lease_event_id="claim"):
             self.db.execute(
                 "INSERT INTO workflow_working_unconfirmed_holds "
-                "(task_id, event_id, role, generation, lease_event_id, work_revision, from_state, recorded_at) "
-                "VALUES ('new', 'hold', ?, 1, ?, 1, ?, ?)",
+                "(task_id, event_id, role, generation, lease_event_id, work_revision, from_state, "
+                "trigger_actor, trigger_event_id, recorded_at) "
+                "VALUES ('new', 'hold', ?, 1, ?, 1, ?, 'admin', 'trigger-event', ?)",
                 (BUILD + "builder", lease_event_id, BUILD + "in-progress", recorded_at),
             )
 

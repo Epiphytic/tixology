@@ -292,6 +292,7 @@ impl Operation<'_> {
                     } else if let Some(lease) = lease {
                         hints.insert("lease_event_id".into(), json!(lease.event_id));
                         hints.insert("lease_generation".into(), json!(lease.generation));
+                        hints.insert("lease_expires_at".into(), json!(lease.effective_expires_at));
                     }
                     return Ok(Some(hints));
                 }

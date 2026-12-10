@@ -18,7 +18,7 @@ from workflow_lifecycle_first_event import (
 from workflow_staged_builder_claim import CLAIM_DIGEST, claim_new_package, retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
 from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
-from signing import build_signer
+from signing import OPERATOR, build_signer
 
 PACKAGE = ROOT / "crates/workflow/packages" / WORKING_SOURCE_FILE
 
@@ -145,6 +145,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         assert status["workflow"]["state"] == BUILD + "builder-hold-unconfirmed"
         expired = json.loads(expired_raw)
         assert expired["actor"] == "system:staged-working-role-expiry"
+        assert expired["trigger_actor"] == OPERATOR
+        assert expired["trigger_event_id"] and expired["trigger_event_id"] != expired["event_id"]
         assert status["receipts"][-1]["event_id"] == expired["event_id"]
         assert status["receipts"][-1]["transition"] == BUILD + "in-progress-expire-working-role-transition"
         return status["workflow"]["state"], [event["transition"] for event in status["receipts"]]
@@ -239,6 +241,20 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                 review_hint = check_route(f"approve-{stage}", actor, attempt + "/reviews", sequence + 1)
                 assert review_hint["lease_event_id"] == review_lease["event_id"]
                 assert review_hint["lease_generation"] == review_lease["generation"]
+                assert review_hint["lease_expires_at"] == review_lease["expires_at"]
+            if renew:
+                renewal = {
+                    "idempotency_key": f"renew-{stage}", "workflow_digest": DIGEST,
+                    "expected_revision": revision, "expected_state": BUILD + active,
+                    "role": common["role"], "grant_id": common["review_grant_id"],
+                    "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
+                    "expected_expires_at": review_lease["expires_at"], "lease_seconds": 180,
+                }
+                renewed = send("POST", workflow + "/lease-renewals", renewal, actor=actor)
+                assert renewed["generation"] == review_lease["generation"]
+                if hints:
+                    review_hint = check_route(f"approve-{stage}", actor, attempt + "/reviews", sequence + 1)
+                    assert review_hint["lease_expires_at"] == renewed["expires_at"]
 
             review = {**common, "transition": BUILD + f"approve-{stage}-transition",
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,

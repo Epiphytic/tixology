@@ -114,6 +114,8 @@ CREATE TABLE workflow_working_unconfirmed_holds (
     lease_event_id TEXT NOT NULL REFERENCES workflow_working_role_leases(event_id),
     work_revision INTEGER NOT NULL,
     from_state TEXT NOT NULL,
+    trigger_actor TEXT NOT NULL CHECK (length(trigger_actor) > 0),
+    trigger_event_id TEXT NOT NULL UNIQUE CHECK (length(trigger_event_id) > 0),
     recorded_at INTEGER NOT NULL CHECK (recorded_at >= 0),
     PRIMARY KEY (task_id, event_id),
     FOREIGN KEY (task_id, role, generation) REFERENCES workflow_working_role_leases(task_id, role, generation),
@@ -342,6 +344,7 @@ OR NOT EXISTS (
     WHERE pin.task_id = NEW.task_id AND pin.digest = NEW.digest AND pin.state = NEW.from_state
       AND NEW.digest = 'e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91'
       AND work.effective_revision = NEW.work_revision
+      AND (edge.lease_rule = 'authority' OR NEW.authority_lineage IS NULL)
       AND (CASE edge.lease_rule
         WHEN 'authority' THEN NEW.lease_generation IS NULL AND (grant.actions & 32) = 32
           AND json_extract(NEW.authority_lineage, '$[0].recipient') = NEW.actor

@@ -24,9 +24,10 @@ impl Operation<'_> {
         Ok(self
             .query(
                 &format!(
-                    "SELECT {EVENT_FIELDS} FROM workflow_working_role_events event
+                    "SELECT {EVENT_FIELDS}, hold.trigger_actor, hold.trigger_event_id FROM workflow_working_role_events event
              JOIN workflow_working_role_leases lease ON lease.task_id = event.task_id
                 AND lease.role = event.lease_role AND lease.generation = event.lease_generation
+             JOIN workflow_working_unconfirmed_holds hold ON hold.task_id = event.task_id AND hold.event_id = event.event_id
              WHERE event.task_id = ?1 AND event.event_id = ?2 AND event.actor = ?3"
                 ),
                 &[json!(task), json!(id), json!(EXPIRY_ACTOR)],
@@ -111,10 +112,11 @@ impl Operation<'_> {
         )?;
         self.query(
             "INSERT INTO workflow_working_unconfirmed_holds
-             (task_id, event_id, role, generation, lease_event_id, work_revision, from_state, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (task_id, event_id, role, generation, lease_event_id, work_revision, from_state, trigger_actor, trigger_event_id, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             &[json!(id), json!(event_id), json!(role), json!(lease.generation), json!(lease.event_id),
-              json!(binding.revision), json!(input.expected_state), json!(self.now_micros)],
+              json!(binding.revision), json!(input.expected_state), json!(self.req.principal),
+              json!(self.req.event_id), json!(self.now_micros)],
         )?;
         self.persist_working(&binding, &event, EXPIRY_ACTOR, &event_id, &event_id)?;
         self.working_expiry_receipt(id, &event_id)?
