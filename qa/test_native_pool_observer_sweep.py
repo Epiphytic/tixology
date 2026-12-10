@@ -813,6 +813,8 @@ class RegisteredDetachedReservationTest(MonitorTestCase):
             [2000, 2060, 2120, 2180], [(2000, "claimed", 0, alerts)],
             capacity=obsolete, run_incident=True)
         self.assertEqual((launches, reasons), ([2060], [["role_process_exited operations-reviewer"]]))
+        prompt = (self.fixture / "incident-2060.log").read_text()
+        self.assertIn("preserve the reservation and its evidence", prompt)
         records = [json.loads(line) for line in
                    (self.fixture / "supervision.ndjson").read_text().splitlines()]
         self.assertEqual([row["alerts"] for row in records], [[
