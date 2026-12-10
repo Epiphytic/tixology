@@ -187,6 +187,15 @@ def _parse_module(raw, budget):
     return _Module(text, graph, tuple(parser.spans))
 
 
+def checked_committed_graph(raw: bytes) -> Graph:
+    """Parse a signed publication using the same budgets as module patches."""
+    if len(raw) > MAX_RAW_BYTES or raw.count(b"\n") > MAX_SOURCE_LINES:
+        raise ValueError("committed RDF payload exceeds the repository source limits")
+    graph = _parse_module(raw, _Budget()).triples
+    _remote_units(graph)
+    return graph
+
+
 def _validate_modules(family, modules):
     if len(modules) > MAX_MODULES:
         raise ValueError("ontology exceeds the module count limit")

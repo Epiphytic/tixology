@@ -103,7 +103,7 @@ def snapshot_records(source, export):
     return manifest, direct
 
 
-def reconstruct(source, manifest, export):
+def decode_history_manifest(source, manifest):
     triples = list(history_graph(manifest))
     if len(triples) != 1 or triples[0][:2] != (MANIFEST, DESCRIPTOR):
         raise ValueError("invalid history manifest")
@@ -122,6 +122,11 @@ def reconstruct(source, manifest, export):
             or sum(count for _, count in shards) != total):
         raise ValueError("invalid history manifest descriptor")
 
+    return total, graph_sha, shards
+
+
+def reconstruct(source, manifest, export, *, parse=history_graph):
+    total, graph_sha, shards = decode_history_manifest(source, manifest)
     complete = Graph()
     verified = {}
     for index, (sha, count) in enumerate(shards):
@@ -129,7 +134,7 @@ def reconstruct(source, manifest, export):
             read = export(shard_source(sha))
             if read is None:
                 raise ValueError("history snapshot incomplete for this identity: missing shard")
-            graph = history_graph(read)
+            graph = parse(read)
             if not graph or digest(canonical_graph_bytes(graph)) != sha:
                 raise ValueError("history snapshot incomplete for this identity: shard digest mismatch")
             verified[sha] = graph
