@@ -317,7 +317,8 @@ tx:rdfNeighborhood a tx:Capability ;
     rdfs:seeAlso tx:immutableRdfRevisionIndex,
         tx:committedRdfSourceChecksum,
         tx:externalRecordReferences,
-        tx:rdfNeighborhoodChange ;
+        tx:rdfNeighborhoodChange,
+        tx:rdfNeighborhoodReferenceReconciliation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,
