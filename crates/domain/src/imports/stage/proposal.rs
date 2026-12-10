@@ -18,6 +18,7 @@ struct Pin {
     after_revision: String,
     manifest: String,
     references_by_id: String,
+    checksum_references: Option<String>,
     links: String,
 }
 
@@ -126,7 +127,7 @@ impl Operation<'_> {
             Some(expires),
         )?;
         self.query(
-            "INSERT INTO rdf_proposal_revisions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO rdf_proposal_revisions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             &[
                 proposal["id"].clone(),
                 json!(stage.destination),
@@ -138,6 +139,7 @@ impl Operation<'_> {
                 json!(references),
                 json!(json!(validation.links).to_string()),
                 json!(bytes),
+                json!(json!(validation.references[0]).to_string()),
             ],
         )?;
         self.query(
@@ -196,6 +198,12 @@ impl Operation<'_> {
             None,
         )?;
         let version = self.import_version(&pin.destination, &pin.source)?;
+        let checksum_references = pin
+            .checksum_references
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| Failure::internal())?;
         self.archive_rdf_publication(
             version,
             Publication {
@@ -206,6 +214,7 @@ impl Operation<'_> {
                 index_stage: None,
                 payload: None,
                 links: &links,
+                checksum_references: checksum_references.as_ref(),
             },
         )?;
         Ok(json!({"destination":pin.destination,"source":pin.source,"version":version}))
