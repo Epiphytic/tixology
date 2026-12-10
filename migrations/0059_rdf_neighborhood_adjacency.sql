@@ -64,21 +64,6 @@ BEGIN
     SELECT RAISE(ABORT, 'invalid RDF adjacency partition');
 END;
 
-CREATE TRIGGER rdf_neighborhood_partition_capacity
-BEFORE INSERT ON rdf_neighborhood_degree
-WHEN NOT EXISTS (
-    SELECT 1 FROM rdf_neighborhood_degree
-    WHERE revision=NEW.revision AND direction=NEW.direction
-        AND entity=NEW.entity AND partition=NEW.partition
-) AND EXISTS (
-    SELECT 1 FROM rdf_neighborhood_degree
-    WHERE revision=NEW.revision AND direction=NEW.direction AND entity=NEW.entity
-    LIMIT 1 OFFSET 1023
-)
-BEGIN
-    SELECT RAISE(ABORT, 'RDF adjacency partition capacity');
-END;
-
 CREATE TRIGGER rdf_neighborhood_count_assertion
 AFTER UPDATE OF neighborhood_partition ON rdf_assertions
 WHEN OLD.neighborhood_partition IS NULL AND NEW.neighborhood_partition IS NOT NULL

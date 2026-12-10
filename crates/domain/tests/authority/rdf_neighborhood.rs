@@ -299,6 +299,48 @@ fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
 }
 
 #[test]
+fn adjacency_sidecar_never_charges_hidden_partition_count_to_an_authorized_write() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+    host.conn
+        .execute_batch(
+            "INSERT INTO rdf_index_revisions(id,destination,source)
+             VALUES('source','/spec/repository/','module');
+             WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<1025)
+             INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count)
+             SELECT id,'source',printf('hidden-%d',id),1 FROM n;
+             INSERT INTO rdf_neighborhood_requirements
+             SELECT id,'hidden' FROM rdf_neighborhood_partitions;
+             INSERT INTO rdf_assertions(revision,subject,predicate,object)
+             SELECT 'source','<urn:root>','urn:link',printf('<urn:neighbor:%04d>',id)
+             FROM rdf_neighborhood_partitions WHERE id<1025;
+             UPDATE rdf_assertions
+             SET neighborhood_partition=CAST(substr(object,15,4) AS INTEGER);
+             INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count)
+             VALUES(1026,'source','public',0);
+             INSERT INTO rdf_assertions(revision,subject,predicate,object)
+             VALUES('source','<urn:root>','urn:link','<urn:visible>');
+             UPDATE rdf_assertions SET neighborhood_partition=1026 WHERE object='<urn:visible>';",
+        )
+        .unwrap();
+    let count: i64 = host
+        .conn
+        .query_row(
+            "SELECT degree FROM rdf_neighborhood_degree
+             WHERE revision='source' AND direction=0 AND entity='<urn:root>' AND partition=1026",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn neighborhood_partition_page_excludes_hidden_metadata_without_reading_assertions() {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     use std::sync::Arc;
