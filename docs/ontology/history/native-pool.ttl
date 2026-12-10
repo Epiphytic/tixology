@@ -3,6 +3,49 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:nativePoolDetachedReservationWakeChange .
+
+tx:nativePoolDetachedReservationWakeChange a tx:Change ;
+    tx:state "pending" ;
+    rdfs:label "Recognize detached reassignment reservations during periodic supervision" ;
+    rdfs:comment "The product commit is 259875caf68f2cd45b7d452602a11b87028a7a45. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. This entry also records the updates to both repository ontology graphs.",
+        "The installed observer and sentry checked coordinator-reservation.json and missed detached-reassignment-reservation.json. The guardian already checked both. The 07:08 UTC wake and 07:09 UTC snapshot showed a Slot 3 role exit and missing supervisor during reserved recovery. The observer repeated the exit alert at 07:37:55, 07:39:38 and 08:38:52 UTC on December 10, 2026. The old Slot 3 receipt was terminal. The paired Slot 6 attempt stopped before intake. The matching reservations and one-use admission stayed under custody.",
+        "The 10:31 UTC operations page had three pending proposals for the existing incident. The proposals record alert evidence and request independent review. They give no authority to retry a launch or change a reservation. The executor authentication prerequisite in signed incident turn 2262 still applies.",
+        "The registered observer and sentry now use the detached marker to report unknown capacity and replace false slot alerts with detached_reassignment_reservation_unresolved. The marker check does not read its contents. An invalid file or a dangling symbolic link still prevents capacity credit. A second check after role or process evidence catches a marker that appeared during the sweep. The diagnostic includes physical Slot 6 without adding builder capacity or a builder role. The sentry can still act on an unrelated alert.",
+        "The live runtime has not yet been upgraded. The 10:27:16 UTC live check was unresolved. It gave zero productive builders, a shortfall of five and zero visible ready tix. Slot 3 scope was unverified. The signed project summary had 43 remaining tix. Operations and tix role queues had pending work." ;
+    tx:affects tx:nativePoolObserverSweepRollback,
+        tx:observeNativeDetachedReservation,
+        tx:observeScopedNativeQueueEligibility,
+        tx:observeSignedNativeSlotCapacity,
+        tx:repositoryOntologies ;
+    tx:evidence commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2252>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2261> ;
+    tx:follows tx:nativePoolDetachedReassignmentFenceRecheckChange,
+        tx:nativePoolHeldProviderExecutorAdmissionChange,
+        tx:nativePoolSignedSweepChange ;
+    tx:verification "The private log reserved-slot-observer-wake.jsonl has SHA-256 2ab4572c7a2a32c3dfbccaed2a5d2b2e41d271dc97ad31ea2047e62604afc781. It records failing regressions for false process exits, generic restart and queue wakes, and a marker that appeared during a later slot process check. The final independent review reported no blockers.",
+        "The private operations readback 1031-operations-pending.json has SHA-256 f2b576de52bd22ed0487eed5a6e6587e7c9367f23f52e1e3b39cc95128210543. The pending proposal IDs are afc1e49af0f7495375ac46809cfb34b692dd7d054a4bf93fbba390464d789b25, f649316ebc30a51e55d3f26d454daef3294991a887a4092feb6c9fec144f5eb5 and f5c39d96df9532002a539fe5eb2eab1d198dc6ca0c023cd5f48706f0ed3606ca. The private live check 1027-live-pool-check.json has SHA-256 434dca82f76377205b3b8e289b09db33a2fa39efe547f51c3e5ebcaa81a7b6a9.",
+        "All 43 targeted local tests passed on disposable source copies. The sweep suite passed 33, the installer suite passed seven, and the layout suite passed three. The runs used both legacy and registered monitor layouts and the installed roster upgrade. The related slot capacity, builder roster and detached reassignment run had 33 passes and 13 skips.",
+        "The installed roster fixture used install --previous-patch with the exact roster patch from 7d08dff3a5f375f6ee10851327de83ad3189d9aa. It ran the upgraded observer and sentry on disposable copies. It used rollback --backup with the path returned by install. It compared the bytes and modes of observe.py, sentry.py, observer_sweep.py, health_signals.py and slot_capacity.py with the pre-upgrade copies. It also verified that reservation bytes and the dangling symbolic link target matched their values before rollback." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_builder_roster.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py> ;
+    tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
+
+tx:checkDetachedReservationBeforeNativeWake a tx:Decision ;
+    rdfs:label "Use the local reservation marker before classifying a wake" ;
+    rdfs:comment "Check the marker before using ordinary slot evidence. Keep a marker found in the current sweep and check again after collecting process evidence. Report the reservation to the coordinator. Exclude these diagnostics from generic wake reasons." ;
+    tx:affects tx:observeNativeDetachedReservation,
+        tx:observeSignedNativeSlotCapacity ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
+    tx:recordedIn tx:nativePoolDetachedReservationWakeChange .
+
 tx:history tx:includes tx:hourlyPendingRoleQueueEvidenceChange .
 
 tx:hourlyPendingRoleQueueEvidenceChange a tx:PullRequest ;

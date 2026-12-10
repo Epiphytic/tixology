@@ -504,14 +504,17 @@ tx:nativePoolObserverSweepRollback a tx:Capability ;
     rdfs:label "Check the source files before a native observer sweep rollback" ;
     rdfs:comment "Before rollback, the installer checks the backup receipt and compares the source files with the recorded state. A missing receipt or a state mismatch gives an error. The installer leaves the source files in place. Reverse later changes with their own rollback procedures in reverse installation sequence. Then run the sweep rollback again.",
         "During installation the two monitor sources must match exactly one supported legacy or registered-roster patch. An unrecognized combination fails before the live files are replaced.",
+        "To upgrade an installed roster sweep, run install with --previous-patch and the exact installed patch. The installer reverses that patch in staging. Keep the backup path that install returns. To restore the immediate prior installation, run rollback with --backup and that path. The restore keeps the previous source bytes and file modes.",
         "The installer saves a copy of the source files. It checks the new files in a staging directory before it replaces the source files. The backup receipt records file digests, modes and helper presence before and after replacement." ;
-    rdfs:seeAlso tx:nativePoolSignedSweepChange,
+    rdfs:seeAlso tx:nativePoolDetachedReservationWakeChange,
+        tx:nativePoolSignedSweepChange,
         tx:observeSignedNativeSlotCapacity ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py> ;
     tx:partOf tx:observeNativePoolSignedReads ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> .
 
 tx:nativePoolRetainedStructuredReviewAdmission a tx:Capability ;
     rdfs:label "Route one retained structured submission to independent review" ;
@@ -675,9 +678,10 @@ tx:observeNativePoolSignedReads a tx:Capability ;
 tx:observeScopedNativeQueueEligibility a tx:Capability ;
     rdfs:label "Check scoped eligibility before a native queue wake" ;
     rdfs:comment "A queue alert requires an open tix with an observed open age of at least three minutes. The tix ID must appear in a signed ready page for a slot with verified idle capacity. Follow the ready cursor as necessary.",
-        "Missing eligibility or capacity clears the pending queue alert. If the snapshot changes during a check, the sentry checks the replacement before it uses the result. Periodic process and lease monitoring continues.",
+        "Missing eligibility or capacity clears the pending queue alert. If the snapshot changes during a check, the sentry checks the replacement before it uses the result. On the registered roster, a detached reassignment reservation excludes that slot from the idle samples. Periodic process and lease monitoring continues.",
         "The sentry checks eligibility again with each slot signer. A queue wake requires two distinct open status samples. The sentry checks these samples at least 60 seconds apart. Each check requires a current signed ready result from an idle sample no more than 60 seconds old." ;
-    rdfs:seeAlso tx:observeNativeBoundHostLiveness,
+    rdfs:seeAlso tx:observeNativeDetachedReservation,
+        tx:observeNativeBoundHostLiveness,
         tx:observeNativePoolSignedReads,
         tx:scopedNativeQueueEligibilityChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor.patch>,
@@ -901,6 +905,7 @@ tx:observeSignedNativeSlotCapacity a tx:Capability ;
     rdfs:comment "A current claim wait needs signed completion or an exact signed release for the preceding claim to show idle capacity. A release can show idle capacity when the tix is open, awaiting review, in review, held or accepted. Compare local evidence before and after the signed read to detect a slot change.",
         "A reservation that disappears during observation gives no idle capacity if the canonical broker is absent.",
         "For a slot with a coordinator reservation, use evidence from the reserved checkout to find if the slot is occupied.",
+        "On the registered roster, a detached reassignment reservation gives unknown capacity. The observer and sentry report the reservation for the coordinator and continue periodic checks.",
         "Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.",
         "The operator patch checks each native slot in the configured roster with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.",
         "The periodic observation also checks for signed read outages for each tix and read operation." ;
@@ -909,6 +914,7 @@ tx:observeSignedNativeSlotCapacity a tx:Capability ;
         tx:nativePoolObserverSweepRollback,
         tx:observeCoordinatorReservedNativeSlot,
         tx:observeNativeBoundHostLiveness,
+        tx:observeNativeDetachedReservation,
         tx:observeNativePoolSignedReads,
         tx:observeScopedNativeQueueEligibility,
         tx:signedNativeSlotCapacityChange ;
@@ -917,7 +923,23 @@ tx:observeSignedNativeSlotCapacity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py> ;
     tx:partOf tx:observeScopedBuildActivity ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py> .
+
+tx:observeNativeDetachedReservation a tx:Capability ;
+    rdfs:label "Identify a detached reassignment reservation during periodic supervision" ;
+    rdfs:comment "On the registered roster, the observer and sentry check for detached-reassignment-reservation.json without reading its contents or following a symbolic link at that path. An absent marker permits ordinary checks. A malformed file, a dangling symbolic link or another error during the marker check gives unknown capacity.",
+        "A reserved builder supplies no idle or occupied capacity. For a slot found during the initial check, skip its normal capacity probe. Keep any reservation found earlier in the same observation. The observer checks for new reservations after it collects role evidence and before it publishes the snapshot. With a fresh snapshot, the sentry checks again after it collects process evidence and before it uses queue capacity or classifies wake reasons.",
+        "Report detached_reassignment_reservation_unresolved and the marker name. The report can include a numbered slot outside the builder roster. On the five-slot roster, report a reservation in physical Slot 6 without adding a builder capacity or builder role row.",
+        "The diagnostic does not start an investigation. Suppress the reserved slot's role exit, missing supervisor, bound host exit, host silence and old slot lease expiry alerts. Continue to check unrelated roles and tix, including tix lease expiry. The coordinator keeps custody and launch authority." ;
+    rdfs:seeAlso tx:nativePoolDetachedReservationWakeChange,
+        tx:observeScopedNativeQueueEligibility,
+        tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
+    tx:partOf tx:observeSignedNativeSlotCapacity ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> .
 
 tx:recoverExpiredReassignedNativeCheckout a tx:Capability ;
     rdfs:label "Recover a native checkout after claim expiry and reassignment" ;
