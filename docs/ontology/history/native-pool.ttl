@@ -2386,11 +2386,11 @@ tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:PullRequest ;
     tx:number 199 ;
     tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/199> ;
-    rdfs:label "Record the Slot 3 idle recovery disposition" ;
+    rdfs:label "docs(native-pool): record Slot 3 terminal idle recovery" ;
     rdfs:comment "The predecessor release named an ancestor of the clean registered checkout. The detached release check requires the same commit. A later signed status read showed completion of the predecessor tix.",
         "On December 10, 2026, the guardian used the signed terminal status to settle the predecessor before the idle reconnect. The 02:46 UTC monitor reported Slot 3 idle and a separate coordinator reservation for Slot 2.",
-        "The coordinator's private recovery record shows that Slot 3 later resumed M2 after the coordinator restored the signed QA artifact from the preceding phase.",
-        "The PR 199 candidate applies the Slot 3 recovery document from signed native Slot 1 artifact 56db27a42c79ef4934ea55011aa27009fef69ada to the PR 198 merge." ;
+        "The coordinator's private recovery record shows that Slot 3 later resumed M2 after the coordinator restored the exact signed previous checkout artifact.",
+        "The PR 199 candidate applies the Slot 3 recovery document from Slot 1 artifact bound by the signed native handoff 56db27a42c79ef4934ea55011aa27009fef69ada to the PR 198 merge." ;
     tx:affects tx:nativePoolRolloverReleaseReceipt,
         tx:observeCoordinatorReservedNativeSlot,
         tx:repositoryOntologies ;
