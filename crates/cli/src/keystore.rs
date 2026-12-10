@@ -76,6 +76,16 @@ pub(crate) fn find(
 ) -> Result<Option<Zeroizing<String>>, CliError> {
     require_native()?;
     let name = profile_name(name)?;
+    #[cfg(test)]
+    if keychain.is_none()
+        && let Some(path) = fixture_worker_path(name)
+    {
+        return match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(Zeroizing::new(hex::encode(Zeroizing::new(bytes))))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failure(error)),
+        };
+    }
     let stored = match keychain {
         None => native::load(name),
         Some(path) => {
@@ -155,6 +165,20 @@ fn store(
     public: String,
     keychain: Option<&Path>,
 ) -> Result<String, CliError> {
+    #[cfg(test)]
+    if keychain.is_none()
+        && let Some(path) = fixture_worker_path(name)
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .and_then(|mut file| file.write_all(secret.as_ref()))
+            .map_err(failure)?;
+        return Ok(public);
+    }
     match keychain {
         None => native::create(name, secret),
         Some(path) => {
@@ -171,6 +195,11 @@ fn store(
     }
     .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
     Ok(public)
+}
+
+#[cfg(test)]
+fn fixture_worker_path(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("TIX_TEST_WORKER_STORE").map(|path| Path::new(&path).join(name))
 }
 
 // The colon prefix is outside the profile-name alphabet, so lease entries
@@ -279,6 +308,10 @@ pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError>
     if let Some(secret) = find(profile, None)? {
         if public_key(&secret).map_err(input_error)? != pinned {
             return Err(input_error("refusing to remove a replaced worker identity"));
+        }
+        #[cfg(test)]
+        if let Some(path) = fixture_worker_path(profile) {
+            return std::fs::remove_file(path).map_err(failure);
         }
         native::delete(profile).map_err(failure)?;
     }

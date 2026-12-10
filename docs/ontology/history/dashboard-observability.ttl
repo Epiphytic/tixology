@@ -5,13 +5,54 @@
 
 tx:history tx:includes tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
-        tx:dashboardLiveQualificationChange .
+        tx:dashboardLiveQualificationChange,
+        tx:dashboardStandaloneReaderQualificationChange .
+
+tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
+    rdfs:label "test(dashboard): qualify the standalone scoped Dev reader" ;
+    rdfs:comment "Draft PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is 1a665d40db0bf6954083353109d99e8c7914ad99. This entry also records the edits to both repository ontology graphs.",
+        "The loopback test uses the real CLI dashboard command and a disposable native SQLite service. The test executable uses a temporary key store in place of the OS credential store. The test checks the public lifecycle record and the two nondelegable read grants for the standalone reader.",
+        "The standalone Dev run remains pending. It requires separately authorized grants and an isolated native credential store. The managed detached handoff and a real post-commit disconnect on Dev also remain pending." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:dashboardCommandHistoryDisplay,
+        tx:dashboardLiveQualification,
+        tx:localAgentActivityDashboard,
+        tx:repositoryOntologies,
+        tx:workerCredentialLifecycle ;
+    tx:evidence commit:6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d,
+        commit:ba7e738049f4475d12718b5afad1971198830c48,
+        commit:1a665d40db0bf6954083353109d99e8c7914ad99,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_standalone.py> ;
+    tx:follows tx:dashboardAssignedFixturesChange,
+        tx:dashboardCommandHistoryQualificationChange ;
+    tx:number 226 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/226> ;
+    tx:verification "The receipt checker accepted the completed Dev receipt from PR 220 with five command records for the first tix and one for the second.",
+        "Line 130 of dashboard-standalone-fixture.jsonl records 35 passing tests in 4.554 seconds. The run used pending changes on base 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d. The SHA-256 of the log is af3406da3883e1916be8d3560448ddb0d03b873066d739412ac433e0161d3729.",
+        "Chrome on loopback matched the latest command and the ordered history to the receipt. It matched redacted command text, exit codes and completion times in the API. It matched command text and exit codes in the display. It showed five commands for the first tix and one for the second. The phase and detail times were 108 and 171 ms for the first tix and 110 and 134 ms for the second. Both dashboard roots returned HTTP 404 for the sibling tix. The test rejected an altered exit code.",
+        "The separate dashboard-226-exact-qa.jsonl run built the CLI and SQLite host from candidate fd08e6e0908acf4210bb69fba766d30c2de5a5aa. All 35 dashboard tests passed. Standalone Chrome on signed loopback reproduced five and one redacted records and sibling HTTP 404 from both readers. The existing browser fixture also passed on those binaries.",
+        "The loopback test denied a signed read outside both granted paths. It revoked both reader grants and denied signed reads of both fixture tix while the reader key remained available. After the dashboard processes stopped, credentials gc removed the reader lifecycle entry and its key from the temporary store." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/crates/cli/src/dashboard/native_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py> ;
+    tx:workItem "dashboard-command-history-qualification" .
+
+tx:usePrivateStandaloneDashboardLaunch a tx:Decision ;
+    rdfs:label "Use a private launch channel for standalone dashboard qualification" ;
+    rdfs:comment "Use the two completed tix and the exact command records from the signed Dev receipt. Give the standalone reader a separate read grant for each tix. Send each single-use loopback URL to disposable headless Chrome through private pipes. Keep only the command counts, sibling HTTP status and timings in the browser summary. Keep the reader key available until the signed denial checks finish after revocation." ;
+    tx:affects tx:dashboardLiveQualification,
+        tx:localAgentActivityDashboard ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_standalone.py> ;
+    tx:recordedIn tx:dashboardStandaloneReaderQualificationChange .
 
 tx:dashboardAssignedFixturesChange a tx:PullRequest ;
     rdfs:label "test(dashboard): atomically assign and settle Dev fixtures" ;
     rdfs:comment "PR 220 has product revision f7d5631aa22da5de18e1ceb544673883c9479e44 on base b9afb66137a609f94de0faf427879df06d2fc6de. The runner uses one signed handoff to create each direct child, assign it to the producer, and delegate its leaf grant. The same producer works on the two fixtures in sequence with different claim generations.",
         "The runner checks the bound runtime context and current claim before it starts Codex. It checks the signed completion record for the exact revision, producer, and generation. It revokes each worker grant and records the signed fixture status before it creates the next fixture.",
-        "Dev execution, standalone dashboard credential checks, a real post-commit Dev transport disconnect, and managed detached handoff remain pending. Keep both milestone tix open until the operator reviews the live evidence." ;
+        "The scoped Dev runner finished both fixtures. The standalone Dev dashboard, a real post-commit Dev transport disconnect and managed detached handoff remain pending. Keep both milestone tix open until the operator reviews the live evidence." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardLiveQualification,
         tx:repositoryOntologies ;
@@ -28,7 +69,8 @@ tx:dashboardAssignedFixturesChange a tx:PullRequest ;
     tx:verification "The reported local qualification passed 32 staged operator tests, 33 domain tests, and two graph tests. The staged tests check the exact journal revision, bound context, Stop replay, and completion under the recorded claim. After loss of a completion reply, the runner reads the signed record for that revision.",
         "A signed SQLite run reproduced the exposure of unassigned work in the PR 217 runner. With the PR 220 runner, an ordinary signer with read and claim authority on the parent can read the child's open status. Its ready queue omits the assigned child. A direct claim returns HTTP 409. Signed context and intake checks use an independently claimed sibling.",
         "The signed SQLite fixture verifies three exact handoff replays, including one after loss of a committed receipt. It rejects a changed request under the same key. Both normal fixtures remain completed after grant revocation. SQLite records four handoffs, four handoff grants, no remaining leases, and three completions including the independent control. The interrupted fixture remains open and assigned after its grant is revoked. It has no completion.",
-        "The reported qualification also passed the pinned local Codex and Chrome matrix on disposable SQLite. The matrix checks the enabled, disabled, SIGKILL, reconnect, and second-tix cases, exact command receipt recovery after response loss, and scoped browser reads." ;
+        "The reported qualification also passed the pinned local Codex and Chrome matrix on disposable SQLite. The matrix checks the enabled, disabled, SIGKILL, reconnect, and second-tix cases, exact command receipt recovery after response loss, and scoped browser reads.",
+        "The recorded signed Dev run dec10de4f0b87 used runner revision 890eb068ae10728e3e9e739b630db9187ffbb077. The same worker completed both tix under different claim generations. Each signed completion witness matched the worker, claim generation and revision. The first tix had five command records. The second tix had one. The scoped reader saw five records on the first tix and received three sibling read denials. The receipt records retirement of both worker grants and the scoped reader grant. The SHA-256 of fixture.json is bfef935666a916ff69490db8bcdd4ea40416201a82ff96866c95c5818485b3de." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/test_dashboard_live_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/tests/repository_ontology.rs>,
@@ -50,7 +92,7 @@ tx:dashboardLiveQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): stage the scoped Dev qualification operator" ;
     rdfs:comment "PR 217 staged a Dev operator for dashboard command history and B2 Codex startup. It adds the operator procedure, runner and staged tests. It also updates both repository ontology graphs.",
         "The runner uses native profiles and a private journal. It limits changes to two child tix and their fixture grants. It pins the plugin to merged PR 209 and ties recovery to the exact runner revision.",
-        "Keep the two milestone tix open until the operator reviews live evidence. Actual Dev runner execution and standalone dashboard credential checks are pending. Managed detached handoff and a real post-commit Dev transport disconnect are also pending." ;
+        "At the PR 217 merge, Dev runner execution and standalone dashboard credential checks were pending. PR 220 records the later scoped Dev runner result. Managed detached handoff and a real post-commit Dev transport disconnect remain pending." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardLiveQualification,
         tx:repositoryOntologies ;
@@ -105,7 +147,7 @@ tx:dashboardCommandHistoryQualificationChange a tx:PullRequest ;
         "The relay discarded three HTTP responses after commit. The outbox recovered the original receipt in 125 ms without duplicate event IDs. Tests with the socket close disabled or with records from the wrong tix failed as expected.",
         "Chrome showed the latest command and all nine redacted command records with their exit codes. It passed the mobile layout check. A dashboard request for the second tix returned HTTP 404. The matrix and Chrome check passed in 64.010 s with offline builds and in 32.688 s with prebuilt binaries. The repeat recovered the receipt in 122 ms.",
         "The regression checks passed 11 Python command activity tests, 21 Rust dashboard unit tests, eight native SQLite dashboard command tests and the existing Chrome dashboard fixture.",
-        "Live Dev qualification remains open for native credential access by the standalone dashboard. The same managed native worker must still run on two authorized Dev tix. A transport interruption and recovery must still be checked on the deployed service." ;
+        "At the PR 209 merge, the standalone dashboard still required live Dev credential checks. PR 220 records the later scoped Dev runner result with an attached launcher. Managed worker handoff and a post-commit disconnect still require live Dev checks." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/crates/cli/src/dashboard/native_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard_browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py> ;

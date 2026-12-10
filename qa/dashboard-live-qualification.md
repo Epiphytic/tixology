@@ -169,13 +169,102 @@ the service's existing review and workflow checks. Reconcile a receipt
 mismatch, a missing runner revision, or an expired request before you retry.
 Preserve the journal and its lock file until the evidence review is complete.
 
-## Pending Dev checks
+## Qualify the standalone dashboard on loopback
 
-The tested Chrome adapter in #209 uses loopback and a synthetic key. The
-standalone dashboard requires an independently provisioned task-read
-identity with matching native lifecycle metadata, or a dedicated OIDC
-reader. The Dev runner checks the signed read projections. It does not start
-Chrome or open the normal browser profile on Dev.
+Use Node.js 22 or later and Chrome. Build both binaries from this checkout.
+Use a disposable Cargo target directory. Set `TIX_QA_STANDALONE_TEST` to
+the executable path printed by Cargo. Set `TIX_QA_STANDALONE_NATIVE` to
+the native service executable path. Export both variables before the Python
+command.
+
+```sh
+cargo build --locked --manifest-path crates/native/Cargo.toml --bin tixology-native
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology --no-run
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_dashboard_standalone.py
+```
+
+Set `TIX_QA_STANDALONE_RECEIPT` to the completed #220 fixture receipt to
+use its exact command projections on loopback. The test uses a temporary
+signing key store in the CLI test executable and a disposable native
+project. It provisions a read-only subagent and checks its lifecycle
+record. It starts the real dashboard command twice, once for each completed
+tix. It checks the latest command, the ordered history, and access denial
+between the two dashboard roots. It checks the signed read denials after
+revocation. It removes the temporary signing key store and browser profiles.
+
+## Use the completed Dev receipt
+
+Use the receipt named `fixture.json` from the completed #220 Dev run.
+Check the receipt locally before the operator requests access.
+
+```sh
+python3 -B qa/dashboard_standalone.py --receipt "$fixture_receipt"
+```
+
+The check must report five command records for the first tix and one for
+the second. Use the two completed paths from `disposition`. Use the
+existing tix and command records.
+
+The following steps are for an operator with separate Dev authorization.
+Use one reviewed CLI build at one absolute path for the full procedure.
+Use an isolated credential store and a private state directory. On macOS
+use a disposable VM or guest account. Preserve the primary account's
+Keychain settings. Create a fresh provisioning profile with that CLI.
+Use the same CLI to create and open the subagent key. Keep the CLI binary,
+credential store selection, and `XDG_STATE_HOME` fixed for both commands.
+Keep the keys in the native credential store.
+
+Have the authorized issuer give the provisioning public key a short-lived
+delegable grant for action `read` on each of the two exact task paths. Check
+the target, recipient, scope, and expiry in both signed grant receipts.
+Set `first_branch` and `second_branch` to those paths. Set
+`provisioner_profile` to the fresh provisioning profile. Set
+`reader_operation` to a new operation ID. Set `reader_identity` to a new
+file path in a private directory.
+
+```sh
+"$reviewed_tix" --origin https://tix.dev.epiphytic.org --project tixology \
+  --profile "$provisioner_profile" subagent new --operation "$reader_operation" \
+  --nogrants --grant "read:$first_branch" --grant "read:$second_branch" \
+  --identity-out "$reader_identity"
+```
+
+Save the provisioning receipt in the private directory. Check that it
+has no task and has two nondelegable task-read grants to the new public key.
+Check both parent grant IDs and the inherited expiry. Keep the operation ID
+for reconciliation if the response is lost. Verify a signed read of each
+fixture and a signed read denial outside the two scopes with
+`--identity-file "$reader_identity"`. Use the CLI outside a broker session.
+Attach the operator shell to the reader profile to retain the reader
+until the read denials after revocation. Use the profile name from the
+identity file.
+
+```sh
+"$reviewed_tix" --profile "$reader_profile" credentials attach --pid "$$"
+```
+
+```sh
+python3 -B qa/dashboard_standalone.py --receipt "$fixture_receipt" \
+  --cli "$reviewed_tix" --viewer-identity "$reader_identity"
+```
+
+The harness sends the launch URL to disposable headless Chrome through a
+private pipe. Save only the command counts, denied HTTP status, and timings.
+Revoke the reader after success or failure with the provisioning profile
+and the public key in the provisioning receipt.
+
+```sh
+"$reviewed_tix" --origin https://tix.dev.epiphytic.org --project tixology \
+  --profile "$provisioner_profile" subagent revoke "$reader_public_key"
+```
+
+Check the signed revocation receipt. On the first revocation, expect two
+revoked grants for the exact reader key. Verify signed read denials for both
+tix with the reader. Have the issuer revoke the two provisioning grants.
+Preserve the reviewed public receipts. Exit the attached shell. Remove the
+disposable environment after all dashboard and Chrome processes stop.
+
+## Other pending Dev checks
 
 The loopback relay uses its own advertised signing origin. The reviewed
 Dev client has no equivalent fixture-scoped fault control after commit.

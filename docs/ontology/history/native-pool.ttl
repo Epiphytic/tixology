@@ -7,13 +7,15 @@ tx:history tx:includes tx:hourlyHeldProviderAliasActivityChange .
 
 tx:hourlyHeldProviderAliasActivityChange a tx:PullRequest ;
     tx:number 225 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:1a665d40db0bf6954083353109d99e8c7914ad99 ;
+    tx:mergedAt "2026-12-10T09:00:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/225> ;
     rdfs:label "fix(pool): verify held alias activity for the logical slot" ;
-    rdfs:comment "The draft product revision is 80a6864b85eb7a652cc141b1755d736c6100fb13. Its exact base is e5cb13909db1f53b502bb75c0942f1016ed27540, the PR 224 merge. This change also updates both repository ontology graphs.",
+    rdfs:comment "The reviewed product revision is 80a6864b85eb7a652cc141b1755d736c6100fb13. Its exact base is e5cb13909db1f53b502bb75c0942f1016ed27540, the PR 224 merge. This change also updates both repository ontology graphs.",
         "The hourly observer can count the isolated held provider in physical Slot 6 only for logical Slot 3. The configured and guardian rosters still have five builders. The observer uses the existing protected registration, provider policy, scoped signed status and hourly activity rules. It checks again after the activity read. The guardian keeps launch and claim authority.",
         "The hourly installer adds the held alias policy to its managed files. A restore from a legacy manifest removes that policy file.",
-        "Signed incident turn 2255 records an earlier launch that stopped at signing preflight before claim. The new proof uses local fixtures. Live held alias and hourly verifier installation, protected checkout enrollment, provider signing and admission readback, a current signed claim from the deployed Slot 6 worker, its attributable transcript activity, and a productive logical Slot 3 result are pending." ;
+        "Signed incident turn 2255 records an earlier launch that stopped at signing preflight before claim. The new proof uses local fixtures. The hourly source update was installed and a signed manual verification reported zero qualifying slots. Live held alias installation, protected checkout enrollment, provider signing and admission readback, a current signed claim from the deployed Slot 6 worker, its attributable transcript activity, and a productive logical Slot 3 result are pending." ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyHeldProviderAliasActivity,
         tx:repositoryOntologies ;

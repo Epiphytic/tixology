@@ -6,7 +6,8 @@ tx:agentActivityDashboardQualification a tx:Capability ;
     rdfs:comment "Use separate scoped claims and worktrees to check Codex and Claude Code activity. Check the accepted comment, commit and file paths in the dashboard with a separate read-only viewer. Check that each file batch stays with its original claim generation when the worker changes tasks before the file timer expires. After service and collector restart, check that a pending batch is sent and that a replay returns its original cursor.",
         "Use disposable loopback SQLite to check command history from new Codex PTY launches. Check collection with the setting enabled and disabled. Check that a completed command remains after SIGKILL. After SQLite accepts a command batch, close the HTTP connection before the worker receives the response. Check that the outbox retries the pending batch and receives the original receipt. Check that replay preserves the event IDs.",
         "In the same scoped worker signing session, complete the first tix and claim the second tix. Check that each launch receives only its current assignment marker. Check that the two tix retain separate event IDs, run IDs and claim generations. Use a separate viewer with read access to the first tix. In Chrome, check the latest command, redacted history, exit codes, mobile layout and HTTP 404 for the second tix.",
-        "For scoped Dev qualification, create and assign each fixture and delegate its leaf grant in one signed handoff. Use one worker identity to produce evidence for both fixtures in sequence under distinct claim generations. Confirm completion for the exact first claim and revoke its grant before creating the second fixture. Preserve the assignment and record the signed status when cleanup leaves an interrupted fixture open." ;
+        "For scoped Dev qualification, create and assign each fixture and delegate its leaf grant in one signed handoff. Use one worker identity to produce evidence for both fixtures in sequence under distinct claim generations. Confirm completion for the exact first claim and revoke its grant before creating the second fixture. Preserve the assignment and record the signed status when cleanup leaves an interrupted fixture open.",
+        "For standalone qualification, use a separate read-only lifecycle identity. Check its exact grant scopes. Use one Chrome session for each completed tix. Check the latest command and ordered history against the signed fixture records. Check denial outside the dashboard root and signed read denial after grant revocation." ;
     rdfs:seeAlso tx:agentActivityDashboardQualificationChange,
         tx:boundFileActivity,
         tx:boundGitActivity,
@@ -15,6 +16,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualification,
+        tx:dashboardStandaloneReaderQualificationChange,
         tx:localAgentActivityDashboard,
         tx:taskActionEvidence,
         tx:taskCommandExecutionHistory ;
@@ -23,13 +25,15 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/file_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_standalone.py> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/file_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/git_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/dashboard-command-qualification.md>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
@@ -45,20 +49,27 @@ tx:dashboardLiveQualification a tx:Capability ;
         "Check the exact Codex session and binding on each successful launch. Before retrying a pending Stop update, confirm the committed Stop effect and the current claim. Check that two exact replays give the same receipt and leave the signed turn history unchanged. Confirm that the tix remains claimed by the same worker with the same generation.",
         "Use a separate read-only identity to check the first tix. Compare its signed history, latest command and enriched status with the worker records. Deny reads of the sibling tix.",
         "Complete each fixture with the bound lease and the normal review and workflow checks. Require a signed completion record for the exact worker, claim generation and work revision. Revoke the fixture grant. Confirm that access ends. Record the signed status. Require completed status after revocation. Confirm completion and grant revocation for the first fixture before creating the second fixture.",
-        "For recovery, require the exact runner revision in the journal. Replay an uncertain handoff with the same request bytes and idempotency key. Verify the exact child and grant receipt before revocation. Use exact grant replay for an uncertain reader grant write. If the interrupted fixture remains open, preserve its worker assignment and record its open status. Require a matching completion record to count a fixture as completed." ;
+        "For recovery, require the exact runner revision in the journal. Replay an uncertain handoff with the same request bytes and idempotency key. Verify the exact child and grant receipt before revocation. Use exact grant replay for an uncertain reader grant write. If the interrupted fixture remains open, preserve its worker assignment and record its open status. Require a matching completion record to count a fixture as completed.",
+        "For the standalone dashboard, use the two completed tix from the signed Dev receipt. Use the same reviewed CLI, credential store and XDG_STATE_HOME for provisioning and dashboard launch. Provision the reader outside the broker session. Check that its native lifecycle record matches its public key, service origin, project and task paths. Require two nondelegable read grants with the correct parent grants and inherited expiry. Check that the provisioning result includes no task.",
+        "Start the dashboard with each completed tix as its root. Send the single-use launch URL through private pipes to disposable headless Chrome. Check that the redirect removes the URL query and that page script cannot read the session cookie. Compare the latest command and ordered history with the receipt. Check that the sibling tix returns HTTP 404 in each session. Record only command counts, sibling HTTP status and timings.",
+        "On Dev, check a signed read of each fixture tix before dashboard launch. Check signed read denial outside the two granted paths. Retain the reader credential while the reader grants are revoked. Confirm signed read denial for both fixture tix after revocation. Revoke both Dev provisioning grants. Close the attached shell after the denial checks. Remove the disposable environment after the dashboard and Chrome processes stop. On loopback, check that credential collection removes the lifecycle entry and temporary key." ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:dashboardAssignedFixturesChange,
-        tx:dashboardLiveQualificationChange,
         tx:dashboardCommandHistoryDisplay,
+        tx:dashboardLiveQualificationChange,
+        tx:dashboardStandaloneReaderQualificationChange,
         tx:taskCommandExecutionHistory ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dashboard_live_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dev_command_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py> ;
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_standalone.py> ;
     tx:partOf tx:agentActivityDashboardQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dashboard_live_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
-        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/test_dashboard_live_qualification.py> .
+        <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/test_dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py> .
 
 tx:dashboardCommandHistoryDisplay a tx:Capability ;
     rdfs:label "Display completed command history for authorized tix" ;
@@ -83,6 +94,7 @@ tx:dashboardCommandHistoryDisplay a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/command_history_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
 
@@ -115,6 +127,7 @@ tx:localAgentActivityDashboard a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/test_dashboard_standalone.py>,
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018> .
