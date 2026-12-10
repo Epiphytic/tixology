@@ -120,7 +120,9 @@ tx:resolveLocalRepositoryOntologyModules a tx:Decision ;
 
 tx:repositoryOntologySyncChange a tx:PullRequest ;
     tx:number 180 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:ebb3d68c09f2c867f06bb50c12b27c7e4f93ab10 ;
+    tx:mergedAt "2026-12-10T00:54:12Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/180> ;
     rdfs:label "feat(ontology): plan deterministic repository pull patches" ;
     rdfs:comment "The repository planner fingerprints the import closure and its canonical RDF separately. Its three-way comparison accepts compatible changes, preserves unchanged source bytes and reports overlapping edits and ambiguous placement. The tests check literal SHA-256 vectors, unchanged graph content after module relocation, and the resulting graph after applying a generated patch in a disposable repository.",

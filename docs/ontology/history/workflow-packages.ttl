@@ -2959,8 +2959,11 @@ tx:workflowLifecycleEnrollmentChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workflowLifecycleBuilderClaimPreviewChange .
 
-tx:workflowLifecycleBuilderClaimPreviewChange a tx:Change ;
-    rdfs:label "Stage the reviewed builder claim preview package" ;
+tx:workflowLifecycleBuilderClaimPreviewChange a tx:PullRequest ;
+    tx:number 182 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/182> ;
+    rdfs:label "feat(workflow): stage the versioned builder claim preview" ;
     rdfs:comment "Add the automatic expiry transition to a new predetermined-tree package version. Preserve the reviewed 0.3.0-preview bytes and existing pins. Add only the exact-source entry to the staged admission catalog. Runtime claim and expiry dispatch require subsequent host integration." ;
     tx:affects tx:workflowLifecycleBuilderClaimPreview,
         tx:workflowLifecyclePreviewPackages,
@@ -2970,7 +2973,7 @@ tx:workflowLifecycleBuilderClaimPreviewChange a tx:Change ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
     tx:follows tx:workflowLifecycleEnrollmentChange ;
     tx:verification "Run the preview lifecycle_conformance tests for the exact expiry boundary, the active lease one second before it, the stale revision and the reused sequence.",
-        "Run qa/workflow_staged_builder_claim.py on disposable native SQLite and local workerd to check staged receipt replay, changed Turtle rejection, 0.4.0-preview pin refusal and the unchanged 0.3.0-preview pin. Run the locked staged-admission suite for default, qualified preview, and missing build binding cases." ;
+        "Run qa/workflow_staged_builder_claim.py on disposable native SQLite and local workerd to check staged receipt replay, changed Turtle rejection, 0.4.0-preview pin refusal and the unchanged 0.3.0-preview pin. The schema 57 staged-admission suite passed default, qualified preview and missing build binding cases. The optional archived predecessor scenario was skipped." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
