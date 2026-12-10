@@ -57,7 +57,7 @@ impl Operation<'_> {
             ));
         }
 
-        let before = if stage.expected_version == 0 {
+        let before = if self.validation_head(stage)?.is_none() {
             None
         } else {
             Some(
@@ -217,7 +217,7 @@ impl Operation<'_> {
                 updated_at: Some(self.now_micros),
             },
             false,
-            (pin.base_version != 0).then_some(None),
+            pin.before_revision.as_ref().map(|_| None),
             None,
         )?;
         let version = self.import_version(&pin.destination, &pin.source)?;

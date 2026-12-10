@@ -177,6 +177,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0058_workflow_staged_role_ledger.sql"),
     include_str!("../../../migrations/0059_rdf_neighborhood_adjacency.sql"),
     include_str!("../../../migrations/0060_workflow_staged_working_roles.sql"),
+    include_str!("../../../migrations/0061_rdf_mirror_capture.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -846,6 +847,19 @@ fn dispatch_with_context(
             | ["imports", "rdf-stage", _, "advance" | "commit" | "abort"]
             | ["imports", "rdf-stage", _, "parts", _],
         ) if req.route == path => false,
+        ("POST", ["imports", "rdf-mirror", "pending"]) if req.route == path => {
+            return operation
+                .pending_rdf_mirror()
+                .map(|body| Reply { status: 200, body });
+        }
+        (
+            "POST",
+            [
+                "imports",
+                "rdf-mirror",
+                "authority" | "bind" | "unbind" | "delete",
+            ],
+        ) if req.route == path => false,
         ("POST", ["imports"] | ["search", "rebuild"] | ["nodes", _, "external-references"]) => {
             false
         }
@@ -898,6 +912,10 @@ fn dispatch_with_context(
         ["nodes", id, "external-references"] => operation.attach_external_reference(id),
         ["edges"] => operation.create_edge(),
         ["imports"] => operation.import(),
+        ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
+        ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
+        ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),
+        ["imports", "rdf-mirror", "delete"] => operation.delete_rdf_source(),
         ["imports", "rdf-stage", "checksum", "backfill"] => operation.backfill_rdf_checksum(),
         ["imports", "rdf-stage"] => operation.begin_rdf_stage(),
         ["imports", "rdf-stage", id, "parts", part] => operation.put_rdf_stage_part(id, part),

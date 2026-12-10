@@ -1006,3 +1006,53 @@ tx:bindRdfNeighborhoodDigestToCompleteVisibleResult a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md> ;
     tx:recordedIn tx:rdfNeighborhoodChange .
+
+tx:history tx:includes tx:rdfMirrorCaptureChange .
+
+tx:rdfMirrorCaptureChange a tx:Change ;
+    rdfs:label "Store scoped RDF mirror baselines and revision queues" ;
+    rdfs:comment "Add an optional local RDF mirror binding. Store its baseline, accepted changes and deletion markers in the project database." ;
+    tx:affects tx:explicitRdfSourceVersionPublication,
+        tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:rdfMirrorCapture ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c4a7f382ea1c1a2018f99abc07227384921fb2a0/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#optional-github-ontology-mirror>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a> ;
+    tx:follows tx:immutableRdfRevisionIndexChange,
+        tx:rdfRevisionIndexRestartFixtureChange ;
+    tx:verification "Run python3 qa/rdf_mirror_capture.py native. Run python3 qa/rdf_mirror_capture.py workerd. Each fixture checks the baseline race, scope, rollback and queue recovery after restart.",
+        "The fixtures also check staged retention, a multi-source approval, source deletion and recreation, and coverage interruption at the quota." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
+    tx:workItem "tixology-9xx" .
+
+tx:storeMirrorCaptureWithSourceWrite a tx:Decision ;
+    rdfs:label "Store each RDF mirror event in the source transaction" ;
+    rdfs:comment "Use the source transaction for each queue event. Retain inline Turtle bytes with their queue entry. Use a publication pin for staged bytes. Use a deletion marker to prevent reuse of a source version." ;
+    tx:affects tx:immutableRdfRevisionIndex,
+        tx:rdfMirrorCapture ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql> ;
+    tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorCaptureChange .
+
+tx:scopeMirrorAuthorityByIssuingRoot a tx:Decision ;
+    rdfs:label "Tie subtree mirror authority to its issuing root grant" ;
+    rdfs:comment "Store mirror-manage authority separately from ordinary read grants. Check that the issuing root grant is live. Check the publishing identity's read authority before capture. If a write occurs after loss of binding scope authority, stop capture at the last captured sequence." ;
+    tx:affects tx:rdfMirrorCapture ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> ;
+    tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorCaptureChange .
+
+tx:recordEndedMirrorCoverage a tx:Decision ;
+    rdfs:label "Keep the previous coverage interval end after unbind" ;
+    rdfs:comment "Store the last captured sequence when unbind removes the queue. Report the prior coverage end after a later bind at the same scope. Limit the project to eight bindings." ;
+    tx:affects tx:rdfMirrorCapture ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql> ;
+    tx:follows tx:proposeOutboundGitHubMirror ;
+    tx:recordedIn tx:rdfMirrorCaptureChange .
