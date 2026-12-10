@@ -246,7 +246,7 @@ tx:rdfImports a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_semantic_revisions.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
@@ -314,7 +314,7 @@ tx:explicitRdfSourceVersionPublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> ;
     tx:partOf tx:resumableRdfPublication ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> .
 
 tx:rdfNeighborhood a tx:Capability ;
@@ -360,10 +360,10 @@ tx:rdfMirrorCapture a tx:Capability ;
         tx:rdfMirrorCaptureChange,
         tx:withdrawUnreadableCapturedMirrorSource ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/crates/domain/src/imports/rdf_mirror.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql> ;
     tx:partOf tx:rdfImports ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py> .

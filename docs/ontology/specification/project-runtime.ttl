@@ -116,7 +116,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0050_rdf_stage_expiry.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0061_rdf_mirror_capture.sql>,
+        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
@@ -149,7 +149,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
