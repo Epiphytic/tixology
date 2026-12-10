@@ -2380,6 +2380,25 @@ tx:nativePoolRetainedClaimEvidenceChange a tx:PullRequest ;
         "pool-slot1-coordination-hold-host-exit-3e9f93ec",
         "pool-slot2-provider-capacity-lease-stopped-e2a94435" .
 
+tx:history tx:includes tx:nativePoolSlotThreeIdleRecoveryDispositionChange .
+
+tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:Change ;
+    rdfs:label "Record the Slot 3 idle recovery disposition" ;
+    rdfs:comment "The predecessor release names an ancestor of the clean registered checkout. An ancestor does not satisfy the exact artifact check. A later signed status read shows completion of the predecessor tix.",
+        "The guardian used the completion path to settle the predecessor before the idle reconnect. The proposed disposition keeps the release receipt, the advanced checkout and the separate slot 2 reservation for review." ;
+    tx:affects tx:nativePoolRolloverReleaseReceipt,
+        tx:observeCoordinatorReservedNativeSlot,
+        tx:repositoryOntologies ;
+    tx:evidence commit:7b8b7f4f8c0054c6f47794bb2b59f2aa2c2b0746,
+        commit:cf7f8a728ee089cba569f45486a69e6db6831804,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/slot-3-idle-recovery.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-provider-lease-e2a94435-221155-checkpoint/turns?after=2111>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-supervisor-missing-d27d4f0b48ba> ;
+    tx:follows tx:nativePoolRetainedClaimEvidenceChange ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_rollover.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-slot3-supervisor-missing-d27d4f0b48ba" .
+
 tx:history tx:includes tx:nativePoolOverlappingBoundHostReceiptsChange .
 
 tx:nativePoolOverlappingBoundHostReceiptsChange a tx:PullRequest ;
