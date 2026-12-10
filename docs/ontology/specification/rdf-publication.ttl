@@ -162,6 +162,7 @@ tx:resumableRdfPublication a tx:Capability ;
         "The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.",
         "The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries." ;
     rdfs:seeAlso tx:boundHostIntake,
+        tx:explicitRdfSourceVersionPublication,
         tx:boundedRdfStagingChange,
         tx:currentOntologyIntake,
         tx:immutableRdfRevisionIndex,
@@ -285,3 +286,16 @@ tx:committedRdfSourceChecksum a tx:Capability ;
     tx:partOf tx:rdfImports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_source_checksum.py> .
+
+tx:explicitRdfSourceVersionPublication a tx:Capability ;
+    rdfs:label "Publish Turtle with an explicit source version precondition" ;
+    rdfs:comment "tix import turtle accepts --expected-version on /spec/ and /history/ destinations. Use 0 for an absent source and an integer through 9,007,199,254,740,990 for an explicit version. The flag is unavailable with preflight, Beads input or other destinations.",
+        "The flag uses staged publication even for a small import. The caller's version goes into the signed stage request directly. The existing automatic lookup applies when a staged caller omits the flag. A host without staged support returns the service upgrade diagnosis before the CLI makes a write.",
+        "The staged service checks the caller's version at begin and again at commit. A stale begin returns HTTP 409. A publication that wins before commit preserves its source and can retire the older upload. For an exact retry after a lost successful reply, resupply the same source bytes, flags, operation and caller version to recover the committed receipt." ;
+    rdfs:seeAlso tx:committedRdfSourceChecksum,
+        tx:explicitRdfSourceVersionPublicationChange,
+        tx:stagedRdfValidation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs> ;
+    tx:partOf tx:resumableRdfPublication ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> .

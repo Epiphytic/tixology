@@ -19,6 +19,7 @@ const VALIDATION_PROTOCOL: &str = "generation-v1";
 const MAX_VALIDATION_ADVANCES: usize = 512;
 
 pub(crate) struct StagedImport {
+    expected_version: Option<i64>,
     metadata: Value,
     turtle: PreparedTurtle<File>,
 }
@@ -125,7 +126,11 @@ fn resume_hint((code, error): CliError) -> CliError {
 }
 
 impl StagedImport {
-    pub(crate) fn new(mut metadata: Value, turtle: PreparedTurtle<File>) -> Result<Self> {
+    pub(crate) fn new(
+        mut metadata: Value,
+        turtle: PreparedTurtle<File>,
+        expected_version: Option<i64>,
+    ) -> Result<Self> {
         if !metadata["destination"]
             .as_str()
             .is_some_and(|path| path.starts_with("/spec/") || path.starts_with("/history/"))
@@ -135,12 +140,16 @@ impl StagedImport {
             );
         }
         // Bound the exact begin envelope without a remote version lookup.
-        metadata["expected_version"] = i64::MAX.into();
+        metadata["expected_version"] = expected_version.unwrap_or(i64::MAX).into();
         metadata["manifest"] = hex::encode(turtle.manifest.encode()).into();
         if serde_json::to_vec(&metadata)?.len() > MAX_BODY {
             return Err("multipart Turtle manifest exceeds the 64 KiB request limit".into());
         }
-        Ok(Self { metadata, turtle })
+        Ok(Self {
+            expected_version,
+            metadata,
+            turtle,
+        })
     }
 
     pub(crate) fn publish(
@@ -192,16 +201,18 @@ impl StagedImport {
                 )));
             }
         }
-        let version = client.query(Request::post(
-            format!("{ROUTE}/version"),
-            json!({
-                "destination": self.metadata["destination"], "source": self.metadata["source"],
-            }),
-        ))?["version"]
-            .as_i64()
-            .filter(|version| *version >= 0)
-            .ok_or_else(|| failure("invalid staged RDF binding version"))?;
-        self.metadata["expected_version"] = version.into();
+        if self.expected_version.is_none() {
+            let version = client.query(Request::post(
+                format!("{ROUTE}/version"),
+                json!({
+                    "destination": self.metadata["destination"], "source": self.metadata["source"],
+                }),
+            ))?["version"]
+                .as_i64()
+                .filter(|version| *version >= 0)
+                .ok_or_else(|| failure("invalid staged RDF binding version"))?;
+            self.metadata["expected_version"] = version.into();
+        }
         let body = serde_json::to_vec(&self.metadata).map_err(input_error)?;
         let result = self.upload(&client, body, validate).map_err(resume_hint)?;
         let mut output = io::stdout().lock();
