@@ -127,6 +127,9 @@ class Recovery(unittest.TestCase):
     def test_isolated_recovery_and_duplicate_refusal(self):
         self.exercise_isolated_recovery(4)
 
+    def test_review_recovery_refuses_loop_created_after_reservations(self):
+        self.exercise_isolated_recovery(4, loop_conflict=True)
+
     def test_five_builder_roster(self):
         self.exercise_isolated_recovery(6)
 
@@ -246,32 +249,59 @@ class Recovery(unittest.TestCase):
                 return_value=[{"sha256": value} for value in options.terminal_row_sha256],
             ))
             self.enterContext(unittest.mock.patch.object(recovery, "held_checkpoint_matches", return_value=True))
+        installed = os.environ.get("DETACHED_RECOVERY_TEST_PLUGIN")
+        if installed:
+            scripts = Path(installed).resolve(strict=True) / "scripts"
+        else:
             scripts = self.root / "staged-agent-turn" / "scripts"
             shutil.copytree(ROOT / "integrations/agent-turn/scripts", scripts,
                             ignore=shutil.ignore_patterns("__pycache__"))
 
-            def start_idle(slot, number, identity):
-                with unittest.mock.patch.dict(os.environ, {
-                    recovery.LAUNCH_TOKEN: identity["detached_launch_token"],
-                }, clear=True):
-                    self.assertEqual(recovery.launch_slot(self.root, slot, range(1, 6)), number)
-                # Use the real directory validation, open, and lock. Stop before claim I/O.
-                opened = subprocess.run([
-                    sys.executable, "-IB", "-c", """
+        def start_idle(slot, number, identity):
+            launch_env = {recovery.LAUNCH_TOKEN: identity["detached_launch_token"]} if held else {}
+            with unittest.mock.patch.dict(os.environ, launch_env, clear=True):
+                self.assertEqual(recovery.launch_slot(self.root, slot, recovery.ordinary_slots(guardian)), number)
+            opened = subprocess.run([
+                sys.executable, "-IB", "-c", """
 from pathlib import Path
+import os
+import stat
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 import worker_loop
 
-worker_loop.run_worker = lambda *_: 0
-sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
-""", str(scripts), str(slot / "loop"),
-                ], cwd=self.root, env={}, capture_output=True, text=True, timeout=10)
-                self.assertEqual(opened.returncode, 0, opened.stderr)
-                return 456
+class WaitingForClaim(Exception):
+    pass
 
-            guardian.start_idle.side_effect = start_idle
+def read_result(command, *, timeout):
+    assert command[1:6] == ['claim-next', '--wait', '--lease-seconds', '900', '--turn-binding']
+    assert timeout is None
+    assert command[6].parent.parent == directory
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert directory.stat().st_uid == os.getuid()
+    raise WaitingForClaim
+
+def run(command, **kwargs):
+    if command[1:] == ['claim-next', '--help']:
+        return type('Result', (), {'stdout': ''})()
+    assert command[1:] == ['credentials', 'attach', '--pid', str(os.getpid())]
+
+directory = Path(sys.argv[2])
+with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop, 'read_result', read_result):
+    try:
+        worker_loop.serve('fixture-tix', directory, 1, lambda: None, None)
+    except WaitingForClaim:
+        assert not list(directory.glob('claim-*'))
+    else:
+        raise AssertionError('worker did not reach claim-next --wait')
+""", str(scripts), str(slot / "loop"),
+            ], cwd=self.root, env={}, capture_output=True, text=True, timeout=10)
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            return 456
+
+        guardian.start_idle.side_effect = start_idle
         with self.assertRaisesRegex(ValueError, "different repository"):
             recovery.recover(guardian, options, 11)
         shutil.rmtree(destination / "work")
@@ -281,7 +311,10 @@ sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
         ], check=True)
         identity = old_slot / "identity-original.json"
         identity.write_text(json.dumps({"public_key": self.old["owner"]}))
-        preserved = (ledger, self.database, identity)
+        bundle = old_slot / "prior.bundle"
+        subprocess.run(["git", "-C", str(old_slot / "work"), "bundle", "create", str(bundle), "HEAD"],
+                       check=True)
+        preserved = (ledger, self.database, identity, bundle)
         before = [path.read_bytes() for path in preserved]
         if destination_number == 6:
             for number in (4, 5):
@@ -390,9 +423,12 @@ sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
         recovery.recover(guardian, options, 11)
         guardian.start_idle.assert_not_called()
         self.assertFalse(os.path.lexists(loop))
+        self.assertFalse((old_slot / recovery.RESERVATION).exists())
+        self.assertFalse((destination / recovery.RESERVATION).exists())
         self.assertFalse((destination / recovery.ADMISSION).exists())
+        self.assertEqual([path.read_bytes() for path in preserved], before)
         options.check = False
-        if loop_conflict:
+        if loop_conflict and held:
             def keeper_alive(slot):
                 if (slot / recovery.RESERVATION).exists():
                     loop.mkdir(mode=0o700)
@@ -402,6 +438,22 @@ sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
             guardian.keeper_alive.side_effect = keeper_alive
             with self.assertRaises(FileExistsError):
                 recovery.recover(guardian, options, 11)
+            self.assertEqual((loop / "sentinel").read_text(), "late conflict")
+        elif loop_conflict:
+            launch_once = recovery.launch_once
+
+            def reserve(marker, evidence, launch):
+                def after_reservation():
+                    if marker.parent == destination:
+                        loop.mkdir(mode=0o700)
+                        (loop / "sentinel").write_text("late conflict")
+                    return launch()
+
+                return launch_once(marker, evidence, after_reservation)
+
+            with unittest.mock.patch.object(recovery, "launch_once", side_effect=reserve):
+                with self.assertRaises(FileExistsError):
+                    recovery.recover(guardian, options, 11)
             self.assertEqual((loop / "sentinel").read_text(), "late conflict")
         elif lose_receipt:
             with self.assertRaisesRegex(ValueError, "signed release evidence changed"):
@@ -420,9 +472,9 @@ sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
         if lose_receipt or loop_conflict:
             return
         launch_identity = {"public_key": self.old["owner"], "state": str(state)}
+        self.assertEqual(stat.S_IMODE(loop.stat().st_mode), 0o700)
+        self.assertEqual(loop.stat().st_uid, os.getuid())
         if held:
-            self.assertEqual(stat.S_IMODE(loop.stat().st_mode), 0o700)
-            self.assertEqual(loop.stat().st_uid, os.getuid())
             self.assertEqual((destination / recovery.ADMISSION).read_bytes(),
                              (destination / recovery.RESERVATION).read_bytes())
             token = guardian.start_idle.call_args.args[2]["detached_launch_token"]
@@ -436,7 +488,7 @@ sys.exit(worker_loop.serve(None, Path(sys.argv[2]), 1, None, None))
             self.assertEqual([row["sha256"] for row in reservation["terminal_activity"]],
                              options.terminal_row_sha256)
         else:
-            self.assertFalse(os.path.lexists(loop))
+            self.assertFalse((destination / recovery.ADMISSION).exists())
 
 
 class Installer(unittest.TestCase):
