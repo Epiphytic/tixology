@@ -6,8 +6,55 @@
 tx:history tx:includes tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualificationChange,
+        tx:dashboardManagedB2LocalQualificationChange,
         tx:dashboardScopedCommandActionResponseLossChange,
         tx:dashboardStandaloneReaderQualificationChange .
+
+tx:dashboardManagedB2LocalQualificationChange a tx:Change ;
+    rdfs:label "Qualify managed Codex startup and detached review locally" ;
+    rdfs:comment "Source commit 10490c9951fb3d9789e9c35e3557028a0ae9d345 adds two fixture files on the PR 236 merge. The signed runs used the pinned PR 231 merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47 for the service, CLI and installed plugin. The recorded fixture hashes match the source commit. This entry also records the updates to both repository graphs.",
+        "The qualification uses synthetic tix on disposable local hosts. It leaves live Dev managed B2 unqualified. Native pool listener checks, command action response loss and attribution of any historical cause are outside this result." ;
+    tx:affects tx:agentActivityDashboardQualification,
+        tx:boundCodexCommandActivity,
+        tx:boundGitActivity,
+        tx:boundHostIntake,
+        tx:dashboardManagedB2LocalQualification,
+        tx:detachedReviewRoleEnrollment,
+        tx:managedCodexHookPreflight,
+        tx:ordinaryDetachedWorkerHandoff,
+        tx:repositoryOntologies,
+        tx:supervisedWorkerLoop ;
+    tx:evidence commit:10490c9951fb3d9789e9c35e3557028a0ae9d345,
+        commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47,
+        commit:7d08dff3a5f375f6ee10851327de83ad3189d9aa ;
+    tx:follows tx:b2CodexStartupReceiptChange,
+        tx:dashboardLiveQualificationChange,
+        tx:dashboardScopedCommandActionResponseLossChange,
+        tx:slot5AttendedReviewedTransformationChange ;
+    tx:verification "The private B2-managed-qualification.json receipt has SHA-256 613691e5d14baf1dc143cdd95a3fa52751e06c66c5ff50045c62d196601b44d9. The native SQLite receipt B2-managed-linux-native-final.json has SHA-256 5836e8b21fa9fdcef93b6456dfee9e9ded4cef2594cec449676585867b1e3c0f. The local workerd receipt B2-managed-linux-workerd-final.json has SHA-256 19885f43a0b7724551a0adaf5dca26b3bf1ba00a57147f8dab651b13995b7b4d.",
+        "Both hosts ran all seven scenarios with Codex 0.175.0 on Linux ARM64, disposable Secret Service, isolated Codex homes, a synthetic provider and loopback-only networking. Local workerd 2026-11-29 used Wrangler 4.170.0. The fixture compares the installed agent-turn@tixology package bytes with the pinned marketplace snapshot. Codex hooks/list identified six enabled hooks from the installed hooks/hooks.json. The fixture wrote each reported currentHash as trusted_hash with config/batchWrite and checked the result with a fresh app-server.",
+        "Case preflight stopped before claim because the hooks were untrusted. Case disabled stopped before claim because plugins were disabled. All six hashes were trusted in case disabled. Signed status stayed open in both cases.",
+        "In case intake, the relay selected legacy intake. It returned HTTP 404 on the required signed intake read. No host started.",
+        "In case startup, the fixture removed TIXOLOGY_CLAIM_CONTEXT at exec after trusted preflight. Codex exited 0 without the startup marker or SessionStart receipt. The launcher failed and kept a review_required exit record for the original binding.",
+        "In case prearm, SIGKILL after preparation kept the exact request unarmed. The review_required exit record showed status 137. The unarmed operation had no signed receipt. Cases intake, startup and prearm kept the current signed claim. All five controls had zero submit requests, no detached state and an empty signed review queue.",
+        "In case release, the fixture checked the private startup marker and local SessionStart receipt before the provider gave the host its command. The receipt matched the fresh thread, project, tix, claim ID and intake digest. The signed acquisition, current claim and effective revision matched the signer, generation and revision. The host exited 0. The supervisor acknowledged the release and retired the binding.",
+        "In case postcommit, the relay held the first committed release response. The worker read the exact signed submit receipt. Signed status showed awaiting_review and the local operation stayed armed. The fixture killed the supervisor. The replacement used the same profile. It replayed the exact request and received the original receipt. It retired the binding and waited without starting another host.",
+        "Each case used four nondelegable grants on /task/b2/ under root-task. The worker had read and claim. The reviewer and second reviewer each had read and approve. The writer had read and write. The fixture verified the signed grants, four sibling read denials, and four revocations with read denial after revocation. In each successful case the worker verified its actor-scoped submit receipt. The reviewer received HTTP 404 for that receipt and corroborated the exact release through the signed queue and detached state. The reviewer fetched the checkpoint, checked its digest in the signed evidence, and verified the exact head, parent and file change.",
+        "Both successful cases verified one acquisition, one informational Stop and one release effect. The reviewer acquired the lease and accepted the exact checkpoint. The writer recorded closeout with the verified merge commit. Exact submit, acquisition, decision and closeout replays returned their original receipts. Stale worker generation and stale review generation returned HTTP 409. The second reviewer received HTTP 409 for the decision. The worker received HTTP 403 for acquisition and the reviewer received HTTP 403 for closeout. The original owner, claim generation and work revision remained in the signed completed state. The review and ready queues were empty and claim-next returned no work.",
+        "Each successful run delivered 13 activity events. These included one command execution, one run start, one run end, six Git command events and four Git activity coverage gaps with reason unattributed. The signed command projection matched the original run and generation with exit code 0. The gaps leave part of Git activity unattributed. Separate signed reads verified the informational Stop and detached lifecycle.",
+        "The clean release took 2568 ms on SQLite and 2414 ms on workerd. The interrupted release took 3300 ms and 2882 ms. Replacement recovery took 485 ms and 467 ms. The run with the interruption took 732 ms longer on SQLite and 468 ms longer on workerd.",
+        "The pre-implementation unit test run exited 1 with three missing-module errors. The installed untrusted-hook control produced the expected preflight denial. B2-managed-linux-tests-final.log records three passing tests, including the native host fixture. The separate workerd receipt records its seven scenarios. The run removed both fixture containers and the temporary build tree. It retained the private receipts.",
+        "The private B2-managed-runtime-hashes.log records SHA-256 3e603532d525ac782841b9799a78c00eed2f06ce0942b3afb56848e10ccd052a for qa/b2_managed_startup.py and 26463d7174c3950b705c467a4e6c065b323b0e742f025f754c77eea4841fa5bd for qa/test_b2_managed_startup.py." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/10490c9951fb3d9789e9c35e3557028a0ae9d345/qa/b2_managed_startup.py>,
+        <https://github.com/Epiphytic/tixology/blob/10490c9951fb3d9789e9c35e3557028a0ae9d345/qa/test_b2_managed_startup.py> ;
+    tx:workItem "b2-codex-startup-receipt-missing" .
+
+tx:verifyManagedB2WithScopedSignedWitnesses a tx:Decision ;
+    rdfs:label "Check startup and release with exact evidence from each authorized role" ;
+    rdfs:comment "Check the private startup evidence against the signed acquisition and current work revision. Hold the committed release response at the loopback relay. Read the exact receipt as the worker before stopping the supervisor. Use the same profile to verify exact replay after restart. Check release from the reviewer's signed queue and detached state. Keep approval and closeout under their separate scoped identities." ;
+    tx:affects tx:dashboardManagedB2LocalQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/10490c9951fb3d9789e9c35e3557028a0ae9d345/qa/b2_managed_startup.py> ;
+    tx:recordedIn tx:dashboardManagedB2LocalQualificationChange .
 
 tx:dashboardScopedCommandActionResponseLossChange a tx:PullRequest ;
     tx:number 234 ;

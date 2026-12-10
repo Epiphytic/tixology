@@ -80,19 +80,23 @@ tx:history tx:includes tx:slot5AttendedReviewedTransformationChange .
 
 tx:slot5AttendedReviewedTransformationChange a tx:PullRequest ;
     tx:number 236 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7d08dff3a5f375f6ee10851327de83ad3189d9aa ;
+    tx:mergedAt "2026-12-10T10:20:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/236> ;
-    rdfs:label "Verify an original capture and a reviewed transformation for attended recovery" ;
+    rdfs:label "feat(pool): verify original and delivered attended recovery artifacts" ;
     rdfs:comment "The product revision is d438a9c2aba7ebb1fb1369de2645d0de513cc6ef. Its base is the PR 234 merge acb3b6a414aa73c407e40ac1a789165a56d47952. The first local product evidence was recorded on the PR 232 merge. It updates both repository ontology graphs.",
         "The original Slot 5 capture is 6f72efbecfd768672428b09ee69d81e5420f6da1. Its sole parent is 800ecd38692cdc8e5878f238e035db6637a49ac9. The complete capture diff includes both new files and both ontology changes. Its SHA-256 is 1aa3f183aa939d8222f0aa1564c8373c414608b6e002754812e08808996c9dee.",
         "PR 198 used transformation e1682d72d7187383bbe0848ba35da7e43629a09e and reviewed head b1a9ee25441dfaa4fd11455ff8ff28385c1d5383. The original capture is outside the ancestry of the reviewed head and the squash. Later product changes altered both whole-file additions. The saved diff must be reversible at its original capture in the two-checkpoint proof.",
         "Git gives d279ba08e59f022cd25603305227498eb68438d7 as the sole parent of the transformation and squash. This is the corrected base for the retained plan. The reviewed head and squash 7471b324f99bb91180113eca35f0f8f3b9f1ba4d have tree 3dc9e2d13cb5017473cfba81d95c0014f3249627.",
-        "Dev applied the earlier PR 231 recovery support. The signed Dev readback and the original signer's no-prompt Keychain denial are separate observations. The two-checkpoint change is pending. The historical preparation gives no signed Slot 5 submission, review or closeout receipt." ;
+        "GitHub merged head 60ed0540ad55b24922a0a370395673a8e89409d5 into main. The merge has the same Git tree.",
+        "Dev applied the earlier PR 231 recovery support. The signed Dev readback and the original signer's no-prompt Keychain denial are separate observations. The historical preparation gives no signed Slot 5 submission, review or closeout receipt." ;
     tx:affects tx:attendedOriginalSignerRecovery,
         tx:attendedRecoveryReviewedTransformation,
         tx:repositoryOntologies ;
     tx:evidence commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
         commit:d438a9c2aba7ebb1fb1369de2645d0de513cc6ef,
+        commit:60ed0540ad55b24922a0a370395673a8e89409d5,
         commit:acb3b6a414aa73c407e40ac1a789165a56d47952,
         commit:8abd2421afb244e343c17ed20e18ba279b3e33a9,
         commit:800ecd38692cdc8e5878f238e035db6637a49ac9,
