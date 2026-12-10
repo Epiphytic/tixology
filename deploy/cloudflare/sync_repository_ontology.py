@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
@@ -29,8 +28,7 @@ from repository_ontology_sync import (
     plan_patch, read_git_snapshot, read_worktree_snapshot, source_manifest,
 )
 from repository_ontology_transport import (
-    MAX_HISTORY_MANIFEST_BYTES, MAX_PARTS, MAX_VERSION, SignedHistory, SignedRequest, SignedSource,
-    committed_parts_sha,
+    MAX_HISTORY_MANIFEST_BYTES, MAX_VERSION, SignedHistory, SignedRequest, SignedSource, preflight,
 )
 
 
@@ -57,20 +55,7 @@ class StagedPublisher:
         require_current_main(self.repo, revision)
 
     def prepare(self, raw):
-        packed = json.loads(subprocess.check_output([*self.command, "--preflight"], input=raw))
-        if not isinstance(packed, dict) or packed.get("raw_sha256") != digest(raw):
-            raise ValueError("CLI preflight did not identify the requested ontology bytes")
-        wire = packed.get("manifest")
-        if not isinstance(wire, str) or len(wire) > 2 * (16 + 40 * MAX_PARTS):
-            raise ValueError("invalid staged RDF preflight manifest")
-        manifest = bytes.fromhex(wire)
-        if len(manifest) < 16 or manifest[:12] != b"TIXRDF11\0\0\0\0":
-            raise ValueError("invalid staged RDF preflight manifest")
-        count = struct.unpack_from(">I", manifest, 12)[0]
-        if count > MAX_PARTS or len(manifest) != 16 + 40 * count:
-            raise ValueError("invalid staged RDF preflight part count")
-        return committed_parts_sha([manifest[start + 8:start + 40].hex()
-                                    for start in range(16, len(manifest), 40)])
+        return preflight(self.command, raw).sha256
 
     def upload(self, raw, expected_version, operation):
         subprocess.run([*self.command, "--policy", "trust_import", "--operation", operation,

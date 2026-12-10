@@ -48,12 +48,16 @@ def exercise(previous_host, current_host, signer, previous_cli, current_cli, roo
     def git(*args):
         return subprocess.check_output(["git", "-C", repository, *args], env=environment, text=True).strip()
 
-    def publish_repository(origin):
-        records = subprocess.check_output([
+    def publish_repository(origin, *, unsupported=False):
+        result = subprocess.run([
             publisher_python, PUBLISHER, "--repo", repository, "--revision", git("rev-parse", "HEAD"),
             "--origin", origin, "--project", project, "--tix", current_cli,
-        ], env=environment, text=True, timeout=120)
-        return {json.loads(line)["source"]: json.loads(line)["result"] for line in records.splitlines()}
+        ], env=environment, text=True, capture_output=True, timeout=120)
+        if unsupported:
+            assert result.returncode and not result.stdout and "checksum profile" in result.stderr, result
+            return
+        assert result.returncode == 0, result.stderr
+        return {record["source"]: record["result"] for record in map(json.loads, result.stdout.splitlines())}
 
     def save_graphs():
         git("add", "docs/ontology")
@@ -75,8 +79,7 @@ def exercise(previous_host, current_host, signer, previous_cli, current_cli, roo
         publish(previous_cli, origin, "previous-large", large)
         publish(current_cli, origin, "candidate-on-old", large)
         if publisher_python:
-            original = publish_repository(origin)
-            assert len(original) == 3 and set(original.values()) == {"published"}
+            publish_repository(origin, unsupported=True)
     database = project_db(state)
     with closing(sqlite3.connect(database)) as db:
         assert schema_version(db) == 54
@@ -98,6 +101,8 @@ def exercise(previous_host, current_host, signer, previous_cli, current_cli, roo
         })
         assert sorted(export.splitlines()) == sorted(large.read_bytes().splitlines())
         if publisher_python:
+            original = publish_repository(origin)
+            assert len(original) == 3 and set(original.values()) == {"published"}
             assert publish_repository(origin) == dict.fromkeys(original, "verified")
             with (graphs / "specification.ttl").open("a") as specification:
                 specification.write("<urn:new> <urn:p> <urn:o> .\n")

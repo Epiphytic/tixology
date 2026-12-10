@@ -3,18 +3,17 @@
 # requires-python = ">=3.10"
 # dependencies = ["rdflib==7.4.0"]
 # ///
-"""Publish the reviewed repository graphs and verify their signed Turtle exports."""
+"""Publish the reviewed repository graphs and verify their signed SHA-256 commitments."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
-import struct
 import subprocess
 import sys
 
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.compare import isomorphic, to_canonical_graph
+from rdflib.compare import to_canonical_graph
 from rdflib.exceptions import ParserError
 from rdflib.plugins.parsers.notation3 import BadSyntax
 
@@ -160,25 +159,6 @@ def read_history(source, export):
     return direct if manifest is None else reconstruct(source, manifest, export)
 
 
-def write_immutable(source, raw, export, upload, matches):
-    before = export(source)
-    if before is not None:
-        if matches(before):
-            return False
-        raise ValueError(f"immutable history source {source} contains different content")
-    try:
-        upload(source, raw)
-    except subprocess.CalledProcessError:
-        after = export(source)
-        if after is not None and matches(after):
-            return False
-        raise
-    after = export(source)
-    if after is None or not matches(after):
-        raise ValueError(f"signed export of {source} does not match the reviewed graph")
-    return True
-
-
 def pack_shards(graph, fits):
     # Use complete blank-node components as the indivisible packing unit.
     groups = sorted(components(graph), key=graph_bytes)
@@ -206,50 +186,52 @@ def pack_shards(graph, fits):
     return shards
 
 
-def publish_history(raw, source, export, upload, fits):
+def publish_history(raw, source, publisher):
+    from repository_ontology_transport import MAX_HISTORY_MANIFEST_BYTES, SignedHistory
+
     if len(raw) > MAX_RAW_BYTES:
         raise ValueError("history snapshot exceeds the raw input limit")
+    history = SignedHistory(publisher.request, source)
+    direct, manifest = history.bindings()
+    if direct is not None or (manifest is None and publisher.fits(source, raw)):
+        packed = publisher.prepare(HISTORY, source, raw)
+        result = publisher.reconcile(HISTORY, source, raw, before=direct, packed=packed)
+        direct, _ = history.bindings()
+        if direct is None or direct.sha256 != packed.sha256:
+            raise ValueError("signed checksum of direct history differs from the publication plan")
+        return result
+
     expected = history_graph(raw)
-    manifest, direct = snapshot_records(source, export)
-
-    def matches_direct(data):
-        return isomorphic(expected, history_graph(data))
-
-    if direct is not None:
-        if not matches_direct(direct):
-            raise ValueError("immutable history source contains a different graph")
-        return "verified"
-    if manifest is None and fits(source, raw):
-        result = write_immutable(source, raw, export, upload, matches_direct)
-        if export(manifest_source(source)) is not None:
-            raise ValueError("manifest history source appeared during direct publication")
-        return "published" if result else "verified"
-    if manifest is not None:
-        if reconstruct(source, manifest, export) != canonical_graph_bytes(expected):
-            raise ValueError("immutable history manifest contains a different graph")
-        return "verified"
     if not expected:
         raise ValueError("empty history snapshot does not fit the direct publication limits")
 
-    shards = pack_shards(expected, fits)
+    shards = pack_shards(expected, publisher.fits)
     original = canonical_graph_bytes(expected)
     descriptor = json.dumps([source, len(expected), digest(original), [[sha, count] for sha, _, count in shards]],
                             separators=(",", ":"))
-    manifest = statement((MANIFEST, DESCRIPTOR, Literal(descriptor)))
+    data = statement((MANIFEST, DESCRIPTOR, Literal(descriptor)))
     binding = manifest_source(source)
-    if not fits(binding, manifest):
+    if len(data) > MAX_HISTORY_MANIFEST_BYTES or not publisher.fits(binding, data):
         raise ValueError("history manifest does not fit the publication limits")
-    if reconstruct(source, manifest, {shard_source(sha): data for sha, data, _ in shards}.get) != original:
+    members = {shard_source(sha): part for sha, part, _ in shards}
+    if reconstruct(source, data, members.get) != original:
         raise ValueError("planned history snapshot does not match the reviewed graph")
-    for sha, data, _ in shards:
-        write_immutable(shard_source(sha), data, export, upload,
-                        lambda read: canonical_graph_bytes(history_graph(read)) == data)
-    if export(source) is not None:
-        raise ValueError("direct history source appeared before manifest publication")
-    result = write_immutable(binding, manifest, export, upload, lambda data: graph_bytes(history_graph(data)) == manifest)
-    if read_history(source, export) != original:
-        raise ValueError("signed history export does not match the reviewed graph")
-    return "published" if result else "verified"
+    planned = {name: publisher.prepare(HISTORY, name, part) for name, part in members.items()}
+    packed_manifest = publisher.prepare(HISTORY, binding, data)
+
+    result = "verified"
+    if manifest is None:
+        for name, part in members.items():
+            publisher.reconcile(HISTORY, name, part, packed=planned[name])
+        if history.bindings()[0] is not None:
+            raise ValueError("direct history source appeared before manifest publication")
+        result = publisher.reconcile(HISTORY, binding, data, packed=packed_manifest)
+
+    committed = history.check(data, manifest_preflight=packed_manifest)
+    if (committed.manifest is None
+            or any(planned[proof.source].sha256 != proof.sha256 for proof in committed.members[1:])):
+        raise ValueError("immutable history shard checksum differs from the publication plan")
+    return result
 
 
 def git(repo, *args):
@@ -260,26 +242,6 @@ def require_current_main(repo, revision):
     advertised = git(repo, "ls-remote", "--exit-code", "origin", "refs/heads/main")
     if advertised.split() != [revision, "refs/heads/main"]:
         raise ValueError("origin/main changed; retry at its current revision")
-
-
-def reconcile(raw, export, upload, immutable, parse=None):
-    if parse is None:
-        def parse(data):
-            return Graph().parse(data=data, format="turtle")
-    expected = parse(raw)
-
-    def matches(data):
-        return data is not None and isomorphic(expected, parse(data))
-
-    before = export()
-    if matches(before):
-        return "verified"
-    if before is not None and immutable:
-        raise ValueError("immutable history source contains a different graph")
-    upload()
-    if not matches(export()):
-        raise ValueError("signed export does not match the reviewed graph")
-    return "published"
 
 
 def export_source(cli, destination, source):
@@ -293,49 +255,89 @@ def export_source(cli, destination, source):
     read.check_returncode()
 
 
-def history_fit(cli, revision):
-    limits = None
-    keys = ("max_parts", "max_bytes", "max_statements", "max_part_bytes")
+class SignedPublication:
+    def __init__(self, cli, revision, verify_revision):
+        from repository_ontology_transport import SignedRequest
 
-    def fits(source, raw):
-        nonlocal limits
+        self.cli = cli
+        self.revision = revision
+        self.verify_revision = verify_revision
+        self.signed_request = SignedRequest(cli)
+        self.capabilities = None
+
+    def request(self, method, route, body=None):
+        if (method, route) == ("GET", "/imports/rdf-stage"):
+            if self.capabilities is None:
+                self.capabilities = self.signed_request(method, route)
+            return self.capabilities
+        return self.signed_request(method, route, body)
+
+    def command(self, destination, source):
+        return [*self.cli, "import", "turtle", destination, source, "-"]
+
+    def prepare(self, destination, source, raw, *, allow_overflow=False):
+        from repository_ontology_transport import preflight
+
+        return preflight(self.command(destination, source), raw, allow_overflow=allow_overflow)
+
+    def fits(self, source, raw):
         if len(raw) > MAX_RAW_BYTES:
             return False
-        if limits is None:
-            caps = json.loads(subprocess.check_output([*cli, "request", "GET", "/imports/rdf-stage"]))
-            if caps.get("protocol") != "rdf-stage-v1":
-                raise ValueError("repository history publication requires rdf-stage-v1")
-            limits = [caps.get(key) for key in keys] + [caps.get("manifest_wire", {}).get("max_begin_body_bytes")]
-            if any(type(limit) is not int or limit < 1 for limit in limits):
-                raise ValueError("invalid rdf-stage-v1 publication limits")
-        packed = subprocess.run([*cli, "import", "turtle", HISTORY, source, "-", "--preflight"],
-                                input=raw, capture_output=True)
-        if packed.returncode:
-            if packed.returncode == 2 and re.search(rb"(?m)^tix: (?:Turtle document exceeds \d+ distinct blank nodes|"
-                         rb"RDF packing v1 exceeds \d+ parts|"
-                         rb"RDF emitted statement \d+ exceeds \d+ encoded bytes)$", packed.stderr):
-                return False
-            sys.stderr.buffer.write(packed.stderr)
-            packed.check_returncode()
-        preflight = json.loads(packed.stdout)
-        encoded = preflight["manifest"]
-        manifest = bytes.fromhex(encoded)
-        if (preflight["raw_sha256"] != digest(raw) or manifest[:12] != b"TIXRDF11\0\0\0\0"
-                or len(manifest) < 16 or (len(manifest) - 16) % 40):
-            raise ValueError("invalid RDF v1 preflight manifest")
-        count = struct.unpack_from(">I", manifest, 12)[0]
-        parts = [struct.unpack_from(">II", manifest, offset) for offset in range(16, len(manifest), 40)]
-        if (count != len(parts) or count > 1280
-                or any(not (0 < size <= 49152 and 0 < statements <= 256) for size, statements in parts)):
-            raise ValueError("invalid RDF v1 preflight parts")
+        caps = self.request("GET", "/imports/rdf-stage")
+        if caps.get("protocol") != "rdf-stage-v1":
+            raise ValueError("repository history publication requires rdf-stage-v1")
+        keys = ("max_parts", "max_bytes", "max_statements", "max_part_bytes")
+        limits = [caps.get(key) for key in keys] + [caps.get("manifest_wire", {}).get("max_begin_body_bytes")]
+        if any(type(limit) is not int or limit < 1 for limit in limits):
+            raise ValueError("invalid rdf-stage-v1 publication limits")
+        packed = self.prepare(HISTORY, source, raw, allow_overflow=True)
+        if packed is None:
+            return False
+        parts = packed.sizes
         envelope = json.dumps(dict(destination=HISTORY, source=source, policy="conflict_on_change",
-                                   operation=revision, expected_version=2**63 - 1, manifest=encoded),
+                                   operation=self.revision, expected_version=2**63 - 1, manifest=packed.manifest),
                               separators=(",", ":")).encode()
-        required = (count, sum(size for size, _ in parts), sum(statements for _, statements in parts),
+        required = (len(parts), sum(size for size, _ in parts), sum(count for _, count in parts),
                     max((size for size, _ in parts), default=0), len(envelope))
         return all(size <= limit for size, limit in zip(required, limits))
 
-    return fits
+    def reconcile(self, destination, source, raw, *, before=None, packed=None):
+        from repository_ontology_transport import SignedSource, SourceNotFound
+
+        signed = SignedSource(self.request, destination, source)
+
+        def check():
+            try:
+                return signed.check()
+            except SourceNotFound:
+                return None
+
+        expected = (packed or self.prepare(destination, source, raw)).sha256
+        before = before or check()
+        if before is not None and before.sha256 == expected:
+            return "verified"
+        immutable = destination == HISTORY
+        if before is not None and immutable:
+            raise ValueError(f"immutable history source {source} has a different checksum")
+
+        version = 0 if before is None else before.version
+        self.verify_revision()
+        policy = "conflict_on_change" if immutable else "trust_import"
+        operation = self.revision if immutable else f"{self.revision}-{version}"
+        command = [*self.command(destination, source), "--policy", policy, "--operation", operation,
+                   "--expected-version", str(version)]
+        try:
+            subprocess.run(command, input=raw, stdout=subprocess.DEVNULL, check=True)
+        except subprocess.CalledProcessError:
+            after = check()
+            if after is not None and after.version > version and after.sha256 == expected:
+                return "verified"
+            raise
+        after = check()
+        if after is None or after.version <= version or after.sha256 != expected:
+            raise ValueError(f"signed checksum of {source} does not match the reviewed packing "
+                             "(different or legacy RDF representation)")
+        return "published"
 
 
 def signed_cli(args):
@@ -351,7 +353,8 @@ def publish(args):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("use the full reviewed main commit")
     require_current_main(repo, revision)
-    cli = signed_cli(args)
+    publisher = SignedPublication(signed_cli(args), revision, lambda: require_current_main(repo, revision))
+
     def git_output(*command):
         return subprocess.check_output(["git", "-C", repo, *command], env=local_git_environment())
 
@@ -374,21 +377,10 @@ def publish(args):
                 raise ValueError("cannot determine repository history revision")
             source = f"history-{last_change[:12]}"
 
-        def export(binding):
-            return export_source(cli, destination, binding)
-
-        def upload(binding, data):
-            require_current_main(repo, revision)
-            policy = "conflict_on_change" if immutable else "trust_import"
-            subprocess.run([*cli, "import", "turtle", destination, binding, "-", "--policy", policy,
-                            "--operation", revision],
-                           input=data, stdout=subprocess.DEVNULL, check=True)
-
         if immutable:
-            result = publish_history(raw, source, export, upload, history_fit(cli, revision))
+            result = publish_history(raw, source, publisher)
         else:
-            result = reconcile(raw, lambda: export(source), lambda: upload(source, raw), False,
-                               history_graph if len(ontology.paths) > 1 else None)
+            result = publisher.reconcile(destination, source, raw)
         print(json.dumps(dict(revision=revision, source=source, destination=destination, result=result,
                               git_file_sha256=digest(ontology.root), graph_input_sha256=digest(raw),
                               git_files=ontology.paths)), flush=True)

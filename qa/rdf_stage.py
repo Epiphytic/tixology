@@ -345,17 +345,12 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     publisher = ROOT / "deploy/cloudflare/publish_ontology.py"
     revision = "a" * 40
     publish_history = """
-import subprocess
 import sys
 from pathlib import Path
-from publish_ontology import HISTORY, export_source, history_fit, publish_history
+from publish_ontology import SignedPublication, publish_history
 cli, file, source, revision = sys.argv[1:]
-cli = [cli]
-def upload(name, data):
-    subprocess.run([*cli, 'import', 'turtle', HISTORY, name, '-', '--policy', 'conflict_on_change',
-                    '--operation', revision], input=data, stdout=subprocess.DEVNULL, check=True)
-print(publish_history(Path(file).read_bytes(), source, lambda name: export_source(cli, HISTORY, name),
-                      upload, history_fit(cli, revision)))
+publisher = SignedPublication([cli], revision, lambda: None)
+print(publish_history(Path(file).read_bytes(), source, publisher))
 """
 
     def read_history():
@@ -367,7 +362,7 @@ print(publish_history(Path(file).read_bytes(), source, lambda name: export_sourc
     def publish_repository_history():
         return subprocess.check_output(
             [sys.executable, "-c", publish_history, cli, history.resolve(), HISTORY_SOURCE, revision],
-            env={**signers["publisher"], "PYTHONPATH": str(publisher.parent)}, cwd=state, timeout=180,
+            env={**signers["operator"], "PYTHONPATH": str(publisher.parent)}, cwd=state, timeout=180,
         )
 
     assert publish_repository_history().strip() == b"published"

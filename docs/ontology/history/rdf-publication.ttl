@@ -3,7 +3,8 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-tx:history tx:includes tx:rdfPublicationE1Change .
+tx:history tx:includes tx:rdfPublicationE1Change,
+    tx:repositoryOntologyChecksumPublicationChange .
 
 tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:number 204 ;
@@ -12,8 +13,8 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:mergedAt "2026-12-10T05:56:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/204> ;
     rdfs:label "test(rdf): qualify modular ontology round-trips across hosts" ;
-    rdfs:comment "Draft PR 204 adds local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
-        "The signed D2 prerequisite and signed E1 closeout are pending." ;
+    rdfs:comment "PR 204 added local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
+        "The PR 204 run left the signed D2 prerequisite and signed E1 closeout pending. PR 221 records a later qualification of the repository publisher." ;
     tx:affects tx:committedRdfSourceChecksum,
         tx:geasProjectionQualification,
         tx:rdfImports,
@@ -37,6 +38,44 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs> ;
     tx:workItem "rdf-publication-e1" .
+
+tx:repositoryOntologyChecksumPublicationChange a tx:PullRequest ;
+    tx:number 221 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/221> ;
+    rdfs:label "fix(ontology): verify publication with signed checksums" ;
+    rdfs:comment "The product commit is 037d53923346ad4f838a3f6ba96bc0caeda88b3f. The base is the PR 216 merge abab2fe538ef19d29ff3d3536f6014a718b597d4. This entry also records the review of both repository ontology graphs.",
+        "Use deterministic CLI preflight and signed commitments for first publication and replay. Use the exact source version to guard mutable writes. Keep immutable sources with different legacy checksums for separate reconciliation. The sync client uses the same preflight parser." ;
+    tx:affects tx:repositoryHistorySnapshots,
+        tx:repositoryOntologies,
+        tx:repositoryOntologyChecksumPublication,
+        tx:repositoryOntologySyncClient,
+        tx:resumableRdfPublication ;
+    tx:evidence commit:037d53923346ad4f838a3f6ba96bc0caeda88b3f,
+        commit:abab2fe538ef19d29ff3d3536f6014a718b597d4,
+        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/repository_ontology_transport.py>,
+        <https://github.com/Epiphytic/tixology/pull/221> ;
+    tx:follows tx:rdfPublicationE1Change,
+        tx:repositoryHistoryPublicationCapacityChange ;
+    tx:verification "Local log ontology-checksum-first-publish.jsonl, line 36, records the failing signed native fixture. The previous publisher downloaded a 367,485-byte Turtle response and failed the payload check. Lines 123 and 127 record 97 passing deployment tests and the passing signed native fixture. Line 128 records zero graph payload bytes for first publication and replay of three repository graphs on native SQLite.",
+        "Local log checksum-first-signed-host-qualification.txt records the signed Native SQLite and local workerd runs of qa/repository_history_publication.py with synthetic 8,191, 8,192, 8,193 and 8,277 statement inputs. Both runs exited 0. Both checked first publication, read-only replay with no writes, mutable drift repair and refusal of an incompatible legacy history checksum. Both recovered after a lost part response at 8,193 statements and a lost commit response at 8,277 statements. Native times were 6.33, 5.65, 10.60 and 11.65 seconds in that order. Local workerd times were 6.12, 4.85, 8.80 and 8.59 seconds.",
+        "The local signed qualification used HEAD 46a13bf92a0f61186b66a553d6de9de7fb206c76 with the product patch. Its binary diff SHA-256 is 610532626c9e7db9630b3efb09f2aefb5d280f56ac1628320f5797d73021bdca. The same SHA-256 identifies the binary diff from the PR 221 base to the product commit.",
+        "The separate local workerd exact-tree check used the committed ontology imports at 46a13bf92a0f61186b66a553d6de9de7fb206c76. First publication sent 202 requests with 178 writes. Read-only replay sent 9 requests with 0 writes. The publisher downloaded zero graph payload bytes in both phases. The test then downloaded Turtle in a separate readback and checked graph isomorphism. History had 12,181 triples, vocabulary had 60 and specification had 5,350.",
+        "The pinned schema 54 to 55 upgrade and live infrastructure were outside the recorded run. The local qualification records 97 passing deployment tests and 2 passing repository ontology tests. Use cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/qa/repository_history_publication.py>,
+        <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/qa/tests/repository_ontology.rs> ;
+    tx:workItem "rdf-publication-e1" .
+
+tx:verifyRepositoryPublicationWithCommittedParts a tx:Decision ;
+    rdfs:label "Verify repository publication with signed part commitments" ;
+    rdfs:comment "Use the ordered digests from CLI preflight to calculate the expected commitment. Check a signed commitment for each source, history manifest and shard. Use the checked source version for mutable writes. Stop at an immutable checksum mismatch and keep the previous data for explicit reconciliation." ;
+    tx:affects tx:repositoryHistorySnapshots,
+        tx:repositoryOntologyChecksumPublication ;
+    tx:evidence commit:037d53923346ad4f838a3f6ba96bc0caeda88b3f ;
+    tx:follows tx:resumableRdfPublicationChange ;
+    tx:recordedIn tx:repositoryOntologyChecksumPublicationChange .
 
 tx:bindOrderedRdfPartDigests a tx:Decision ;
     rdfs:label "Bind ordered RDF part digests and keep whole-statement boundaries" ;
