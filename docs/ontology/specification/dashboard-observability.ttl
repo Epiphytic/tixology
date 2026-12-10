@@ -57,12 +57,12 @@ tx:dashboardCombinedB2Qualification a tx:Capability ;
         tx:dashboardLiveQualification,
         tx:dashboardManagedB2LocalQualification,
         tx:dashboardScopedCommandActionResponseLoss ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/ec555a1416206b869708f8dd1d04fe3c6e3a2c60/qa/b2_dashboard_driver.py>,
-        <https://github.com/Epiphytic/tixology/blob/ec555a1416206b869708f8dd1d04fe3c6e3a2c60/qa/b2_dashboard_transport.py>,
-        <https://github.com/Epiphytic/tixology/blob/ec555a1416206b869708f8dd1d04fe3c6e3a2c60/qa/b2_managed_startup.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_transport.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_managed_startup.py> ;
     tx:partOf tx:agentActivityDashboardQualification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ec555a1416206b869708f8dd1d04fe3c6e3a2c60/qa/b2_dashboard_driver.py>,
-        <https://github.com/Epiphytic/tixology/blob/ec555a1416206b869708f8dd1d04fe3c6e3a2c60/qa/test_b2_dashboard_driver.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/test_b2_dashboard_driver.py> .
 
 tx:dashboardManagedB2LocalQualification a tx:Capability ;
     rdfs:label "Check managed Codex startup and detached review on local hosts" ;

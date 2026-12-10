@@ -7,7 +7,9 @@ tx:history tx:includes tx:nativePoolRetainedHeartbeatReadbackChange .
 
 tx:nativePoolRetainedHeartbeatReadbackChange a tx:PullRequest ;
     tx:number 242 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:058604b1f745d16811cb2816df4f32e925120d1d ;
+    tx:mergedAt "2026-12-10T11:15:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/242> ;
     rdfs:label "fix(pool): reconcile uncertain retained heartbeat with signed readback" ;
     rdfs:comment "GitHub shows draft head 1e35d46e20667af77b0a933634235539059970c9. Its initial product commit 9347c882a492cae4b533e6e3c24eeb6b893e0d1c has parent db701717215a9af2eb8ebeae78627d841d80f127, the PR 238 merge. The initial source qualification used the earlier PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. The local path correction is 0c116343b49df5e3f5b02be0924c25498c17dbc7 on the PR 241 merge 6a56c3bd458c558d4893a7ea6e9f487a39545c34. This entry also records the edits to both repository ontology graphs.",
