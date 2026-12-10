@@ -1630,3 +1630,71 @@ fn staged_source_version_change_blocks_part_upload_and_advance() {
     assert_eq!(p.check(1, "GET", &path, None, 200), opened);
     p.check(1, "POST", &format!("{path}/abort"), None, 200);
 }
+
+#[test]
+fn history_sources_reject_change_under_every_policy() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/history/policy/";
+    let original = "<urn:s> <urn:p> _:old .\n_:old <urn:q> \"same\" .";
+    let body = envelope("turtle", destination, "append-only", original);
+    let mut create = body.clone();
+    create["updated_at"] = json!("2026-01-01T00:00:00Z");
+    assert_eq!(
+        p.check(1, "POST", "/imports", Some(create), 200)["created"],
+        1
+    );
+
+    let export = || {
+        p.check(
+            1,
+            "POST",
+            "/exports/turtle",
+            Some(json!({"destination":destination, "source":"append-only", "mode":"import"})),
+            200,
+        )
+    };
+    let stored = export();
+    for policy in [
+        "conflict_on_change",
+        "trust_import",
+        "trust_tixology",
+        "last_updated",
+    ] {
+        let mut replay = body.clone();
+        replay["policy"] = json!(policy);
+        replay["content"] = json!("_:new <urn:q> \"same\" .\n<urn:s> <urn:p> _:new .");
+        assert_eq!(
+            p.check(1, "POST", "/imports", Some(replay), 200)["skipped"],
+            1
+        );
+        for timestamp in [
+            None,
+            Some("2025-01-01T00:00:00Z"),
+            Some("2027-01-01T00:00:00Z"),
+        ] {
+            let mut updated = body.clone();
+            updated["policy"] = json!(policy);
+            updated["content"] = json!("<urn:s> <urn:p> \"changed\" .");
+            if let Some(timestamp) = timestamp {
+                updated["updated_at"] = json!(timestamp);
+            }
+            let error = p.check(1, "POST", "/imports", Some(updated), 409);
+            assert_eq!(
+                error["conflicts"][0]["reason"],
+                "history graphs are immutable"
+            );
+        }
+        assert_eq!(export(), stored);
+    }
+    let new_source = envelope(
+        "turtle",
+        destination,
+        "next-record",
+        "<urn:s> <urn:p> \"changed\" .",
+    );
+    assert_eq!(
+        p.check(1, "POST", "/imports", Some(new_source), 200)["created"],
+        1
+    );
+}

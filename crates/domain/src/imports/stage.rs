@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -14,6 +16,7 @@ use crate::{
     forest::{not_found, tree},
 };
 
+mod proposal;
 mod validation;
 
 const PROTOCOL: &str = "rdf-stage-v1";
@@ -104,6 +107,26 @@ struct Stage {
     result: Option<String>,
 }
 
+struct Publication<'a> {
+    destination: &'a str,
+    source: &'a str,
+    manifest: &'a ManifestV1,
+    index: Option<&'a str>,
+    index_stage: Option<&'a str>,
+    payload: Option<&'a str>,
+    links: &'a BTreeSet<(String, String)>,
+}
+
+impl Stage {
+    fn mutation(&self) -> u8 {
+        match (tree(&self.destination), self.mode) {
+            ("history", _) => APPEND,
+            (_, Mode::Proposal) => SUGGEST,
+            _ => WRITE,
+        }
+    }
+}
+
 fn manifest(text: &str) -> Result<ManifestV1, Failure> {
     let invalid = || Failure::bad_request("invalid staged RDF manifest");
     if !text.len().is_multiple_of(2) {
@@ -149,6 +172,14 @@ fn transport_bytes(manifest: &ManifestV1) -> usize {
 
 /// Return the next idle expiry or indicate that obsolete or retired transfers need cleanup.
 pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
+    let has_proposals = super::rdf_index::has_proposal_pins(db)?;
+    let unbound_index = super::rdf_index::proposal_index_filter(has_proposals);
+    let proposal_deadline = if has_proposals {
+        "UNION ALL SELECT min(expires_at) FROM proposals
+          WHERE outcome='pending' AND expires_at IS NOT NULL"
+    } else {
+        ""
+    };
     let garbage = if has_validation_storage(db)? {
         format!(
             "OR EXISTS (
@@ -164,8 +195,9 @@ pub fn next_rdf_stage_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Fai
             &format!(
                 "SELECT min(deadline) AS deadline FROM (
             SELECT min(expires_at) AS deadline FROM rdf_stages
+            {proposal_deadline}
             UNION ALL SELECT ?1 WHERE EXISTS (
-                SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1
+                SELECT 1 FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 {unbound_index}
             ) OR EXISTS (
                 SELECT 1 FROM rdf_stages stage
                 WHERE stage.expires_at>?1 AND {OBSOLETE_AUTOMATIC_STAGE}
@@ -213,6 +245,13 @@ pub fn reap_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
             .map_err(|_| Failure::internal())
     };
     let validation_storage = has_validation_storage(db)?;
+    if super::rdf_index::has_proposal_pins(db)? {
+        query(
+            "UPDATE proposals SET outcome='expired',reviewed_at=expires_at*1000000
+               WHERE id IN (SELECT id FROM proposals WHERE outcome='pending' AND expires_at<=?1
+                            ORDER BY expires_at,id LIMIT 256)",
+        )?;
+    }
     let ready = if validation_storage {
         &format!(
             "AND NOT ({UNPUBLISHED_PAYLOAD})
@@ -313,6 +352,7 @@ impl Operation<'_> {
                 "max_data_bytes_upper_bound": max_parts_on_wire * MAX_PART_BYTES,
             },
             "publication": {"validation": "generation-v1"},
+            "proposals": true,
             "single_request_publication": {
                 "max_parts": MAX_PARTS,
                 "max_bytes": MAX_BYTES,
@@ -334,6 +374,11 @@ impl Operation<'_> {
         let mutation = match (tree, mode) {
             ("spec", Some(Mode::Proposal)) => SUGGEST,
             ("spec", _) => WRITE,
+            ("history", Some(Mode::Proposal)) => {
+                return Err(Failure::bad_request(
+                    "RDF proposals require a specification destination",
+                ));
+            }
             ("history", _) => APPEND,
             _ => {
                 return Err(Failure::bad_request(
@@ -414,6 +459,10 @@ impl Operation<'_> {
             let result: Value =
                 serde_json::from_str(stage.result.as_deref().ok_or_else(Failure::internal)?)
                     .map_err(|_| Failure::internal())?;
+            if stage.mode == Mode::Proposal {
+                return Ok(json!({"id":stage.id,"state":"committed","version":version,
+                    "missing":[],"expires_at":stage.expires_at,"result":result}));
+            }
             let active_version = self.import_version(&stage.destination, &stage.source)?;
             return Ok(
                 json!({"id":stage.id,"state":"committed","version":version,"missing":[],
@@ -460,8 +509,11 @@ impl Operation<'_> {
         if response["state"] == "staged" {
             let stage = self.stage(id)?.ok_or_else(not_found)?;
             let complete = response["missing"].as_array().is_some_and(Vec::is_empty);
-            let validated = if complete && stage.mode == Mode::Publish {
+            let validated = if complete {
                 check_publication_limits(&expected)?;
+                if stage.mode == Mode::Proposal && stage.expected_version != 0 {
+                    self.advance_rdf_backfill()?;
+                }
                 self.validate_rdf_stage(&stage, &expected)?
             } else {
                 false
@@ -506,6 +558,14 @@ impl Operation<'_> {
             crate::validate_id(operation)?;
         }
         let parsed = manifest(&input.manifest)?;
+        if input.mode == Mode::Proposal {
+            if input.policy.is_some() || input.updated_at.is_some() {
+                return Err(Failure::bad_request(
+                    "RDF proposals do not accept policy or updated_at",
+                ));
+            }
+            check_publication_limits(&parsed)?;
+        }
         // The exact part lengths are enforced on arrival. Reserve the wire
         // bytes, each part row and the metadata stored for this transfer.
         let reserved = transport_bytes(&parsed)
@@ -565,7 +625,8 @@ impl Operation<'_> {
                         "RDF operation names different publication content",
                     ));
                 }
-                if stage.version.unwrap_or(stage.expected_version) != active
+                if ((stage.mode == Mode::Publish || stage.version.is_none())
+                    && stage.version.unwrap_or(stage.expected_version) != active)
                     || (input.expected_version != stage.expected_version
                         && Some(input.expected_version) != stage.version)
                 {
@@ -584,7 +645,8 @@ impl Operation<'_> {
                     "SELECT id FROM rdf_stages
                  WHERE owner=?1 AND intent=?2 AND mode=?3 AND automatic=1 AND expires_at>?4
                    AND ((version IS NULL AND expected_version=?5 AND expected_version=?6)
-                     OR (version=?6 AND (?5=version OR ?5=expected_version)))
+                     OR (version IS NOT NULL AND (?5=version OR ?5=expected_version)
+                         AND (mode='proposal' OR version=?6)))
                  ORDER BY version DESC, expires_at DESC,id LIMIT 1",
                     &[
                         json!(self.req.principal),
@@ -726,6 +788,9 @@ impl Operation<'_> {
             return Ok(());
         }
         if !self.rdf_index_has_capacity(revision.is_none(), content.len(), statements)? {
+            if stage.mode == Mode::Proposal {
+                return Err(Failure::new(429, "RDF proposal requires index capacity"));
+            }
             self.query(
                 "INSERT INTO rdf_stage_parts(stage_id,part,turtle) VALUES(?1,?2,?3)",
                 &[json!(stage.id), json!(part), json!(content)],
@@ -774,14 +839,10 @@ impl Operation<'_> {
         self.parse_empty()?;
         let fresh_event = self.record_event()?;
         let stage = self.owned_stage(id, false)?;
-        if stage.mode == Mode::Proposal {
-            return Err(Failure::new(
-                409,
-                "staged RDF proposal submission is unavailable",
-            ));
-        }
         if let Some(version) = stage.version {
-            if version != self.import_version(&stage.destination, &stage.source)? {
+            if stage.mode == Mode::Publish
+                && version != self.import_version(&stage.destination, &stage.source)?
+            {
                 return Err(conflict(
                     &stage.source,
                     "RDF publication receipt is no longer active",
@@ -798,6 +859,10 @@ impl Operation<'_> {
         check_publication_limits(&expected)?;
         let validation = self.require_rdf_validation(&stage)?;
         self.stage_scope(&stage.destination, &stage.source, Some(stage.mode), true)?;
+        if stage.mode == Mode::Proposal {
+            let result = self.submit_staged_rdf(&stage, &validation)?;
+            return self.finish_rdf_transfer(&stage, stage.expected_version, result);
+        }
         let head = self.validation_head(&stage)?;
         let result = self.apply_validated_rdf(
             Import {
@@ -813,8 +878,29 @@ impl Operation<'_> {
         )?;
         let version = self.import_version(&stage.destination, &stage.source)?;
         if version != stage.expected_version {
-            self.archive_rdf_publication(&stage, version, &expected, &validation)?;
+            self.archive_rdf_publication(
+                version,
+                Publication {
+                    destination: &stage.destination,
+                    source: &stage.source,
+                    manifest: &expected,
+                    index: validation.index.as_deref(),
+                    index_stage: Some(&stage.id),
+                    payload: validation.archive.then_some(&stage.id),
+                    links: &validation.links,
+                },
+            )?;
         }
+        self.finish_rdf_transfer(&stage, version, result)
+    }
+
+    fn finish_rdf_transfer(
+        &self,
+        stage: &Stage,
+        version: i64,
+        result: Value,
+    ) -> Result<Value, Failure> {
+        let id = &stage.id;
         self.query(
             "DELETE FROM rdf_stage_validation WHERE stage_id=?1",
             &[json!(id)],
@@ -842,11 +928,18 @@ impl Operation<'_> {
 
     fn archive_rdf_publication(
         &self,
-        stage: &Stage,
         version: i64,
-        manifest: &ManifestV1,
-        validation: &validation::Validation,
+        publication: Publication<'_>,
     ) -> Result<(), Failure> {
+        let Publication {
+            destination,
+            source,
+            manifest,
+            index,
+            index_stage,
+            payload,
+            links,
+        } = publication;
         let bytes = transport_bytes(manifest);
         self.query(
             "INSERT INTO rdf_publications(
@@ -854,32 +947,32 @@ impl Operation<'_> {
              ) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,value,?10 FROM rdf_publication_sequence
                WHERE singleton=1",
             &[
-                json!(stage.destination),
-                json!(stage.source),
+                json!(destination),
+                json!(source),
                 json!(version),
                 json!(bytes),
                 json!(manifest.parts().len()),
-                json!(json!(validation.links).to_string()),
+                json!(json!(links).to_string()),
                 json!(self.req.now),
                 json!(self.req.principal),
                 json!(self.req.event_id),
-                json!(validation.archive.then_some(&stage.id)),
+                json!(payload),
             ],
         )?;
-        if let Some(revision) = &validation.index {
+        if let Some(revision) = index {
             let promoted = self.query(
                 "UPDATE rdf_index_revisions SET stage_id=NULL,version=?2,ready=1,transport_ready=1,parts=?3
-                 WHERE id=?1 AND stage_id=?4 RETURNING id",
-                &[json!(revision), json!(version), json!(manifest.parts().len()), json!(stage.id)],
+                 WHERE id=?1 AND stage_id IS ?4 AND version IS NULL AND retired=0 RETURNING id",
+                &[json!(revision), json!(version), json!(manifest.parts().len()), json!(index_stage)],
             )?;
             if promoted.is_empty() {
                 return Err(Failure::internal());
             }
             self.query(
                 "DELETE FROM rdf_backfill_pending WHERE destination=?1 AND source=?2 AND version=?3",
-                &[json!(stage.destination),json!(stage.source),json!(version)],
+                &[json!(destination),json!(source),json!(version)],
             )?;
-        } else if !validation.archive && !manifest.parts().is_empty() {
+        } else if payload.is_none() && !manifest.parts().is_empty() {
             return Err(Failure::internal());
         }
         Ok(())

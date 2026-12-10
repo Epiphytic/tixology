@@ -180,9 +180,32 @@ fn staged_rdf_atomic_publish_recovers_and_scopes_immutable_read() {
         200,
     );
     validate(&mut host, ROOT, &route);
-    let committed = host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
+    let commit = format!("{route}/commit");
+    let event = host.event;
+    let committed = host.invoke(ROOT, "POST", &commit, Value::Null, 200);
     assert_eq!(committed["version"], 1);
     assert_eq!(committed["result"]["created"], 1);
+
+    // Lose the first response and retry the exact signed event, then retry with a fresh signature.
+    host.event = event;
+    assert_eq!(
+        host.invoke(ROOT, "POST", &commit, Value::Null, 200),
+        committed
+    );
+    assert_eq!(
+        host.invoke(ROOT, "POST", &commit, Value::Null, 200),
+        committed
+    );
+    let publications = host
+        .conn
+        .prepare("SELECT event_id FROM rdf_publications WHERE destination=?1 AND source=?2")
+        .unwrap()
+        .query_map([DEST, "staged"], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(publications, [format!("{event:064x}")]);
+
     let mut replay = start;
     replay["expected_version"] = json!(1);
     assert_eq!(host.invoke(ROOT, "POST", BASE, replay, 200), committed);
@@ -857,6 +880,143 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
     assert!(exported["turtle"].as_str().unwrap().contains("urn:first"));
 }
 
+fn commit_policy_stage(
+    host: &mut Host,
+    destination: &str,
+    content: &str,
+    expected_version: i64,
+    policy: Option<&str>,
+    updated_at: Option<&str>,
+    status: u16,
+) -> Value {
+    let (manifest, parts) = packed(content);
+    let mut start = json!({
+        "destination": destination, "source": "policy", "expected_version": expected_version,
+        "manifest": manifest, "updated_at": updated_at,
+    });
+    if let Some(policy) = policy {
+        start["policy"] = json!(policy);
+    }
+    let route = upload(host, ROOT, start, parts);
+    validate(host, ROOT, &route);
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("{route}/commit"),
+        Value::Null,
+        status,
+    )
+}
+
+const POLICY_INITIAL: &str = "<urn:record> <urn:p> _:original .\n_:original <urn:p> <urn:old> .";
+const POLICY_EQUIVALENT: &str = "_:renamed <urn:p> <urn:old> .\n<urn:record> <urn:p> _:renamed .";
+const POLICY_CHANGED: &str = "<urn:record> <urn:p> <urn:new> .";
+const EARLIER: &str = "2026-01-01T00:00:00Z";
+const LATER: &str = "2026-01-01T00:00:00.000001Z";
+
+#[test]
+fn staged_rdf_policy_preserves_history_under_every_policy() {
+    for (policy, current, incoming) in [
+        (None, None, None),
+        (Some("conflict_on_change"), None, None),
+        (Some("trust_import"), None, None),
+        (Some("trust_tixology"), None, None),
+        (Some("last_updated"), Some(EARLIER), Some(LATER)),
+        (Some("last_updated"), Some(LATER), Some(EARLIER)),
+        (Some("last_updated"), None, None),
+    ] {
+        let mut host = Host::new();
+        host.bootstrap();
+        let path = "/history/";
+        let initial = commit_policy_stage(&mut host, path, POLICY_INITIAL, 0, policy, current, 200);
+        assert_eq!(initial["version"], 1, "{policy:?}");
+        assert_eq!(initial["result"]["created"], 1, "{policy:?}");
+        let replay = commit_policy_stage(&mut host, path, POLICY_EQUIVALENT, 1, policy, None, 200);
+        assert_eq!(replay["version"], 1, "{policy:?}");
+        assert_eq!(replay["result"]["skipped"], 1, "{policy:?}");
+        commit_policy_stage(&mut host, path, POLICY_CHANGED, 1, policy, incoming, 409);
+        let active = host.invoke(
+            ROOT,
+            "POST",
+            &format!("{BASE}/version"),
+            json!({"destination": path, "source": "policy"}),
+            200,
+        );
+        assert_eq!(active["version"], 1, "{policy:?}");
+    }
+}
+
+#[test]
+fn staged_rdf_policy_evaluates_revision_times_and_defaults_to_conflict() {
+    for (policy, current, incoming, outcome) in [
+        (
+            None,
+            Some(EARLIER),
+            Some(LATER),
+            "importable content differs",
+        ),
+        (
+            Some("conflict_on_change"),
+            None,
+            None,
+            "importable content differs",
+        ),
+        (Some("trust_import"), Some(LATER), Some(EARLIER), "updated"),
+        (
+            Some("trust_tixology"),
+            Some(EARLIER),
+            Some(LATER),
+            "skipped",
+        ),
+        (Some("last_updated"), Some(EARLIER), Some(LATER), "updated"),
+        (Some("last_updated"), Some(LATER), Some(EARLIER), "skipped"),
+        (
+            Some("last_updated"),
+            Some(EARLIER),
+            Some("2025-12-31T19:00:00-05:00"),
+            "different content has the same revision time",
+        ),
+        (
+            Some("last_updated"),
+            Some(EARLIER),
+            None,
+            "missing revision time for different content",
+        ),
+        (
+            Some("last_updated"),
+            None,
+            Some(LATER),
+            "missing revision time for different content",
+        ),
+    ] {
+        let mut host = Host::new();
+        host.bootstrap();
+        commit_policy_stage(&mut host, DEST, POLICY_INITIAL, 0, None, current, 200);
+        let version = if outcome == "updated" { 2 } else { 1 };
+        let status = if matches!(outcome, "updated" | "skipped") {
+            200
+        } else {
+            409
+        };
+        let receipt =
+            commit_policy_stage(&mut host, DEST, POLICY_CHANGED, 1, policy, incoming, status);
+        if status == 200 {
+            assert_eq!(receipt["result"][outcome], 1);
+            assert_eq!(receipt["version"], version);
+        } else {
+            assert_eq!(receipt["conflicts"][0]["reason"], outcome);
+        }
+        let active = host.invoke(
+            ROOT,
+            "POST",
+            &format!("{BASE}/version"),
+            json!({"destination": DEST, "source": "policy"}),
+            200,
+        );
+        assert_eq!(active["version"], version, "{policy:?}");
+    }
+}
+
 #[test]
 fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
     let mut host = Host::new();
@@ -1446,4 +1606,278 @@ fn staged_rdf_reaps_expired_receipts_in_batches_and_restarts_an_expired_id() {
     host.invoke(ROOT, "POST", BASE, begin("another"), 200);
     tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
     assert_eq!(remaining(&host), 0);
+}
+
+#[test]
+fn staged_rdf_proposal_validates_before_submission() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:s> <urn:p> <urn:o> .");
+    let stage = host.invoke(
+        ROOT,
+        "POST",
+        BASE,
+        json!({"destination":DEST,"source":"proposal","expected_version":0,
+               "manifest":manifest,"mode":"proposal"}),
+        200,
+    );
+    let route = format!("{BASE}/{}", stage["id"].as_str().unwrap());
+    for (part, bytes) in parts.into_iter().enumerate() {
+        raw(
+            &mut host,
+            ROOT,
+            &format!("{route}/parts/{part}"),
+            bytes,
+            200,
+        );
+    }
+    validate(&mut host, ROOT, &route);
+    let submitted = host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
+    let proposal = submitted["result"]["proposal"].as_str().unwrap();
+    assert_eq!(
+        host.invoke(
+            ROOT,
+            "GET",
+            &format!("/proposals/{proposal}"),
+            Value::Null,
+            200
+        )["outcome"],
+        "pending"
+    );
+}
+
+fn staged_proposal(host: &mut Host, source: &str, base: u64) -> (String, Value) {
+    let (manifest, parts) = packed("<urn:new> <urn:p> <urn:o> .");
+    let started = host.invoke(
+        CHILD,
+        "POST",
+        BASE,
+        json!({"destination":DEST,"source":source,"expected_version":base,
+               "manifest":manifest,"mode":"proposal"}),
+        200,
+    );
+    let transfer = format!("{BASE}/{}", started["id"].as_str().unwrap());
+    for (part, bytes) in parts.into_iter().enumerate() {
+        raw(host, CHILD, &format!("{transfer}/parts/{part}"), bytes, 200);
+    }
+    validate(host, CHILD, &transfer);
+    let reply = host.invoke(
+        CHILD,
+        "POST",
+        &format!("{transfer}/commit"),
+        Value::Null,
+        200,
+    );
+    (transfer, reply)
+}
+
+fn proposal_host() -> Host {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("propose", "root-spec", CHILD, DEST, &["read", "suggest"]),
+        201,
+    );
+    host
+}
+
+#[test]
+fn staged_rdf_proposal_survives_receipt_gc_then_approves_once() {
+    let mut host = proposal_host();
+    let (transfer, submission) = staged_proposal(&mut host, "independent-pin", 0);
+    let proposal_id = submission["result"]["proposal"].as_str().unwrap();
+    let review = format!("/proposals/{proposal_id}");
+    let pin = host
+        .conn
+        .query_row(
+            "SELECT after_revision FROM rdf_proposal_revisions WHERE proposal_id=?1",
+            [proposal_id],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+
+    host.now = submission["expires_at"].as_i64().unwrap() + 1;
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    host.invoke(CHILD, "GET", &transfer, Value::Null, 404);
+    let diff = host.invoke(ROOT, "GET", &format!("{review}/diff"), Value::Null, 200);
+    assert_eq!(
+        diff,
+        json!({"before":null,"after":"<urn:new> <urn:p> <urn:o> .\n","next":null})
+    );
+    let before_event = host.event;
+    let first = raw(
+        &mut host,
+        ROOT,
+        &format!("{review}/approve"),
+        Vec::new(),
+        200,
+    );
+    assert_eq!(first["outcome"], "approved");
+    assert_eq!(first["resulting_revisions"][0]["version"], 1);
+    host.event = before_event;
+    raw(
+        &mut host,
+        ROOT,
+        &format!("{review}/approve"),
+        Vec::new(),
+        409,
+    );
+    let decision = host.invoke(ROOT, "GET", &review, Value::Null, 200);
+    assert_eq!(first, decision);
+    assert_eq!(
+        first,
+        raw(
+            &mut host,
+            ROOT,
+            &format!("{review}/approve"),
+            Vec::new(),
+            200
+        )
+    );
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT id,version FROM rdf_index_revisions WHERE version IS NOT NULL",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap(),
+        (pin, 1)
+    );
+    for table in ["rdf_publications", "rdf_source_head_history"] {
+        assert_eq!(
+            host.conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    host.invoke(ROOT, "GET", &format!("{review}/diff"), Value::Null, 404);
+}
+
+#[test]
+fn staged_rdf_proposal_rejection_and_expiry_release_distinct_pins() {
+    let mut host = proposal_host();
+    let (_, rejected) = staged_proposal(&mut host, "rejected", 0);
+    let (_, expired) = staged_proposal(&mut host, "expired", 0);
+    let route = |reply: &Value| {
+        format!(
+            "/proposals/{}",
+            reply["result"]["proposal"].as_str().unwrap()
+        )
+    };
+    let reject = route(&rejected);
+    assert_eq!(
+        host.invoke(ROOT, "POST", &format!("{reject}/reject"), Value::Null, 200)["outcome"],
+        "rejected"
+    );
+    host.invoke(ROOT, "GET", &format!("{reject}/diff"), Value::Null, 404);
+
+    let expire = route(&expired);
+    let deadline = expired["result"]["expires_at"].as_i64().unwrap();
+    host.now = deadline - 1;
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(
+        host.invoke(ROOT, "GET", &expire, Value::Null, 200)["outcome"],
+        "pending"
+    );
+    host.now += 1;
+    assert_eq!(
+        host.invoke(ROOT, "GET", &expire, Value::Null, 200)["outcome"],
+        "expired"
+    );
+    raw(
+        &mut host,
+        ROOT,
+        &format!("{expire}/approve"),
+        Vec::new(),
+        409,
+    );
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    let result = host.invoke(ROOT, "GET", &expire, Value::Null, 200);
+    assert_eq!(result["outcome"], "expired");
+    assert_eq!(result["reviewed_at"], deadline * 1_000_000);
+    assert_eq!(result["reviewer"], Value::Null);
+    for table in [
+        "rdf_proposal_revisions",
+        "rdf_publications",
+        "rdf_index_revisions",
+    ] {
+        assert_eq!(
+            host.conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
+fn staged_rdf_proposal_keeps_a_retired_inline_base_until_decision() {
+    let mut host = proposal_host();
+    let replace = |host: &mut Host, subject: &str| {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/imports",
+            json!({"format":"turtle","destination":DEST,"source":"inline-base",
+                   "policy":"trust_import","content":format!("<urn:{subject}> <urn:p> <urn:o> .")}),
+            200,
+        )
+    };
+    assert_eq!(replace(&mut host, "original")["created"], 1);
+    let (_, submitted) = staged_proposal(&mut host, "inline-base", 1);
+    let id = submitted["result"]["proposal"].as_str().unwrap();
+    let review = format!("/proposals/{id}");
+    assert_eq!(replace(&mut host, "intervening")["updated"], 1);
+    host.conn
+        .execute(
+            "UPDATE rdf_index_revisions SET stage_gc=1 WHERE retired=1",
+            [],
+        )
+        .unwrap();
+    host.now = submitted["expires_at"].as_i64().unwrap() + 1;
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(
+        host.invoke(ROOT, "GET", &format!("{review}/diff"), Value::Null, 200),
+        json!({"before":"<urn:original> <urn:p> <urn:o> .\n",
+               "after":"<urn:new> <urn:p> <urn:o> .\n","next":null})
+    );
+    assert_eq!(
+        raw(
+            &mut host,
+            ROOT,
+            &format!("{review}/approve"),
+            Vec::new(),
+            200
+        )["outcome"],
+        "stale"
+    );
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT count(*) FROM rdf_index_revisions WHERE retired=1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        1
+    );
+    tixology_domain::reap_rdf_stages(&Sql(&host.conn, None), host.now).unwrap();
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT count(*) FROM rdf_index_revisions WHERE retired=1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        0
+    );
 }

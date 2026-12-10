@@ -322,17 +322,41 @@ fn index_charge(bytes: usize, rows: usize) -> usize {
     bytes * 8 + rows * 512
 }
 
+pub(super) fn has_proposal_pins(db: &dyn Db) -> Result<bool, Failure> {
+    db.query(
+        "SELECT 1 FROM sqlite_schema WHERE name='rdf_proposal_revisions'",
+        &[],
+    )
+    .map(|rows| !rows.is_empty())
+    .map_err(|_| Failure::internal())
+}
+
+pub(super) fn proposal_index_filter(has_pins: bool) -> &'static str {
+    if has_pins {
+        "AND NOT EXISTS (SELECT 1 FROM rdf_proposal_revisions
+                         WHERE before_revision=rdf_index_revisions.id
+                            OR after_revision=rdf_index_revisions.id)"
+    } else {
+        ""
+    }
+}
+
 pub(super) fn sweep_retired_rdf_index(
     db: &dyn Db,
     only_expired_stages: bool,
 ) -> Result<(), Failure> {
     let query = |sql: &str, args: &[Value]| db.query(sql, args).map_err(|_| Failure::internal());
+    let stage_filter = if only_expired_stages {
+        "AND stage_gc=1"
+    } else {
+        ""
+    };
+    let unbound = proposal_index_filter(has_proposal_pins(db)?);
     let Some(row) = query(
-        if only_expired_stages {
-            "SELECT id FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 ORDER BY id LIMIT 1"
-        } else {
-            "SELECT id FROM rdf_index_revisions WHERE retired=1 ORDER BY id LIMIT 1"
-        },
+        &format!(
+            "SELECT id FROM rdf_index_revisions WHERE retired=1 {stage_filter} {unbound}
+                  ORDER BY id LIMIT 1"
+        ),
         &[],
     )?
     .pop() else {

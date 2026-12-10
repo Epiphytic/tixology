@@ -158,6 +158,9 @@ impl Operation<'_> {
         stored: Option<Option<i64>>,
         document: Option<String>,
     ) -> Result<Value, Failure> {
+        if stored.is_some() && !same && tree(&input.destination) == "history" {
+            return Err(conflict(&input.source, "history graphs are immutable"));
+        }
         let outcome = decide(
             input.policy,
             same,
@@ -166,11 +169,6 @@ impl Operation<'_> {
             stored.flatten(),
         )
         .map_err(|reason| conflict(&input.source, reason))?;
-        // A history binding is an immutable record. Append a new source to
-        // record more assertions; replaying the same graph is still idempotent.
-        if outcome == Outcome::Updated && tree(&input.destination) == "history" {
-            return Err(conflict(&input.source, "history graphs are immutable"));
-        }
         if outcome != Outcome::Skipped {
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
