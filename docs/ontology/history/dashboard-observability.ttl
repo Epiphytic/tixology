@@ -10,7 +10,7 @@ tx:history tx:includes tx:dashboardAssignedFixturesChange,
 
 tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): qualify the standalone scoped Dev reader" ;
-    rdfs:comment "Draft PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is e5cb13909db1f53b502bb75c0942f1016ed27540. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "Draft PR 226 adds the standalone qualification harness, loopback test and Dev procedure. The product revision is ba7e738049f4475d12718b5afad1971198830c48. Its exact base is 1a665d40db0bf6954083353109d99e8c7914ad99. This entry also records the edits to both repository ontology graphs.",
         "The loopback test uses the real CLI dashboard command and a disposable native SQLite service. The test executable uses a temporary key store in place of the OS credential store. The test checks the public lifecycle record and the two nondelegable read grants for the standalone reader.",
         "The standalone Dev run remains pending. It requires separately authorized grants and an isolated native credential store. The managed detached handoff and a real post-commit disconnect on Dev also remain pending." ;
     tx:affects tx:agentActivityDashboardQualification,
@@ -21,7 +21,7 @@ tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
         tx:workerCredentialLifecycle ;
     tx:evidence commit:6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d,
         commit:ba7e738049f4475d12718b5afad1971198830c48,
-        commit:e5cb13909db1f53b502bb75c0942f1016ed27540,
+        commit:1a665d40db0bf6954083353109d99e8c7914ad99,
         <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard-live-qualification.md>,
         <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_standalone.py> ;
     tx:follows tx:dashboardAssignedFixturesChange,
@@ -32,6 +32,7 @@ tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;
     tx:verification "The receipt checker accepted the completed Dev receipt from PR 220 with five command records for the first tix and one for the second.",
         "Line 130 of dashboard-standalone-fixture.jsonl records 35 passing tests in 4.554 seconds. The run used pending changes on base 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d. The SHA-256 of the log is af3406da3883e1916be8d3560448ddb0d03b873066d739412ac433e0161d3729.",
         "Chrome on loopback matched the latest command and the ordered history to the receipt. It matched redacted command text, exit codes and completion times in the API. It matched command text and exit codes in the display. It showed five commands for the first tix and one for the second. The phase and detail times were 108 and 171 ms for the first tix and 110 and 134 ms for the second. Both dashboard roots returned HTTP 404 for the sibling tix. The test rejected an altered exit code.",
+        "The separate dashboard-226-exact-qa.jsonl run built the CLI and SQLite host from candidate fd08e6e0908acf4210bb69fba766d30c2de5a5aa. All 35 dashboard tests passed. Standalone Chrome on signed loopback reproduced five and one redacted records and sibling HTTP 404 from both readers. The existing browser fixture also passed on those binaries.",
         "The loopback test denied a signed read outside both granted paths. It revoked both reader grants and denied signed reads of both fixture tix while the reader key remained available. After the dashboard processes stopped, credentials gc removed the reader lifecycle entry and its key from the temporary store." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/crates/cli/src/dashboard/native_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/ba7e738049f4475d12718b5afad1971198830c48/qa/dashboard_browser.mjs>,
