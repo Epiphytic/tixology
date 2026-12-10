@@ -1,0 +1,662 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tixology_workflow::{Evidence, Facts};
+
+use super::{NS, WorkingEvent, WorkingLease, conflict, key_conflict, stale};
+use crate::{
+    Failure, Operation,
+    forest::{StoredNode, not_found},
+    validate_id,
+    workflow_enrollment::EnrollmentBinding,
+    workflow_events::digest_json,
+    workflow_integration_preview::{
+        IntegrationProof, Kind, PullRequest, check_independence, github_commit_id,
+    },
+    workflow_integration_target::{IntegrationTarget, decimal_id},
+    workflow_registry::LIFECYCLE_WORKING_DIGEST,
+};
+
+const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
+const READY: &str = "https://tixology.dev/workflows/reviewed-build#ready-to-push";
+const ACTIVE: &str = "https://tixology.dev/workflows/reviewed-build#integrating";
+const RECONCILED: &str = "https://tixology.dev/workflows/reviewed-build#closeout-ready";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Authorization {
+    workflow_digest: String,
+    expected_revision: i64,
+    grant_id: String,
+    idempotency_key: String,
+    artifact_event_id: String,
+    ontology_event_id: String,
+    technical_event_id: String,
+    integration_target: IntegrationTarget,
+    pull_request: PullRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    workflow_digest: String,
+    expected_revision: i64,
+    expected_sequence: u64,
+    grant_id: String,
+    idempotency_key: String,
+    authorization_event_id: String,
+    approval_digest: String,
+    expected_generation: i64,
+    lease_seconds: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reconciliation {
+    workflow_digest: String,
+    expected_revision: i64,
+    expected_sequence: u64,
+    grant_id: String,
+    idempotency_key: String,
+    authorization_event_id: String,
+    approval_digest: String,
+    lease_generation: i64,
+    lease_event_id: String,
+    proof: IntegrationProof,
+}
+
+fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, Failure> {
+    row[field].as_str().ok_or_else(Failure::internal)
+}
+
+fn decode(row: &Value, field: &str) -> Result<Value, Failure> {
+    serde_json::from_str(text(row, field)?).map_err(|_| Failure::internal())
+}
+
+impl Operation<'_> {
+    fn working_integration_schema(&self) -> Result<bool, Failure> {
+        Ok(!self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'workflow_working_integration_event_guard'",
+            &[],
+        )?.is_empty())
+    }
+
+    pub(crate) fn working_integration_enabled(&self, digest: &str) -> Result<bool, Failure> {
+        Ok(digest == LIFECYCLE_WORKING_DIGEST
+            && self.working_integration_schema()?
+            && self.lifecycle_pin_digest(digest)?)
+    }
+
+    pub(crate) fn working_integration_pin(&self, task: &str) -> Result<bool, Failure> {
+        Ok(self
+            .workflow_pin(task)?
+            .is_some_and(|pin| pin["digest"] == LIFECYCLE_WORKING_DIGEST)
+            && self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)?)
+    }
+
+    fn working_integration_context(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+    ) -> Result<Value, Failure> {
+        if self.work_state(&node.id)?.is_none_or(|work| {
+            work.effective_revision != binding.revision || work.pending_revision.is_some()
+        }) || !self.workflow_phase_ready(&node.id)?
+        {
+            return Err(stale());
+        }
+        let artifact = self.working_dispatch_artifact(binding)?.ok_or_else(stale)?;
+        let mut row = self.query(
+            "SELECT pin.state, pin.enrollment_issuer, intake.actor AS intake_actor,
+                    intake.authority_lineage AS intake_lineage, dispatch.actor AS dispatcher,
+                    dispatch.authority_lineage AS dispatch_lineage,
+                    ontology.actor AS ontology_actor, ontology.authority_lineage AS ontology_lineage,
+                    technical.actor AS technical_actor, technical.authority_lineage AS technical_lineage,
+                    ontology.event_id AS ontology_event_id, technical.event_id AS technical_event_id
+             FROM task_workflow_pins pin
+             JOIN nodes node ON node.id = pin.task_id AND node.task_open = 1
+             JOIN workflow_transition_receipts intake ON intake.task_id = pin.task_id AND intake.digest = pin.digest
+                 AND intake.work_revision = ?2 AND intake.transition = ?4
+             JOIN workflow_working_role_events dispatch ON dispatch.task_id = pin.task_id
+                 AND dispatch.artifact_event_id = ?3 AND dispatch.transition = ?5
+             JOIN workflow_working_role_events approved ON approved.task_id = pin.task_id
+                 AND approved.artifact_event_id = ?3 AND approved.transition = ?6
+             JOIN workflow_working_reviews technical ON technical.task_id = approved.task_id
+                 AND technical.event_id = approved.event_id
+             JOIN workflow_working_reviews ontology ON ontology.task_id = technical.task_id
+                 AND ontology.event_id = technical.ontology_event_id
+             WHERE pin.task_id = ?1
+             ORDER BY approved.sequence DESC LIMIT 1",
+            &[json!(node.id), json!(binding.revision), artifact["event_id"].clone(),
+              json!(format!("{NS}accept-phase-transition")), json!(format!("{NS}dispatch-artifact-transition")),
+              json!(format!("{NS}approve-technical-transition"))],
+        )?.pop().ok_or_else(stale)?;
+        for (output, input) in [
+            ("artifact_event_id", "event_id"),
+            ("builder", "actor"),
+            ("builder_lineage", "authority_lineage"),
+            ("acceptance_actor", "acceptance_actor"),
+            ("base", "base"),
+            ("head", "head"),
+            ("sha256", "sha256"),
+        ] {
+            row[output] = artifact[input].clone();
+        }
+        Ok(row)
+    }
+
+    fn working_integration_authorization(&self, task: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(
+                "SELECT * FROM workflow_working_integration_authorizations WHERE task_id = ?1",
+                &[json!(task)],
+            )?
+            .pop())
+    }
+
+    fn require_independent_working_integrator(
+        &self,
+        node: &StoredNode,
+        lineage: &Value,
+        context: &Value,
+        authorization: Option<&Value>,
+    ) -> Result<(), Failure> {
+        check_independence(&self.req.principal, lineage, context, authorization)?;
+        if !self.query(
+            "SELECT 1 FROM workflow_working_role_leases WHERE task_id = ?1 AND role = ?2 AND holder = ?3 LIMIT 1",
+            &[json!(node.id), json!(super::BUILDER), json!(self.req.principal)],
+        )?.is_empty() {
+            return Err(Failure::forbidden());
+        }
+        Ok(())
+    }
+
+    fn working_integration_scope(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        grant: &str,
+        authorization: &Value,
+    ) -> Result<Value, Failure> {
+        let context = self.working_integration_context(node, binding)?;
+        if authorization["work_revision"] != binding.revision
+            || [
+                "artifact_event_id",
+                "ontology_event_id",
+                "technical_event_id",
+            ]
+            .iter()
+            .any(|field| context[field] != authorization[field])
+        {
+            return Err(stale());
+        }
+        self.check_live_authorization(node, authorization)?;
+        self.require_independent_working_integrator(
+            node,
+            &self.claim_lineage(grant)?,
+            &context,
+            Some(authorization),
+        )?;
+        Ok(context)
+    }
+
+    pub(crate) fn authorize_working_integration(
+        &self,
+        node: &StoredNode,
+        attempt: i64,
+    ) -> Result<Value, Failure> {
+        let input: Authorization = self.parse()?;
+        if attempt != 1 {
+            return Err(stale());
+        }
+        let binding = self.working_binding(
+            node,
+            &input.workflow_digest,
+            input.expected_revision,
+            &input.idempotency_key,
+        )?;
+        let grant =
+            self.integration_grant(node, Kind::Maintainer, &input.grant_id, &self.req.principal)?;
+        if let Some(prior) = self.working_integration_authorization(&node.id)? {
+            if prior["actor"] != self.req.principal || prior["request_id"] != input.idempotency_key
+            {
+                return Err(stale());
+            }
+            if prior["request_digest"] != self.body_fingerprint() {
+                return Err(key_conflict());
+            }
+            self.check_live_authorization(node, &prior)?;
+            return decode(&prior, "receipt");
+        }
+        self.require_unused_working_request(&node.id, &input.idempotency_key)?;
+        let context = self.working_integration_context(node, &binding)?;
+        let pr = &input.pull_request;
+        let target = &input.integration_target;
+        target.validate()?;
+        if pr.state != "open"
+            || !decimal_id(&pr.id)
+            || !decimal_id(&pr.number)
+            || !github_commit_id(&pr.base)
+            || !github_commit_id(&pr.head)
+        {
+            return Err(Failure::bad_request(
+                "invalid open GitHub pull request evidence",
+            ));
+        }
+        if context["state"] != READY
+            || context["artifact_event_id"] != input.artifact_event_id
+            || context["ontology_event_id"] != input.ontology_event_id
+            || context["technical_event_id"] != input.technical_event_id
+            || context["base"] != pr.base
+            || context["head"] != pr.head
+            || target.repository_id != pr.base_repository_id
+            || target.repository_id != pr.head_repository_id
+            || target.target_ref != pr.target_ref
+        {
+            return Err(conflict(
+                "GitHub pull request differs from the authorized reviewed change",
+            ));
+        }
+        let lineage = self.claim_lineage(&grant.id)?;
+        self.require_independent_working_integrator(node, &lineage, &context, None)?;
+        let mut receipt = json!({
+            "task": node.id, "attempt": attempt, "workflow_digest": binding.digest,
+            "work_revision": binding.revision, "actor": self.req.principal, "grant_id": grant.id,
+            "idempotency_key": input.idempotency_key, "event_id": self.req.event_id,
+            "recorded_at": self.now_micros, "artifact_event_id": input.artifact_event_id,
+            "ontology_event_id": input.ontology_event_id, "technical_event_id": input.technical_event_id,
+            "artifact_sha256": context["sha256"], "integration_target": target, "pull_request": pr,
+        });
+        let digest = digest_json(b"staged-working-integration-approval/v1\0", &receipt);
+        receipt["approval_digest"] = json!(digest);
+        self.query(
+            "INSERT INTO workflow_working_integration_authorizations
+             (task_id, work_revision, event_id, artifact_event_id, ontology_event_id, technical_event_id,
+              actor, grant_id, authority_lineage, request_id, request_digest, approval_digest, receipt, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            &[json!(node.id), json!(binding.revision), json!(self.req.event_id), json!(input.artifact_event_id),
+              json!(input.ontology_event_id), json!(input.technical_event_id), json!(self.req.principal),
+              json!(grant.id), json!(lineage.to_string()), json!(input.idempotency_key), json!(self.body_fingerprint()),
+              json!(digest), json!(receipt.to_string()), json!(self.now_micros)],
+        )?;
+        Ok(receipt)
+    }
+
+    fn exact_working_integration_approval(
+        &self,
+        node: &StoredNode,
+        event: &str,
+        digest: &str,
+    ) -> Result<Value, Failure> {
+        self.working_integration_authorization(&node.id)?
+            .filter(|row| row["event_id"] == event && row["approval_digest"] == digest)
+            .ok_or_else(stale)
+    }
+
+    pub(crate) fn claim_working_integration(
+        &self,
+        node: &StoredNode,
+        attempt: i64,
+    ) -> Result<Value, Failure> {
+        let input: Claim = self.parse()?;
+        if attempt != 1 {
+            return Err(stale());
+        }
+        if !(1..=300).contains(&input.lease_seconds) || input.expected_generation < 0 {
+            return Err(Failure::bad_request(
+                "invalid integration lease duration or generation",
+            ));
+        }
+        let binding = self.working_binding(
+            node,
+            &input.workflow_digest,
+            input.expected_revision,
+            &input.idempotency_key,
+        )?;
+        let grant =
+            self.integration_grant(node, Kind::Integrator, &input.grant_id, &self.req.principal)?;
+        if let Some(prior) =
+            self.working_receipt(&node.id, &input.idempotency_key, true, "claim-integration")?
+        {
+            return Ok(prior);
+        }
+        let authorization = self.exact_working_integration_approval(
+            node,
+            &input.authorization_event_id,
+            &input.approval_digest,
+        )?;
+        let context = self.working_integration_scope(node, &binding, &grant.id, &authorization)?;
+        let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
+        let previous = self.working_claim_lease(&node.id, ROLE)?;
+        if previous.as_ref().map_or(0, |lease| lease.generation) != input.expected_generation
+            || previous.is_some_and(|lease| lease.active_until > now)
+        {
+            return Err(stale());
+        }
+        let generation = input.expected_generation.checked_add(1).ok_or_else(stale)?;
+        let expiration = self
+            .now_micros
+            .checked_add(input.lease_seconds * super::MICROS_PER_SECOND)
+            .ok_or_else(Failure::internal)?;
+        if grant
+            .expires_at
+            .is_some_and(|deadline| (expiration - 1) / super::MICROS_PER_SECOND >= deadline)
+        {
+            return Err(conflict("working integration lease exceeds its grant"));
+        }
+        let lease = WorkingLease {
+            generation,
+            recorded_at: now,
+            effective_expires_at: expiration as u64,
+            active_until: expiration as u64,
+            event_id: self.req.event_id.to_owned(),
+        };
+        let event = WorkingEvent {
+            name: "claim-integration",
+            from: READY,
+            to: ACTIVE,
+            role: ROLE,
+            lease_generation: Some(generation),
+            artifact_event_id: Some(text(&context, "artifact_event_id")?),
+            authority_lineage: None,
+            sequence: input.expected_sequence,
+            request_id: &input.idempotency_key,
+            grant: &grant.id,
+        };
+        self.select_working(&binding, &event, Some(&lease), &[], integration_facts())?;
+        self.query(
+            "INSERT INTO workflow_working_role_leases
+             (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            &[json!(node.id), json!(ROLE), json!(generation), json!(binding.digest), json!(binding.revision),
+              json!(self.req.principal), json!(grant.id), json!(self.req.event_id), json!(self.now_micros), json!(expiration)],
+        )?;
+        self.record_working(&binding, &event, true)
+    }
+
+    fn working_live_integrator_lease(
+        &self,
+        task: &str,
+        grant: &str,
+    ) -> Result<Option<WorkingLease>, Failure> {
+        self.query(
+            "SELECT lease.generation, lease.recorded_at, lease.effective_expires_at, lease.event_id, lease.active_until
+             FROM workflow_working_lease_fences lease
+             WHERE lease.task_id = ?1 AND lease.role = ?2 AND lease.grant_id = ?3 AND lease.holder = ?4
+               AND lease.recorded_at <= ?5 AND ?5 < lease.active_until
+               AND lease.generation = (SELECT MAX(generation) FROM workflow_working_role_leases WHERE task_id = ?1 AND role = ?2)",
+            &[json!(task), json!(ROLE), json!(grant), json!(self.req.principal), json!(self.now_micros)],
+        )?.pop().map(serde_json::from_value).transpose().map_err(|_| Failure::internal())
+    }
+
+    pub(crate) fn record_working_integration(
+        &self,
+        node: &StoredNode,
+        attempt: i64,
+    ) -> Result<Value, Failure> {
+        let input: Reconciliation = self.parse()?;
+        if attempt != 1 {
+            return Err(stale());
+        }
+        let binding = self.working_binding(
+            node,
+            &input.workflow_digest,
+            input.expected_revision,
+            &input.idempotency_key,
+        )?;
+        let grant =
+            self.integration_grant(node, Kind::Integrator, &input.grant_id, &self.req.principal)?;
+        if let Some(prior) =
+            self.working_receipt(&node.id, &input.idempotency_key, false, "integrate")?
+        {
+            return self.add_working_integration_proof(prior);
+        }
+        let auth = self.exact_working_integration_approval(
+            node,
+            &input.authorization_event_id,
+            &input.approval_digest,
+        )?;
+        let context = self.working_integration_scope(node, &binding, &grant.id, &auth)?;
+        let lease = self
+            .working_live_integrator_lease(&node.id, &grant.id)?
+            .filter(|lease| {
+                lease.generation == input.lease_generation && lease.event_id == input.lease_event_id
+            })
+            .ok_or_else(stale)?;
+        validate_proof(
+            &input.proof,
+            &decode(&auth, "receipt")?["pull_request"],
+            &auth,
+            self.now_micros,
+        )?;
+        let event = WorkingEvent {
+            name: "integrate",
+            from: ACTIVE,
+            to: RECONCILED,
+            role: ROLE,
+            lease_generation: Some(lease.generation),
+            artifact_event_id: Some(text(&context, "artifact_event_id")?),
+            authority_lineage: None,
+            sequence: input.expected_sequence,
+            request_id: &input.idempotency_key,
+            grant: &grant.id,
+        };
+        self.select_working(
+            &binding,
+            &event,
+            Some(&lease),
+            &[Evidence::VerifiedTaskSingleParentIntegration],
+            integration_facts(),
+        )?;
+        self.query(
+            "INSERT INTO workflow_working_integration_proofs
+             (task_id, event_id, authorization_event_id, approval_digest, lease_event_id, proof)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            &[
+                json!(node.id),
+                json!(self.req.event_id),
+                json!(input.authorization_event_id),
+                json!(input.approval_digest),
+                json!(input.lease_event_id),
+                json!(json!(input.proof).to_string()),
+            ],
+        )?;
+        self.add_working_integration_proof(self.record_working(&binding, &event, false)?)
+    }
+
+    fn add_working_integration_proof(&self, mut receipt: Value) -> Result<Value, Failure> {
+        let proof = self.query(
+            "SELECT proof, approval_digest, authorization_event_id FROM workflow_working_integration_proofs
+             WHERE task_id = ?1 AND event_id = ?2",
+            &[receipt["task_id"].clone(), receipt["event_id"].clone()],
+        )?.pop().ok_or_else(Failure::internal)?;
+        receipt["proof"] = decode(&proof, "proof")?;
+        receipt["approval_digest"] = proof["approval_digest"].clone();
+        receipt["authorization_event_id"] = proof["authorization_event_id"].clone();
+        Ok(receipt)
+    }
+
+    pub(crate) fn read_working_integration_receipt(
+        &self,
+        node: &StoredNode,
+        attempt: i64,
+        kind: Kind,
+        grant: &str,
+        key: &str,
+    ) -> Result<Value, Failure> {
+        if attempt != 1 {
+            return Err(not_found());
+        }
+        validate_id(key)?;
+        let grant = self.integration_grant(node, kind, grant, &self.req.principal)?;
+        match kind {
+            Kind::Maintainer => {
+                let row = self
+                    .working_integration_authorization(&node.id)?
+                    .filter(|row| {
+                        row["actor"] == self.req.principal
+                            && row["grant_id"] == grant.id
+                            && row["request_id"] == key
+                    })
+                    .ok_or_else(not_found)?;
+                self.check_live_authorization(node, &row)?;
+                decode(&row, "receipt")
+            }
+            Kind::Integrator => {
+                let row = self.query(
+                    &format!("SELECT {} FROM workflow_working_role_events event
+                     JOIN workflow_working_role_leases lease ON lease.task_id = event.task_id
+                         AND lease.role = event.lease_role AND lease.generation = event.lease_generation
+                     WHERE event.task_id = ?1 AND event.actor = ?2 AND event.grant_id = ?3
+                       AND event.request_id = ?4 AND event.transition = ?5", super::EVENT_FIELDS),
+                    &[json!(node.id), json!(self.req.principal), json!(grant.id), json!(key), json!(format!("{NS}integrate-transition"))],
+                )?.pop().ok_or_else(not_found)?;
+                self.add_working_integration_proof(row)
+            }
+        }
+    }
+
+    pub(crate) fn read_working_integration_context(
+        &self,
+        node: &StoredNode,
+        attempt: i64,
+        kind: Kind,
+        grant: &str,
+    ) -> Result<Value, Failure> {
+        if attempt != 1 {
+            return Err(not_found());
+        }
+        let grant = self.integration_grant(node, kind, grant, &self.req.principal)?;
+        let revision = self
+            .work_state(&node.id)?
+            .ok_or_else(stale)?
+            .effective_revision;
+        let binding = EnrollmentBinding {
+            task: node.id.clone(),
+            digest: LIFECYCLE_WORKING_DIGEST.to_owned(),
+            revision,
+        };
+        let context = self.working_integration_context(node, &binding)?;
+        let auth = self.working_integration_authorization(&node.id)?;
+        if matches!(kind, Kind::Integrator) {
+            let row = auth.as_ref().ok_or_else(stale)?;
+            self.working_integration_scope(node, &binding, &grant.id, row)?;
+        } else {
+            check_independence(
+                &self.req.principal,
+                &self.claim_lineage(&grant.id)?,
+                &context,
+                None,
+            )?;
+        }
+        let authorization = auth.map(|row| decode(&row, "receipt")).transpose()?;
+        Ok(json!({
+            "task": node.id, "attempt": 1, "state": context["state"], "workflow_digest": binding.digest,
+            "work_revision": revision, "artifact_event_id": context["artifact_event_id"],
+            "ontology_event_id": context["ontology_event_id"], "technical_event_id": context["technical_event_id"],
+            "base": context["base"], "head": context["head"], "sha256": context["sha256"],
+            "integration_target": authorization.as_ref().map(|row| &row["integration_target"]),
+            "authorization": authorization,
+        }))
+    }
+
+    pub(super) fn working_integration_step(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        claim: bool,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(auth) = self.working_integration_authorization(&node.id)? else {
+            return Ok(None);
+        };
+        let candidates = self.query(
+            "SELECT designation.grant_id FROM workflow_working_integration_authority designation
+             JOIN grants grant ON grant.id = designation.grant_id
+             WHERE designation.task_id = ?1 AND designation.kind = 'integrator' AND grant.recipient = ?2
+             ORDER BY designation.grant_id",
+            &[json!(node.id), json!(self.req.principal)],
+        )?;
+        for candidate in candidates {
+            let grant = text(&candidate, "grant_id")?;
+            if let Err(error) = self
+                .integration_grant(node, Kind::Integrator, grant, &self.req.principal)
+                .and_then(|_| self.working_integration_scope(node, binding, grant, &auth))
+            {
+                if matches!(error.status, 403 | 409) {
+                    continue;
+                }
+                return Err(error);
+            }
+            let mut hints = json!({
+                "grant_id": grant, "authorization_event_id": auth["event_id"], "approval_digest": auth["approval_digest"],
+                "artifact_event_id": auth["artifact_event_id"], "ontology_event_id": auth["ontology_event_id"],
+                "technical_event_id": auth["technical_event_id"],
+            });
+            if claim {
+                let previous = self.working_claim_lease(&node.id, ROLE)?;
+                let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
+                if previous
+                    .as_ref()
+                    .is_some_and(|lease| lease.active_until > now)
+                {
+                    continue;
+                }
+                hints["expected_generation"] = json!(previous.map_or(0, |lease| lease.generation));
+            } else {
+                let Some(lease) = self.working_live_integrator_lease(&node.id, grant)? else {
+                    continue;
+                };
+                hints["lease_event_id"] = json!(lease.event_id);
+                hints["lease_generation"] = json!(lease.generation);
+                hints["lease_expires_at"] = json!(lease.effective_expires_at);
+            }
+            return Ok(Some(hints));
+        }
+        Ok(None)
+    }
+}
+
+fn integration_facts() -> Facts {
+    Facts {
+        phase_ready: true,
+        current_revision: true,
+        active_role_lease: true,
+        independent_integrator: true,
+        integration_authorized: true,
+        ..Facts::default()
+    }
+}
+
+fn validate_proof(
+    proof: &IntegrationProof,
+    pr: &Value,
+    authorization: &Value,
+    now: i64,
+) -> Result<(), Failure> {
+    proof.validate_single_parent()?;
+    if pr["id"] != proof.pull_request_id
+        || pr["number"] != proof.pull_request_number
+        || pr["base_repository_id"] != proof.base_repository_id
+        || pr["head_repository_id"] != proof.head_repository_id
+        || pr["target_ref"] != proof.target_ref
+        || pr["head"] != proof.head
+        || pr["base"] != proof.first_parent
+    {
+        return Err(conflict(
+            "GitHub proof differs from the authorized reviewed change",
+        ));
+    }
+    let merged = proof
+        .reported_merged_at
+        .checked_mul(super::MICROS_PER_SECOND)
+        .filter(|value| *value > 0 && *value <= now)
+        .ok_or_else(|| Failure::bad_request("invalid GitHub merge timestamp"))?;
+    if authorization["recorded_at"]
+        .as_i64()
+        .is_none_or(|at| merged <= at)
+    {
+        return Err(conflict(
+            "GitHub merge time must be strictly after workflow authorization",
+        ));
+    }
+    Ok(())
+}

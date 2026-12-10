@@ -8,7 +8,7 @@ tx:history tx:includes tx:dashboardCommandHistoryQualificationChange,
 
 tx:dashboardLiveQualificationChange a tx:PullRequest ;
     rdfs:label "test(dashboard): stage the scoped Dev qualification operator" ;
-    rdfs:comment "Draft PR 217 stages a Dev operator for dashboard command history and B2 Codex startup. It adds the operator procedure, runner and staged tests. It also updates both repository ontology graphs.",
+    rdfs:comment "PR 217 staged a Dev operator for dashboard command history and B2 Codex startup. It adds the operator procedure, runner and staged tests. It also updates both repository ontology graphs.",
         "The runner uses native profiles and a private journal. It limits changes to two child tix and their fixture grants. It pins the plugin to merged PR 209 and ties recovery to the exact runner revision.",
         "Keep the two milestone tix open until the operator reviews live evidence. Actual Dev runner execution and standalone dashboard credential checks are pending. Managed detached handoff and a real post-commit Dev transport disconnect are also pending." ;
     tx:affects tx:agentActivityDashboardQualification,
@@ -16,19 +16,21 @@ tx:dashboardLiveQualificationChange a tx:PullRequest ;
         tx:repositoryOntologies ;
     tx:evidence commit:4e1172eab2eb8df560ec99c9819a328816bed795,
         commit:994f47ab62638f3594b0c6633494ad73ea15c3ce,
-        commit:da27d728a2cd4d7e3c346d7098c039557d3e5180,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dashboard-live-qualification.md>,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dashboard_live_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dev_command_history.py> ;
+        commit:46a13bf92a0f61186b66a553d6de9de7fb206c76,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/dev_command_history.py> ;
     tx:follows tx:b2CodexStartupReceiptChange,
         tx:dashboardCommandHistoryQualificationChange ;
     tx:number 217 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:46a13bf92a0f61186b66a553d6de9de7fb206c76 ;
+    tx:mergedAt "2026-12-10T07:53:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/217> ;
     tx:verification "The repeat of python3 -B qa/test_dev_command_history.py --build-local used native Codex 0.175 PTY launches with synthetic identities and disposable SQLite. The enabled, disabled, SIGKILL, reconnect and second-tix modes added 4, 0, 1, 4 and 1 command records. The relay dropped five HTTP responses after commit. Replay recovered the original receipts and preserved nine records on the first tix and one on the second. Chrome showed nine command records and returned HTTP 404 for the sibling tix.",
         "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_dashboard_live_qualification.py passed all 26 staged operator tests. The tests use disposable Git repositories, a local SQLite outbox and a simulated signer and service. They check signed request scope, grant retirement, recovery with the exact journal revision, and the effect of Stop replay after response loss. They also reject a duplicate effect or a changed claim." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dashboard_live_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dev_command_history.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/46a13bf92a0f61186b66a553d6de9de7fb206c76/qa/test_dev_command_history.py> ;
     tx:workItem "b2-codex-startup-receipt-missing",
         "dashboard-command-history-qualification" .
 

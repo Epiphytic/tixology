@@ -102,6 +102,11 @@ impl Operation<'_> {
             }
             return Ok(row);
         }
+        if self.working_integration_authority_used(&grant.id)? {
+            return Err(conflict(
+                "grant is already designated for a working integration role",
+            ));
+        }
         if !self
             .query(
                 "SELECT 1 AS used FROM workflow_phase_authority WHERE grant_id = ?1

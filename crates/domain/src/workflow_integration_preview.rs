@@ -55,7 +55,7 @@ impl IntegrationShape {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Kind {
+pub(crate) enum Kind {
     Maintainer,
     Integrator,
 }
@@ -156,15 +156,15 @@ struct Designation {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PullRequest {
-    id: String,
-    number: String,
-    base_repository_id: String,
-    head_repository_id: String,
-    target_ref: String,
-    base: String,
-    head: String,
-    state: String,
+pub(crate) struct PullRequest {
+    pub(crate) id: String,
+    pub(crate) number: String,
+    pub(crate) base_repository_id: String,
+    pub(crate) head_repository_id: String,
+    pub(crate) target_ref: String,
+    pub(crate) base: String,
+    pub(crate) head: String,
+    pub(crate) state: String,
 }
 
 #[derive(Deserialize)]
@@ -194,15 +194,15 @@ struct ClaimIntegration {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct IntegrationProof {
-    pull_request_id: String,
-    pull_request_number: String,
-    base_repository_id: String,
-    head_repository_id: String,
-    target_ref: String,
-    head: String,
+pub(crate) struct IntegrationProof {
+    pub(crate) pull_request_id: String,
+    pub(crate) pull_request_number: String,
+    pub(crate) base_repository_id: String,
+    pub(crate) head_repository_id: String,
+    pub(crate) target_ref: String,
+    pub(crate) head: String,
     merge_commit: String,
-    first_parent: String,
+    pub(crate) first_parent: String,
     #[serde(
         default,
         deserialize_with = "deserialize_parent",
@@ -214,8 +214,63 @@ struct IntegrationProof {
     reviewed_head_tree: String,
     target_tip: String,
     target_contains_merge: bool,
-    reported_merged_at: i64,
+    pub(crate) reported_merged_at: i64,
     verification: String,
+}
+
+impl IntegrationProof {
+    pub(crate) fn validate_single_parent(&self) -> Result<(), Failure> {
+        self.validate_shape(IntegrationShape::SingleParent)
+            .map(|_| ())
+    }
+
+    fn validate_shape(
+        &self,
+        shape: IntegrationShape,
+    ) -> Result<tixology_workflow::Evidence, Failure> {
+        use tixology_workflow::Evidence;
+        let (verification, evidence, valid_shape) = match shape {
+            IntegrationShape::Classic => (
+                CLASSIC_VERIFICATION,
+                Evidence::VerifiedTaskIntegration,
+                self.merge_parent_count == 2
+                    && self.second_parent.as_deref().is_some_and(|parent| {
+                        github_commit_id(parent) && parent != self.merge_commit
+                    }),
+            ),
+            IntegrationShape::SingleParent => (
+                SINGLE_PARENT_VERIFICATION,
+                Evidence::VerifiedTaskSingleParentIntegration,
+                self.merge_parent_count == 1
+                    && self.second_parent.is_none()
+                    && self.merge_commit != self.head,
+            ),
+        };
+        if !valid_shape
+            || self.verification != verification
+            || !self.target_contains_merge
+            || self.merge_tree != self.reviewed_head_tree
+            || [
+                &self.head,
+                &self.merge_commit,
+                &self.first_parent,
+                &self.merge_tree,
+                &self.reviewed_head_tree,
+                &self.target_tip,
+            ]
+            .into_iter()
+            .any(|value| !github_commit_id(value))
+            || self.merge_commit == self.first_parent
+        {
+            return Err(Failure::bad_request(match shape {
+                IntegrationShape::Classic => "invalid classic GitHub merge attestation",
+                IntegrationShape::SingleParent => {
+                    "invalid single-parent GitHub integration attestation"
+                }
+            }));
+        }
+        Ok(evidence)
+    }
 }
 
 fn deserialize_parent<'de, D: serde::Deserializer<'de>>(
@@ -324,7 +379,7 @@ pub(super) fn independent_of(
     Ok(())
 }
 
-fn check_independence(
+pub(crate) fn check_independence(
     actor: &str,
     lineage: &Value,
     context: &Value,
@@ -376,7 +431,7 @@ impl Operation<'_> {
         }
         let pin = self.workflow_pin(task)?.ok_or_else(stale)?;
         let digest = query_text(&pin, "digest")?;
-        if !integration_preview_digest(digest)
+        if !(integration_preview_digest(digest) || self.working_integration_enabled(digest)?)
             || expected_digest.is_some_and(|expected| expected != digest)
         {
             return Err(stale());
@@ -385,7 +440,7 @@ impl Operation<'_> {
         Ok((node, digest.to_owned()))
     }
 
-    fn integration_grant(
+    pub(crate) fn integration_grant(
         &self,
         node: &StoredNode,
         kind: Kind,
@@ -393,9 +448,12 @@ impl Operation<'_> {
         actor: &str,
     ) -> Result<Grant, Failure> {
         validate_id(grant_id)?;
+        let authority = self.integration_authority_table(&node.id)?;
         let designated = self.query(
-            "SELECT 1 AS designated FROM workflow_integration_authority
-             WHERE grant_id = ?1 AND task_id = ?2 AND kind = ?3",
+            &format!(
+                "SELECT 1 AS designated FROM {authority}
+             WHERE grant_id = ?1 AND task_id = ?2 AND kind = ?3"
+            ),
             &[json!(grant_id), json!(node.id), json!(kind.name())],
         )?;
         if designated.is_empty() {
@@ -408,6 +466,14 @@ impl Operation<'_> {
         Ok(grant)
     }
 
+    fn integration_authority_table(&self, task: &str) -> Result<&'static str, Failure> {
+        if self.working_integration_pin(task)? {
+            Ok("workflow_working_integration_authority")
+        } else {
+            Ok("workflow_integration_authority")
+        }
+    }
+
     pub(super) fn designate_integration_authority(&self) -> Result<Value, Failure> {
         self.require_project_administrator()?;
         if !self.has_workflow_root()? {
@@ -416,6 +482,7 @@ impl Operation<'_> {
         self.require_preview_signed_body()?;
         let input: Designation = self.parse()?;
         let (node, _) = self.integration_node(&input.task, None)?;
+        let authority = self.integration_authority_table(&input.task)?;
         validate_id(&input.grant)?;
         self.reject_authorization_designated_grant(&input.grant)?;
         self.reject_coverage_designated_grant(&input.grant)?;
@@ -426,8 +493,8 @@ impl Operation<'_> {
             ));
         }
         if let Some(row) = self.query(
-            "SELECT task_id AS task, grant_id AS grant, kind, designated_by, event_id, recorded_at
-             FROM workflow_integration_authority WHERE grant_id = ?1",
+            &format!("SELECT task_id AS task, grant_id AS grant, kind, designated_by, event_id, recorded_at
+             FROM {authority} WHERE grant_id = ?1"),
             &[json!(input.grant)],
         )?.pop() {
             if row["task"] != input.task || row["kind"] != input.kind.name() {
@@ -444,11 +511,35 @@ impl Operation<'_> {
         {
             return Err(conflict("grant is already designated for a review role"));
         }
+        if authority == "workflow_working_integration_authority" {
+            if self.workflow_pin(&input.task)?.is_none_or(|pin| {
+                pin["state"] != "https://tixology.dev/workflows/reviewed-build#ready-to-push"
+            }) {
+                return Err(stale());
+            }
+            if !self
+                .query(
+                    "SELECT 1 FROM workflow_hold_authority WHERE grant_id = ?1
+                 UNION ALL SELECT 1 FROM workflow_integration_authority WHERE grant_id = ?1
+                 UNION ALL SELECT 1 FROM workflow_phase_authority WHERE grant_id = ?1",
+                    &[json!(input.grant)],
+                )?
+                .is_empty()
+            {
+                return Err(conflict(
+                    "grant is already designated for another workflow role",
+                ));
+            }
+        } else if self.working_integration_authority_used(&input.grant)? {
+            return Err(conflict(
+                "grant is already designated for a working integration role",
+            ));
+        }
         self.query(
-            "INSERT INTO workflow_integration_authority
+            &format!("INSERT INTO {authority}
              (grant_id, task_id, kind, designated_by, event_id, recorded_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             RETURNING task_id AS task, grant_id AS grant, kind, designated_by, event_id, recorded_at",
+             RETURNING task_id AS task, grant_id AS grant, kind, designated_by, event_id, recorded_at"),
             &[
                 json!(input.grant), json!(input.task), json!(input.kind.name()),
                 json!(self.req.principal), json!(self.req.event_id), json!(self.now_micros),
@@ -570,6 +661,9 @@ impl Operation<'_> {
         let attempt = attempt_number(attempt)?;
         let kind = Kind::path(kind)?;
         let (node, digest) = self.integration_node(task, None)?;
+        if self.working_integration_enabled(&digest)? {
+            return self.read_working_integration_receipt(&node, attempt, kind, grant, key);
+        }
         let grant = self.integration_grant(&node, kind, grant, &self.req.principal)?;
         let row = self
             .prior_integration_operation(
@@ -631,6 +725,9 @@ impl Operation<'_> {
         let attempt = attempt_number(attempt)?;
         let kind = Kind::path(kind)?;
         let (node, digest) = self.integration_node(task, None)?;
+        if self.working_integration_enabled(&digest)? {
+            return self.read_working_integration_context(&node, attempt, kind, grant);
+        }
         let grant = self.integration_grant(&node, kind, grant, &self.req.principal)?;
         let context = self.fresh_integration_context(task, attempt)?;
         let authorization = self.integration_authorization(task, attempt)?;
@@ -724,7 +821,7 @@ impl Operation<'_> {
         Ok(authorization)
     }
 
-    fn check_live_authorization(
+    pub(crate) fn check_live_authorization(
         &self,
         node: &StoredNode,
         authorization: &Value,
@@ -766,6 +863,10 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
+        if self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, None)?;
+            return self.authorize_working_integration(&node, attempt);
+        }
         let input: AuthorizeIntegration = self.parse()?;
         exact_input(
             &input.workflow_digest,
@@ -874,6 +975,10 @@ impl Operation<'_> {
     pub(super) fn claim_integration(&self, task: &str, attempt: &str) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
+        if self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, None)?;
+            return self.claim_working_integration(&node, attempt);
+        }
         let input: ClaimIntegration = self.parse()?;
         exact_input(
             &input.workflow_digest,
@@ -989,10 +1094,14 @@ impl Operation<'_> {
     }
 
     pub(super) fn record_integration(&self, task: &str, attempt: &str) -> Result<Value, Failure> {
-        use tixology_workflow::{AdapterOperation, EventKind, Evidence, Facts};
+        use tixology_workflow::{AdapterOperation, EventKind, Facts};
 
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
+        if self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, None)?;
+            return self.record_working_integration(&node, attempt);
+        }
         let input: RecordIntegration = self.parse()?;
         exact_input(
             &input.workflow_digest,
@@ -1053,46 +1162,7 @@ impl Operation<'_> {
             })
             .ok_or_else(|| conflict("workflow integration lease is stale or expired"))?;
         let proof = input.proof;
-        let (verification, evidence_kind, valid_shape) = match shape {
-            IntegrationShape::Classic => (
-                CLASSIC_VERIFICATION,
-                Evidence::VerifiedTaskIntegration,
-                proof.merge_parent_count == 2
-                    && proof.second_parent.as_deref().is_some_and(|parent| {
-                        github_commit_id(parent) && parent != proof.merge_commit
-                    }),
-            ),
-            IntegrationShape::SingleParent => (
-                SINGLE_PARENT_VERIFICATION,
-                Evidence::VerifiedTaskSingleParentIntegration,
-                proof.merge_parent_count == 1
-                    && proof.second_parent.is_none()
-                    && proof.merge_commit != proof.head,
-            ),
-        };
-        if !valid_shape
-            || proof.verification != verification
-            || !proof.target_contains_merge
-            || proof.merge_tree != proof.reviewed_head_tree
-            || [
-                &proof.head,
-                &proof.merge_commit,
-                &proof.first_parent,
-                &proof.merge_tree,
-                &proof.reviewed_head_tree,
-                &proof.target_tip,
-            ]
-            .into_iter()
-            .any(|value| !github_commit_id(value))
-            || proof.merge_commit == proof.first_parent
-        {
-            return Err(Failure::bad_request(match shape {
-                IntegrationShape::Classic => "invalid classic GitHub merge attestation",
-                IntegrationShape::SingleParent => {
-                    "invalid single-parent GitHub integration attestation"
-                }
-            }));
-        }
+        let evidence_kind = proof.validate_shape(shape)?;
         if authorization["pull_request_id"] != proof.pull_request_id
             || authorization["pull_request_number"] != proof.pull_request_number
             || authorization["base_repository_id"] != proof.base_repository_id

@@ -2522,10 +2522,12 @@ tx:history tx:includes tx:nativePoolReviewedReassignmentLoopInitializationChange
 
 tx:nativePoolReviewedReassignmentLoopInitializationChange a tx:PullRequest ;
     tx:number 215 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:994f47ab62638f3594b0c6633494ad73ea15c3ce ;
+    tx:mergedAt "2026-12-10T07:27:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/215> ;
     rdfs:label "fix(pool): initialize the reviewed reassignment loop" ;
-    rdfs:comment "Draft PR 215 uses the actual PR 214 merge as its base. PR 214 created the loop directory only for held recovery. Review recovery reached worker_loop.serve with no loop directory. PR 215 moves directory creation to the launch step that both paths use.",
+    rdfs:comment "PR 215 extends the loop initialization from merged PR 214 and targets the PR 212 merge. PR 214 created the loop directory only for held recovery. Review recovery reached worker_loop.serve with no loop directory. PR 215 moves directory creation to the launch step that both paths use.",
         "The review and held tests use the real worker_loop.serve and run_worker functions. The tests replace the CLI calls and the executor preflight with fixtures. The worker opens and locks the directory, then reaches the simulated claim-next --wait call. The fixture checks ownership, mode 0700 and temporary claim directory removal.",
         "The tests check that --check creates no loop directory, reservation or admission record. They compare the retained bundle, ledger, identity record and activity database byte for byte. The held path still checks the signed evidence and uses one-use admission.",
         "A separate local check found that the provider wrapper's ordinary-roster guard rejects detached slots 4 and 6 under three- and five-builder rosters respectively. The rollover patch uses the same guard. PR 215 covers loop directory startup in the local fixture. Live recovery remains pending." ;

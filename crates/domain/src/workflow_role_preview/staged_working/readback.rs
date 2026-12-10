@@ -32,6 +32,16 @@ impl Operation<'_> {
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
             Some("ontology-in-review") => ("approve-ontology", "attempts/1/reviews"),
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
+            Some("ready-to-push")
+                if self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)? =>
+            {
+                ("claim-integration", "attempts/1/integration-leases")
+            }
+            Some("integrating")
+                if self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)? =>
+            {
+                ("integrate", "attempts/1/integrations")
+            }
             Some("rework-enrollment") if self.working_rework_schema()? => {
                 ("enroll-rework", "attempts/1/enroll")
             }
@@ -109,6 +119,17 @@ impl Operation<'_> {
                 step.as_object_mut()
                     .ok_or_else(Failure::internal)?
                     .extend(witness);
+            } else if name == entry.0 && matches!(name.as_str(), "claim-integration" | "integrate")
+            {
+                let Some(witness) =
+                    self.working_integration_step(node, &binding, name == "claim-integration")?
+                else {
+                    step["unavailable"] = json!("eligible_integration_grant_or_lease_required");
+                    continue;
+                };
+                step.as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .extend(witness.as_object().ok_or_else(Failure::internal)?.clone());
             } else if name == "enroll-rework" {
                 let Some(scope) = self.working_replacement_step_witness(node, &binding)? else {
                     step["unavailable"] = json!("replacement_enrollment_required");

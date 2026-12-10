@@ -50,6 +50,8 @@ tx:migrations a tx:Capability ;
         "Version 62 adds staged working-role rework after RDF mirror capture. The migration adds immutable replacement bindings and enrollment records. It calculates the current enrollment, rejection round and lease retirement from recorded evidence. It adds guards for the exact grant, rejection and artifact. The migration retains the earlier pin, review, lease and artifact records.",
         "Version 63 adds linked claim context, exact inline RDF archive pins and link coverage records. Both hosts install it after schema 62. The upgrade keeps existing inline revision pins readable. A schema 62 host rejects a schema 63 database. To rewind, restore a schema 62 backup and use its corresponding host.",
         "Version 64 adds the staged ontology review resume edge and its insert guard. It uses a view to join the recorded expiry to the original review lease and artifact. Both hosts install version 64 in default builds. The upgrade preserves the existing hold, pin, work revision, receipts and artifact. The signed resume route requires the workflow-role-preview build.",
+        "Version 65 adds signed staged builder hold requests, acknowledgments, expiry, force and resume. Both hosts preserve the earlier ontology hold and receipt data during upgrade.",
+        "Version 66 adds separate staged integration designations, authorizations and proofs. A staged integrator lease requires its matching claim event. A reconciliation event requires its exact authorization, live claim and proof. Both hosts install the schema in default builds. The upgrade from schema 65 to 66 preserves exact replay of an earlier integration receipt.",
         "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. Initial delivery storage requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. In a fixture build, rdf_mirror_retry_fixture.sql adds retry storage when the database has delivery storage. It also applies to an existing M2 fixture database and preserves its checkpoints and queue. Both fixture SQL files leave the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
@@ -71,6 +73,7 @@ tx:migrations a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowRuntimePinning,
+        tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreview,
@@ -129,11 +132,14 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/7471b324f99bb91180113eca35f0f8f3b9f1ba4d/migrations/0062_workflow_working_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql>,
         <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/0064_workflow_working_ontology_resume.sql>,
+        <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/migrations/0065_workflow_staged_builder_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/migrations/0066_workflow_staged_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/migrations/provisional/rdf_mirror_delivery_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b7f50e8eda3accf403c46c6c4028d79c88d7076a/qa/workflow_staged_integration.py>,
         <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/worker/tests/local.py>,

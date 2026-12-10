@@ -299,15 +299,16 @@ impl Operation<'_> {
     }
 
     pub(super) fn restricted_dispatch_grant(&self, grant: &Grant) -> Result<bool, Failure> {
-        Ok(!self
-            .query(
-                "SELECT 1 AS other_role FROM workflow_review_authority WHERE grant_id = ?1
+        Ok(self.working_integration_authority_used(&grant.id)?
+            || !self
+                .query(
+                    "SELECT 1 AS other_role FROM workflow_review_authority WHERE grant_id = ?1
              UNION ALL SELECT 1 FROM workflow_integration_authority WHERE grant_id = ?1
              UNION ALL SELECT 1 FROM workflow_hold_authority WHERE grant_id = ?1
              UNION ALL SELECT 1 FROM workflow_task_authorization_authority WHERE grant_id = ?1",
-                &[json!(grant.id)],
-            )?
-            .is_empty())
+                    &[json!(grant.id)],
+                )?
+                .is_empty())
     }
 
     fn dispatch_context(&self, id: &str, digest: &str) -> Result<Value, Failure> {
