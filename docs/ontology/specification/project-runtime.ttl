@@ -128,7 +128,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/tests/workflow_role_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/test_workflow_working_role_schema.py>,
-        <https://github.com/Epiphytic/tixology/blob/57714b9c620446928f14fd19ffd5343761090e9c/qa/workflow_staged_working_roles.py>,
+        <https://github.com/Epiphytic/tixology/blob/76f21220aa9d8eba22ed1512e4d145711f07f6e8/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/domain/tests/workflow_integration_storage/phase_child.rs>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/fixtures/restore_workflow_schema_25.sql>,
