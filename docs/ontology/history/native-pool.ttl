@@ -7,7 +7,9 @@ tx:history tx:includes tx:nativePoolDetachedReassignmentFenceRecheckChange .
 
 tx:nativePoolDetachedReassignmentFenceRecheckChange a tx:PullRequest ;
     tx:number 229 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36 ;
+    tx:mergedAt "2026-12-10T09:24:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/229> ;
     rdfs:label "fix(pool): recheck detached reassignment fences before launch" ;
     rdfs:comment "The product revision is 8e41cf2e422dd82b7f73aed3f7d711360f1ee69a. Its exact base is 16edecb73cc8ceeb21d42d9614a3e62c20f1991e. This entry also records the edits to both repository ontology graphs.",
@@ -43,6 +45,59 @@ tx:recheckNativePoolDetachedReassignmentBeforeLaunch a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L497-L508>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L461-L525> ;
     tx:recordedIn tx:nativePoolDetachedReassignmentFenceRecheckChange .
+
+tx:history tx:includes tx:slotTwoSupervisedExactOperatorChange .
+
+tx:slotTwoSupervisedExactOperatorChange a tx:PullRequest ;
+    tx:number 228 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/228> ;
+    rdfs:label "feat(pool): supervise exact reserved Slot 2 intake" ;
+    rdfs:comment "The local product revision is ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b. Its parent is e42f3cc23eb1097be4c6323fa26e78e3a23c9d36, the PR 229 merge. At verification, GitHub showed draft head b0d04235461f0705ae82a04241b91f90f8d033a6 on base 1a665d40db0bf6954083353109d99e8c7914ad99. Both revisions contain the same four product files. This entry records the revision of the product and the related changes to both ontology graphs.",
+        "The default dry command still gives exact_start_unsupported when the custody checks pass. The --proof option gives the digest and exact ready tix version for a separate signed coordinator request. The operator reads that request separately from the historical custody evidence. The reservation still excludes Slot 2 from ordinary dispatch and supplies no idle capacity. The dashboard ledger and the W2a active marker stay under separate custody controls.",
+        "The local operator uses claim-exact and a one-shot launch under the destination broker for the reserved signer. The operator checks coordinator withdrawal before launch. The claim transaction checks the exact claim fields. A server request record that the transaction can check and consume by operation ID remains pending. A signed read-only acquisition receipt by operation ID also remains pending. The signed claim enrollment read checks the live claim and grant. Recovery of the acquisition uses the exact claim POST again.",
+        "Local qualification used isolated checkouts, journals, a mock broker and the agent-turn launcher. Pool-host deployment, an eligible live tix, a separate destination enrolled for the reserved signer, and signed proof of a live Slot 2 start remain pending." ;
+    tx:affects tx:exactReservedClaimAcquisition,
+        tx:observeCoordinatorReservedNativeSlot,
+        tx:qualifySlotTwoReservedAdmission,
+        tx:recoverExactClaimBinding,
+        tx:repositoryOntologies ;
+    tx:evidence commit:1a665d40db0bf6954083353109d99e8c7914ad99,
+        commit:16edecb73cc8ceeb21d42d9614a3e62c20f1991e,
+        commit:b0d04235461f0705ae82a04241b91f90f8d033a6,
+        commit:ff549ab3b65a2e63d1ea086bd737c1cf234b6a5b,
+        commit:e42f3cc23eb1097be4c6323fa26e78e3a23c9d36,
+        <https://github.com/Epiphytic/tixology/pull/228>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/integrations/native-pool/README.md#supervise-one-exact-pilot> ;
+    tx:follows tx:exactClaimBindingChange,
+        tx:exactReservedClaimAcquisitionChange,
+        tx:slotTwoReservedAdmissionQualificationChange ;
+    tx:verification "The local 228-exact-focused-tests.log records all 33 Slot 2 tests passing in 10.719 seconds at the rebased product. Its SHA-256 is f193a954709753ba695c6703821c5581964af5d0472de0b915dd610127c86b1a. The cases include the real one-shot entry point with a mock broker, empty exact readiness, coordinator withdrawal, changed operation and attempt records, missing SessionStart evidence, and recovery of lost responses.",
+        "The earlier slot2-native-operator-ontology.jsonl records 33 Slot 2 tests and six bound launcher tests passing in the earlier product run. The later launcher rerun in that review could not complete under the sandbox process restrictions. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/test_bound_host_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/test_native_pool_slot2_operator.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/tests/repository_ontology.rs> .
+
+tx:authorizeSlotTwoPilotWithCurrentExactRequest a tx:Decision ;
+    rdfs:label "Use the dry proof and current coordinator request for one exact Slot 2 pilot" ;
+    rdfs:comment "Require the later coordinator comment to name the same proof and full claim operation. Stop a new acquisition if the exact ready row or version differs. Use the same destination broker for signed destination reads, acquisition, binding confirmation and launch. Check custody, enrollment, lease, effective revision and the current request again before launch. Keep the ordinary guardian and scheduler out of the pilot." ;
+    tx:affects tx:exactReservedClaimAcquisition,
+        tx:observeCoordinatorReservedNativeSlot,
+        tx:qualifySlotTwoReservedAdmission ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/integrations/native-pool/slot2_operator.py#L268-L386>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/test_native_pool_slot2_operator.py#L233-L287> ;
+    tx:recordedIn tx:slotTwoSupervisedExactOperatorChange .
+
+tx:reconcileSlotTwoPilotFromPrivateRecords a tx:Decision ;
+    rdfs:label "Use the existing acquisition journal and launch attempt during retry" ;
+    rdfs:comment "Save the private intent before acquisition. Replay only the same operation from its private journal after a lost claim response. Save the launch attempt before the one-shot call. After an attempt, read the existing records without another launch. Confirm only with matching SessionStart and exit receipts, stopped processes, and the current signed lease and effective revision. Keep the attempt unconfirmed when evidence is missing or changes." ;
+    tx:affects tx:qualifySlotTwoReservedAdmission,
+        tx:recoverExactClaimBinding ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/integrations/native-pool/slot2_operator.py#L233-L265>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/integrations/native-pool/slot2_operator.py#L325-L394>,
+        <https://github.com/Epiphytic/tixology/blob/b0d04235461f0705ae82a04241b91f90f8d033a6/qa/test_native_pool_slot2_operator.py#L258-L347> ;
+    tx:recordedIn tx:slotTwoSupervisedExactOperatorChange .
 
 tx:history tx:includes tx:hourlyHeldProviderAliasActivityChange .
 

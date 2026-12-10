@@ -552,12 +552,12 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor-roster.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/integrations/native-pool/slot2_qualification.py#L290-L429> ;
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_qualification.py#L290-L429> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_monitor_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/qa/test_native_pool_slot2_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/qa/test_native_pool_slot2_operator.py> .
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_operator.py> .
 
 tx:qualifySlotTwoReservedAdmission a tx:Capability ;
     rdfs:label "Check dry evidence and supervise one exact pilot for reserved Slot 2" ;
@@ -574,13 +574,13 @@ tx:qualifySlotTwoReservedAdmission a tx:Capability ;
         tx:recoverExactClaimBinding,
         tx:slotTwoSupervisedExactOperatorChange,
         tx:slotTwoReservedAdmissionQualificationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/integrations/native-pool/slot2_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/integrations/native-pool/slot2_operator.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/integrations/native-pool/README.md#supervise-one-exact-pilot> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_operator.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/README.md#supervise-one-exact-pilot> ;
     tx:partOf tx:observeCoordinatorReservedNativeSlot ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/qa/test_native_pool_slot2_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/qa/test_native_pool_slot2_operator.py>,
-        <https://github.com/Epiphytic/tixology/blob/b7c7b902cb68a3e865f67a919df8a075b5653a78/qa/test_bound_host_launch.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_operator.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_bound_host_launch.py> .
 
 tx:settleAcknowledgedSelectorArchive a tx:Capability ;
     rdfs:label "Check acknowledged selector archives during checkout recovery" ;
