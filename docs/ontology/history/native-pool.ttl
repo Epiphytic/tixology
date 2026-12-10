@@ -7,7 +7,9 @@ tx:history tx:includes tx:hourlyPendingRoleQueueEvidenceChange .
 
 tx:hourlyPendingRoleQueueEvidenceChange a tx:PullRequest ;
     tx:number 233 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:cbebb06ca2bd4e2068c93e50a1562b6886e17eeb ;
+    tx:mergedAt "2026-12-10T10:09:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/233> ;
     tx:state "pending" ;
     rdfs:label "Report pending work from verified hourly role queues" ;
