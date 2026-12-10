@@ -1155,9 +1155,11 @@ tx:history tx:includes tx:linkedOntologyIntakeChange .
 
 tx:linkedOntologyIntakeChange a tx:PullRequest ;
     tx:number 200 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:1883bdc20515529f15ad4a78c7593df26b7832ff ;
+    tx:mergedAt "2026-12-10T05:18:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/200> ;
-    rdfs:label "Deliver linked project RDF at claim intake" ;
+    rdfs:label "feat(rdf): negotiate checksum-verified linked claim intake" ;
     rdfs:comment "D2 adds a negotiated indexed RDF view for a live claim. The effective work revision supplies the pinned assignment and rules. Legacy clients can still use the paginated RDF context.",
         "The product revision 99295da19e2da7dfb878cab9241759ed5d1f1b17 preserves the ordinary retrieval cursor behavior from PR 198. The branch starts at the PR 199 merge 8b29d019f3dc01faf58924a8d4eecec8030ffebb. This base also includes schema 62 from PR 197.",
         "The original signed D2 tix remains open. The schema-aware intake work in tixology-q18 still requires Phase 3, tixology-49j, to publish and activate versioned schemas. Phase 3 requires Phase 2 scoped retrieval, tixology-epk." ;
@@ -1171,7 +1173,8 @@ tx:linkedOntologyIntakeChange a tx:PullRequest ;
         tx:rdfNeighborhood,
         tx:scopedRdfRetrieval,
         tx:workflowRoleStartupIntake ;
-    tx:evidence commit:99295da19e2da7dfb878cab9241759ed5d1f1b17,
+    tx:evidence commit:cc36487f2267c82cefb9f589fce07187532c7a63,
+        commit:99295da19e2da7dfb878cab9241759ed5d1f1b17,
         commit:0b15cfc86474dd512b91eba53209df89b131b789,
         commit:85e58b9631386667a2e1599d7117fdc7ff2e46c9,
         commit:8b29d019f3dc01faf58924a8d4eecec8030ffebb,
