@@ -182,6 +182,7 @@ tx:boundHostActivity a tx:Capability ;
         tx:boundGitActivity,
         tx:boundHostActivityChange,
         tx:cliReleasePublication,
+        tx:nativePoolDetachedReassignmentFenceRecheckChange,
         tx:signingSession,
         tx:supervisedWorkerLoop,
         tx:taskActionEvidence ;
@@ -193,6 +194,7 @@ tx:boundHostActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn_binding.py> ;
     tx:partOf tx:hostTurnHooks ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L647-L721>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
 

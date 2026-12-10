@@ -141,6 +141,7 @@ tx:taskActionEvidence a tx:Capability ;
         tx:boundFileActivity,
         tx:boundGitActivity,
         tx:boundHostActivity,
+        tx:nativePoolDetachedReassignmentFenceRecheckChange,
         tx:taskCommandExecutionHistory ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/action_commands.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
@@ -152,6 +153,7 @@ tx:taskActionEvidence a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/qa/test_native_pool_detached_reassignment.py#L647-L721>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/actions.rs> .
 
 tx:taskCommandExecutionHistory a tx:Capability ;
