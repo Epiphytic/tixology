@@ -554,7 +554,10 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
         } else {
             format!("<urn:s:{index:04}>")
         };
-        lines.push(format!("{subject} <urn:p> <urn:o> .\n"));
+        // Preserve the part and blank-node workloads without exceeding D1's
+        // independent reverse-degree limit on an unrelated named object.
+        let object = if index % 2 == 0 { "o" } else { "q" };
+        lines.push(format!("{subject} <urn:p> <urn:{object}> .\n"));
     }
     let large = "x".repeat(41_000);
     for index in 0..33 {
@@ -612,7 +615,10 @@ fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
     for part in 0..64 {
         lines.push(format!("_:p{part} <urn:big> \"{big}\" .\n"));
         for index in 0..127 {
-            lines.push(format!("<urn:s:{part:02}:{index:03}> <urn:p> <urn:o> .\n"));
+            let object = if index % 2 == 0 { "o" } else { "q" };
+            lines.push(format!(
+                "<urn:s:{part:02}:{index:03}> <urn:p> <urn:{object}> .\n"
+            ));
         }
     }
     assert_eq!(lines.len(), 8192);

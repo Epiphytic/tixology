@@ -115,6 +115,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                     | "/exports/yaml"
                     | "/exports/turtle"
                     | "/search"
+                    | "/imports/rdf-neighborhood"
                     | "/history/query"
                     | "/imports/rdf-stage/read"
                     | "/imports/rdf-stage/checksum"

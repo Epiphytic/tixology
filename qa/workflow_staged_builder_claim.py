@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time_ns
 
 from run import ROOT, native, worker
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, DIGEST, PACKAGES_ROUTE, PROJECT, QUALIFICATION, REVIEWER,
     TASK, WORKFLOW, candidate, enroll, first_event, prepare, refused_pin, request, seed, stage,
@@ -63,7 +63,7 @@ def reject_claim_notification(state):
             conn.executescript("DROP TRIGGER reject_staged_claim_notification;")
 
 
-def claim_new_package(send, state, *, previous_pin=None, expected_schema=58):
+def claim_new_package(send, state, *, previous_pin=None, expected_schema=None):
     stage_claim_package(send, expect_refused=False, seeded=previous_pin is not None)
     node = PROJECT + "/tasks/claim-admission-candidate"
     workflow = node + "/workflow"
@@ -180,7 +180,7 @@ def claim_new_package(send, state, *, previous_pin=None, expected_schema=58):
     if previous_pin is not None:
         assert send("GET", WORKFLOW, actor=3) == previous_pin
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == expected_schema
+        assert schema_version(conn) == (latest_schema_version() if expected_schema is None else expected_schema)
         assert conn.execute(
             "SELECT generation FROM workflow_staged_builder_leases ORDER BY generation"
         ).fetchall() == [(1,), (2,)]
@@ -273,7 +273,7 @@ def preserve_legacy_role_lease(predecessor, current, signer, state):
         assert signed(origin, signer, "GET", path, actor=3) == previous
         assert signed(origin, signer, "POST", path + "/leases", body, actor=3, raw=True) == receipt
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == 58
+        assert schema_version(conn) == latest_schema_version()
         assert conn.execute("SELECT generation FROM workflow_role_lease_claims").fetchall() == [(1,)]
         assert conn.execute("SELECT COUNT(*) FROM workflow_staged_builder_leases").fetchone() == (0,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

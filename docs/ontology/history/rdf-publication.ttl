@@ -909,7 +909,9 @@ tx:history tx:includes tx:rdfRevisionIndexRestartFixtureChange .
 
 tx:rdfRevisionIndexRestartFixtureChange a tx:PullRequest ;
     tx:number 188 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:b47312a76c2c5a9265018e09916734164e707804 ;
+    tx:mergedAt "2026-12-10T02:02:57Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/188> ;
     rdfs:label "test(rdf): restore the partial index backfill restart check" ;
     rdfs:comment "Remove the extra staged upload from the upgrade fixture. The fixture starts with a schema 44 host and commits the retained upload on the upgraded host. One scratch upload then leaves the legacy source index incomplete when the host stops." ;
@@ -922,3 +924,57 @@ tx:rdfRevisionIndexRestartFixtureChange a tx:PullRequest ;
     tx:verification "The previous SQLite upgrade fixture found all 300 assertions before restart. The signed task records the original builder's result for artifact 51f5222b1439f1876970bf20ed31f03ac6b75814. Native SQLite and local workerd each had 256 of 300 assertions in the incomplete index before restart. After restart, each host had all 300 assertions in the completed index. The rebuild also restored all 300 assertions and preserved the ordered part digests. On merged schema 58 the old fixture still failed at the same check. The corrected schema 44 to 58 restart passed on both hosts, including atomic replacement and preservation of an independent write during damaged-part recovery." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py> ;
     tx:workItem "tixology-50l" .
+
+tx:history tx:includes tx:rdfNeighborhoodChange .
+
+tx:rdfNeighborhoodChange a tx:PullRequest ;
+    tx:number 189 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/189> ;
+    rdfs:label "feat(cli)!: retrieve and verify scoped RDF neighborhoods" ;
+    rdfs:comment "Add bounded indexed RDF traversal and digest verification across readable source revisions. Register schema 59 after the shipped schema 58 role ledger. Add a CLI command and signed request routes for traversal and exact-version index backfill.",
+        "Apply the pinned D1 allowance of 4,096 distinct provenance rows per direction, entity and visibility partition to new staged publications and their archive fallback. Preserve independent allowance for each partition. This breaks staged writes that exceed that per-partition allowance. Existing publication routes retain access to earlier revisions outside the new adjacency limits." ;
+    tx:affects tx:committedRdfSourceChecksum,
+        tx:immutableRdfRevisionIndex,
+        tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-d1> ;
+    tx:follows tx:committedRdfSourceChecksumChange,
+        tx:immutableRdfRevisionIndexChange,
+        tx:rdfRevisionIndexRestartFixtureChange,
+        tx:stagedRdfCliRecoveryChange ;
+    tx:verification "Run qa/rdf_neighborhood.py with the native SQLite and local workerd hosts, signed CLI, exact schema 58 predecessor builds and archive limit checks. Fresh split and combined named data and the actual schema 58 upgrade yielded SHA-256 8ba8ad53d46d4d3aa3e38e4072d64da2f59d0e7686b4819317cdbc187d96bb25. Both hosts accepted 4,096 distinct assertions plus a duplicate and returned HTTP 413 for 4,097 distinct assertions in one archive-backed partition.",
+        "An exact schema 58 predecessor staged 4,097 assertions. Both upgraded hosts preserved the byte-identical Turtle export. After 171 bounded backfill advances, adjacency reported unavailable. A normal staged replacement advanced the source to version 2 and yielded SHA-256 87b7fcd6831f982270bcb9f6574a3192193a0bc8cfc1f08b4e12d05434cfc8f9 on both hosts.",
+        "Run locked domain authority tests for scope, cursor expiry and replacement, the 32/33 and 256/257 visibility boundaries, and stage compatibility. One batched lookup across 33 authorized sources reduced degree-column authorization checks from 594 to 24. The signed writer qualified 256 distinct visibility groups within 394,000 SQLite VM steps. The signed diamond fixture kept 17 visible entities with 16 parents sharing a candidate that had 8,000 private partitions. The per-walk presence cache kept the read within 377,000 SQLite VM steps.",
+        "On signed SQLite and local workerd fixtures, publish RDF at schema 59, restore the schema 25 fixture baseline and reopen on schema 59. Both hosts recreated the neighborhood tables and preserved the exact prior Turtle export bytes.",
+        "In a synthetic workload with up to 100,000 hidden metadata partitions and one visible partition, every signed result matched the baseline digest 871f97378264d3b483503cd3361276c00de48f6a19818c41cb40e1702af8f5cb. At 100,000 hidden partitions the five-read medians were 308.37 ms on SQLite and 127.42 ms on local workerd. The fixture seeds metadata without hidden assertion payloads.",
+        "A second synthetic workload connected 16 visible parents to one candidate with up to 100,000 hidden metadata partitions across readable sources. Five signed reads per host and workload always returned 17 visible entities with SHA-256 dad1e7fbf90a654c1e0691790b87ab4c2f0d4e2f53d594036c8dd7dbb11c439b. At 100,000 hidden partitions, the median and maximum were 279.00 ms and 286.62 ms on SQLite and 120.36 ms and 151.97 ms on local workerd." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py> ;
+    tx:workItem "rdf-publication-d1" .
+
+tx:separateRdfNeighborhoodVisibilityPartitions a tx:Decision ;
+    rdfs:label "Keep source and visibility partition budgets independent" ;
+    rdfs:comment "Use the complete set of local reference IDs on an assertion as its visibility partition within one source revision. Evaluate their current paths before reading adjacency. Count authorized partitions and statements toward traversal limits. Cache repeated subject visibility probes only within the current authenticated walk." ;
+    tx:affects tx:rdfNeighborhood,
+        tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood_partitions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0059_rdf_neighborhood_adjacency.sql> ;
+    tx:recordedIn tx:rdfNeighborhoodChange .
+
+tx:bindRdfNeighborhoodDigestToCompleteVisibleResult a tx:Decision ;
+    rdfs:label "Commit complete visible traversal independently of named source layout" ;
+    rdfs:comment "Commit the deterministic breadth-first result under a versioned digest profile. Deduplicate named assertions across sources and keep blank identities scoped to each source revision. Bind cursors to snapshot and scope separately. Recheck authority at read time and withhold the digest for partial coverage." ;
+    tx:affects tx:rdfNeighborhood ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/rdf-neighborhood.md> ;
+    tx:recordedIn tx:rdfNeighborhoodChange .

@@ -216,9 +216,7 @@ def check_upgrade(open_old, open_current, state, signer):
     )
     with sqlite3.connect(db_path) as db:
         current_version = schema_version(db)
-        migrations = Path(__file__).resolve().parents[1] / "migrations"
-        latest = max(int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql"))
-        assert current_version == latest
+        assert current_version == latest_schema_version()
         assert db.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_actions_command_history'"
         ).fetchone()
@@ -326,6 +324,11 @@ def project_db(state):
             if db.execute("SELECT 1 FROM sqlite_schema WHERE name='import_graphs'").fetchone():
                 return path
     raise AssertionError("RDF project SQLite database not found")
+
+
+def latest_schema_version():
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    return max(int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9][0-9][0-9][0-9]_*.sql"))
 
 
 def schema_version(db):

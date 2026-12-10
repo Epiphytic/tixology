@@ -11,6 +11,16 @@ DROP TABLE IF EXISTS workflow_working_role_renewals;
 DROP TABLE IF EXISTS workflow_working_role_events;
 DROP TABLE IF EXISTS workflow_working_artifacts;
 DROP TABLE IF EXISTS workflow_working_role_leases;
+-- Remove RDF neighborhood sidecars before restoring their RDF index.
+DROP TABLE IF EXISTS rdf_neighborhood_cursors;
+DROP TABLE IF EXISTS rdf_neighborhood_sessions;
+DROP TRIGGER IF EXISTS rdf_neighborhood_assign_after_insert;
+DROP TRIGGER IF EXISTS rdf_neighborhood_unqualified_insert;
+DROP TRIGGER IF EXISTS rdf_neighborhood_assign_once;
+DROP TRIGGER IF EXISTS rdf_neighborhood_count_assertion;
+DROP TRIGGER IF EXISTS rdf_neighborhood_remove_assertion;
+DROP TABLE IF EXISTS rdf_neighborhood_degree;
+DROP TABLE IF EXISTS rdf_neighborhood_requirements;
 -- Drop staged role guards before their ledger and referenced pin tables.
 DROP TRIGGER IF EXISTS workflow_staged_claim_pin_guard;
 DROP TRIGGER IF EXISTS workflow_staged_claim_legacy_key_guard;
@@ -83,6 +93,7 @@ DROP TRIGGER IF EXISTS rdf_source_head_delete;
 DROP TRIGGER IF EXISTS rdf_index_publication_collect;
 DROP TRIGGER IF EXISTS rdf_index_stage_retire;
 DROP TABLE IF EXISTS rdf_assertions;
+DROP TABLE IF EXISTS rdf_neighborhood_partitions;
 DROP TABLE IF EXISTS rdf_index_parts;
 DROP TABLE IF EXISTS rdf_part_content;
 DROP TABLE IF EXISTS rdf_index_revisions;
