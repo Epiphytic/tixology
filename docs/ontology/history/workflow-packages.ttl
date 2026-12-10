@@ -3352,3 +3352,48 @@ tx:bindStagedCloseoutToStoredReconciliation a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/migrations/0067_workflow_staged_closeout.sql> ;
     tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim ;
     tx:recordedIn tx:workflowStagedTerminalCloseoutChange .
+
+tx:history tx:includes tx:workflowStagedApprovalAttemptStorageChange .
+
+tx:workflowStagedApprovalAttemptStorageChange a tx:PullRequest ;
+    tx:number 227 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/227> ;
+    rdfs:label "feat(workflow): preserve staged approvals by artifact attempt" ;
+    rdfs:comment "The draft product revision is cabfbea6821109c01ce717f81648f2440073d19c. Its exact base is a367451e6349f19122290b3be350b396c74deee2, the PR 226 merge. This entry records the changes to both repository ontology graphs.",
+        "Schema 69 changes the staged approval key to the task ID and artifact event ID. The migration preserves the approval event ID, request key and digest, grant lineage, approval digest and exact receipt bytes. It preserves the foreign keys from the merge proof to the exact approval and from closeout to the exact proof. The one-approval-per-task guard and route attempt 1 stay in effect.",
+        "Acceptance of signed changed-head invalidation, retirement of the prior integration lease, and rework with a replacement artifact and new independent approval remain pending. The current package has no changed-head transition from ready-to-push or integrating-hold-unconfirmed. The replacement path needs replay selection by request key and live approval selection by artifact." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:cabfbea6821109c01ce717f81648f2440073d19c,
+        <https://github.com/Epiphytic/tixology/pull/227>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
+    tx:follows tx:workflowStagedTerminalCloseoutChange,
+        tx:exactClaimBindingChange ;
+    tx:verification "The local record w2a-changed-head-schema69-testing-receipt.md, dated 2026-12-10T09:05:25Z, gives the build commands, tool versions and SHA-256 hashes. The five changed product files match its hashes. The signed predecessor build was e5cb13909db1f53b502bb75c0942f1016ed27540 at schema 68. The intervening PR 225 merge changed no host code or migrations.",
+        "The recorded local runs passed two SQLite migration tests, 14 working-role schema tests and 65 integration storage tests. The deterministic regression failed on schema 68 because the artifact key was absent. The signed rollback probe returned HTTP 200 on each predecessor host, where the test expected HTTP 500.",
+        "On native SQLite and local workerd, a trigger name collision after the approval copy returned HTTP 500. The schema, ledger and recorded evidence stayed at schema 68. Both hosts upgraded on retry. Both replayed the exact approval, claim, merge and closeout receipts from terminal schema 68 stores and after restart on fresh schema 69 stores. They kept grant lineage, request keys, notifications and dependent readiness.",
+        "Both hosts also upgraded a tix in integrating from schema 68 to schema 69. The signed approval and claim replays returned the original bytes. A failed merge notification rolled back reconciliation. After restart, the same merge request succeeded.",
+        "The schema 25 rewind fixture failed on the schema 68 predecessor because migration 68 tried to add columns that the rewind had kept. The fixture now removes exact_operation_id, exact_request_digest and their task_claim_exact_operations index before migration replay. The recorded local workerd check reapplied schemas 26 through 69 and recovered the same signed node read with no foreign key violations.",
+        "The retained changed-head regression fixture received HTTP 409 for the exact signed invalidation on both schema 69 hosts. The approval and claim still replayed. Invalidation after reconciliation or closeout also failed." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/test_staged_approval_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/workflow_staged_approval_upgrade.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:keyStagedApprovalsByArtifactEvent a tx:Decision ;
+    rdfs:label "Key staged approvals by task and artifact event" ;
+    rdfs:comment "Rebuild only the approval table. Keep its name and its unique task, event and approval digest reference key. Copy the existing rows in the same write transaction as the schema ledger update. Defer foreign key checks until commit. Keep the task-level guard until the workflow can invalidate the prior approval, retire its lease and accept a replacement after independent review." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/qa/test_staged_approval_schema.py> ;
+    tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim,
+        tx:bindStagedCloseoutToStoredReconciliation ;
+    tx:recordedIn tx:workflowStagedApprovalAttemptStorageChange .
