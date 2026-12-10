@@ -17,6 +17,8 @@ mod rdf_backfill;
 mod rdf_checksum;
 mod rdf_index;
 mod rdf_mirror;
+pub use rdf_mirror::delivery as mirror_delivery;
+
 mod rdf_neighborhood;
 mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};

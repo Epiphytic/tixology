@@ -5,7 +5,7 @@ use crate::{MIGRATIONS, PoolEvidence, Request};
 
 use super::*;
 
-struct Sqlite(Connection);
+pub(crate) struct Sqlite(pub(crate) Connection);
 
 impl Db for Sqlite {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {

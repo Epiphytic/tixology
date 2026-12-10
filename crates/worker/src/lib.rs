@@ -20,6 +20,7 @@ use worker::*;
 
 mod deployment;
 mod federation;
+mod mirror;
 mod relay;
 use deployment::{AuthoritySnapshot, DEPLOYMENT_OBJECT, cold_root, deployment_fetch};
 
@@ -385,6 +386,7 @@ pub struct Project {
     storage: Rc<Storage>,
     initialized: Cell<bool>,
     rdf_stages_armed: Cell<bool>,
+    mirror: Option<mirror::Delivery>,
     #[cfg(feature = "workflow-role-preview")]
     builder_wakes_armed: Cell<bool>,
     // Hold through commit and publication so a concurrent subscription or
@@ -398,6 +400,7 @@ pub struct Project {
 impl DurableObject for Project {
     fn new(state: State, env: Env) -> Self {
         Self {
+            mirror: mirror::Delivery::load(&state, &env),
             env,
             storage: Rc::new(state.storage()),
             state,
@@ -539,6 +542,7 @@ impl DurableObject for Project {
         let result = Rc::new(RefCell::new(None));
         let outcome = Rc::clone(&result);
         let storage = Rc::clone(&self.storage);
+        let mirror_interval = self.mirror_interval();
         // The SQLite-backed async transaction covers both SQL and alarm writes.
         // A rejected alarm write rolls back the lease and its consumed event.
         let transaction = self
@@ -606,7 +610,7 @@ impl DurableObject for Project {
                     let deadline = project_deadline(&db)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
-                    rearm(&storage, deadline, watch_deadline).await?;
+                    rearm(&storage, deadline, watch_deadline, mirror_interval).await?;
                 }
                 outcome.replace(Some(Ok((response, events))));
                 Ok(())
@@ -657,8 +661,11 @@ impl DurableObject for Project {
             })
             .min();
         let storage = Rc::clone(&self.storage);
+        let mirror_interval = self.mirror_interval();
         let events = Rc::new(RefCell::new(Vec::new()));
         let outcome = Rc::clone(&events);
+        let targets = Rc::new(RefCell::new(Vec::new()));
+        let due_targets = Rc::clone(&targets);
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
@@ -724,7 +731,15 @@ impl DurableObject for Project {
                     }
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
-                rearm(&storage, deadline, watch_deadline).await?;
+                if mirror::advance(&storage, mirror_interval).await? {
+                    match tixology_domain::mirror_delivery::due(&db) {
+                        Ok(targets) => {
+                            due_targets.replace(targets);
+                        }
+                        Err(_) => console_error!("GitHub mirror due query failed"),
+                    }
+                }
+                rearm(&storage, deadline, watch_deadline, mirror_interval).await?;
                 Ok(())
             })
             .await?;
@@ -733,6 +748,10 @@ impl DurableObject for Project {
         self.rdf_stages_armed.set(true);
         let events = events.take();
         self.publish(&events).await;
+        drop(_order);
+        if let Some(delivery) = &self.mirror {
+            delivery.deliver(self, targets.take()).await;
+        }
         Response::ok("")
     }
 
@@ -845,8 +864,15 @@ async fn rearm(
     storage: &Storage,
     project_deadline: Option<i64>,
     watch_deadline: Option<i64>,
+    mirror_interval: Option<i64>,
 ) -> Result<()> {
-    match project_deadline.into_iter().chain(watch_deadline).min() {
+    let mirror_deadline = mirror::scheduled(storage, mirror_interval).await?;
+    match project_deadline
+        .into_iter()
+        .chain(watch_deadline)
+        .chain(mirror_deadline)
+        .min()
+    {
         Some(deadline) => {
             let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
             storage.set_alarm(ScheduledTime::new(date)).await
@@ -868,6 +894,10 @@ fn live_watches(sockets: Vec<WebSocket>) -> impl Iterator<Item = (WebSocket, Sub
 }
 
 impl Project {
+    fn mirror_interval(&self) -> Option<i64> {
+        self.mirror.as_ref().map(|delivery| delivery.interval)
+    }
+
     #[cfg(feature = "workflow-role-preview")]
     async fn arm_builder_wakes_on_activation(&self) -> Result<()> {
         if self.builder_wakes_armed.get() {
@@ -876,6 +906,7 @@ impl Project {
 
         let sql = self.storage.sql();
         let storage = Rc::clone(&self.storage);
+        let mirror_interval = self.mirror_interval();
         let watch_deadline = self.next_watch_deadline();
         self.storage
             .transaction(move |_| async move {
@@ -884,7 +915,13 @@ impl Project {
                     .map_err(database_error)?
                     .is_some()
                 {
-                    rearm(&storage, project_deadline(&db)?, watch_deadline).await?;
+                    rearm(
+                        &storage,
+                        project_deadline(&db)?,
+                        watch_deadline,
+                        mirror_interval,
+                    )
+                    .await?;
                 }
                 Ok(())
             })
@@ -903,6 +940,7 @@ impl Project {
         let complete = page.is_complete();
         // Authority changes and lease releases survive a rejected request.
         let storage = Rc::clone(&self.storage);
+        let mirror_interval = self.mirror_interval();
         let watch_deadline = self.next_watch_deadline();
         let outcome = Rc::new(RefCell::new(Vec::new()));
         let events = Rc::clone(&outcome);
@@ -915,7 +953,7 @@ impl Project {
                 }
                 let deadline = project_deadline(&db)?;
                 events.replace(drain_watch_events(&db).map_err(database_error)?);
-                rearm(&storage, deadline, watch_deadline).await?;
+                rearm(&storage, deadline, watch_deadline, mirror_interval).await?;
                 Ok(())
             })
             .await?;
@@ -956,7 +994,13 @@ impl Project {
             let deadline = project_deadline(&Sqlite(sql))?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
-            rearm(&self.storage, deadline, watch_deadline).await?;
+            rearm(
+                &self.storage,
+                deadline,
+                watch_deadline,
+                self.mirror_interval(),
+            )
+            .await?;
             let after_rearm = unix_seconds();
             if after_rearm >= expiry || after_rearm > input.valid_until {
                 return error_response("authentication event expired", 401);
@@ -1031,7 +1075,13 @@ impl Project {
         let sql = self.storage.sql();
         self.initialize(&sql)?;
         let deadline = project_deadline(&Sqlite(&sql))?;
-        rearm(&self.storage, deadline, self.next_watch_deadline()).await
+        rearm(
+            &self.storage,
+            deadline,
+            self.next_watch_deadline(),
+            self.mirror_interval(),
+        )
+        .await
     }
 
     async fn publish(&self, events: &[WatchEvent]) {
@@ -1126,6 +1176,17 @@ impl Project {
             if version != MIGRATIONS.len() {
                 for migration in pending {
                     sql.exec(migration, None)?;
+                }
+                #[cfg(feature = "mirror-fixture")]
+                if version == 0
+                    && self
+                        .env
+                        .var(tixology_domain::mirror_host::FIXTURE_URL)
+                        .is_ok_and(|url| {
+                            tixology_domain::mirror_host::valid_fixture_url(&url.to_string())
+                        })
+                {
+                    sql.exec(tixology_domain::MIRROR_FIXTURE_SQL, None)?;
                 }
                 sql.exec("DELETE FROM tixology_schema", None)?;
                 sql.exec(

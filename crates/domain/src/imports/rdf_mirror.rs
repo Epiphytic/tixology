@@ -15,8 +15,11 @@ use super::{
     validate_binding,
 };
 
+pub mod delivery;
+
 const MAX_PROJECT_BINDINGS: i64 = 8;
 const MAX_RETAINED_BYTES: i64 = 16 * 1024 * 1024;
+const MAX_DELIVERY_EVENT_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_BASELINE_SOURCES: usize = 1024;
 const MAX_PENDING_EVENTS: u32 = 20;
 const EVENT_CHARGE: i64 = 256;
@@ -305,6 +308,11 @@ impl Operation<'_> {
         self.insert_mirror_event(&binding, 0, "baseline")?;
 
         let mut cursor = (String::new(), String::new());
+        let event_limit = if delivery::installed(self.db)? {
+            MAX_DELIVERY_EVENT_BYTES
+        } else {
+            MAX_RETAINED_BYTES
+        };
         let mut total_bytes = EVENT_CHARGE;
         let mut count = 0;
         loop {
@@ -329,7 +337,7 @@ impl Operation<'_> {
                 {
                     total_bytes += snapshot.charge();
                     count += 1;
-                    if total_bytes > MAX_RETAINED_BYTES || count > MAX_BASELINE_SOURCES {
+                    if total_bytes > event_limit || count > MAX_BASELINE_SOURCES {
                         return Err(Failure::new(429, "mirror baseline exceeds storage quota"));
                     }
                     self.insert_mirror_snapshot(&binding.scope, 0, &snapshot)?;
@@ -361,7 +369,7 @@ impl Operation<'_> {
     pub(crate) fn pending_rdf_mirror(&self) -> Result<Value, Failure> {
         let input: Pending = self.parse()?;
         self.require_mirror_scope(&input.scope)?;
-        let after = input.after_sequence.unwrap_or(-1);
+        let mut after = input.after_sequence.unwrap_or(-1);
         let limit = input.limit.unwrap_or(MAX_PENDING_EVENTS);
         if after < -1 || !(1..=MAX_PENDING_EVENTS).contains(&limit) {
             return Err(Failure::bad_request(
@@ -371,6 +379,21 @@ impl Operation<'_> {
         let binding = self.mirror_binding(&input.scope)?;
         if !self.mirror_scope_authorized(&binding.publishing_actor, &binding.scope)? {
             return Err(Failure::forbidden());
+        }
+        if delivery::installed(self.db)? {
+            if let Some(checkpoint) = self
+                .query(
+                    "SELECT confirmed_sequence FROM rdf_mirror_delivery WHERE scope=?1",
+                    &[json!(input.scope)],
+                )?
+                .first()
+            {
+                after = after.max(
+                    checkpoint["confirmed_sequence"]
+                        .as_i64()
+                        .ok_or_else(Failure::internal)?,
+                );
+            }
         }
         let mut events = self.query(
             "SELECT sequence,event_id,operation FROM rdf_mirror_events
@@ -501,6 +524,16 @@ impl Operation<'_> {
                 json!(operation),
             ],
         )?;
+        if delivery::installed(self.db)? {
+            self.query(
+                "UPDATE rdf_mirror_events SET accepted_by=?3 WHERE scope=?1 AND sequence=?2",
+                &[
+                    json!(binding.scope),
+                    json!(sequence),
+                    json!(self.req.principal),
+                ],
+            )?;
+        }
         Ok(())
     }
 
@@ -542,9 +575,11 @@ impl Operation<'_> {
         operation: &str,
         snapshots: &[Snapshot],
     ) -> Result<(), Failure> {
-        let bytes =
-            binding.used_bytes + EVENT_CHARGE + snapshots.iter().map(Snapshot::charge).sum::<i64>();
-        if bytes > MAX_RETAINED_BYTES {
+        let charge = EVENT_CHARGE + snapshots.iter().map(Snapshot::charge).sum::<i64>();
+        let bytes = binding.used_bytes + charge;
+        if bytes > MAX_RETAINED_BYTES
+            || (charge > MAX_DELIVERY_EVENT_BYTES && delivery::installed(self.db)?)
+        {
             return self.update_mirror_progress(
                 &binding.scope,
                 binding.last_sequence,

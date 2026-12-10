@@ -1,0 +1,448 @@
+"""Verify ordered RDF delivery on native SQLite or local workerd."""
+
+import argparse
+from base64 import b64decode
+from contextlib import closing, contextmanager
+from functools import partial
+from hashlib import sha1, sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+from statistics import median
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from threading import Barrier, Event, Lock, Thread
+from time import monotonic, sleep
+
+from rdf_mirror_capture import (
+    GRAPH, MIRROR, PUBLISHER_SECRET, SCOPE, SIBLING, binding, capture_baseline, content, mirror_authority, write,
+)
+from rdf_revision_index import OPERATOR, PROJECT, build_signer, latest_schema_version, project_db, schema_version, signed_post
+from run import native, worker
+
+
+SEED = "1" * 40
+FIXTURE_TOKEN = "disposable-fixture-token"
+RECEIPT = "tixology/receipt.json"
+
+
+class GitHub:
+    def __init__(self, hold_first_head):
+        self.lock = Lock()
+        self.received_commit = Event()
+        self.release_response = Event()
+        self.divergent_head_read = Event()
+        self.hold_first_head = hold_first_head
+        self.stale_head = Event()
+        self.release_head = Event()
+        self.commit_race = None
+        self.head_reads = 0
+        self.head = (SEED, None, "seed")
+        self.files = {}
+        self.commits = []
+        self.external = False
+        self.mutations = 0
+
+    def read(self):
+        with self.lock:
+            self.head_reads += 1
+            hold = self.hold_first_head and self.head_reads == 1
+            oid, parent, message = self.head
+            namespace = {"name": "tixology"} if self.files else None
+            if self.external:
+                self.divergent_head_read.set()
+        if hold:
+            self.stale_head.set()
+            assert self.release_head.wait(20), "stale head latch did not release"
+        return {"data": {"repository": {"ref": {"target": {
+            "oid": oid, "message": message, "mirrorNamespace": namespace,
+            "parents": {"nodes": [{"oid": parent}] if parent else []},
+        }}}}}
+
+    def apply(self, mutation):
+        if self.commit_race:
+            self.commit_race.wait(timeout=8)
+        with self.lock:
+            self.mutations += 1
+            parent = mutation["expectedHeadOid"]
+            if parent != self.head[0]:
+                return {"errors": [{"message": "stale parent"}]}
+            branch = mutation["branch"]
+            assert branch["repositoryNameWithOwner"] == binding(OPERATOR)["repository"]
+            assert branch["branchName"] == "refs/heads/" + binding(OPERATOR)["branch"]
+            for deletion in mutation["fileChanges"]["deletions"]:
+                del self.files[deletion["path"]]
+            for addition in mutation["fileChanges"]["additions"]:
+                self.files[addition["path"]] = b64decode(addition["contents"], validate=True)
+            message = mutation["message"]["headline"]
+            oid = sha1(f"{parent}\n{message}".encode()).hexdigest()
+            self.head = (oid, parent, message)
+            self.commits.append((self.head, self.files.copy()))
+            if self.hold_first_head or len(self.commits) > 1:
+                return {"data": {"createCommitOnBranch": {"commit": {"oid": oid}}}}
+        # Apply the baseline, then lose the response. The host can die while
+        # this request is still outstanding.
+        self.received_commit.set()
+        assert self.release_response.wait(30), "fixture latch did not release"
+        return None
+
+    def change_branch(self):
+        with self.lock:
+            self.head = ("e" * 40, self.head[0], "independent branch change")
+            self.external = True
+
+
+@contextmanager
+def github_fixture(hold_first_head):
+    github = GitHub(hold_first_head)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.path == "/graphql"
+            assert self.headers["Authorization"] == f"Bearer {FIXTURE_TOKEN}"
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if "query MirrorHead" in request["query"]:
+                result = github.read()
+            else:
+                result = github.apply(request["variables"]["input"])
+            if result is None:
+                return
+            body = json.dumps(result).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                return
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield github, f"http://127.0.0.1:{server.server_port}/graphql"
+        finally:
+            github.release_response.set()
+            github.release_head.set()
+            server.shutdown()
+            thread.join()
+
+
+def eventually(read, predicate, seconds=22):
+    deadline = monotonic() + seconds
+    while monotonic() < deadline:
+        value = read()
+        if predicate(value):
+            return value
+        sleep(0.05)
+    raise AssertionError(f"condition did not become true, last value {value!r}")
+
+
+def checkpoints(db):
+    with closing(sqlite3.connect(db, timeout=1)) as connection:
+        return connection.execute(
+            "SELECT confirmed_sequence,confirmed_sha,diverged,intent_message FROM rdf_mirror_delivery"
+        ).fetchall()
+
+
+def verify_history(github):
+    assert len(github.commits) == 4
+    parent = SEED
+    for sequence, ((oid, previous, message), files) in enumerate(github.commits):
+        assert previous == parent
+        parent = oid
+        receipt = json.loads(files[RECEIPT])
+        assert receipt["sequence"] == sequence
+        assert receipt["accepted_by"] == OPERATOR
+        assert message == f'Tixology RDF mirror {receipt["event"]} {sha256(files[RECEIPT].rstrip()).hexdigest()}'
+        (revision,) = receipt["revisions"]
+        path = revision["path"]
+        assert revision["version"] == sequence + 1
+        if sequence == 3:
+            assert receipt["operation"] == "delete" and path not in files
+        else:
+            assert files[path] == content(("baseline", "first", "second")[sequence]).encode()
+            assert revision["sha256"] == sha256(files[path]).hexdigest()
+    assert github.mutations == 4
+    return parent
+
+
+def exercise(start, state, signer, github):
+    with start(state, crash_on_exit=True) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "baseline")
+        post(MIRROR + "/bind", binding(OPERATOR))
+        assert github.received_commit.wait(12), "publisher did not send the baseline"
+        db = project_db(state)
+        stall_start = monotonic()
+        samples = []
+        for value in ("first", "second"):
+            started = monotonic()
+            write(post, value)
+            samples.append((monotonic() - started) * 1000)
+        post(MIRROR + "/delete", {**GRAPH, "expected_version": 3})
+        waiting = post(MIRROR + "/pending", {"scope": SCOPE})
+        stalled_ms = (monotonic() - stall_start) * 1000
+        assert stalled_ms < 5000, stalled_ms
+        assert [event["sequence"] for event in waiting["events"]] == [0, 1, 2, 3]
+        assert checkpoints(db)[0][0] == -1
+    github.release_response.set()
+
+    drain_start = monotonic()
+    with start(state) as origin:
+        # No public request wakes this restart.
+        confirmed = eventually(lambda: checkpoints(db), lambda rows: rows and rows[0][0] == 3)
+        drain_seconds = monotonic() - drain_start
+        assert confirmed == [(3, verify_history(github), 0, None)]
+        post = partial(signed_post, origin, signer)
+        assert post(MIRROR + "/pending", {"scope": SCOPE})["events"] == []
+        github.change_branch()
+        write(post, "after independent change")
+        assert github.divergent_head_read.wait(8)
+        eventually(lambda: checkpoints(db), lambda rows: rows[0][2] == 1)
+        assert github.mutations == 4
+        assert [e["sequence"] for e in post(MIRROR + "/pending", {"scope": SCOPE})["events"]] == [4]
+    print(f"2 stalled writes, p50 {median(samples):.2f} ms, max {max(samples):.2f} ms")
+    print(f"Recovered baseline and drained 3 more events after restart in {drain_seconds:.2f} s")
+
+
+def exercise_competition(start, state, signer, github):
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "baseline")
+        post(MIRROR + "/bind", binding(OPERATOR))
+        assert github.stale_head.wait(8)
+        db = project_db(state)
+        with start(state):
+            eventually(lambda: checkpoints(db), lambda rows: rows and rows[0][0] == 0)
+            github.release_head.set()
+            # Both hosts now prepare the same event before either remote write.
+            github.commit_race = Barrier(2)
+            write(post, "competing publishers")
+            confirmed = eventually(lambda: checkpoints(db), lambda rows: rows[0][0] == 1)
+            assert len(github.commits) == 2
+            assert github.mutations == 3
+            assert confirmed == [(1, github.commits[1][0][0], 0, None)]
+            assert github.commits[1][0][1] == github.commits[0][0][0]
+    print("Two native publishers recovered a stale head read and made one ordered commit per event")
+
+
+def exercise_authority(start, state, signer, github):
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        publisher = subprocess.check_output(
+            [signer, "pubkey"],
+            env={**os.environ, "TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET},
+            text=True,
+        ).strip()
+        capture_baseline(post, publisher)
+        assert github.stale_head.wait(12)
+        mirror_authority(post, publisher, False)
+        github.release_head.set()
+        eventually(lambda: github.head_reads, lambda reads: reads >= 3)
+        assert github.mutations == 0, "the publisher sent graph bytes after authority changed"
+        mirror_authority(post, publisher, True)
+        db = project_db(state)
+        eventually(lambda: checkpoints(db), lambda rows: rows and rows[0][0] >= 0)
+    print("The publisher rechecked binding authority after the remote head read")
+
+
+def exercise_withdrawal(start, state, signer, github):
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        publisher = subprocess.check_output(
+            [signer, "pubkey"],
+            env={**os.environ, "TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET},
+            text=True,
+        ).strip()
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        for grant, branch in [("mirror-read", SCOPE), ("mirror-private", SIBLING["destination"])]:
+            post("/grants", {
+                "id": grant, "parent_id": "root-spec", "recipient": publisher,
+                "branch": branch, "actions": ["read"], "delegable": False,
+            }, status=201)
+        post("/nodes", {"id": "private-node", "path": SIBLING["destination"], "title": "Private"},
+             status=201)
+        post("/imports", {
+            **GRAPH, "format": "turtle",
+            "content": f"<urn:s> <urn:p> <urn:tixology:node:{PROJECT.rsplit('/', 1)[1]}:private-node> .",
+        })
+        mirror_authority(post, publisher, True)
+        post(MIRROR + "/bind", binding(publisher), secret=PUBLISHER_SECRET)
+        assert github.stale_head.wait(12)
+        post("/grants/mirror-private/revoke", {})
+        post(MIRROR + "/delete", {**GRAPH, "expected_version": 1})
+        github.release_head.set()
+        eventually(lambda: github.head_reads, lambda reads: reads >= 4)
+        db = project_db(state)
+        assert checkpoints(db) == [(-1, SEED, 0, None)]
+        assert github.mutations == 0
+        post(MIRROR + "/pending", {"scope": SCOPE}, status=403, secret=PUBLISHER_SECRET)
+        pending = post(MIRROR + "/pending", {"scope": SCOPE, "after_sequence": 0},
+                       secret=PUBLISHER_SECRET)
+        assert [(e["sequence"], e["operation"]) for e in pending["events"]] == [(1, "withdraw")]
+    print("A permanently unreadable event and its later withdrawal stayed queued without publication")
+
+
+def exercise_large(start, state, signer, github):
+    sources = 64
+    payload = "m" * (60 * 1024)
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        expected = {}
+        for index in range(sources):
+            graph = {**GRAPH, "source": f"large-{index}"}
+            value = f"{index}-{payload}"
+            write(post, value, graph)
+            expected[graph["source"]] = content(value).encode()
+        extra = {**GRAPH, "source": "extra"}
+        for index in range(5):
+            write(post, payload, {**extra, "source": f"extra-{index}"})
+        post(MIRROR + "/bind", binding(OPERATOR), status=429)
+        for index in range(5):
+            post(MIRROR + "/delete", {**extra, "source": f"extra-{index}", "expected_version": 1})
+        started = monotonic()
+        post(MIRROR + "/bind", binding(OPERATOR))
+        assert github.received_commit.wait(12)
+        with github.lock:
+            assert len(github.commits) == 1
+            receipt = json.loads(github.files[RECEIPT])
+            assert len(receipt["revisions"]) == sources
+            for revision in receipt["revisions"]:
+                data = expected[revision["source"]]
+                assert github.files[revision["path"]] == data
+                assert revision["sha256"] == sha256(data).hexdigest()
+        github.release_response.set()
+        eventually(lambda: checkpoints(project_db(state)), lambda rows: rows and rows[0][0] == 0)
+        print(f"Baseline {sum(map(len, expected.values()))} bytes across {sources} sources "
+              f"confirmed in {monotonic() - started:.2f} s. Oversized baseline rejected.")
+
+
+def exercise_profile(start, state, signer, github):
+    size = 20
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+
+        def measure(label):
+            timings = []
+            for index in range(size):
+                started = monotonic()
+                write(post, f"{label}-{index}")
+                timings.append((monotonic() - started) * 1000)
+            print(f"{label}: {size} one-triple writes, p50={median(timings):.2f} ms "
+                  f"p95={sorted(timings)[18]:.2f} ms")
+
+        measure("disabled")
+        post(MIRROR + "/bind", binding(OPERATOR))
+        assert github.received_commit.wait(12)
+        measure("stalled")
+        assert github.mutations == 1
+        started = monotonic()
+        github.release_response.set()
+        db = project_db(state)
+        eventually(lambda: checkpoints(db), lambda rows: rows and rows[0][0] == size, seconds=45)
+        elapsed = monotonic() - started
+        print(f"Recovered the baseline and drained {size} events in {elapsed:.2f} s "
+              f"({size / elapsed:.2f} events/s with a 1 s fixture interval)")
+        measure("enabled")
+
+
+def exercise_migration_guard(inactive, start, state, signer, github):
+    with inactive(state) as origin:
+        post = partial(signed_post, origin, signer)
+        post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        write(post, "existing project")
+        post(MIRROR + "/bind", binding(OPERATOR))
+    with start(state) as origin:
+        post = partial(signed_post, origin, signer)
+        assert post(MIRROR + "/pending", {"scope": SCOPE})["events"][0]["sequence"] == 0
+        with closing(sqlite3.connect(project_db(state))) as db:
+            assert schema_version(db) == latest_schema_version()
+            assert db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='rdf_mirror_delivery'"
+            ).fetchone() is None
+            assert "accepted_by" not in {row[1] for row in db.execute("PRAGMA table_info(rdf_mirror_events)")}
+        assert github.mutations == 0
+    print("Fixture opt-in left the existing project schema and queued baseline unchanged")
+
+
+@contextmanager
+def fixture_host(args, url):
+    opt_in = json.dumps([{
+        "project": PROJECT.rsplit("/", 1)[1], "repository": binding(OPERATOR)["repository"],
+        "branch": binding(OPERATOR)["branch"], "base_sha": SEED, "token": FIXTURE_TOKEN,
+    }])
+    env = {"TIXOLOGY_GITHUB_MIRROR_TARGETS": opt_in, "TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL": url}
+    if url is None:
+        env = {}
+    if args.host == "native":
+        base = {name: value for name, value in os.environ.items()
+                if name not in ("TIXOLOGY_GITHUB_MIRROR_TARGETS", "TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL")}
+        yield partial(native, executable=args.native, environment={**base, **env})
+    else:
+        with NamedTemporaryFile(mode="w", suffix=".toml", dir=args.worker_config.parent) as config:
+            original = (
+                args.worker_config.read_text()
+                .replace('[build]\ncommand = "worker-build --release --locked"\n', "")
+            )
+            assert "[vars]" not in original
+            config.write(original + "\n[vars]\n")
+            for key, value in env.items():
+                config.write(f"{key} = {json.dumps(value)}\n")
+            config.flush()
+            yield partial(worker, config=Path(config.name))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=("native", "workerd"))
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--signer", type=Path)
+    scenario_args = parser.add_mutually_exclusive_group()
+    scenario_args.add_argument("--competition", action="store_true")
+    scenario_args.add_argument("--authority", action="store_true")
+    scenario_args.add_argument("--profile", action="store_true")
+    scenario_args.add_argument("--withdrawal", action="store_true")
+    scenario_args.add_argument("--large", action="store_true")
+    scenario_args.add_argument("--migration-guard", action="store_true")
+    args = parser.parse_args()
+    if not (args.native if args.host == "native" else args.worker_config):
+        parser.error("supply a mirror-fixture build for the requested host")
+    if args.competition and args.host != "native":
+        parser.error("the two-process case requires a native SQLite database")
+    signer = args.signer or build_signer()
+    scenario = exercise
+    if args.competition:
+        scenario = exercise_competition
+    elif args.authority:
+        scenario = exercise_authority
+    elif args.profile:
+        scenario = exercise_profile
+    elif args.withdrawal:
+        scenario = exercise_withdrawal
+    elif args.large:
+        scenario = exercise_large
+    hold_first_head = args.competition or args.authority or args.withdrawal
+    with TemporaryDirectory(prefix="tix-rdf-delivery-") as temp, github_fixture(hold_first_head) as (github, url):
+        directory = Path(temp)
+        if args.host == "workerd":
+            os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
+            os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(directory / "registry")
+            os.environ["WRANGLER_LOG_PATH"] = str(directory / "logs")
+        with fixture_host(args, url) as start:
+            if args.migration_guard:
+                with fixture_host(args, None) as inactive:
+                    exercise_migration_guard(inactive, start, directory / "database", signer, github)
+            else:
+                scenario(start, directory / "database", signer, github)

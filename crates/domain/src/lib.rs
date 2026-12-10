@@ -21,6 +21,10 @@ mod external_references;
 mod forest;
 mod history;
 mod imports;
+pub use imports::mirror_delivery;
+pub mod mirror_github;
+pub mod mirror_host;
+
 pub use imports::{RDF_STAGE_EXPIRY_SCHEMA_VERSION, next_rdf_stage_deadline, reap_rdf_stages};
 mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
@@ -115,6 +119,11 @@ pub const BUILDER_WAKE_SCHEMA_VERSION: u32 = 39;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
 const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_task_priority.sql");
+
+// The disposable fixture applies this SQL outside the production migration ledger.
+#[cfg(feature = "mirror-fixture")]
+pub const MIRROR_FIXTURE_SQL: &str =
+    include_str!("../../../migrations/provisional/0064_rdf_mirror_delivery.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,

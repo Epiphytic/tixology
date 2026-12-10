@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
+mirror-fixture = ["tixology-domain/mirror-fixture"]
 storage-probe = []
 workflow-role-preview = ["tixology-domain/workflow-role-preview"]
 
