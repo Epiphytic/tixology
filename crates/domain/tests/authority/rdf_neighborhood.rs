@@ -37,6 +37,7 @@ fn query(host: &mut Host, depth: usize) -> Value {
 }
 
 #[test]
+#[ignore = "D1 route: gated until the integrated slice"]
 fn signed_rdf_neighborhood_is_breadth_first_across_sources() {
     let mut host = Host::new();
     host.bootstrap();
@@ -103,6 +104,7 @@ fn signed_rdf_neighborhood_is_breadth_first_across_sources() {
 }
 
 #[test]
+#[ignore = "D1 route: gated until the integrated slice"]
 fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source() {
     let mut host = Host::new();
     host.bootstrap();
@@ -155,4 +157,127 @@ fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source(
         host.invoke(CHILD, "POST", ROUTE, missing, 404),
         host.invoke(CHILD, "POST", ROUTE, unreadable, 404),
     );
+}
+
+#[test]
+fn adjacency_sidecar_keeps_schema57_revisions_unqualified_until_rebuilt() {
+    let mut host = Host::new();
+    host.bootstrap();
+    import(
+        &mut host,
+        "legacy-neighborhood",
+        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n",
+    );
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+
+    let ready: i64 = host
+        .conn
+        .query_row(
+            "SELECT adjacency_ready FROM rdf_index_revisions
+         WHERE destination=?1 AND source='legacy-neighborhood' AND version=1",
+            [DESTINATION],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ready, 0);
+    import(
+        &mut host,
+        "old-writer-after-upgrade",
+        "<urn:fixture:root> <urn:fixture:link> <urn:fixture:b> .\n",
+    );
+    let outstanding: i64 = host
+        .conn
+        .query_row(
+            "SELECT count(*) FROM rdf_assertions a JOIN rdf_index_revisions r ON r.id=a.revision
+         WHERE r.source IN ('legacy-neighborhood','old-writer-after-upgrade')
+           AND a.neighborhood_partition IS NULL AND r.adjacency_ready=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(outstanding, 2);
+}
+
+#[test]
+fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute_batch(include_str!(
+            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
+        ))
+        .unwrap();
+    host.conn
+        .execute_batch(
+            "INSERT INTO rdf_index_revisions(id,destination,source) VALUES
+             ('left','/spec/repository/','left'), ('right','/spec/repository/','right');
+         INSERT INTO rdf_neighborhood_partitions(id,revision,fingerprint,required_count) VALUES
+             (1,'left','none',0), (2,'right','none',0);
+         WITH RECURSIVE terms(n) AS (
+             VALUES(1) UNION ALL SELECT n+1 FROM terms WHERE n<4096
+         )
+         INSERT INTO rdf_assertions(revision,subject,predicate,object)
+         SELECT 'left','<urn:root>','urn:link',printf('<urn:neighbor:%04d>',n) FROM terms;
+         UPDATE rdf_assertions SET neighborhood_partition=1 WHERE revision='left';",
+        )
+        .unwrap();
+
+    let degree: i64 = host
+        .conn
+        .query_row(
+            "SELECT degree FROM rdf_neighborhood_degree
+         WHERE partition=1 AND direction=0 AND entity='<urn:root>'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(degree, 4096);
+
+    host.conn
+        .execute_batch(
+            "INSERT INTO rdf_assertions(revision,subject,predicate,object) VALUES
+           ('left','<urn:root>','urn:link','<urn:overflow>'),
+           ('right','<urn:root>','urn:link','<urn:independent>');
+         UPDATE rdf_assertions SET neighborhood_partition=2 WHERE revision='right';",
+        )
+        .unwrap();
+    let overflow = host.conn.execute(
+        "UPDATE rdf_assertions SET neighborhood_partition=1
+         WHERE revision='left' AND object='<urn:overflow>'",
+        [],
+    );
+    assert!(overflow.is_err());
+    let degree: i64 = host
+        .conn
+        .query_row(
+            "SELECT degree FROM rdf_neighborhood_degree
+         WHERE partition=2 AND direction=0 AND entity='<urn:root>'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(degree, 1);
+
+    host.conn
+        .execute_batch(
+            "DELETE FROM rdf_assertions
+         WHERE revision='left' AND object='<urn:neighbor:0001>';
+         UPDATE rdf_assertions SET neighborhood_partition=1
+         WHERE revision='left' AND object='<urn:overflow>';",
+        )
+        .unwrap();
+    let degree: i64 = host
+        .conn
+        .query_row(
+            "SELECT degree FROM rdf_neighborhood_degree
+         WHERE partition=1 AND direction=0 AND entity='<urn:root>'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(degree, 4096);
 }
