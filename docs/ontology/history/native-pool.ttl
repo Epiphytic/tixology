@@ -7,9 +7,10 @@ tx:history tx:includes tx:hourlyPendingRoleQueueEvidenceChange .
 
 tx:hourlyPendingRoleQueueEvidenceChange a tx:PullRequest ;
     tx:number 233 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:cbebb06ca2bd4e2068c93e50a1562b6886e17eeb ;
+    tx:mergedAt "2026-12-10T10:09:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/233> ;
-    tx:state "pending" ;
     rdfs:label "Report pending work from verified hourly role queues" ;
     rdfs:comment "The product commit is c3e15a8e641621822c1590796b4b41820eac4455. Its base is the PR 232 merge 983aac37c3907fcb54fcfd7ff4b4913abf88e682. This entry also records the updates to both repository ontology graphs.",
         "The earlier verifier classified a nonempty signed role queue as role_unverified. The change gives one role_queue_pending issue when either verified page has a row or continuation. It keeps the check unresolved and preserves the builder shortfall and retry schedule.",
