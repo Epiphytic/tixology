@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
-use oxrdf::NamedNodeRef;
+use oxrdf::{NamedNodeRef, Term};
+use oxttl::NTriplesParser;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::Failure;
+use crate::{Failure, Operation, forest::not_found};
 
 const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
@@ -176,6 +177,278 @@ fn digest(entities: &[Entity]) -> String {
         }
     }
     format!("{:x}", hash.finalize())
+}
+
+const MAX_SOURCE_BINDINGS: usize = 256;
+const PARTITION_PAGE: usize = 32;
+const MAX_ENTITY_PARTITIONS: usize = 256;
+const STATEMENT_BATCH: usize = 24;
+
+#[derive(Deserialize)]
+struct SourceRevision {
+    id: Option<String>,
+    ready: Option<i64>,
+    adjacency_ready: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct StoredStatement {
+    subject: String,
+    predicate: String,
+    object: String,
+}
+
+type Partition = (usize, i64);
+
+struct Neighborhood<'operation, 'db> {
+    operation: &'operation Operation<'db>,
+    query: &'operation Query,
+    sources: &'operation [String],
+    ranges: Value,
+}
+
+impl Operation<'_> {
+    pub(crate) fn rdf_neighborhood(&self) -> Result<Value, Failure> {
+        let query = Query::parse(self.parse()?)?;
+        let ranges = json!(read_ranges(self.read_branches()?)?.as_slice());
+        let sources = self
+            .query(
+                "SELECT revision.id,revision.ready,revision.adjacency_ready
+                 FROM import_graphs AS head
+                 LEFT JOIN rdf_index_revisions AS revision
+                   ON revision.destination=head.destination AND revision.source=head.source
+                  AND revision.version=head.version AND revision.retired=0
+                 WHERE EXISTS (
+                     SELECT 1 FROM json_each(?1) AS branch
+                     WHERE head.destination>=branch.value->>0 AND head.destination<branch.value->>1
+                 )
+                 ORDER BY head.destination,head.source LIMIT ?2",
+                &[json!(ranges.to_string()), json!(MAX_SOURCE_BINDINGS + 1)],
+            )?
+            .into_iter()
+            .map(|row| {
+                let source: SourceRevision =
+                    serde_json::from_value(row).map_err(|_| Failure::internal())?;
+                if source.ready != Some(1) || source.adjacency_ready != Some(1) {
+                    return Err(Failure::new(
+                        503,
+                        "RDF neighborhood index unavailable; retry",
+                    ));
+                }
+                source.id.ok_or_else(Failure::internal)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if sources.len() > MAX_SOURCE_BINDINGS {
+            return Err(Failure::new(429, "RDF neighborhood source limit reached"));
+        }
+        let reader = Neighborhood {
+            operation: self,
+            query: &query,
+            sources: &sources,
+            ranges: json!(ranges.to_string()),
+        };
+        let entities = walk(query.root.clone(), query.depth, |key, expand| {
+            reader.lookup(key, expand)
+        })?;
+        let sha256 = digest(&entities);
+        if entities.len() > query.page_size {
+            return Err(Failure::new(429, "RDF neighborhood page limit reached"));
+        }
+        let entities = entities
+            .into_iter()
+            .map(entity_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({"entities": entities, "sha256": sha256, "cursor": null}))
+    }
+}
+
+impl Neighborhood<'_, '_> {
+    fn visible_partitions(
+        &self,
+        term: &str,
+        direction: i64,
+        maximum: usize,
+    ) -> Result<Vec<Partition>, Failure> {
+        let mut partitions = Vec::new();
+        for (source, revision) in self.sources.iter().enumerate() {
+            let mut after = 0;
+            loop {
+                let rows = self.operation.query(
+                    include_str!("rdf_neighborhood_partitions.sql"),
+                    &[
+                        json!(revision),
+                        json!(direction),
+                        json!(term),
+                        json!(after),
+                        self.ranges.clone(),
+                        json!(PARTITION_PAGE.min(maximum - partitions.len())),
+                    ],
+                )?;
+                let length = rows.len();
+                for row in rows {
+                    after = row["partition"].as_i64().ok_or_else(Failure::internal)?;
+                    partitions.push((source, after));
+                }
+                if partitions.len() == maximum {
+                    return Ok(partitions);
+                }
+                if length < PARTITION_PAGE {
+                    break;
+                }
+            }
+        }
+        Ok(partitions)
+    }
+
+    fn lookup(&self, key: &str, expand: bool) -> Result<Adjacent, Failure> {
+        let term = NamedNodeRef::new(key)
+            .map_err(|_| Failure::internal())?
+            .to_string();
+        let mut lines = BTreeSet::new();
+        let mut neighbors = BTreeSet::new();
+        let mut bytes = 0;
+        let mut visited_partitions = 0;
+        for direction in 0..=i64::from(self.query.direction != Direction::Outgoing) {
+            let partitions = self.visible_partitions(
+                &term,
+                direction,
+                MAX_ENTITY_PARTITIONS + 1 - visited_partitions,
+            )?;
+            visited_partitions += partitions.len();
+            if visited_partitions > MAX_ENTITY_PARTITIONS {
+                return Err(Failure::new(
+                    429,
+                    "RDF neighborhood has too many visible partitions",
+                ));
+            }
+            for (source, partition) in partitions {
+                self.read_partition(&term, direction, source, partition, &mut |row| {
+                    let target = if direction == 0 {
+                        &row.object
+                    } else {
+                        &row.subject
+                    };
+                    let expands_direction =
+                        self.query.direction != Direction::Incoming || direction == 1;
+                    if expand
+                        && expands_direction
+                        && self.query.predicates.binary_search(&row.predicate).is_ok()
+                        && let Some(iri) = target
+                            .strip_prefix('<')
+                            .and_then(|value| value.strip_suffix('>'))
+                    {
+                        neighbors.insert(iri.to_owned());
+                    }
+                    let line = format!("{} <{}> {} .", row.subject, row.predicate, row.object);
+                    if !lines.contains(&line) {
+                        bytes += line.len();
+                        if lines.len() == MAX_ASSERTIONS || bytes > MAX_ASSERTION_BYTES {
+                            return Err(Failure::new(
+                                429,
+                                "visible RDF neighborhood exceeds its work limit",
+                            ));
+                        }
+                        lines.insert(line);
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        if key == self.query.root && lines.is_empty() {
+            return Err(not_found());
+        }
+        let mut local_neighbors = Vec::new();
+        for iri in neighbors {
+            // References without a known local subject remain in their
+            // assertion. Nothing dereferences a remote URL.
+            let term = NamedNodeRef::new(&iri)
+                .map_err(|_| Failure::internal())?
+                .to_string();
+            if !self.visible_partitions(&term, 0, 1)?.is_empty() {
+                local_neighbors.push(iri);
+                if local_neighbors.len() > MAX_ENTITIES {
+                    return Err(Failure::new(
+                        429,
+                        "visible RDF neighborhood exceeds its work limit",
+                    ));
+                }
+            }
+        }
+        Ok(Adjacent {
+            neighbors: local_neighbors,
+            assertions: lines.into_iter().collect(),
+        })
+    }
+
+    fn read_partition(
+        &self,
+        term: &str,
+        direction: i64,
+        source: usize,
+        partition: i64,
+        consume: &mut impl FnMut(StoredStatement) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let predicates = json!(json!(self.query.predicates).to_string());
+        let mut after_predicate = String::new();
+        let mut after_target = String::new();
+        let sql = if direction == 0 {
+            "SELECT subject,predicate,object FROM rdf_assertions
+             WHERE revision=?1 AND neighborhood_partition=?2 AND subject=?3
+               AND (predicate,object)>(?4,?5)
+             ORDER BY predicate,object LIMIT ?6"
+        } else {
+            "SELECT subject,predicate,object FROM rdf_assertions
+             WHERE revision=?1 AND neighborhood_partition=?2 AND object=?3
+               AND (predicate,subject)>(?4,?5)
+               AND predicate IN (SELECT value FROM json_each(?7))
+             ORDER BY predicate,subject LIMIT ?6"
+        };
+        loop {
+            let mut args = vec![
+                json!(&self.sources[source]),
+                json!(partition),
+                json!(term),
+                json!(after_predicate),
+                json!(after_target),
+                json!(STATEMENT_BATCH),
+            ];
+            if direction == 1 {
+                args.push(predicates.clone());
+            }
+            let rows = self.operation.query(sql, &args)?;
+            let length = rows.len();
+            for row in rows {
+                let row: StoredStatement =
+                    serde_json::from_value(row).map_err(|_| Failure::internal())?;
+                after_predicate.clone_from(&row.predicate);
+                after_target.clone_from(if direction == 0 {
+                    &row.object
+                } else {
+                    &row.subject
+                });
+                consume(row)?;
+            }
+            if length < STATEMENT_BATCH {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn entity_json(entity: Entity) -> Result<Value, Failure> {
+    let statements = entity.assertions.iter().map(|line| {
+        let triple = NTriplesParser::new()
+            .for_slice(line.as_bytes()).next().ok_or_else(Failure::internal)?
+            .map_err(|_| Failure::internal())?;
+        let object = match &triple.object {
+            Term::NamedNode(iri) => json!({"type":"iri","value":iri.as_str()}),
+            Term::BlankNode(node) => json!({"type":"blank","value":node.as_str()}),
+            Term::Literal(value) => json!({"type":"literal","value":value.value(),
+                "datatype": value.datatype().as_str(), "language":value.language()}),
+        };
+        Ok(json!({"subject":triple.subject.to_string(), "predicate":triple.predicate.as_str(), "object":object}))
+    }).collect::<Result<Vec<Value>, Failure>>()?;
+    Ok(json!({"iri":entity.key,"depth":entity.depth,"statements":statements}))
 }
 
 #[cfg(test)]

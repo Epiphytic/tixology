@@ -37,7 +37,6 @@ fn query(host: &mut Host, depth: usize) -> Value {
 }
 
 #[test]
-#[ignore = "D1 route: gated until the integrated slice"]
 fn signed_rdf_neighborhood_is_breadth_first_across_sources() {
     let mut host = Host::new();
     host.bootstrap();
@@ -104,7 +103,6 @@ fn signed_rdf_neighborhood_is_breadth_first_across_sources() {
 }
 
 #[test]
-#[ignore = "D1 route: gated until the integrated slice"]
 fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source() {
     let mut host = Host::new();
     host.bootstrap();
@@ -160,20 +158,19 @@ fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source(
 }
 
 #[test]
-fn adjacency_sidecar_keeps_schema57_revisions_unqualified_until_rebuilt() {
-    let mut host = Host::new();
+fn adjacency_sidecar_keeps_predecessor_revisions_unqualified_until_rebuilt() {
+    let mut host = Host::version_three();
+    for migration in &MIGRATIONS[3..58] {
+        host.conn.execute_batch(migration).unwrap();
+    }
     host.bootstrap();
     import(
         &mut host,
         "legacy-neighborhood",
         "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n",
     );
-    host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
 
+    host.conn.execute_batch(MIGRATIONS[58]).unwrap();
     let ready: i64 = host
         .conn
         .query_row(
@@ -219,11 +216,6 @@ fn signed_inline_index_writer_groups_complete_local_reference_sets() {
             201,
         );
     }
-    host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
     import(
         &mut host,
         "indexed-neighborhood",
@@ -286,11 +278,6 @@ fn signed_inline_index_writer_groups_complete_local_reference_sets() {
 fn adjacency_sidecar_charges_distinct_assertions_to_each_source_partition() {
     let mut host = Host::new();
     host.bootstrap();
-    host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
     host.conn
         .execute_batch(
             "INSERT INTO rdf_index_revisions(id,destination,source) VALUES
@@ -386,11 +373,6 @@ fn rdf_adjacent_retirement_batches_do_not_scan_the_rest_of_a_partition() {
     let mut host = Host::new();
     host.bootstrap();
     host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
-    host.conn
         .execute_batch(
             "INSERT INTO rdf_index_revisions(id,destination,source)
          VALUES('retired','/spec/repository/','retired');
@@ -433,11 +415,6 @@ fn rdf_adjacent_retirement_batches_do_not_scan_the_rest_of_a_partition() {
 fn adjacency_sidecar_never_charges_hidden_partition_count_to_an_authorized_write() {
     let mut host = Host::new();
     host.bootstrap();
-    host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
     host.conn
         .execute_batch(
             "INSERT INTO rdf_index_revisions(id,destination,source)
@@ -492,11 +469,6 @@ fn neighborhood_partition_page_excludes_hidden_metadata_without_reading_assertio
             201,
         );
     }
-    host.conn
-        .execute_batch(include_str!(
-            "../../../../migrations/0059_rdf_neighborhood_adjacency.sql"
-        ))
-        .unwrap();
     host.conn
         .execute_batch(
             "INSERT INTO rdf_index_revisions(id,destination,source)

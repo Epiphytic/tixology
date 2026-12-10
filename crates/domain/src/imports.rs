@@ -16,7 +16,6 @@ mod rdf;
 mod rdf_backfill;
 mod rdf_checksum;
 mod rdf_index;
-#[cfg(test)]
 mod rdf_neighborhood;
 mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};
