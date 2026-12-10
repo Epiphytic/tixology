@@ -2935,8 +2935,11 @@ tx:workflowRuntimePinningChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workflowLifecycleEnrollmentChange .
 
-tx:workflowLifecycleEnrollmentChange a tx:Change ;
-    rdfs:label "Admit the second staged lifecycle event" ;
+tx:workflowLifecycleEnrollmentChange a tx:PullRequest ;
+    tx:number 178 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/178> ;
+    rdfs:label "feat(workflow): admit staged lifecycle worktree enrollment" ;
     rdfs:comment "Extend the build-qualified predetermined-tree lifecycle from phase review through signed worktree enrollment. Keep the first phase receipt and the original package pin and issue sequence 2 in the same lifecycle.",
         "Require a signed provisioning body under the staged pin and enrolled issuer. Use actor-scoped request keys so the next role can submit the same string without colliding with the prior phase reviewer.",
         "Keep the staged ready state separate from ordinary claim eligibility. The source, digest and evidence gates remain in effect." ;
