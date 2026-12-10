@@ -51,7 +51,7 @@ tx:exactClaimBindingChange a tx:PullRequest ;
     tx:mergedAt "2026-12-10T08:55:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/224> ;
     rdfs:label "feat(cli): persist replayable exact claim bindings" ;
-    rdfs:comment "The draft product revision is fb001204916d5fab3d70a9c0d9698c01806b37c4. Its exact base is ef69e226b90eae1ae2f9483d52e158bf857a6bbd, the product revision in PR 223. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "The final PR head is 12ccd7ae5f71ef62b0d65ebbf930421559c10981. The reviewed product revision is fb001204916d5fab3d70a9c0d9698c01806b37c4. Its exact base is ef69e226b90eae1ae2f9483d52e158bf857a6bbd, the product revision in PR 223. This entry also records the edits to both repository ontology graphs.",
         "The CLI adds claim-exact for a coordinator-authorized operation. It saves the operation before it requests the lease. The broker stores the token before the CLI creates the private turn binding. After response loss or a storage failure, the same operation can recover the same live claim. The CLI preserves any existing binding and stops if it conflicts.",
         "The coordinator keeps custody of the Slot 2 reservation. Managed operator start, staging and signed live start evidence remain pending." ;
     tx:affects tx:observeCoordinatorReservedNativeSlot,

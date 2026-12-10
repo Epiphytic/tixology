@@ -7,10 +7,12 @@ tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
     tx:number 223 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:ef69e226b90eae1ae2f9483d52e158bf857a6bbd ;
+    tx:mergedAt "2026-12-10T08:47:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/223> ;
     rdfs:label "feat(tasks): replay exact reserved claim acquisition" ;
-    rdfs:comment "The draft product revision is f28a24f42c8ba6d0480a52f406649ec69346b27e. The exact base is 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d, the PR 222 merge. The migration moved to schema 68 because PR 222 uses schema 67.",
+    rdfs:comment "The final PR head is 3b5e75376a66fe57948b22008c63abfe99c9e208. The reviewed product revision is f28a24f42c8ba6d0480a52f406649ec69346b27e. The exact base is 6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d, the PR 222 merge. The migration moved to schema 68 because PR 222 uses schema 67.",
         "The service adds an opt-in exact acquisition to the signed direct claim. It can recover the live lease after loss of the response. The Slot 2 reservation stays in effect. The production launcher, managed binding and signed proof of a new Slot 2 start are pending. This change also records updates to both repository ontology graphs." ;
     tx:affects tx:exactReservedClaimAcquisition,
         tx:leaseRecovery,
