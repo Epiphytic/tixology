@@ -138,6 +138,9 @@ They also check that the other tix has no command records.
 
 ## Local dashboard
 
+Run the [dashboard command history qualification](dashboard-command-qualification.md)
+with a new Codex process and a disposable SQLite service.
+
 Build the native service.
 Run the dashboard's local tests.
 Run the native dashboard tests for access scope, cursor resync, status watches and response times.
