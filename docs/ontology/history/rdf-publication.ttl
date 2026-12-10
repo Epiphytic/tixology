@@ -809,7 +809,9 @@ tx:history tx:includes tx:committedRdfSourceChecksumChange .
 
 tx:committedRdfSourceChecksumChange a tx:PullRequest ;
     tx:number 179 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:289de6be5c0858fc3350b6cf7a249dda1299ecad ;
+    tx:mergedAt "2026-12-10T00:48:17Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/179> ;
     rdfs:label "feat(api): expose verified committed RDF checksums" ;
     rdfs:comment "Store server-verified part commitments against the committed source version. Provide a payload-free signed lookup, a verified exact-version part read and bounded backfill for retained revisions.",
