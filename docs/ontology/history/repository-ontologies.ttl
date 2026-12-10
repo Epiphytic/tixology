@@ -172,7 +172,9 @@ tx:history tx:includes tx:repositoryOntologySyncClientChange .
 
 tx:repositoryOntologySyncClientChange a tx:PullRequest ;
     tx:number 183 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:24df021ad0769f1a2168880ba2a540db34000a9e ;
+    tx:mergedAt "2026-12-10T01:09:53Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/183> ;
     rdfs:label "feat(ontology): synchronize repository graphs with verified Tix revisions" ;
     rdfs:comment "Compose the patch planner with the signed committed-part transport and CLI version precondition. Preserve a local agreement for adoption, metadata comparisons and reviewable reverse patches.",
