@@ -218,7 +218,19 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
             proof.update(artifact_event_id=committed["event_id"], verification="localGitDiff", findings="Review fixture")
             if previous is not None:
                 claim["ontology_event_id"] = proof["ontology_event_id"] = previous["event_id"]
+            if hints:
+                claim_hint = check_route(f"claim-{stage}-review", actor, workflow + "/review-leases", sequence)
+                assert claim_hint["enrollment_event_id"] == enrollment["event_id"]
+                assert claim_hint["artifact_event_id"] == committed["event_id"]
+                if previous is not None:
+                    assert claim_hint["ontology_event_id"] == previous["event_id"]
+                assert all("route" not in step for step in send("GET", workflow, actor=2)["steps"])
             review_lease = send("POST", workflow + "/review-leases", claim, actor=actor)
+            if hints:
+                review_hint = check_route(f"approve-{stage}", actor, attempt + "/reviews", sequence + 1)
+                assert review_hint["lease_event_id"] == review_lease["event_id"]
+                assert review_hint["lease_generation"] == review_lease["generation"]
+
             review = {**common, "transition": BUILD + f"approve-{stage}-transition",
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],

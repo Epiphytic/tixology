@@ -8,7 +8,7 @@ use crate::{
     workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
-use super::{BUILDER, NS};
+use super::{BUILDER, NS, reviews::Stage};
 
 impl Operation<'_> {
     pub(crate) fn add_working_step_readback(
@@ -22,6 +22,10 @@ impl Operation<'_> {
             Some("ready" | "claimed") => ("claim-build", "leases"),
             Some("in-progress") => ("submit", "attempts/1/events"),
             Some("committed") => ("dispatch-artifact", "attempts/1/dispatch"),
+            Some("ontology-ready") => ("claim-ontology-review", "review-leases"),
+            Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
+            Some("ontology-in-review") => ("approve-ontology", "attempts/1/reviews"),
+            Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
             _ => return Ok(()),
         };
         if self.work_state(&node.id)?.is_none_or(|work| {
@@ -75,6 +79,27 @@ impl Operation<'_> {
                     step["grant_id"] = witness["grant_id"].clone();
                 } else {
                     step["unavailable"] = json!("independent_dispatch_grant_required");
+                    continue;
+                }
+            } else if matches!(
+                name.as_str(),
+                "claim-ontology-review"
+                    | "claim-technical-review"
+                    | "approve-ontology"
+                    | "approve-technical"
+            ) {
+                let role = step["role"].as_str().ok_or_else(Failure::internal)?;
+                if let Some(witness) = self.working_review_step_witness(
+                    node,
+                    &binding,
+                    role,
+                    name.starts_with("claim-"),
+                )? {
+                    step.as_object_mut()
+                        .ok_or_else(Failure::internal)?
+                        .extend(witness);
+                } else {
+                    step["unavailable"] = json!("eligible_review_grant_or_lease_required");
                     continue;
                 }
             } else if matches!(name.as_str(), "claim-build" | "start-build" | "submit") {
@@ -171,6 +196,98 @@ impl Operation<'_> {
                     return Ok(Some(artifact));
                 }
                 Err(error) if error.status == 403 => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+    fn working_review_step_witness(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        role: &str,
+        claim: bool,
+    ) -> Result<Option<serde_json::Map<String, Value>>, Failure> {
+        let stage = Stage::parse(role)?;
+        let grants = self.scoped_preview_review_grants(&node.path, stage.technical(), None)?;
+        if grants.is_empty() {
+            return Ok(None);
+        }
+        let Some(artifact) = self.working_dispatch_artifact(binding)? else {
+            return Ok(None);
+        };
+        let artifact_id = artifact["event_id"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let enrollment = artifact["enrollment_event"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let ontology = if stage.technical() {
+            self.query(
+                "SELECT event_id FROM workflow_working_role_events WHERE task_id = ?1 AND work_revision = ?2
+                    AND artifact_event_id = ?3 AND transition = ?4 ORDER BY sequence DESC LIMIT 1",
+                &[json!(node.id), json!(binding.revision), json!(artifact_id), json!(format!("{NS}approve-ontology-transition"))],
+            )?.pop().map_or(Value::Null, |row| row["event_id"].clone())
+        } else {
+            Value::Null
+        };
+        let lease = self.working_lease(&node.id, role)?;
+        let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
+        if claim
+            == lease
+                .as_ref()
+                .is_some_and(|lease| lease.effective_expires_at > now)
+        {
+            return Ok(None);
+        }
+        let leased_grant = if !claim {
+            let Some(lease) = lease.as_ref() else {
+                return Ok(None);
+            };
+            self.query(
+                "SELECT grant_id FROM workflow_working_role_leases WHERE task_id = ?1 AND event_id = ?2 AND holder = ?3",
+                &[json!(node.id), json!(lease.event_id), json!(self.req.principal)],
+            )?.pop().map(|row| row["grant_id"].clone())
+        } else {
+            None
+        };
+        for grant in grants {
+            if !claim
+                && leased_grant
+                    .as_ref()
+                    .is_none_or(|stored| *stored != grant.id)
+            {
+                continue;
+            }
+            match self.working_review_evidence(
+                binding,
+                node,
+                stage,
+                enrollment,
+                artifact_id,
+                &ontology,
+                &grant.id,
+            ) {
+                Ok(_) => {
+                    let mut hints = serde_json::Map::new();
+                    hints.insert("grant_id".into(), json!(grant.id));
+                    hints.insert("artifact_event_id".into(), json!(artifact_id));
+                    hints.insert("enrollment_event_id".into(), json!(enrollment));
+                    if !ontology.is_null() {
+                        hints.insert("ontology_event_id".into(), ontology);
+                    }
+                    if claim {
+                        hints.insert(
+                            "expected_generation".into(),
+                            json!(lease.map_or(0, |lease| lease.generation)),
+                        );
+                    } else if let Some(lease) = lease {
+                        hints.insert("lease_event_id".into(), json!(lease.event_id));
+                        hints.insert("lease_generation".into(), json!(lease.generation));
+                    }
+                    return Ok(Some(hints));
+                }
+                Err(error) if matches!(error.status, 403 | 409) => continue,
                 Err(error) => return Err(error),
             }
         }

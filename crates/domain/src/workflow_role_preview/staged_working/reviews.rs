@@ -43,13 +43,13 @@ struct Decision {
 }
 
 #[derive(Clone, Copy)]
-enum Stage {
+pub(super) enum Stage {
     Ontology,
     Technical,
 }
 
 impl Stage {
-    fn parse(role: &str) -> Result<Self, Failure> {
+    pub(super) fn parse(role: &str) -> Result<Self, Failure> {
         match role.strip_prefix(NS) {
             Some("ontology-reviewer") => Ok(Self::Ontology),
             Some("technical-reviewer") => Ok(Self::Technical),
@@ -57,7 +57,7 @@ impl Stage {
         }
     }
 
-    fn technical(self) -> bool {
+    pub(super) fn technical(self) -> bool {
         matches!(self, Self::Technical)
     }
 
@@ -90,7 +90,7 @@ impl Stage {
 }
 
 impl Operation<'_> {
-    fn working_review_evidence(
+    pub(super) fn working_review_evidence(
         &self,
         binding: &EnrollmentBinding,
         node: &StoredNode,

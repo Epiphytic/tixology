@@ -638,7 +638,7 @@ impl Operation<'_> {
         binding: &EnrollmentBinding,
     ) -> Result<Option<Value>, Failure> {
         Ok(self.query(
-            "SELECT artifact.actor, artifact.sha256, artifact.event_id, enrollment.authority_lineage AS lineage
+            "SELECT artifact.actor, artifact.sha256, artifact.event_id, enrollment.event_id AS enrollment_event, enrollment.authority_lineage AS lineage
              FROM workflow_working_artifacts artifact
              JOIN workflow_working_role_events event ON event.task_id = artifact.task_id AND event.event_id = artifact.event_id
              JOIN workflow_transition_receipts enrollment ON enrollment.task_id = artifact.task_id
