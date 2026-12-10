@@ -16,7 +16,7 @@ tx:dashboardManagedB2LocalQualificationChange a tx:PullRequest ;
     tx:mergeCommit commit:ba44b238ba66384231cd2e987a377fdeea7fb3fb ;
     tx:mergedAt "2026-12-10T10:33:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/239> ;
-    rdfs:label "Qualify managed Codex startup and detached review locally" ;
+    rdfs:label "test(qa): qualify managed Codex startup and detached handoff locally" ;
     rdfs:comment "Source commit 10490c9951fb3d9789e9c35e3557028a0ae9d345 adds two fixture files on the PR 236 merge. The signed runs used the pinned PR 231 merge 2f917801d83c35c93ce0a5ac957c4456cd8efc47 for the service, CLI and installed plugin. The recorded fixture hashes match the source commit. This entry also records the updates to both repository graphs.",
         "The qualification uses synthetic tix on disposable local hosts. It leaves live Dev managed B2 unqualified. Native pool listener checks, command action response loss and attribution of any historical cause are outside this result." ;
     tx:affects tx:agentActivityDashboardQualification,

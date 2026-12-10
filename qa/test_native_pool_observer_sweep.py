@@ -173,18 +173,12 @@ class StopSentry(Exception):
     pass
 
 
-class PrivateMonitorTest(unittest.TestCase):
-    monitor = None
+class MonitorTestCase(unittest.TestCase):
     ticket = "waiting"
     queue_reason = "open_for_3min_check_eligibility"
 
-    def setUp(self):
-        if self.monitor is None:
-            self.skipTest("supply --monitor-dir to test the private monitor copy")
-        self.fixture = self.enterContext(patched_monitor(self.monitor))
-
     def run_sentry(self, times, published, probe=None, *, publication_during_open=False,
-                   capacity=None, run_incident=False):
+                   capacity=None, run_incident=False, guardian=None, process_probe=None):
         current = self.fixture / "latest.json"
         current.unlink(missing_ok=True)
         open_path = Path.open
@@ -216,7 +210,7 @@ class PrivateMonitorTest(unittest.TestCase):
                 "status": status, "age_s": 200, "status_sampled_at": when - age,
             }
             tickets = {self.ticket: row}
-            alerts = [(self.ticket, reason) for reason in reasons]
+            alerts = [(self.ticket, reason) if isinstance(reason, str) else reason for reason in reasons]
             if degraded:
                 tickets["other"] = {"status": "unknown", "status_error": "exit_2"}
                 alerts.append(("native-build-pool", "signed_ticket_reads_degraded"))
@@ -259,7 +253,8 @@ class PrivateMonitorTest(unittest.TestCase):
 
         iterator = iter(times[1:])
         advance(now)
-        guardian = ModuleType("guardian")
+        if guardian is None:
+            guardian = ModuleType("guardian")
         old_umask = os.umask(0o077)
         with ExitStack() as stack:
             stack.callback(os.umask, old_umask)
@@ -269,8 +264,8 @@ class PrivateMonitorTest(unittest.TestCase):
             stack.enter_context(patch("time.time", side_effect=clock))
             stack.enter_context(patch("time.sleep", side_effect=tick))
             stack.enter_context(patch("subprocess.Popen", side_effect=spawn))
-            stack.enter_context(patch("subprocess.run", return_value=subprocess.CompletedProcess(
-                ["/bin/ps"], 0, "S", "")))
+            stack.enter_context(patch("subprocess.run", side_effect=process_probe,
+                                      return_value=subprocess.CompletedProcess(["/bin/ps"], 0, "S", "")))
             if probe:
                 import slot_capacity
                 stack.enter_context(patch.object(
@@ -288,6 +283,15 @@ class PrivateMonitorTest(unittest.TestCase):
                 prompt = (self.fixture / f"incident-{when}.log").read_text()
                 self.assertEqual(json.loads(prompt.split("Wake reason: ")[-1]), event["reasons"])
         return starts, [row["reasons"] for row in events if row["event"] == "started"]
+
+
+class PrivateMonitorTest(MonitorTestCase):
+    monitor = None
+
+    def setUp(self):
+        if self.monitor is None:
+            self.skipTest("supply --monitor-dir to test the private monitor copy")
+        self.fixture = self.enterContext(patched_monitor(self.monitor))
 
     def waiting(self, when, age=0):
         return when, "open", age, (self.queue_reason,)
@@ -703,6 +707,185 @@ def registered_monitor(monitor):
         assert installed == {name: (fixture / name).read_bytes() for name in names}
 
 
+class RegisteredDetachedReservationTest(MonitorTestCase):
+    monitor = previous_patch = None
+    marker_name = "detached-reassignment-reservation.json"
+
+    def setUp(self):
+        if self.monitor is None:
+            self.skipTest("supply --installed-roster-monitor-dir and --previous-roster-sweep-patch")
+        self.pool = Path(self.enterContext(TemporaryDirectory()))
+        self.fixture = self.pool / "monitor"
+        self.fixture.mkdir()
+        names = ("observe.py", "sentry.py", "observer_sweep.py", "health_signals.py", "slot_capacity.py")
+        for name in names:
+            shutil.copy2(self.monitor / name, self.fixture / name)
+        shutil.copy2(self.monitor.parent / "builder_roster.py", self.pool)
+        (self.pool / "builder-roster.json").write_text('{"builder_capacity":5}')
+        for role in ("implementation", "operations"):
+            identity = self.pool / "review" / role / "identity.json"
+            identity.parent.mkdir(parents=True)
+            identity.write_text('{"public_key":"fixture"}')
+        for number in range(1, 7):
+            slot = self.pool / f"slot-{number}"
+            slot.mkdir()
+            binding = slot / "loop/claim-old/binding.json"
+            binding.parent.mkdir(parents=True)
+            binding.write_text('{"ticket":"waiting","claim":"old"}')
+            binding.with_suffix(".json.exit.json").write_text('{"state":"review_required"}')
+            if number not in (3, 5):
+                (slot / "supervisor.pid").write_text(str(os.getpid()))
+            else:
+                (slot / "worker.pid").write_text("2147483647")
+        self.markers = [self.pool / f"slot-{number}" / self.marker_name for number in (3, 5)]
+        for marker in self.markers:
+            marker.write_bytes(b'{"fixture":"paired reservation"}\n')
+        (self.pool / "slot-6" / self.marker_name).write_bytes(self.markers[0].read_bytes())
+        before = {name: ((self.fixture / name).read_bytes(), (self.fixture / name).stat().st_mode)
+                  for name in names}
+        installer = [sys.executable, "-B", path.with_name("install_observer_sweep.py")]
+        result = subprocess.run(
+            [*installer, "install", "--previous-patch", self.previous_patch, self.fixture],
+            capture_output=True, text=True, check=True)
+        backup = result.stdout.splitlines()[-1]
+
+        def rollback():
+            def marker_bytes(marker):
+                return os.readlink(marker) if marker.is_symlink() else marker.read_bytes()
+
+            markers = [*self.markers, self.pool / "slot-6" / self.marker_name]
+            reservations = [marker_bytes(marker) for marker in markers]
+            subprocess.run([*installer, "rollback", "--backup", backup, self.fixture],
+                           capture_output=True, text=True, check=True)
+            self.assertEqual(before, {name: ((self.fixture / name).read_bytes(),
+                                            (self.fixture / name).stat().st_mode) for name in names})
+            self.assertEqual([marker_bytes(marker) for marker in markers], reservations)
+
+        self.addCleanup(rollback)
+        self.enterContext(patch.dict(sys.modules))
+        self.enterContext(patch.object(sys, "path", [str(self.fixture), *sys.path]))
+
+    def test_observer_reports_paired_reservations_on_periodic_sweeps(self):
+        snapshots = []
+        active, wake = Mock(), Mock()
+        active.is_set.side_effect = [True, True, False]
+        wake.wait.side_effect = lambda delay: snapshots.append(
+            json.loads((self.fixture / "latest.json").read_text()))
+        guardian = ModuleType("guardian")
+        guardian.selected = Mock(side_effect=FileNotFoundError)
+        guardian.signed_status = Mock()
+        with patch.dict(sys.modules, {"guardian": guardian}), patch(
+            "threading.Event", side_effect=[active, wake]
+        ), patch("threading.Thread"), patch("signal.signal"), patch(
+            "subprocess.run", return_value=subprocess.CompletedProcess([], 0, '{"@graph":[]}', "")
+        ):
+            runpy.run_path(str(self.fixture / "observe.py"), run_name="__main__")["lock"].close()
+
+        self.assertEqual([call.args for call in wake.wait.call_args_list], [(60,), (60,)])
+        for snap in snapshots:
+            self.assertEqual(set(snap["slot_capacity"]), {f"slot-{n}" for n in range(1, 6)})
+            self.assertNotIn("slot-6", snap["roles"])
+            self.assertIn(["slot-6", "detached_reassignment_reservation_unresolved"], snap["alerts"])
+            self.assertEqual(snap["detached_reservations"]["slot-6"], self.marker_name)
+            for slot in ("slot-3", "slot-5"):
+                with self.subTest(slot=slot):
+                    self.assertNotIn([slot, "role_process_exited"], snap["alerts"])
+                    self.assertEqual(snap["slot_capacity"][slot],
+                                     {"state": "unknown", "detached_reservation": self.marker_name})
+                    self.assertEqual(snap["roles"][slot], {"receipts": [], "pid": None, "alive": None,
+                                                          "detached_reservation": self.marker_name})
+                    self.assertIn([slot, "detached_reassignment_reservation_unresolved"], snap["alerts"])
+        self.assertEqual([marker.read_bytes() for marker in self.markers],
+                         [b'{"fixture":"paired reservation"}\n'] * 2)
+        self.assertTrue(all(number not in (3, 5) for _, number in
+                            (call.args for call in guardian.selected.call_args_list)))
+
+    def test_sentry_reports_invalid_and_symlink_markers_without_generic_wake(self):
+        self.markers[0].write_bytes(b"{invalid")
+        self.markers[1].unlink()
+        self.markers[1].symlink_to("missing")
+        alerts = (("slot-3", "role_process_exited"), ("slot-5", "role_process_exited"),
+                  ("slot-6", "role_process_exited"),
+                  ("operations-reviewer", "role_process_exited"))
+        obsolete = {"slot-3": {"state": "occupied", "expires_at": 2500},
+                    "slot-5": {"state": "idle", "sampled_at": 2000, "ready": [self.ticket]}}
+        launches, reasons = self.run_sentry(
+            [2000, 2060, 2120, 2180], [(2000, "claimed", 0, alerts)],
+            capacity=obsolete, run_incident=True)
+        self.assertEqual((launches, reasons), ([2060], [["role_process_exited operations-reviewer"]]))
+        prompt = (self.fixture / "incident-2060.log").read_text()
+        self.assertIn("preserve the reservation and its evidence", prompt)
+        records = [json.loads(line) for line in
+                   (self.fixture / "supervision.ndjson").read_text().splitlines()]
+        self.assertEqual([row["alerts"] for row in records], [[
+            "detached_reassignment_reservation_unresolved slot-3",
+            "detached_reassignment_reservation_unresolved slot-5",
+            "detached_reassignment_reservation_unresolved slot-6",
+            "role_process_exited operations-reviewer",
+        ]] * 4)
+        for row in records:
+            self.assertEqual(row["detached_reservations"],
+                             {slot: self.marker_name for slot in ("slot-3", "slot-5", "slot-6")})
+        self.assertEqual(self.markers[0].read_bytes(), b"{invalid")
+        self.assertEqual(os.readlink(self.markers[1]), "missing")
+
+    def test_sentry_replaces_old_slot_lease_alert_and_ignores_invalid_snapshots(self):
+        alerts = (("slot-3", "lease_near_expiry"), ("slot-5", "lease_near_expiry"))
+        launches, reasons = self.run_sentry(
+            [2000, 2060, 2181, 2240, 2300, 2360],
+            [(2000, "open", 0, alerts), (2240, None, 0, ()), (2300, "open", 0, alerts)])
+        self.assertEqual((launches, reasons), ([], []))
+        records = [json.loads(line) for line in
+                   (self.fixture / "supervision.ndjson").read_text().splitlines()]
+        diagnostic = ["detached_reassignment_reservation_unresolved slot-3",
+                      "detached_reassignment_reservation_unresolved slot-5",
+                      "detached_reassignment_reservation_unresolved slot-6"]
+        self.assertEqual([row.get("alerts") for row in records],
+                         [diagnostic, diagnostic, ["observer_silent"], None, diagnostic, diagnostic])
+        self.assertEqual(records[3]["error"], "JSONDecodeError")
+
+    def test_sentry_rechecks_fence_after_collecting_process_evidence(self):
+        marker = self.markers[0]
+        original = marker.read_bytes()
+        marker.unlink()
+        (self.pool / "slot-3/supervisor.pid").write_text(str(os.getpid()))
+        (self.pool / "slot-4/supervisor.pid").write_text("2147483646")
+        checks = 0
+
+        def process_probe(args, **_options):
+            nonlocal checks
+            if args[2] == "2147483646":
+                checks += 1
+                if checks == 2:
+                    marker.write_bytes(original)
+            return subprocess.CompletedProcess(args, 0, "S", "")
+
+        alerts = (("slot-3", "role_process_exited"),)
+        self.assertEqual(self.run_sentry(
+            [2000, 2060], [(2000, "open", 0, alerts)], process_probe=process_probe), ([], []))
+        records = (self.fixture / "supervision.ndjson").read_text().splitlines()
+        self.assertEqual(json.loads(records[-1])["detached_reservations"]["slot-3"], self.marker_name)
+
+    def test_reserved_slot_cannot_supply_signed_idle_capacity_for_queue_wake(self):
+        slot = self.pool / "slot-3"
+        owner = "a" * 64
+        (slot / "supervisor.pid").write_text(str(os.getpid()))
+        (slot / "loop/claim-old/binding.json").write_text(json.dumps(
+            {"ticket": "predecessor", "signer": owner, "generation": "b" * 64}))
+        guardian = ModuleType("guardian")
+        guardian.selected = lambda _, number: {"public_key": owner} if number == 3 else {}
+        guardian.active_native = lambda pid: pid == os.getpid()
+        guardian.native_idle_path = lambda *_: slot
+        guardian.signed_status = Mock(return_value={"id": "predecessor", "status": "completed"})
+        guardian.signed_command = Mock(return_value=[
+            {"id": self.ticket, "status": "ready", "path": "/task/waiting"}])
+        (self.pool / "slot-5/supervisor.pid").write_text(str(os.getpid()))
+        snapshots = [(when, "open", 0, (self.queue_reason,)) for when in (2000, 2060)]
+        self.assertEqual(self.run_sentry([2000, 2060], snapshots, guardian=guardian), ([], []))
+        guardian.signed_status.assert_not_called()
+        guardian.signed_command.assert_not_called()
+
+
 def check_monitor(monitor, *, registered=False):
     context = registered_monitor if registered else patched_monitor
     with context(monitor) as fixture:
@@ -778,7 +961,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--monitor-dir", type=Path)
     parser.add_argument("--registered-monitor-dir", type=Path)
+    parser.add_argument("--installed-roster-monitor-dir", type=Path)
+    parser.add_argument("--previous-roster-sweep-patch", type=Path)
     options, remaining = parser.parse_known_args()
+    if bool(options.installed_roster_monitor_dir) != bool(options.previous_roster_sweep_patch):
+        parser.error("supply both installed roster monitor options")
+    if options.installed_roster_monitor_dir is not None:
+        RegisteredDetachedReservationTest.monitor = options.installed_roster_monitor_dir.resolve()
+        RegisteredDetachedReservationTest.previous_patch = options.previous_roster_sweep_patch.resolve()
     if options.registered_monitor_dir is not None:
         check_monitor(options.registered_monitor_dir.resolve(), registered=True)
     if options.monitor_dir is not None:
