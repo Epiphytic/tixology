@@ -11,6 +11,8 @@ tx:detachedReviewFeedbackIntake a tx:Capability ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntakeChange,
+        tx:nativePoolAutomatedDetachedReviewFeedbackChange,
+        tx:nativePoolDetachedSubmissionReview,
         tx:workflowRoleStartupIntake ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
@@ -337,6 +339,8 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         "Qualification of the isolated test environment requires a digest-pinned image and real Podman execution. A fixture that simulates the test result verifies the signed review sequence only.",
         "The implementation reviewer can acquire a submission in awaiting_review. It checks the exact Git artifact before it requests a review lease. For a checkpoint, the path must be in the configured private archive and must agree with the task, generation and artifact head. The Git bundle must have the SHA-256 digest from the signed evidence. The implementation reviewer restores the submitted commit in a temporary checkout.",
         "The implementation reviewer can use a saved isolated verdict for the same handoff operation and submitted commit. It cannot use a saved verdict from before the isolation change. Before it sends the decision, it checks that the current review generation belongs to its own reviewer identity. It sends accepted only for an approved verdict, a passing ontology test and a change to the history graph. It sends changes_requested for a recorded verdict that fails one of these checks.",
+        "When the signed service reports builder_feedback_supported, the automated reviewer supplies separate actionable instructions for a changes_requested decision. It requires nonblank feedback of at most 16,384 UTF-8 bytes. A provisional approval with pending or failed ontology qualification supplies instructions to reconcile both graphs and rerun the locked ontology tests. A missing or invalid requested-changes message leaves the local review result available and prevents a requeue decision.",
+        "The automated reviewer keeps private reasoning in the signed decision evidence and confirms that the receipt preserves both fields. It keeps feedback-capable verdicts in a separate local cache from legacy verdicts. Older hosts continue to use the legacy signed decision input.",
         "The implementation reviewer compares both route records and checks that the route is active. The implementation reviewer checks the protocol version and source. It uses the independent signer with the read and approve grant for that route generation and task path.",
         "The implementation reviewer finds detached submissions through active project routes. Discovery uses the route for the claim generation, the verified release receipt and the protocol record. It does not need the worker binding.",
         "The implementation reviewer queues at most two detached review jobs. The next scan starts after the last selected task ID and continues from the first task ID after the end of the list.",
@@ -347,7 +351,9 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         "The test process uses a non-root user ID. Network access is disabled. The test environment has no mounts for the reviewer home directory, credential stores or signer sockets. Claude Code receives the Git diff outside the submitted checkout, with tools disabled. Signed reads and transitions occur outside the test environment.",
         "While a review lease is active, a scan does not start a second review. After an interruption, the server can make the submission available again when the review lease expires." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/171/files>,
+        tx:detachedReviewFeedbackIntake,
         tx:detachedReviewRoleEnrollment,
+        tx:nativePoolAutomatedDetachedReviewFeedbackChange,
         tx:nativePoolDetachedReviewInstallerCompatibilityChange,
         tx:nativePoolDetachedReviewTestIsolationChange,
         tx:nativePoolDetachedSubmissionReviewChange,
