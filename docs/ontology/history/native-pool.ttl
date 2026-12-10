@@ -3,14 +3,55 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:hourlyHeldProviderAliasActivityChange .
+
+tx:hourlyHeldProviderAliasActivityChange a tx:PullRequest ;
+    tx:number 225 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/225> ;
+    rdfs:label "fix(pool): verify held alias activity for the logical slot" ;
+    rdfs:comment "The draft product revision is 80a6864b85eb7a652cc141b1755d736c6100fb13. Its exact base is e5cb13909db1f53b502bb75c0942f1016ed27540, the PR 224 merge. This change also updates both repository ontology graphs.",
+        "The hourly observer can count the isolated held provider in physical Slot 6 only for logical Slot 3. The configured and guardian rosters still have five builders. The observer uses the existing protected registration, provider policy, scoped signed status and hourly activity rules. It checks again after the activity read. The guardian keeps launch and claim authority.",
+        "The hourly installer adds the held alias policy to its managed files. A restore from a legacy manifest removes that policy file.",
+        "Signed incident turn 2255 records an earlier launch that stopped at signing preflight before claim. The new proof uses local fixtures. Live held alias and hourly verifier installation, protected checkout enrollment, provider signing and admission readback, a current signed claim from the deployed Slot 6 worker, its attributable transcript activity, and a productive logical Slot 3 result are pending." ;
+    tx:affects tx:hourlyBuildSupervision,
+        tx:hourlyHeldProviderAliasActivity,
+        tx:repositoryOntologies ;
+    tx:evidence commit:e5cb13909db1f53b502bb75c0942f1016ed27540,
+        commit:80a6864b85eb7a652cc141b1755d736c6100fb13,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/native_pool.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2254> ;
+    tx:follows tx:nativePoolCoordinatorReservationObservationChange,
+        tx:nativePoolHeldProviderExecutorAdmissionChange ;
+    tx:verification "The local slot3-logical-observation.jsonl log records the initial failure at four productive slots and the corrected count of five. The fixture uses mocked signed status and process reads. The final alias run passed 10 tests. It checks duplicate hosts and tix, stale claims, authorization and process changes, protected enrollment, claim waits, synthetic output, installation and legacy restoration. The supervisor command test reproduced a false positive before the exact launcher check.",
+        "The recorded adjacent runs passed 15 native capacity tests, 23 strict occupancy tests and 25 hourly supervision tests. The queue summary run passed 21 tests and skipped the signed HTTP case that requires local service binaries." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/hourly_build_supervision.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/hourly_queue_summary.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/hourly_strict_occupancy.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/test_hourly_held_alias.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/test_native_pool_slot_capacity.py> ;
+    tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
+
+tx:attributeHeldProviderWorkToLogicalSlotThree a tx:Decision ;
+    rdfs:label "Attribute held provider work to logical Slot 3" ;
+    rdfs:comment "Keep the provider outside the ordinary roster. Require an exact held route, current scoped claim, protected checkout registration and live process evidence before using its activity. Give no alias credit when the ordinary logical slot has a host or active claim. Use the existing hourly duplicate, lease, review and activity checks." ;
+    tx:affects tx:hourlyBuildSupervision,
+        tx:hourlyHeldProviderAliasActivity ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/native_pool.py#L1431>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/qa/test_hourly_held_alias.py#L201> ;
+    tx:recordedIn tx:hourlyHeldProviderAliasActivityChange .
+
 tx:history tx:includes tx:exactClaimBindingChange .
 
 tx:exactClaimBindingChange a tx:PullRequest ;
     tx:number 224 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e5cb13909db1f53b502bb75c0942f1016ed27540 ;
+    tx:mergedAt "2026-12-10T08:55:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/224> ;
     rdfs:label "feat(cli): persist replayable exact claim bindings" ;
-    rdfs:comment "The draft product revision is fb001204916d5fab3d70a9c0d9698c01806b37c4. Its exact base is ef69e226b90eae1ae2f9483d52e158bf857a6bbd, the product revision in PR 223. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "The final PR head is 12ccd7ae5f71ef62b0d65ebbf930421559c10981. The reviewed product revision is fb001204916d5fab3d70a9c0d9698c01806b37c4. Its exact base is ef69e226b90eae1ae2f9483d52e158bf857a6bbd, the product revision in PR 223. This entry also records the edits to both repository ontology graphs.",
         "The CLI adds claim-exact for a coordinator-authorized operation. It saves the operation before it requests the lease. The broker stores the token before the CLI creates the private turn binding. After response loss or a storage failure, the same operation can recover the same live claim. The CLI preserves any existing binding and stops if it conflicts.",
         "The coordinator keeps custody of the Slot 2 reservation. Managed operator start, staging and signed live start evidence remain pending." ;
     tx:affects tx:observeCoordinatorReservedNativeSlot,
@@ -30,7 +71,8 @@ tx:exactClaimBindingChange a tx:PullRequest ;
     tx:verification "Line 70 of slot2-exact-binding.jsonl records the RED run. The native fixture reached the CLI and failed because claim-exact was absent.",
         "Lines 136 and 137 record the GREEN runs on disposable native SQLite and local workerd with a mock OS credential store. The runs used the earlier service base 5a5e81beaae08d25f7df6a21734b4a26a08ac416. That base has the same exact claim handler. The base moves the migration to schema 68 and includes other changes from main. These runs give local evidence from before the rebase.",
         "The fixture checks signed coordinator readback, refuses a different signer or an unmanaged session, drops a committed claim response and interrupts the first broker save. Exact repeats send the same request body and preserve the claim and generation. The higher-priority eligible peer stays open and unclaimed. An existing binding with different evidence stays intact. An exact repeat keeps the binding bytes and inode.",
-        "The fixture checks a fresh broker and the existing one-shot launcher with a test host. It checks the host receipt against the binding and finds no token in the output or inspected local records. It sends no queue claim request. Managed Slot 2 startup and staging still require separate qualification." ;
+        "The fixture checks a fresh broker and the existing one-shot launcher with a test host. It checks the host receipt against the binding and finds no token in the output or inspected local records. It sends no queue claim request. Managed Slot 2 startup and staging still require separate qualification.",
+        "The exact reviewed candidate passed native SQLite and local workerd, including recovery of the same lease after token-save interruption." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/fb001204916d5fab3d70a9c0d9698c01806b37c4/qa/slot2_exact_binding.py>,
         <https://github.com/Epiphytic/tixology/blob/fb001204916d5fab3d70a9c0d9698c01806b37c4/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-slot2-fail-closed-after-dashboard-release-20261209" .

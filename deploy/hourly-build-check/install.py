@@ -10,10 +10,10 @@ import shutil
 import stat
 import tempfile
 
-from native_pool import KEY, PROFILE
+from native_pool import HELD_POLICY, KEY, PROFILE, held_policy_source
 from supervision import DEV, read_json, write_json
 
-FILES = ("supervision.py", "native_pool.py", "observe.py", "cron-check.py", "check.sh")
+FILES = ("supervision.py", "native_pool.py", "observe.py", "cron-check.py", "check.sh", HELD_POLICY)
 CONFIG = "supervision-config.json"
 
 
@@ -99,18 +99,21 @@ def replace_file(source, dst):
         temporary.unlink(missing_ok=True)
 
 
-def replace(target, source, sha):
+def replace(target, source, sha, *, policy=None):
+    paths = {name: source / name for name in FILES}
+    if policy is not None:
+        paths[HELD_POLICY] = policy
     for name in FILES:
         if sha[name] is None:
             continue
-        if digest(source / name) != sha[name]:
+        if digest(paths[name]) != sha[name]:
             raise ValueError("managed file hash differs")
     for name in FILES:
         dst = target / name
         if sha[name] is None:
             dst.unlink(missing_ok=True)
             continue
-        replace_file(source / name, dst)
+        replace_file(paths[name], dst)
 
 
 def main():
@@ -139,9 +142,12 @@ def main():
         except BlockingIOError:
             parser.error("the hourly check is running")
         source = args.restore.resolve(strict=True) if args.restore else Path(__file__).resolve().parent
-        wanted = read_json(source / "manifest.json") if args.restore else {
-            name: digest(source / name) for name in FILES
-        }
+        if args.restore:
+            wanted = read_json(source / "manifest.json")
+            wanted.setdefault(HELD_POLICY, None)
+        else:
+            wanted = {name: digest(source / name) for name in FILES if name != HELD_POLICY}
+            wanted[HELD_POLICY] = digest(held_policy_source())
         restore_config = CONFIG in wanted
         config_path = target / CONFIG
         try:
@@ -158,7 +164,7 @@ def main():
         backup = Path(tempfile.mkdtemp(prefix="hourly-backup-", dir=target))
         before = snapshot(target, backup, include_config=restore_config or update is not None)
         try:
-            replace(target, source, wanted)
+            replace(target, source, wanted, policy=None if args.restore else held_policy_source())
             actual = {name: digest(target / name) if (target / name).exists() else None for name in FILES}
             if any(actual[name] != wanted[name] for name in FILES):
                 raise ValueError("installed files differ from source")
