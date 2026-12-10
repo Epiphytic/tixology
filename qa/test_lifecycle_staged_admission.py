@@ -34,6 +34,15 @@ PACKAGES = {
         "040d8076639e248fc37fd98c52edc7819a27a3bcb9731e6b9387ee15dd6ac992",
     ),
 }
+CLAIM_DIGEST = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
+CLAIM_SOURCE_HASH = "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641"
+CLAIM_SOURCE_FILE = "predetermined-tree-lifecycle-claim-preview.ttl"
+ADMISSION_FIXTURES = [
+    (family, f"{family}-lifecycle-preview.ttl", "0.3.0-preview", *details)
+    for family, details in PACKAGES.items()
+] + [
+    ("predetermined-tree", CLAIM_SOURCE_FILE, "0.4.0-preview", CLAIM_DIGEST, CLAIM_SOURCE_HASH),
+]
 WORKFLOW_IRI = "https://tixology.dev/workflows/"
 PACKAGES_ROUTE = PROJECT + "/workflow/packages"
 ACTIVATIONS = PROJECT + "/workflow/activations"
@@ -180,12 +189,13 @@ class StagedLifecycleAdmission(unittest.TestCase):
                             self.assertEqual(stored_schema_version(state), version)
                         with self.host(run, host, state, preview, runtime_only) as origin:
                             self.exercise(origin, signer, preview, qualification, previous, runtime_only)
-                        self.assertEqual(stored_schema_version(state), 55)
+                        self.assertEqual(stored_schema_version(state), 56)
                         with closing(sqlite3.connect(project_db(state))) as db:
-                            staged = {digest for digest, _ in PACKAGES.values()} if preview and not runtime_only else set()
+                            digests = {entry[3] for entry in ADMISSION_FIXTURES}
+                            staged = digests if preview and not runtime_only else set()
                             rows = db.execute("SELECT digest FROM workflow_lifecycle_staged_admissions")
                             self.assertEqual({digest for (digest,) in rows}, staged)
-                            for digest, _ in PACKAGES.values():
+                            for digest in digests:
                                 self.assertEqual(db.execute(
                                     "SELECT digest FROM workflow_packages WHERE digest = ?", (digest,),
                                 ).fetchall(), [(digest,)] if digest in staged else [])
@@ -251,9 +261,9 @@ class StagedLifecycleAdmission(unittest.TestCase):
             "title": "Lifecycle qualification candidate",
         }, expected=201)
 
-        for family, (digest, source_hash) in PACKAGES.items():
+        for family, filename, version, digest, source_hash in ADMISSION_FIXTURES:
             workflow = WORKFLOW_IRI + f"{family}-lifecycle-preview"
-            source = ROOT / "crates/workflow/packages" / f"{family}-lifecycle-preview.ttl"
+            source = ROOT / "crates/workflow/packages" / filename
             turtle = source.read_bytes()
             self.assertEqual(sha256(turtle).hexdigest(), source_hash)
             body = {"digest": digest, "turtle": turtle.decode(), "staged_qualification": qualification}
@@ -279,7 +289,7 @@ class StagedLifecycleAdmission(unittest.TestCase):
                         self.assertEqual(post.result(), receipt)
                 self.assertEqual(receipt["digest"], digest)
                 self.assertEqual(receipt["workflow"], workflow)
-                self.assertEqual(receipt["version"], "0.3.0-preview")
+                self.assertEqual(receipt["version"], version)
                 self.assertEqual(receipt["staged_qualification"], qualification)
                 self.assertEqual(receipt["status"], "staged")
                 self.assertEqual(send("GET", route), receipt)
@@ -307,9 +317,9 @@ class StagedLifecycleAdmission(unittest.TestCase):
             send("POST", PACKAGES_ROUTE, {"digest": digest, "turtle": body["turtle"]}, expected=400)
             send("POST", ACTIVATIONS, {
                 "workflow": workflow, "digest": digest, "expected_generation": 0,
-                "idempotency_key": f"activate-{family}",
+                "idempotency_key": f"activate-{family}-{version}",
             }, expected=400)
-            if family == "suggestion-pool" or not preview or runtime_only:
+            if digest != PACKAGES["predetermined-tree"][0] or not preview or runtime_only:
                 refused = send("POST", CANDIDATE + "/accept", {"workflow_digest": digest}, expected=400)
                 self.assertEqual(refused, {"error": "unknown workflow package digest"})
                 self.assertIsNone(send("GET", CANDIDATE + "/workflow")["workflow"])
