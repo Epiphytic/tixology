@@ -742,6 +742,11 @@ fn dispatch_with_context(
                 .read_detached_review(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "detached-review", "recovery-approval", op]) if req.route == path => {
+            return operation
+                .read_detached_recovery_approval(id, op)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "detached-review", "receipts", "by-claim"]) if req.route != path => {
             return operation
                 .read_detached_release_receipt(id)
@@ -758,7 +763,8 @@ fn dispatch_with_context(
                 "tasks",
                 _,
                 "detached-review",
-                "submit" | "hold" | "acquire" | "decision" | "resume" | "closeout",
+                "submit" | "hold" | "acquire" | "decision" | "resume" | "closeout"
+                | "recovery-approval",
             ],
         ) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
@@ -1148,6 +1154,9 @@ fn dispatch_with_context(
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
         ["tasks", id, "actions", "purge"] => operation.purge_actions(id),
+        ["tasks", id, "detached-review", "recovery-approval"] => {
+            operation.approve_detached_recovery(id)
+        }
         ["tasks", id, "detached-review", "submit"] => {
             operation.release_for_detached_review(id, false)
         }

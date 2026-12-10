@@ -82,7 +82,7 @@ def arm_replacement(path, binding, original, proof, attempt):
 
 
 
-def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 1024):
+def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 1024, git_env=None):
     """Persist only the selected commit and reachable history in a shared private archive."""
     if not archive.is_absolute() or not 1024 <= limit <= 1024 ** 3:
         raise ValueError("invalid shared checkpoint archive or size limit")
@@ -92,7 +92,7 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("checkpoint archive must be private and user-owned")
 
-    def git(*args, capped=False, cwd=workspace, env=None):
+    def git(*args, capped=False, cwd=workspace, env=git_env):
         def limit_file():
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
         result = subprocess.run(["git", *args], cwd=cwd, env=env, text=True, capture_output=True,
@@ -119,7 +119,7 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
         private(directory)
     bundle = directory / f"{head}.bundle"
     local_vars = git("rev-parse", "--local-env-vars").splitlines()
-    isolated_env = {key: value for key, value in os.environ.items() if key not in local_vars}
+    isolated_env = {key: value for key, value in (os.environ if git_env is None else git_env).items() if key not in local_vars}
     init_bare = ("init", "--bare", "--quiet", "--template=", "--object-format=sha1")
     if not bundle.exists():
         objects = Path(git("rev-parse", "--path-format=absolute", "--git-path", "objects"))
@@ -355,7 +355,7 @@ def prove_replacement(binary, binding, original, revision, head, env):
     return proof, work["task"]
 
 
-def settle(binary, binding, payload, env):
+def settle(binary, binding, payload, env, *, recovery_approval=None):
     validate_intent(binary, binding, payload, env)
     operation = payload["operation_id"]
     route = f"/tasks/{binding['ticket']}/detached-review"
@@ -365,11 +365,15 @@ def settle(binary, binding, payload, env):
                 "artifact_head": payload.get("artifact_head"), "next_owner": payload.get("next_owner"),
                 "state": "awaiting_review" if payload["action"] == "submit" else "held"}
 
+    if recovery_approval is not None:
+        expected["recovery_approval"] = recovery_approval
+
     def validate(result):
         receipt = json.loads(result.stdout)
         if (receipt.get("released") is not True
                 or any(receipt.get(k) != v for k, v in expected.items())):
             raise ValueError("detached handoff receipt does not acknowledge this exact lease release")
+        return receipt
 
     def submit():
         try:
@@ -379,8 +383,7 @@ def settle(binary, binding, payload, env):
 
     result = submit()
     if result is not None and result.returncode == 0:
-        validate(result)
-        return
+        return validate(result)
     witness = command(binary, env, "request", "GET", f"{route}/receipts/{operation}")
     if witness.returncode:
         if http_error(result, 409) and http_error(witness, 404) and stale(binary, binding, payload, env, route):
@@ -393,4 +396,4 @@ def settle(binary, binding, payload, env):
     result = submit()
     if result is None or result.returncode:
         raise ValueError("detached handoff was acknowledged remotely; local lease retirement is still pending")
-    validate(result)
+    return validate(result)

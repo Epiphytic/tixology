@@ -35,6 +35,9 @@ pub(crate) enum Control {
         /// Fail if macOS Keychain access requires user interaction
         #[arg(long)]
         no_prompt: bool,
+        /// Open only the original bound lease for attended submission or exact receipt replay
+        #[arg(long)]
+        attended_recovery: bool,
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
@@ -89,6 +92,11 @@ enum Action {
         body: Vec<u8>,
     },
     ReadLease(String),
+    RecoveryLease {
+        target: String,
+        entry: String,
+        retire: bool,
+    },
     SaveLease {
         entry: String,
         token: String,
@@ -345,6 +353,7 @@ struct Broker<'a> {
     target: Target,
     leases: HashMap<String, Lease>,
     managed_leases: Option<lifecycle::ManagedLeases>,
+    recovery_entry: Option<String>,
 }
 
 impl<'a> Broker<'a> {
@@ -353,6 +362,7 @@ impl<'a> Broker<'a> {
         profile: &'a str,
         capability: &'a str,
         target: Target,
+        attended_recovery: bool,
     ) -> std::result::Result<Self, CliError> {
         let public_key = credentials.public_key().map_err(input_error)?;
         let managed_leases = lifecycle::ManagedLeases::for_session(
@@ -366,7 +376,19 @@ impl<'a> Broker<'a> {
             keystore::configure_interaction(false);
         }
         let mut leases = HashMap::new();
-        if let Some((claim, entry)) = bound_claim(&target)? {
+        let bound = bound_claim(&target)?;
+        let recovery_entry = if attended_recovery {
+            let (_, entry) = bound
+                .as_ref()
+                .filter(|_| managed_leases.is_some())
+                .ok_or_else(|| {
+                    input_error("attended recovery requires an original managed turn binding")
+                })?;
+            Some(entry.clone())
+        } else {
+            None
+        };
+        if let Some((claim, entry)) = bound.filter(|_| !attended_recovery) {
             let (token, expires) = if let Some(managed) = &managed_leases {
                 managed.load(&entry, now())?.ok_or_else(missing_lease)?
             } else {
@@ -387,6 +409,7 @@ impl<'a> Broker<'a> {
             target,
             leases,
             managed_leases,
+            recovery_entry,
         })
     }
 
@@ -405,7 +428,10 @@ impl<'a> Broker<'a> {
             Err("invalid signing session capability".to_owned())
         } else if matches!(
             request.action,
-            Action::PublicKey | Action::Check { .. } | Action::Sign { .. }
+            Action::PublicKey
+                | Action::Check { .. }
+                | Action::Sign { .. }
+                | Action::RecoveryLease { .. }
         ) && request.profile.as_deref() != Some(self.profile)
         {
             Err("profile does not match the active signing session".to_owned())
@@ -471,6 +497,31 @@ impl<'a> Broker<'a> {
                     .map(Some)
             }
             Action::ReadLease(entry) => Ok(self.leases.get(entry).map(|lease| lease.token.clone())),
+            Action::RecoveryLease {
+                target,
+                entry,
+                retire,
+            } => {
+                let managed = self
+                    .managed_leases
+                    .as_ref()
+                    .filter(|_| {
+                        target == self.target.url.as_str()
+                            && self.recovery_entry.as_ref() == Some(entry)
+                    })
+                    .ok_or_else(|| {
+                        input_error(
+                            "attended recovery requires a managed signing session for this project",
+                        )
+                    })?;
+                if *retire {
+                    managed.retire(entry)?;
+                    self.leases.remove(entry);
+                    Ok(None)
+                } else {
+                    Ok(managed.load(entry, time)?.map(|(token, _)| token))
+                }
+            }
             Action::SaveLease {
                 entry,
                 token,
@@ -646,6 +697,26 @@ fn missing_lease() -> CliError {
     )
 }
 
+pub(crate) fn recovery_lease(
+    origin: &str,
+    project: &str,
+    claim: &str,
+    credentials: &Credentials,
+    retire: bool,
+) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
+    let Credentials::Session(signer) = credentials else {
+        return Err(input_error(
+            "attended recovery requires the original managed signing session",
+        ));
+    };
+    let target = Target::new(Some(origin), Some(project))?;
+    signer.exchange(&Action::RecoveryLease {
+        target: target.url.to_string(),
+        entry: keystore::lease_entry(origin, project, claim)?,
+        retire,
+    })
+}
+
 pub(crate) fn check_managed(
     origin: &str,
     project: &str,
@@ -683,6 +754,7 @@ pub(crate) struct Launch<'a> {
     pub(crate) identity_file: Option<&'a Path>,
     pub(crate) site: Option<&'a str>,
     pub(crate) target: Target,
+    pub(crate) attended_recovery: bool,
 }
 
 pub(crate) fn run(
@@ -702,10 +774,11 @@ pub(crate) fn run(
         identity_file,
         site,
         target,
+        attended_recovery,
     } = launch;
     let mut capability = Zeroizing::new(random()?);
     capability.replace_range(..1, if explicit_selection { "1" } else { "0" });
-    let mut broker = Broker::new(credentials, profile, &capability, target)?;
+    let mut broker = Broker::new(credentials, profile, &capability, target, attended_recovery)?;
     let directory = Directory::new()?;
     let socket = directory.0.join("sock");
     let listener = UnixListener::bind(&socket).map_err(failure)?;

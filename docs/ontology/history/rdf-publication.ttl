@@ -9,7 +9,9 @@ tx:history tx:includes tx:rdfPublicationE1Change,
 
 tx:repositoryLegacyVocabularyChecksumChange a tx:PullRequest ;
     tx:number 230 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:79b158473c4c88b1519e617ec5f3e9ba6f15ea4a ;
+    tx:mergedAt "2026-12-10T09:33:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/230> ;
     rdfs:label "Verify the legacy repository vocabulary commitment" ;
     rdfs:comment "The product commit is f9c5add9f1ae72b70afdd25119ca2db8a4ef7101. Its base is the PR 228 merge e5748c416ebf2e5d6be1852b8d6a5a42fb6afa3e. This entry also records the edits to both repository ontology graphs.",

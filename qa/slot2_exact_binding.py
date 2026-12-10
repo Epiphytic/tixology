@@ -42,7 +42,7 @@ context.with_suffix(".started").touch()
 
 
 @contextmanager
-def proxy():
+def proxy(*, drop_response=None):
     class Forward(BaseHTTPRequestHandler):
         def do_GET(self):
             self.forward()
@@ -70,7 +70,8 @@ def proxy():
                 if self.server.drop:
                     self.server.drop = False
                     return
-            self.wfile.write(payload)
+            if drop_response is None or not drop_response(self.command, self.path, response.status):
+                self.wfile.write(payload)
 
         def log_message(self, *_args):
             pass
