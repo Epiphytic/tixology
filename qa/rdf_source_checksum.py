@@ -139,12 +139,40 @@ def publish(post, source, revision, parts, operation):
     return post(stage + "/commit", {})
 
 
+def submit_staged_proposal(post, signer, source):
+    secret = f"{2:064x}"
+    reader = subprocess.check_output(
+        [signer, "pubkey"],
+        env={**os.environ, "TIXOLOGY_SECRET_KEY": secret}, text=True,
+    ).strip()
+    post("/grants", {
+        "id": "staged-proof-suggest", "parent_id": "root-spec", "recipient": reader,
+        "branch": DESTINATION, "actions": ["read", "suggest"], "delegable": False,
+    }, status=201)
+
+    def propose(route, payload, **kwargs):
+        return post(route, payload, secret=secret, **kwargs)
+
+    stage = ROUTE + "/" + propose(ROUTE, {
+        **binding(source), "expected_version": 0, "manifest": manifest([CHANGED]),
+        "mode": "proposal",
+    })["id"]
+    propose(stage + "/parts/0", CHANGED)
+    validate(propose, stage + "/commit")
+    return propose(stage + "/commit", {})["result"]["proposal"]
+
+
 def exercise(open_host, state, signer):
     with open_host(state) as origin:
         def post(route, payload, **kw):
             return post_to(origin, signer, route, payload, **kw)
 
         post("/bootstrap", {"recipient": OPERATOR}, status=201)
+        staged_proposal = submit_staged_proposal(post, signer, "staged-approved")
+        post(CHECK, binding("staged-approved"), status=404)
+        post(f"/proposals/{staged_proposal}/approve", {})
+        assert post(CHECK, binding("staged-approved")) == expected("staged-approved", 1, [CHANGED])
+        assert post(PART, binding("staged-approved", version=1, part=0))["turtle"] == CHANGED.decode()
         direct(post, "race", ORIGINAL)
         assert post(CHECK, binding("race")) == expected("race", 1, [ORIGINAL])
 
@@ -254,6 +282,8 @@ def check_upgrade(open_old, open_host, state, signer, previous_schema, installed
         assert len(parts) == 2
         publish(post, "previous-indexed", 0, parts, "previous")
         post(CHECK, binding("previous-direct"), status=404)
+        legacy_proposal = (submit_staged_proposal(post, signer, "previous-pending")
+                           if previous_schema >= 56 else None)
     path = project_db(state)
     with sqlite3.connect(path) as db:
         assert schema_version(db) == previous_schema
@@ -290,6 +320,11 @@ def check_upgrade(open_old, open_host, state, signer, previous_schema, installed
             for number, part in enumerate(source_parts):
                 actual = post(PART, {**fixed, "part": number})
                 assert actual["turtle"].encode() == part and actual["version"] == 1
+        if legacy_proposal:
+            post(f"/proposals/{legacy_proposal}/approve", {})
+            fixed = binding("previous-pending", version=1)
+            assert post(CHECK, fixed)["state"] == "unverified"
+            assert post(BACKFILL, fixed) == expected("previous-pending", 1, [CHANGED])
         direct(post, "previous-direct", CHANGED)
         assert post(CHECK, binding("previous-direct")) == expected("previous-direct", 2, [CHANGED])
         post(BACKFILL, binding("previous-direct", version=1), status=404)
