@@ -7,10 +7,12 @@ tx:history tx:includes tx:slotTwoReservedAdmissionQualificationChange .
 
 tx:slotTwoReservedAdmissionQualificationChange a tx:PullRequest ;
     tx:number 218 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:b9afb66137a609f94de0faf427879df06d2fc6de ;
+    tx:mergedAt "2026-12-10T08:16:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/218> ;
     rdfs:label "feat(pool): qualify a reserved Slot 2 intake" ;
-    rdfs:comment "Draft PR 218 adds a read-only check for the existing Slot 2 reservation. The reviewed product revision is 3b34962e048153b195fe2775bd6721b997c1dce0. The base is PR 219 merge 1fbaed94616e53628e1c80070f0130d13c313320. This entry also records the review of the two repository ontology graphs.",
+    rdfs:comment "PR 218 adds a read-only check for the existing Slot 2 reservation. The reviewed product revision is 3b34962e048153b195fe2775bd6721b997c1dce0. The base is PR 219 merge 1fbaed94616e53628e1c80070f0130d13c313320. This entry also records the review of the two repository ontology graphs.",
         "The rework uses the installed guardian and enrolled Tix identities to read signed readiness, status, coordinator turns and detached release receipts. It checks the retained process state, the original pending journal and the independent destination. It repeats the signed and local reads before it returns.",
         "Signed custody comment 2088 records the coordinator as the exact successor for the fail-closed investigation. It keeps the W2a review gate separate and leaves Slot 2 reattachment pending an operations-verified checkpoint. The guardian ledger identifies dashboard generation 69109bc0. The active marker identifies W2a generation 21c98edc. Keep both records under their separate custody controls.",
         "Signed custody comment 1910 reserves the dashboard generation, its checkout and the undelivered RDF A3 row. Comment 1930 supplies the checkpoint for that investigation hold. The retained RDF A3 idle checkpoint has settled_wait=false. The earlier isolated launcher refers to a prior guardian process and has used its one-use authorization.",
@@ -48,7 +50,8 @@ tx:keepCoordinatorFenceDuringSlotTwoDryQualification a tx:Decision ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-fail-closed-after-dashboard-release-20261209/turns?after=2087> ;
     tx:recordedIn tx:slotTwoReservedAdmissionQualificationChange .
 
-tx:history tx:includes tx:nativePoolSlot1Qa196RetainedCustodyEvidence .
+tx:history tx:includes tx:nativePoolSlot1Qa196RetainedCustodyEvidence,
+    tx:nativePoolHeldProviderExecutorAdmissionChange .
 
 tx:history tx:includes tx:nativePoolLegacyClaimHelpFixtureChange .
 
@@ -2553,6 +2556,47 @@ tx:nativePoolHeldReassignmentLoopInitializationChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
+
+tx:nativePoolHeldProviderExecutorAdmissionChange a tx:PullRequest ;
+    tx:number 216 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/216> ;
+    rdfs:label "fix(pool): preserve held admission through the provider executor" ;
+    rdfs:comment "Slot 3 recovery has priority. Signed incident turn 2255 records that the live attempt on merged PR 214 created the private loop in Slot 6 and failed the Codex command-executor signing preflight before a claim. Both reservations and the consumed admission stayed under custody.",
+        "Commit 713bc05ef110962a847ef3073e87f5c6683c37ae adds the held provider transport and the shared installer. Commit a5d2e8d92bfd62a269a239e404250c7496732c88 adds the isolated alias and its confirmation gate. The draft has base 890eb068ae10728e3e9e739b630db9187ffbb077.",
+        "The retained signed Slot 5 group still pins the ordinary launcher and wrapper. Use the independently approved Slot 6 alias for Slot 3 recovery while those sources are pinned. Keep the shared installation pending until signed Slot 5 settlement, supervisor exit, pool stop, alias rollback, and destination evidence reconciliation. Live alias installation and a live build remain pending." ;
+    tx:affects tx:recoverNativeSlotAfterDetachedHold,
+        tx:recoverNativeSlotAfterDetachedSuccessor,
+        tx:repositoryOntologies,
+        tx:runExactHeldNativeProvider ;
+    tx:evidence commit:890eb068ae10728e3e9e739b630db9187ffbb077,
+        commit:713bc05ef110962a847ef3073e87f5c6683c37ae,
+        commit:a5d2e8d92bfd62a269a239e404250c7496732c88,
+        <https://github.com/Epiphytic/tixology/pull/216>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-activity-outbox-reattachment-c64474de/turns?after=2254> ;
+    tx:follows tx:nativePoolHeldReassignmentLoopInitializationChange,
+        tx:nativePoolReviewedReassignmentLoopInitializationChange ;
+    tx:verification "held-wrapper-admission-resumed.jsonl records the original disposable preflight failure and ordinary roster rejection at the provider wrapper. The repaired shared route reached the simulated claim wait and bound rollover. The installer tests cover a held launch lock, source drift, interruption, and rollback after removal of the approved binary. Line 121 records all 120 agent-turn tests passing in 150.892 seconds.",
+        "Line 289 of slot3-held-alias.jsonl records all 24 tests passing in 48.620 seconds with a fresh disposable agent-turn 0.13.9 installation and the source-only fixture. The test uses the real launcher, preflight, wrapper and rollover entry points with a fake signer, executor and claim command. It covers stale transport, exact checkpoint and source checks, bound rollover, one launch under concurrent recovery, and preservation of admission when confirmation fails. The fake Slot 5 supervisor holds its lock while alias installation, resumption and rollback preserve shared bytes, modes and inodes.",
+        "The exact product tree in previous review head 1a7186102303bf5da13d6d7b7f7a13baf67f641d also passed all 24 fresh marketplace package cases in 56.218 seconds. The product bytes are unchanged after retargeting.",
+        "Line 175 of slot3-held-alias.jsonl records all 120 agent-turn tests passing in 118.720 seconds. The final alias qualification source at 478ba34d82434d7e8fbe1f67957ddecb7b70d3c1 matches the product head for the native-pool and agent-turn inputs and qa/test_native_pool_held_wrapper.py. Live signing, installation and build qualification remain pending." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/test_native_pool_held_wrapper.py#L649>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/test_native_pool_held_wrapper.py#L790>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/test_native_pool_held_wrapper.py#L946>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
+    tx:workItem "pool-slot3-activity-outbox-reattachment-c64474de" .
+
+tx:useHeldProviderAliasWhileOrdinarySourcesArePinned a tx:Decision ;
+    rdfs:label "Use the held provider alias while Slot 5 pins shared sources" ;
+    rdfs:comment "Keep the original roster sources and Slot 5 capacity evidence in place. Verify the exact private plugin and the slot's own trusted hooks. Keep signing in the approved scoped session and copy no credentials. Require operator readback of the live supervisor and consumed admission before claim wait. Complete alias rollback before installing the shared repair." ;
+    tx:affects tx:recoverNativeSlotAfterDetachedHold,
+        tx:runExactHeldNativeProvider ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/README.md#stage-an-alias-while-slot-5-is-active>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/install-held-provider-alias.py#L192>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/recover-held.py#L22>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/test_native_pool_held_wrapper.py#L649> ;
+    tx:recordedIn tx:nativePoolHeldProviderExecutorAdmissionChange .
 
 tx:initializeLoopAfterHeldRecoveryChecks a tx:Decision ;
     rdfs:label "Create the private loop directory after the held recovery checks" ;
