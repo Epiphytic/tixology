@@ -2961,7 +2961,9 @@ tx:history tx:includes tx:workflowLifecycleBuilderClaimPreviewChange .
 
 tx:workflowLifecycleBuilderClaimPreviewChange a tx:PullRequest ;
     tx:number 182 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:93c76b70afb7c0fa9e3bb9ac70d67b53e4c96b77 ;
+    tx:mergedAt "2026-12-10T01:00:21Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/182> ;
     rdfs:label "feat(workflow): stage the versioned builder claim preview" ;
     rdfs:comment "Add the automatic expiry transition to a new predetermined-tree package version. Preserve the reviewed 0.3.0-preview bytes and existing pins. Add only the exact-source entry to the staged admission catalog. Runtime claim and expiry dispatch require subsequent host integration." ;
@@ -2976,5 +2978,26 @@ tx:workflowLifecycleBuilderClaimPreviewChange a tx:PullRequest ;
         "Run qa/workflow_staged_builder_claim.py on disposable native SQLite and local workerd to check staged receipt replay, changed Turtle rejection, 0.4.0-preview pin refusal and the unchanged 0.3.0-preview pin. The schema 57 staged-admission suite passed default, qualified preview and missing build binding cases. The optional archived predecessor scenario was skipped." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:history tx:includes tx:workflowStagedBuilderRoleLedgerChange .
+
+tx:workflowStagedBuilderRoleLedgerChange a tx:Change ;
+    rdfs:label "Claim and start staged lifecycle builds with an append-only role ledger" ;
+    rdfs:comment "Add a task-scoped lease and event ledger for the build-qualified predetermined-tree 0.4.0-preview package. It can revisit the claim transition after the selector expires an earlier lease while preserving immutable phase and enrollment receipts.",
+        "Bind build start to persisted current lease evidence and the actor's signed request. Keep the pin state, role event and handoff notification in the same transaction. Leave later lifecycle adapters outside this change." ;
+    tx:affects tx:workflowLifecycleBuilderClaimPreview,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedBuilderRoleLedger ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_claim.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0058_workflow_staged_role_ledger.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
+    tx:follows tx:workflowLifecycleBuilderClaimPreviewChange,
+        tx:workflowLifecycleEnrollmentChange ;
+    tx:verification "Run qa/workflow_staged_builder_claim.py --claim on disposable SQLite and local workerd hosts with the schema 57 predecessors. Check lease expiry and re-claim, start with current lease evidence, exact authorized replay, stale state and lease denial, and rollback after a forced notification failure. Compare preserved earlier staged pins and role leases across the upgrade." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_builder_claim.py> ;
     tx:workItem "workflow-handoffs-2a" .
