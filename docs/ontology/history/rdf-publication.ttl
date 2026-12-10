@@ -3,6 +3,39 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:rdfPublicationE1Change .
+
+tx:rdfPublicationE1Change a tx:PullRequest ;
+    tx:number 204 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/204> ;
+    rdfs:label "test(rdf): qualify modular ontology round-trips across hosts" ;
+    rdfs:comment "Draft PR 204 adds local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
+        "The signed D2 prerequisite and signed E1 closeout are pending." ;
+    tx:affects tx:committedRdfSourceChecksum,
+        tx:geasProjectionQualification,
+        tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:repositoryOntologies,
+        tx:repositoryOntologyModules,
+        tx:repositoryOntologyPatchPlanning,
+        tx:repositoryOntologySyncClient ;
+    tx:evidence commit:d58f004c73ecce50e373778a50ee70758c10e506,
+        commit:c2c2c1c9666fd152cfce69b25b5db53601e73801,
+        <https://github.com/Epiphytic/tixology/blob/d58f004c73ecce50e373778a50ee70758c10e506/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#e-qualify-on-both-hosts-and-roll-out>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2120> ;
+    tx:follows tx:linkedOntologyIntakeChange,
+        tx:rdfMirrorDeliveryChange,
+        tx:repositoryOntologySyncClientChange ;
+    tx:verification "Native SQLite and local workerd replayed the repository specification and history at their respective destinations. Exact and reordered equivalent inputs gave skipped receipts and kept source version 1. Changed content gave HTTP 409. The exported graphs matched the inputs.",
+        "In a two-file fixture, reformatting one file changed its file SHA-256. Moving statements between modules changed both file hashes. Each operation changed the manifest SHA-256. Both kept the semantic SHA-256, committed transport SHA-256 and depth-two traversal. An edge edit changed the semantic and transport SHA-256 values, advanced the retained source from version 1 to version 2 and changed the depth-two target on both hosts. Signed fixture exports matched the expected six triples at every stage.",
+        "Each host ran 12 instrumented sync actions. Each action sent GET /imports/rdf-stage and POST /imports/rdf-stage/checksum. The 24 requests per host transferred zero full graphs. An unchanged pull failed the request check when the negative control added one signed export with a 381-byte response.",
+        "Each host passed 344 signed Geas cases. Compact and reordered equivalent inputs kept the original source graph. Changed input gave HTTP 409. Both hosts returned the same 82,696-byte export with SHA-256 a5e3c108c4c95716cfd2affb089c51b896d92f75c4cd70c2e0f4f934d9821da1." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/geas_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs> ;
+    tx:workItem "rdf-publication-e1" .
+
 tx:bindOrderedRdfPartDigests a tx:Decision ;
     rdfs:label "Bind ordered RDF part digests and keep whole-statement boundaries" ;
     rdfs:comment "Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap." ;
@@ -1055,11 +1088,13 @@ tx:history tx:includes tx:rdfMirrorDeliveryChange .
 
 tx:rdfMirrorDeliveryChange a tx:PullRequest ;
     tx:number 203 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d58f004c73ecce50e373778a50ee70758c10e506 ;
+    tx:mergedAt "2026-12-10T05:40:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/203> ;
     rdfs:label "feat(ontology): qualify ordered RDF mirror delivery" ;
-    rdfs:comment "Draft PR 203 adds background delivery of the RDF mirror baseline and later queue events. Both hosts use the same GitHub GraphQL requests and project checkpoints. Production stays at schema 63. The paired local tests enable delivery and provisional migration 0064 only in disposable loopback mirror fixtures.",
-        "The signed M2 binding accepted Slot 3 artifact 86664bb964a2f6fa38a6b76c9de646832f0edf2e. Signed turn 2201 records product candidate c902952f5c5a6e062117f92a140f52acd7634845. The artifact adds ontology evidence to that candidate. GitHub merge and signed closeout are pending.",
+    rdfs:comment "PR 203 adds background delivery of the RDF mirror baseline and later queue events. Both hosts use the same GitHub GraphQL requests and project checkpoints. Production stays at schema 63. The paired local tests enable delivery and provisional migration 0064 only in disposable loopback mirror fixtures.",
+        "The signed M2 binding accepted Slot 3 artifact 86664bb964a2f6fa38a6b76c9de646832f0edf2e. Signed turn 2201 records product candidate c902952f5c5a6e062117f92a140f52acd7634845. The artifact adds ontology evidence to that candidate.",
         "The draft applies the accepted M2 product patch after the PR 201 merge. Its base also includes the PR 202 and PR 200 merges. The accepted artifact and the rebased draft have the same M2 product patch. Its stable patch ID is 5dd9f9e8a6cef38a12141171d3a2764ff51a6b28. The paired qualification uses native SQLite, local workerd and a loopback GitHub fixture. Live deployment, actual GitHub writes and the optional container Git and R2 paths are outside this qualification." ;
     tx:affects tx:migrations,
         tx:rdfImports,
@@ -1070,6 +1105,7 @@ tx:rdfMirrorDeliveryChange a tx:PullRequest ;
         commit:a8b75c93f4fc32fefd6e64d1bc02173971941684,
         commit:58b91991a0745cc04ea3bfbae29f09e75e35e590,
         commit:2917b0ee6fffca8075a3345909ed30726d520566,
+        commit:d58f004c73ecce50e373778a50ee70758c10e506,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/migrations/provisional/0064_rdf_mirror_delivery.sql>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-9a7790e163a82c1c89dcc494d6421b49bbd33c32900b2558fbef981a41d2bd14/turns?after=2200> ;
