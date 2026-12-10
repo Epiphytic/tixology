@@ -481,6 +481,7 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
         <https://github.com/Epiphytic/tixology/pull/169/files>,
         tx:nativePoolCoordinatorReservationObservationChange,
+        tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeNativeBoundHostLiveness,
         tx:observeRetainedNativeCheckoutHost ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
@@ -627,9 +628,10 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.",
         "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-retained-claim-evidence.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/slot-3-idle-recovery.md>,
+        <https://github.com/Epiphytic/tixology/blob/d705e70f7135e3443afd5ada382b3065156d0508/docs/slot-3-idle-recovery.md>,
         <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>,
         tx:detachedReleaseReceiptByClaim,
+        tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeRetainedNativeCheckoutHost,
         tx:ordinaryDetachedWorkerHandoff,
         tx:poolRolloverReplacedReviewReceiptChange,
