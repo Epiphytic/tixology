@@ -2426,18 +2426,21 @@ tx:nativePoolAutomatedDetachedReviewFeedbackChange a tx:PullRequest ;
     tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/196> ;
     rdfs:label "fix(workflow): deliver actionable detached review feedback" ;
-    rdfs:comment "Carry builder-facing feedback through a signed automated detached rework decision. Keep private reviewer evidence separate and stop before submitting a capable-service requeue when requested feedback is missing or invalid. Keep the existing decision and cache format on older services.",
+    rdfs:comment "Carry builder-facing feedback through a signed automated detached rework decision. Keep private reviewer evidence in the signed decision evidence. Defer a requeue if feedback support changes during review. If the service supports feedback, defer a requeue when the reviewer result has missing or invalid required feedback. Keep the existing decision and cache format on older services.",
         "A production coordinator manually requeued the original mirror submission without the explicit field. Turn 2165 gave the successor the requested changes. The automated correction was qualified through local installed fixtures. Production installation and an automated live requeue were still pending." ;
     tx:affects tx:detachedReviewFeedbackIntake,
-        tx:nativePoolDetachedSubmissionReview ;
-    tx:evidence commit:3b65db5b0734ec6e87165201e1dc9a803362bfa1,
-        <https://github.com/Epiphytic/tixology/blob/3b65db5b0734ec6e87165201e1dc9a803362bfa1/integrations/native-pool/detached_reviewer.py>,
+        tx:nativePoolDetachedSubmissionReview,
+        tx:nativePoolSubmittedArtifactReview ;
+    tx:evidence commit:c544cb89c1d2f6fba5fc44867b0eaf807da68b5e,
+        commit:03b96d60c69dcb885bb4ab2399ee0ea75bc4163b,
+        <https://github.com/Epiphytic/tixology/blob/c544cb89c1d2f6fba5fc44867b0eaf807da68b5e/integrations/native-pool/detached_reviewer.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-requeued-builder-review-feedback>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-3fcacb6c2c573af906036d1b40ab92db018edbe0c38b1d6727a7ef76d5c03f9a/turns?after=2161> ;
     tx:follows tx:detachedReviewFeedbackIntakeChange ;
-    tx:verification "Portable listener fixtures reproduced the missing field and passed the capable-service, legacy and invalid-feedback cases after correction. On native SQLite and local workerd, installed-listener fixtures failed on the predecessor and passed with the corrected reviewer. The signed checks covered receipt identity, builder-facing feedback, separation of private evidence and readback by a separately scoped successor.",
+    tx:verification "Portable listener fixtures reproduced the missing field and passed the capable-service, legacy and invalid-feedback cases after correction. On native SQLite and local workerd, installed-listener fixtures failed on the predecessor and passed with the corrected reviewer. The signed checks covered receipt identity, builder-facing feedback, separation of private evidence and readback by a separately scoped successor. The reviewer source matches the source used for that qualification.",
+        "The current portable fixtures check the UTF-8 byte limit, verdict cache reuse and separation, and deferral after a change in feedback support. They also check that an accepted decision omits builder feedback. After a lost decision response, they check receipt readback with exact feedback and rejection when the receipt omits feedback.",
         "The disposable five-slot source installer passed installation, repeat installation, restoration and preservation on invalid input. This fixture exercised the installed listener layout and the signed host sequence." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3b65db5b0734ec6e87165201e1dc9a803362bfa1/qa/test_native_pool_detached_installer.py>,
-        <https://github.com/Epiphytic/tixology/blob/3b65db5b0734ec6e87165201e1dc9a803362bfa1/qa/test_native_pool_detached_listener.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/03b96d60c69dcb885bb4ab2399ee0ea75bc4163b/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-requeued-builder-review-feedback" .
