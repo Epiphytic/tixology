@@ -24,6 +24,8 @@ DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
 DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 
 -- Remove the staged invalidation ledger before its approval and lease targets.
+DROP TRIGGER IF EXISTS workflow_working_integrator_successor_guard;
+DROP VIEW IF EXISTS workflow_working_integrator_predecessors;
 DROP TRIGGER IF EXISTS workflow_working_invalidation_transition_guard;
 DROP TABLE IF EXISTS workflow_working_integration_invalidations;
 

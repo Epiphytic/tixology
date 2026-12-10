@@ -3470,12 +3470,14 @@ tx:history tx:includes tx:workflowStagedApprovalIndependenceChange .
 
 tx:workflowStagedApprovalIndependenceChange a tx:PullRequest ;
     tx:number 237 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:13b708a28ae2887ae5d730361796c1f88880b9c4 ;
+    tx:mergedAt "2026-12-10T10:46:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/237> ;
     rdfs:label "Apply the same independence checks to staged approval and invalidation" ;
     rdfs:comment "The product revision is 9a31245eb4b7f2d979ed77753e30fa17c8540c14. Its base is the PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb. This entry also records the edits to both repository ontology graphs.",
         "Schema 71 uses one maintainer independence check for new staged approvals and changed-head invalidation. The check uses the actor and grant lineage of each prior integrator lease for the tix. The migration adds an insert guard for the historical holder and keeps the recorded receipts.",
-        "A successor claim after ordinary integration lease expiry remains blocked at the same work revision. The pinned package has no transition for that claim. The signed tests use local hosts and fixture keys." ;
+        "At schema 71, a successor claim after ordinary integration lease expiry was blocked at the same work revision. The pinned package has no transition for that claim. The signed tests used local hosts and fixture keys." ;
     tx:affects tx:migrations,
         tx:repositoryOntologies,
         tx:workflowLifecycleQualification,
@@ -3508,3 +3510,47 @@ tx:useOneStagedMaintainerIndependenceCheck a tx:Decision ;
     tx:follows tx:authorizeCurrentStagedArtifactAfterInvalidation,
         tx:bindStagedHeadInvalidationToActiveApprovalLease ;
     tx:recordedIn tx:workflowStagedApprovalIndependenceChange .
+
+tx:history tx:includes tx:workflowStagedExpiredIntegratorSuccessorChange .
+
+tx:workflowStagedExpiredIntegratorSuccessorChange a tx:PullRequest ;
+    tx:number 240 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/240> ;
+    rdfs:label "Allow an independent staged integrator successor after lease expiry" ;
+    rdfs:comment "The pending change uses product revision 18a20904911cbff796bd96b8cd8044e504e7d006 on base 13b708a28ae2887ae5d730361796c1f88880b9c4, the PR 237 merge. This entry also records the edits to both repository ontology graphs.",
+        "Schema 72 adds a host transition from integrating to integrating. The host checks the latest unretired claim, its effective expiry, and the exact current approval. The transition keeps the approved artifact, target, work revision and package digest. The successor uses a different holder and designated grant. The host checks grant lineage and gives the successor the next sequence and generation.",
+        "The successor claim and explicit expiry compete for the same sequence. A winning expiry moves the pin to integrating-hold-unconfirmed. A winning successor leaves the pin in integrating and makes explicit expiry for the previous lease stale. The ledger preserves exact authorized replay of both claim receipts. Signed status gives claim witnesses only to an eligible successor and reconciliation witnesses to the current lease holder." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:18a20904911cbff796bd96b8cd8044e504e7d006,
+        commit:13b708a28ae2887ae5d730361796c1f88880b9c4,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/migrations/0072_workflow_staged_integrator_successor.sql> ;
+    tx:follows tx:workflowStagedApprovalIndependenceChange ;
+    tx:verification "The local product test transcript w2a-expired-integrator-successor.jsonl has SHA-256 0685287c1be69b664cd22bf42d783ab6e156dbc8c8799c9a8b34ea43d41c7015. It records signed runs with fixture keys on disposable SQLite and local workerd projects. Both schema 71 runs returned HTTP 409 for the two successor requests and failed the assertion that one request must succeed.",
+        "On fresh schema 72, both hosts recorded one winner between competing successor claims. Each winner reconciled the same approval and independent closeout completed the tix. In the explicit expiry race, the SQLite successor won and supported changed-head invalidation. On local workerd, explicit expiry won and the successor claim returned HTTP 409.",
+        "Both hosts passed signed upgrades from schema 71 with a persisted integration claim. The successor lease bound a new changed-head invalidation. The tests checked scoped status, stale approval and lease witnesses, rejection of the prior holder even with a different grant, exact claim receipt replay, and revocation of replay access. They checked one approval, two lease generations, one handoff notification for each claim, and foreign key integrity.",
+        "The recorded schema suites passed 4 staged approval tests and 14 working-role tests. The integration storage suite passed 65 tests. The local workerd rewind from schema 25 to schema 72 preserved the signed node response and passed the foreign key check. Deployment and signed live qualification are pending." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/test_staged_approval_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/fixtures/restore_workflow_schema_25.sql> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindStagedIntegratorSuccessorToExpiredClaim a tx:Decision ;
+    rdfs:label "Bind the staged integrator successor to the latest expired claim" ;
+    rdfs:comment "Use the ledger for a successor after ordinary expiry. Require the exact current approval, latest unretired claim, next sequence and predecessor generation. Check the holder and grant lineage for independence. Use the same sequence for explicit expiry and preserve both claim receipts for exact replay under current authority." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegrationReconciliation,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/migrations/0072_workflow_staged_integrator_successor.sql> ;
+    tx:follows tx:bindStagedIntegrationToApprovedTargetAndClaim,
+        tx:useOneStagedMaintainerIndependenceCheck ;
+    tx:recordedIn tx:workflowStagedExpiredIntegratorSuccessorChange .

@@ -113,6 +113,19 @@ class StagedApprovalSchema(unittest.TestCase):
         self.assertEqual(snapshot(self.db), self.before)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_integrator_successor_upgrade_preserves_settled_evidence(self):
+        self.migrate()
+        for sql in sorted(MIGRATIONS.glob("007[012]_*.sql")):
+            self.db.executescript("BEGIN IMMEDIATE;\n" + sql.read_text() + "\nCOMMIT;")
+        self.assertEqual(self.db.execute(
+            "SELECT to_state, lease_rule FROM workflow_working_role_transitions "
+            "WHERE transition = ? AND from_state = ?",
+            (BUILD + "claim-integration-transition", BUILD + "integrating"),
+        ).fetchall(), [(BUILD + "integrating", "claim")])
+        self.assertEqual(self.db.execute("SELECT * FROM workflow_working_integrator_predecessors").fetchall(), [])
+        self.assertEqual(snapshot(self.db), self.before)
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_preserve_referenced_evidence_and_guard_replacement(self):
         before_schema = schema(self.db)
         self.assertIn(("task_id",), approval_keys(self.db))
