@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+WORKING_MIGRATION = MIGRATIONS / "0060_workflow_staged_working_roles.sql"
 BUILD = "https://tixology.dev/workflows/reviewed-build#"
 DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
 OLD_DIGEST = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
@@ -15,7 +16,8 @@ class WorkingRoleSchema(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         for migration in sorted(MIGRATIONS.glob("[0-9]*.sql")):
-            self.db.executescript(migration.read_text())
+            if migration.name < WORKING_MIGRATION.name:
+                self.db.executescript(migration.read_text())
         self.db.execute("PRAGMA foreign_keys = ON")
         for task, digest, version in (("new", DIGEST, "0.5"), ("old", OLD_DIGEST, "0.4")):
             self.db.execute(
@@ -72,6 +74,40 @@ class WorkingRoleSchema(unittest.TestCase):
                  task + "-enroll", task + "-builder"),
             )
 
+    def apply_working_migration(self):
+        self.db.executescript(WORKING_MIGRATION.read_text())
+
+    def test_upgrade_preserves_previous_package_events_and_pin(self):
+        self.db.execute(
+            "INSERT INTO workflow_staged_builder_leases VALUES "
+            "('old', 1, ?, 1, 'builder', 'old-builder', 'old-claim', 2, 12)",
+            (OLD_DIGEST,),
+        )
+        self.db.execute(
+            "INSERT INTO workflow_staged_role_events VALUES "
+            "('old', 3, ?, 1, ?, ?, ?, 'builder', 'old-claim', 'old-key', 'old-hash', 1, 2)",
+            (OLD_DIGEST, BUILD + "claim-build-transition", BUILD + "ready", BUILD + "claimed"),
+        )
+        before = self.db.execute("SELECT * FROM workflow_staged_role_events").fetchall()
+        self.assertEqual(self.state("old"), BUILD + "claimed")
+
+        self.apply_working_migration()
+
+        self.assertEqual(self.db.execute("SELECT * FROM workflow_staged_role_events").fetchall(), before)
+        self.assertEqual(self.state("old"), BUILD + "claimed")
+        self.assertEqual(self.db.execute("SELECT * FROM workflow_working_role_events").fetchall(), [])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'old'", (BUILD + "in-progress",)
+            )
+        self.db.execute(
+            "INSERT INTO workflow_staged_role_events VALUES "
+            "('old', 4, ?, 1, ?, ?, ?, 'builder', 'old-start', 'old-start-key', 'old-hash', 1, 4)",
+            (OLD_DIGEST, BUILD + "start-build-transition", BUILD + "claimed", BUILD + "in-progress"),
+        )
+        self.assertEqual(self.state("old"), BUILD + "in-progress")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def state(self, task="new"):
         return self.db.execute(
             "SELECT state FROM task_workflow_pins WHERE task_id = ?", (task,)
@@ -126,6 +162,7 @@ class WorkingRoleSchema(unittest.TestCase):
         )
 
     def test_new_pin_starts_at_design_scope(self):
+        self.apply_working_migration()
         self.db.execute("INSERT INTO nodes (id, path, title) VALUES ('skip', '/task/skip/', 'skip')")
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute(
@@ -142,6 +179,7 @@ class WorkingRoleSchema(unittest.TestCase):
             )
 
     def test_exact_claim_fences_pin_and_cannot_apply_to_previous_digest(self):
+        self.apply_working_migration()
         with self.assertRaisesRegex(sqlite3.IntegrityError, "matching ledger event"):
             self.db.execute(
                 "UPDATE task_workflow_pins SET state = ? WHERE task_id = 'new'", (BUILD + "claimed",)
@@ -160,6 +198,7 @@ class WorkingRoleSchema(unittest.TestCase):
             self.db.execute("DELETE FROM workflow_working_role_events")
 
     def test_renewal_is_append_only_and_cannot_resurrect_expired_generation(self):
+        self.apply_working_migration()
         self.start()
         self.renew()
         with self.assertRaises(sqlite3.IntegrityError):
@@ -188,6 +227,7 @@ class WorkingRoleSchema(unittest.TestCase):
                    artifact_event_id="commit", recorded_at=12)
 
     def test_submit_and_dispatch_require_the_current_proven_artifact(self):
+        self.apply_working_migration()
         self.start()
         with self.assertRaises(sqlite3.IntegrityError):
             self.artifact("claim")
@@ -221,6 +261,7 @@ class WorkingRoleSchema(unittest.TestCase):
         )
 
     def test_decision_requires_exact_artifact_and_technical_causal_approval(self):
+        self.apply_working_migration()
         self.commit_artifact()
         self.claim_review()
         with self.assertRaises(sqlite3.IntegrityError):
@@ -249,6 +290,7 @@ class WorkingRoleSchema(unittest.TestCase):
         self.assertEqual(self.state(), BUILD + "ready-to-push")
 
     def test_working_expiry_requires_typed_unconfirmed_hold_at_effective_deadline(self):
+        self.apply_working_migration()
         self.start()
         self.renew()
 
