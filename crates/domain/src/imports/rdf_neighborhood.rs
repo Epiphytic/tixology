@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+use oxrdf::NamedNodeRef;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::Failure;
@@ -8,6 +11,49 @@ const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
 const MAX_ASSERTIONS: usize = 4_096;
 const MAX_ASSERTION_BYTES: usize = 512 * 1024;
+const MAX_PREDICATES: usize = 16;
+const MAX_PAGE_SIZE: usize = 64;
+const MAX_QUERY_IRI_BYTES: usize = 4_096;
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    Outgoing,
+    Incoming,
+    Both,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    root: String,
+    predicates: Vec<String>,
+    direction: Direction,
+    depth: usize,
+    page_size: usize,
+}
+
+impl Query {
+    fn parse(body: Value) -> Result<Self, Failure> {
+        let invalid = || Failure::bad_request("invalid RDF neighborhood query");
+        let mut query: Self = serde_json::from_value(body).map_err(|_| invalid())?;
+        if query.depth > MAX_DEPTH
+            || !(1..=MAX_PAGE_SIZE).contains(&query.page_size)
+            || query.predicates.len() > MAX_PREDICATES
+            || (query.depth != 0 && query.predicates.is_empty())
+            || std::iter::once(&query.root)
+                .chain(&query.predicates)
+                .any(|iri| {
+                    iri.len() > MAX_QUERY_IRI_BYTES || NamedNodeRef::new(iri.as_str()).is_err()
+                })
+        {
+            return Err(invalid());
+        }
+        query.predicates.sort_unstable();
+        query.predicates.dedup();
+        Ok(query)
+    }
+}
 
 /// Results contain only statements readable under the current scope.
 /// Neighbors are local RDF entities reached by those statements through the
@@ -109,6 +155,35 @@ fn digest(entities: &[Entity]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighborhood_query_normalizes_predicates_and_enforces_requested_bounds() {
+        let query = Query::parse(serde_json::json!({
+            "root": "urn:test:root", "predicates": ["urn:test:z", "urn:test:a", "urn:test:z"],
+            "direction": "incoming", "depth": 2, "page_size": 16,
+        }))
+        .unwrap();
+        assert_eq!(query.predicates, ["urn:test:a", "urn:test:z"]);
+        assert_eq!(query.direction, Direction::Incoming);
+        assert_eq!(query.depth, 2);
+        for (field, invalid) in [
+            ("root", serde_json::json!("relative")),
+            ("depth", serde_json::json!(3)),
+            ("page_size", serde_json::json!(0)),
+            ("page_size", serde_json::json!(65)),
+            ("predicates", serde_json::json!(vec!["urn:test:a"; 17])),
+            ("predicates", serde_json::json!(["relative"])),
+            ("direction", serde_json::json!("undefined")),
+            ("unrecognized", serde_json::json!(true)),
+        ] {
+            let mut input = serde_json::json!({
+                "root": "urn:test:root", "predicates": ["urn:test:a"],
+                "direction": "incoming", "depth": 2, "page_size": 16,
+            });
+            input[field] = invalid;
+            assert_eq!(Query::parse(input).unwrap_err().status, 400, "{field}");
+        }
+    }
 
     #[test]
     fn logical_named_digest_has_fixed_framing() {
