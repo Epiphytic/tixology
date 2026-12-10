@@ -366,10 +366,16 @@ fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
     let deadline = Instant::now() + Duration::from_secs(LEASE_SECONDS + 5);
     loop {
         let receipt = p.check(2, "GET", &old_path, None, 200);
-        if !receipt["current"].as_bool().expect("boolean current status") {
+        if !receipt["current"]
+            .as_bool()
+            .expect("boolean current status")
+        {
             break;
         }
-        assert!(Instant::now() < deadline, "predecessor lease stayed current");
+        assert!(
+            Instant::now() < deadline,
+            "predecessor lease stayed current"
+        );
         std::thread::sleep(Duration::from_millis(250));
     }
     let successor = claim(&p, 2, "claim");
