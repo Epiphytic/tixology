@@ -60,6 +60,20 @@ def qualify(args, state, proxy, origin, restart):
     git("remote", "add", "origin", ".")
     for name in ("vocabulary", "specification"):
         (graph_dir / f"{name}.ttl").write_text(f"<urn:qa:{name}> <urn:qa:fixture> <urn:qa:object> .\n")
+    vocabulary = {"destination": "/spec/repository/", "source": "vocabulary"}
+    checksum_route = "/imports/rdf-stage/checksum"
+    if not args.expect_old:
+        inline_vocabulary = "<urn:qa:z> a <urn:qa:o> .\n<urn:qa:a> a <urn:qa:o> .\n"
+        (graph_dir / "vocabulary.ttl").write_text(inline_vocabulary)
+        post("/imports", {**vocabulary, "format": "turtle", "content": inline_vocabulary})
+        legacy_vocabulary = json.loads(post(checksum_route, vocabulary).stdout)
+        assert legacy_vocabulary["version"] == 1
+        manifest = json.loads(invoke([
+            *cli, "import", "turtle", vocabulary["destination"], vocabulary["source"], "-", "--preflight",
+        ], data=inline_vocabulary.encode()).stdout)["manifest"]
+        assert len(legacy_vocabulary["parts"]) == 1
+        packed_vocabulary_part = manifest[-64:]
+        assert legacy_vocabulary["parts"] != [packed_vocabulary_part]
 
     def reviewed_main(raw):
         (graph_dir / "history.ttl").write_bytes(raw)
@@ -216,6 +230,7 @@ def qualify(args, state, proxy, origin, restart):
     result = publish(command, verifier)
     assert result.returncode == 0, result.stderr.decode()
     assert [json.loads(line)["result"] for line in result.stdout.splitlines()] == ["verified"] * 3
+    assert json.loads(post(checksum_route, vocabulary).stdout) == legacy_vocabulary
     assert transport_writes() == before
 
     spec = {"destination": "/spec/repository/", "source": "specification"}
@@ -227,6 +242,24 @@ def qualify(args, state, proxy, origin, restart):
     assert_graph(invoke([*cli, "export", "turtle", "-"], data=selection),
                  specification + (graph_dir / "specification/detail.ttl").read_bytes())
 
+    post("/imports", {**vocabulary, "format": "turtle", "content": "<urn:qa:drift> a <urn:qa:o> .",
+                      "policy": "trust_import"})
+    assert json.loads(post(checksum_route, vocabulary).stdout)["version"] == 2
+    repaired = publish(command)
+    assert repaired.returncode == 0, repaired.stderr.decode()
+    assert [json.loads(line)["result"] for line in repaired.stdout.splitlines()] == [
+        "verified", "published", "verified",
+    ]
+    normalized = json.loads(post(checksum_route, vocabulary).stdout)
+    assert normalized["version"] == 3 and normalized["parts"] == [packed_vocabulary_part]
+    offset = len(proxy.observations)
+    replay = publish(command)
+    assert replay.returncode == 0, replay.stderr.decode()
+    assert [json.loads(line)["result"] for line in replay.stdout.splitlines()] == ["verified"] * 3
+    assert all(method == "GET" or path.endswith("/checksum")
+               for method, path, *_ in proxy.observations[offset:])
+    assert json.loads(post(checksum_route, vocabulary).stdout) == normalized
+
     result = publish([*publisher, "--repo", repo, "--revision", revision])
     assert result.returncode != 0 and b"origin/main changed" in result.stderr, result.stderr.decode()
 
@@ -234,17 +267,18 @@ def qualify(args, state, proxy, origin, restart):
     legacy_revision, legacy_source = reviewed_main(inline)
     binding = {"destination": HISTORY, "source": legacy_source}
     post("/imports", {**binding, "format": "turtle", "content": inline.decode()})
-    route = "/imports/rdf-stage/checksum"
-    proof = post(route, binding).stdout
+    proof = post(checksum_route, binding).stdout
     before = transport_writes()
     result = publish([*publisher, "--repo", repo, "--revision", legacy_revision])
     assert result.returncode != 0 and b"immutable history source" in result.stderr, result.stderr.decode()
-    assert transport_writes() == before and post(route, binding).stdout == proof
+    assert transport_writes() == before and post(checksum_route, binding).stdout == proof
     assert_graph(direct(legacy_source), inline)
 
     print(json.dumps(dict(host=args.host, linked_snapshots=[source, new_source],
                           direct_snapshots=len(legacy), publisher_payload_bytes=0,
-                          read_only_replay=True, repaired_drift=True, legacy_checksum_refused=True)), flush=True)
+                          read_only_replay=True, repaired_drift=True, legacy_checksum_refused=True,
+                          legacy_vocabulary_version=legacy_vocabulary["version"],
+                          repaired_vocabulary_version=normalized["version"])), flush=True)
 
 
 if __name__ == "__main__":

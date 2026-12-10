@@ -24,6 +24,7 @@ from repository_ontology import (
 
 
 HISTORY = "/history/repository/"
+REPOSITORY_SPEC = "/spec/repository/"
 HISTORY_V1 = "urn:tixology:repository-history:v1:"
 MANIFEST = URIRef(HISTORY_V1 + "manifest")
 DESCRIPTOR = URIRef(HISTORY_V1 + "descriptor")
@@ -316,6 +317,13 @@ class SignedPublication:
         before = before or check()
         if before is not None and before.sha256 == expected:
             return "verified"
+        if (before is not None and (destination, source) == (REPOSITORY_SPEC, "vocabulary")
+                and len(before.parts) == 1):
+            # Inline imports stored sorted N-Triples. A staged import skips
+            # an equal graph, so verify that representation before writing.
+            legacy_part = digest(graph_bytes(history_graph(raw)))
+            if before.parts == (legacy_part,):
+                return "verified"
         immutable = destination == HISTORY
         if before is not None and immutable:
             raise ValueError(f"immutable history source {source} has a different checksum")
@@ -367,7 +375,7 @@ def publish(args):
     for name, ontology in graphs.items():
         raw = ontology.turtle()
         immutable = name == "history"
-        destination = HISTORY if immutable else "/spec/repository/"
+        destination = HISTORY if immutable else REPOSITORY_SPEC
         source = name
         if immutable:
             paths = [f":(top,literal){path}" for path in ontology.paths]
