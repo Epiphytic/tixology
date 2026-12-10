@@ -323,6 +323,7 @@ tx:verification a tx:Capability ;
         tx:privateRunnerFleetRecovery,
         tx:profileRoadmapExecution,
         tx:rustFormattingGateRepairChange,
+        tx:sharedRepositoryReaderLintRepairChange,
         tx:qualifyReviewedRoleTransitionsBeforeRestart,
         tx:reviewedPullRequestIntegration,
         tx:stackIntegrationEvidenceVerification,

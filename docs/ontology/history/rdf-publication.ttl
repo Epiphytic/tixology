@@ -978,7 +978,9 @@ tx:history tx:includes tx:rdfNeighborhoodReferenceReconciliation .
 
 tx:rdfNeighborhoodReferenceReconciliation a tx:PullRequest ;
     tx:number 195 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:800ecd38692cdc8e5878f238e035db6637a49ac9 ;
+    tx:mergedAt "2026-12-10T03:00:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/195> ;
     rdfs:label "docs(ontology): reconcile D1 integration evidence" ;
     rdfs:comment "Record the external reference merge and add the RDF neighborhood integration evidence. Link the RDF neighborhood and external reference capabilities." ;
