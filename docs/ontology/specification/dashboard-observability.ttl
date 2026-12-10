@@ -12,6 +12,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         tx:boundHostActivity,
         tx:boundCodexCommandActivity,
         tx:dashboardCommandHistoryQualificationChange,
+        tx:dashboardLiveQualification,
         tx:localAgentActivityDashboard,
         tx:taskActionEvidence,
         tx:taskCommandExecutionHistory ;
@@ -30,6 +31,23 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/efabfc831cd03717925b02a6b4e110869ecbac24/qa/test_dev_command_history.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
+
+tx:dashboardLiveQualification a tx:Capability ;
+    rdfs:label "Qualify dashboard command history and Codex startup on scoped Dev fixtures" ;
+    rdfs:comment "Use the loopback fixture by default. Select Dev explicitly to use two child tix under an authorized fixture parent in project tixology. Confirm that the operator cannot read either milestone tix. Confirm that the first leaf grant has non-root ancestry before creating the child tix. Record the full revision of the clean checkout in a private journal. Load the plugin from the PR 209 merge revision.",
+        "Use one worker public key with two successive leaf grants. Check each claim against its grant, tix, claim ID and generation. Require a different generation for the second tix. Check that initial Codex intake contains only the current assignment marker. Deny signed reads of the sibling tix.",
+        "Check the exact Codex session and binding on each successful launch. Before retrying a pending Stop update, confirm the committed Stop effect and the current claim. Check that two exact replays give the same receipt and leave the signed turn history unchanged. Confirm that the tix remains claimed by the same worker with the same generation.",
+        "Use a separate read-only identity to check the first tix. Compare its signed history, latest command and enriched status with the worker records. Deny reads of the sibling tix.",
+        "Revoke each fixture grant and confirm that access ends. Check that each worker tix returns to the open state. For recovery, require the exact journal revision. Use exact grant replay to confirm an uncertain grant write before revocation." ;
+    rdfs:seeAlso tx:boundHostIntake,
+        tx:dashboardLiveQualificationChange,
+        tx:dashboardCommandHistoryDisplay,
+        tx:taskCommandExecutionHistory ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/dev_command_history.py> ;
+    tx:partOf tx:agentActivityDashboardQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dashboard_live_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/da27d728a2cd4d7e3c346d7098c039557d3e5180/qa/test_dev_command_history.py> .
 
 tx:dashboardCommandHistoryDisplay a tx:Capability ;
     rdfs:label "Display completed command history for authorized tix" ;
