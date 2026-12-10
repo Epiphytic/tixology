@@ -46,7 +46,7 @@ class WorkingRoleSchema(unittest.TestCase):
                 "INSERT INTO task_work_state (task_id, effective_revision) VALUES (?, 1)",
                 (task,),
             )
-            for actor, actions in (("builder", 4), ("dispatch", 32), ("reviewer", 32)):
+            for actor, actions in (("builder", 4), ("dispatch", 32), ("reviewer", 32), ("technical", 32)):
                 self.db.execute(
                     "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth) "
                     "VALUES (?, 'issuer', ?, 'task', ?, ?, 0, 1)",
@@ -172,6 +172,21 @@ class WorkingRoleSchema(unittest.TestCase):
             "SELECT expires_at FROM workflow_working_role_leases"
         ).fetchone(), (12,))
 
+    def commit_artifact(self):
+        self.start()
+        self.artifact()
+        self.event(5, "submit", "in-progress", "committed", "commit",
+                   artifact_event_id="commit", recorded_at=10)
+
+    def claim_review(self):
+        self.event(6, "dispatch-artifact", "committed", "ontology-ready", "dispatch",
+                   actor="dispatch", role=None, generation=None, artifact_event_id="commit", recorded_at=11)
+        self.lease("ontology-reviewer", actor="reviewer", event_id="review-claim",
+                   recorded_at=12, expires_at=24)
+        self.event(7, "claim-ontology-review", "ontology-ready", "ontology-in-review",
+                   "review-claim", actor="reviewer", role="ontology-reviewer",
+                   artifact_event_id="commit", recorded_at=12)
+
     def test_submit_and_dispatch_require_the_current_proven_artifact(self):
         self.start()
         with self.assertRaises(sqlite3.IntegrityError):
@@ -193,6 +208,73 @@ class WorkingRoleSchema(unittest.TestCase):
                    artifact_event_id="commit", recorded_at=12)
         self.assertEqual(self.state(), BUILD + "ontology-in-review")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def review(self, *, event_id="ontology-approval", recorded_at=13, ontology_event_id=None,
+               role="ontology-reviewer", actor="reviewer", sha256=None):
+        self.db.execute(
+            "INSERT INTO workflow_working_reviews "
+            "(task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, "
+            "actor, grant_id, disposition, base, head, sha256, findings, recorded_at) "
+            "VALUES ('new', ?, 'commit', ?, 1, ?, ?, ?, 'approve', ?, ?, ?, 'evidence', ?)",
+            (event_id, ontology_event_id, BUILD + role, actor, "new-" + actor,
+             "a" * 40, "b" * 40, sha256 or "c" * 64, recorded_at),
+        )
+
+    def test_decision_requires_exact_artifact_and_technical_causal_approval(self):
+        self.commit_artifact()
+        self.claim_review()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.event(8, "approve-ontology", "ontology-in-review", "technical-review-ready",
+                       "ontology-approval", actor="reviewer", role="ontology-reviewer",
+                       artifact_event_id="commit", recorded_at=13)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.review(sha256="d" * 64)
+        self.review()
+        self.event(8, "approve-ontology", "ontology-in-review", "technical-review-ready",
+                   "ontology-approval", actor="reviewer", role="ontology-reviewer",
+                   artifact_event_id="commit", recorded_at=13)
+        self.lease("technical-reviewer", actor="technical", event_id="technical-claim",
+                   recorded_at=14, expires_at=26)
+        self.event(9, "claim-technical-review", "technical-review-ready", "technical-in-review",
+                   "technical-claim", actor="technical", role="technical-reviewer",
+                   artifact_event_id="commit", recorded_at=14)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.review(event_id="technical-approval", recorded_at=15, ontology_event_id="review-claim",
+                        role="technical-reviewer", actor="technical")
+        self.review(event_id="technical-approval", recorded_at=15, ontology_event_id="ontology-approval",
+                    role="technical-reviewer", actor="technical")
+        self.event(10, "approve-technical", "technical-in-review", "ready-to-push",
+                   "technical-approval", actor="technical", role="technical-reviewer",
+                   artifact_event_id="commit", recorded_at=15)
+        self.assertEqual(self.state(), BUILD + "ready-to-push")
+
+    def test_working_expiry_requires_typed_unconfirmed_hold_at_effective_deadline(self):
+        self.start()
+        self.renew()
+
+        def hold(recorded_at, lease_event_id="claim"):
+            self.db.execute(
+                "INSERT INTO workflow_working_unconfirmed_holds "
+                "(task_id, event_id, role, generation, lease_event_id, work_revision, from_state, recorded_at) "
+                "VALUES ('new', 'hold', ?, 1, ?, 1, ?, ?)",
+                (BUILD + "builder", lease_event_id, BUILD + "in-progress", recorded_at),
+            )
+
+        def expire():
+            self.event(5, "in-progress-expire-working-role", "in-progress", "builder-hold-unconfirmed",
+                       "hold", actor="system:staged-working-role-expiry", grant="builder", recorded_at=20)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            expire()
+        with self.assertRaises(sqlite3.IntegrityError):
+            hold(19)
+        with self.assertRaises(sqlite3.IntegrityError):
+            hold(20, "start")
+        hold(20)
+        expire()
+        self.assertEqual(self.state(), BUILD + "builder-hold-unconfirmed")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM workflow_working_unconfirmed_holds")
 
 
 if __name__ == "__main__":

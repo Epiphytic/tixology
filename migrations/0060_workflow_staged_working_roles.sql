@@ -77,6 +77,47 @@ CREATE TABLE workflow_working_role_events (
         REFERENCES workflow_working_artifacts(task_id, event_id)
 );
 
+CREATE TABLE workflow_working_reviews (
+    task_id TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE,
+    artifact_event_id TEXT NOT NULL,
+    ontology_event_id TEXT,
+    work_revision INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('https://tixology.dev/workflows/reviewed-build#ontology-reviewer',
+                                       'https://tixology.dev/workflows/reviewed-build#technical-reviewer')),
+    actor TEXT NOT NULL,
+    grant_id TEXT NOT NULL REFERENCES grants(id),
+    disposition TEXT NOT NULL CHECK (disposition IN ('approve', 'request-changes')),
+    base TEXT NOT NULL,
+    head TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    findings TEXT NOT NULL CHECK (length(CAST(findings AS BLOB)) BETWEEN 1 AND 4096
+                                 AND trim(findings) <> ''),
+    recorded_at INTEGER NOT NULL CHECK (recorded_at >= 0),
+    PRIMARY KEY (task_id, event_id),
+    CHECK ((role = 'https://tixology.dev/workflows/reviewed-build#technical-reviewer')
+           = (ontology_event_id IS NOT NULL)),
+    FOREIGN KEY (task_id, artifact_event_id) REFERENCES workflow_working_artifacts(task_id, event_id),
+    FOREIGN KEY (task_id, ontology_event_id) REFERENCES workflow_working_reviews(task_id, event_id),
+    FOREIGN KEY (task_id, work_revision) REFERENCES task_work_revisions(task_id, revision)
+);
+
+-- A deadline observation can establish an unconfirmed hold, never a saved
+-- checkpoint. The persisted claim is its exact authority and expiry witness.
+CREATE TABLE workflow_working_unconfirmed_holds (
+    task_id TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    lease_event_id TEXT NOT NULL REFERENCES workflow_working_role_leases(event_id),
+    work_revision INTEGER NOT NULL,
+    from_state TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL CHECK (recorded_at >= 0),
+    PRIMARY KEY (task_id, event_id),
+    FOREIGN KEY (task_id, role, generation) REFERENCES workflow_working_role_leases(task_id, role, generation),
+    FOREIGN KEY (task_id, work_revision) REFERENCES task_work_revisions(task_id, revision)
+);
+
 CREATE VIEW workflow_working_effective_leases AS
 SELECT lease.*,
     COALESCE((SELECT MAX(renewal.expires_at) FROM workflow_working_role_renewals renewal
@@ -94,7 +135,18 @@ WITH edges(transition, from_state, to_state, role, lease_rule, artifact_rule) AS
       ('dispatch-artifact', 'committed', 'ontology-ready', NULL, 'authority', 'latest'),
       ('claim-ontology-review', 'ontology-ready', 'ontology-in-review', 'ontology-reviewer', 'claim', 'latest'),
       ('claim-technical-review', 'technical-review-ready', 'technical-in-review', 'technical-reviewer', 'claim', 'latest'),
-      ('claim-integration', 'ready-to-push', 'integrating', 'integrator', 'claim', 'latest')
+      ('claim-integration', 'ready-to-push', 'integrating', 'integrator', 'claim', 'latest'),
+      ('approve-ontology', 'ontology-in-review', 'technical-review-ready', 'ontology-reviewer', 'held', 'approve'),
+      ('request-ontology-changes', 'ontology-in-review', 'rework-enrollment', 'ontology-reviewer', 'held', 'request-changes'),
+      ('approve-technical', 'technical-in-review', 'ready-to-push', 'technical-reviewer', 'held', 'approve'),
+      ('approve-technical-with-gate', 'technical-in-review', 'approval-request-ready', 'technical-reviewer', 'held', 'approve'),
+      ('request-technical-changes', 'technical-in-review', 'rework-enrollment', 'technical-reviewer', 'held', 'request-changes'),
+      ('in-progress-expire-working-role', 'in-progress', 'builder-hold-unconfirmed', 'builder', 'working-expired', 'none'),
+      ('ontology-in-review-expire-working-role', 'ontology-in-review', 'ontology-in-review-hold-unconfirmed',
+       'ontology-reviewer', 'working-expired', 'none'),
+      ('technical-in-review-expire-working-role', 'technical-in-review', 'technical-in-review-hold-unconfirmed',
+       'technical-reviewer', 'working-expired', 'none'),
+      ('integrating-expire-working-role', 'integrating', 'integrating-hold-unconfirmed', 'integrator', 'working-expired', 'none')
 ), namespace(iri) AS (VALUES ('https://tixology.dev/workflows/reviewed-build#'))
 SELECT iri || transition || '-transition' AS transition,
        iri || from_state AS from_state, iri || to_state AS to_state,
@@ -191,6 +243,57 @@ OR NOT EXISTS (
 )
 BEGIN SELECT RAISE(ABORT, 'working artifact requires the current start and lease'); END;
 
+CREATE TRIGGER workflow_working_review_guard BEFORE INSERT ON workflow_working_reviews
+WHEN EXISTS (SELECT 1 FROM workflow_working_reviews WHERE event_id = NEW.event_id)
+OR NOT EXISTS (
+    SELECT 1 FROM task_workflow_pins pin
+    JOIN task_work_state work ON work.task_id = pin.task_id AND work.pending_revision IS NULL
+    JOIN workflow_working_role_transitions edge ON edge.from_state = pin.state
+      AND edge.role = NEW.role AND edge.artifact_rule = NEW.disposition
+    JOIN workflow_working_role_events claim ON claim.task_id = pin.task_id
+      AND claim.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = pin.task_id)
+      AND claim.to_state = pin.state AND claim.actor = NEW.actor AND claim.grant_id = NEW.grant_id
+      AND claim.artifact_event_id = NEW.artifact_event_id AND claim.lease_role = NEW.role
+    JOIN workflow_working_effective_leases lease ON lease.task_id = pin.task_id
+      AND lease.role = claim.lease_role AND lease.generation = claim.lease_generation
+    JOIN workflow_working_artifacts artifact ON artifact.task_id = pin.task_id
+      AND artifact.event_id = NEW.artifact_event_id AND artifact.work_revision = NEW.work_revision
+      AND artifact.actor <> NEW.actor AND artifact.base = NEW.base
+      AND artifact.head = NEW.head AND artifact.sha256 = NEW.sha256
+    WHERE pin.task_id = NEW.task_id AND work.effective_revision = NEW.work_revision
+      AND claim.work_revision = NEW.work_revision AND claim.recorded_at <= NEW.recorded_at
+      AND NEW.recorded_at < lease.effective_expires_at
+      AND (NEW.ontology_event_id IS NULL OR EXISTS (
+          SELECT 1 FROM workflow_working_reviews ontology
+          JOIN workflow_working_role_events approved ON approved.task_id = ontology.task_id
+            AND approved.event_id = ontology.event_id
+            AND approved.transition = 'https://tixology.dev/workflows/reviewed-build#approve-ontology-transition'
+          WHERE ontology.task_id = NEW.task_id AND ontology.event_id = NEW.ontology_event_id
+            AND ontology.artifact_event_id = NEW.artifact_event_id
+            AND ontology.work_revision = NEW.work_revision AND ontology.actor <> NEW.actor
+            AND approved.sequence < claim.sequence
+      ))
+)
+BEGIN SELECT RAISE(ABORT, 'working review requires the exact committed artifact, active lease and prior approval'); END;
+
+CREATE TRIGGER workflow_working_unconfirmed_hold_guard BEFORE INSERT ON workflow_working_unconfirmed_holds
+WHEN EXISTS (SELECT 1 FROM workflow_working_unconfirmed_holds WHERE event_id = NEW.event_id)
+OR NOT EXISTS (
+    SELECT 1 FROM task_workflow_pins pin
+    JOIN task_work_state work ON work.task_id = pin.task_id AND work.pending_revision IS NULL
+    JOIN workflow_working_role_transitions edge ON edge.from_state = pin.state
+      AND edge.role = NEW.role AND edge.lease_rule = 'working-expired'
+    JOIN workflow_working_role_events latest ON latest.task_id = pin.task_id AND latest.to_state = pin.state
+      AND latest.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = pin.task_id)
+    JOIN workflow_working_effective_leases lease ON lease.task_id = pin.task_id
+      AND lease.role = latest.lease_role AND lease.generation = latest.lease_generation
+    WHERE pin.task_id = NEW.task_id AND pin.state = NEW.from_state AND lease.role = NEW.role
+      AND lease.generation = NEW.generation AND lease.event_id = NEW.lease_event_id
+      AND work.effective_revision = NEW.work_revision AND lease.work_revision = NEW.work_revision
+      AND latest.recorded_at <= NEW.recorded_at AND lease.effective_expires_at <= NEW.recorded_at
+)
+BEGIN SELECT RAISE(ABORT, 'unconfirmed working hold requires the exact expired lease'); END;
+
 CREATE TRIGGER workflow_working_event_guard BEFORE INSERT ON workflow_working_role_events
 WHEN NEW.sequence <> COALESCE((SELECT MAX(sequence) FROM workflow_working_role_events
     WHERE task_id = NEW.task_id), 2) + 1
@@ -227,12 +330,21 @@ OR NOT EXISTS (
           AND (CASE edge.lease_rule
             WHEN 'expired' THEN NEW.actor = 'system:staged-builder-expiry'
               AND lease.effective_expires_at <= NEW.recorded_at
+            WHEN 'working-expired' THEN NEW.actor = 'system:staged-working-role-expiry'
+              AND lease.effective_expires_at <= NEW.recorded_at AND EXISTS (
+                SELECT 1 FROM workflow_working_unconfirmed_holds hold
+                WHERE hold.task_id = NEW.task_id AND hold.event_id = NEW.event_id
+                  AND hold.role = lease.role AND hold.generation = lease.generation
+                  AND hold.lease_event_id = lease.event_id AND hold.work_revision = NEW.work_revision
+                  AND hold.from_state = NEW.from_state AND hold.recorded_at = NEW.recorded_at
+              )
             WHEN 'claim' THEN lease.holder = NEW.actor AND lease.event_id = NEW.event_id
               AND lease.recorded_at = NEW.recorded_at
             WHEN 'held' THEN lease.holder = NEW.actor AND lease.recorded_at <= NEW.recorded_at
               AND NEW.recorded_at < lease.effective_expires_at
             ELSE 0 END) END)
-      AND (edge.lease_rule = 'expired' OR (grant.recipient = NEW.actor AND grant.revoked_at IS NULL
+      AND (edge.lease_rule IN ('expired', 'working-expired')
+        OR (grant.recipient = NEW.actor AND grant.revoked_at IS NULL
           AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)))
       AND (CASE edge.artifact_rule
         WHEN 'none' THEN NEW.artifact_event_id IS NULL
@@ -242,7 +354,13 @@ OR NOT EXISTS (
             WHERE prior.task_id = NEW.task_id AND prior.transition =
                 'https://tixology.dev/workflows/reviewed-build#submit-transition'
             ORDER BY prior.sequence DESC LIMIT 1)
-        ELSE 0 END)
+        ELSE EXISTS (
+          SELECT 1 FROM workflow_working_reviews review
+          WHERE review.task_id = NEW.task_id AND review.event_id = NEW.event_id
+            AND review.role = NEW.lease_role AND review.actor = NEW.actor AND review.grant_id = NEW.grant_id
+            AND review.work_revision = NEW.work_revision AND review.disposition = edge.artifact_rule
+            AND review.artifact_event_id = NEW.artifact_event_id AND review.recorded_at = NEW.recorded_at
+        ) END)
 )
 BEGIN SELECT RAISE(ABORT, 'working ledger event conflicts with the current pin, lease or evidence'); END;
 
@@ -303,3 +421,15 @@ BEGIN SELECT RAISE(ABORT, 'working workflow artifact records are immutable'); EN
 
 CREATE TRIGGER workflow_working_artifact_no_delete BEFORE DELETE ON workflow_working_artifacts
 BEGIN SELECT RAISE(ABORT, 'working workflow artifact records are immutable'); END;
+
+CREATE TRIGGER workflow_working_review_no_update BEFORE UPDATE ON workflow_working_reviews
+BEGIN SELECT RAISE(ABORT, 'working workflow review records are immutable'); END;
+
+CREATE TRIGGER workflow_working_review_no_delete BEFORE DELETE ON workflow_working_reviews
+BEGIN SELECT RAISE(ABORT, 'working workflow review records are immutable'); END;
+
+CREATE TRIGGER workflow_working_unconfirmed_hold_no_update BEFORE UPDATE ON workflow_working_unconfirmed_holds
+BEGIN SELECT RAISE(ABORT, 'working workflow unconfirmed_hold records are immutable'); END;
+
+CREATE TRIGGER workflow_working_unconfirmed_hold_no_delete BEFORE DELETE ON workflow_working_unconfirmed_holds
+BEGIN SELECT RAISE(ABORT, 'working workflow unconfirmed_hold records are immutable'); END;
