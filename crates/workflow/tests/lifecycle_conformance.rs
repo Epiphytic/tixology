@@ -46,6 +46,77 @@ mod preview {
     }
 
     #[test]
+    fn staged_builder_expiry_returns_claimed_work_to_ready() {
+        let package = Package::parse_turtle(include_str!(
+            "../packages/predetermined-tree-lifecycle-claim-preview.ttl"
+        ))
+        .unwrap();
+        let claimed = iri("claimed");
+        let controller = iri("hold-controller");
+        let expiry = iri("expire-builder-claim");
+        let accepted_requests = ["claim-3".to_owned()].into();
+        let state = SelectionState {
+            stage: &claimed,
+            revision: 4,
+            now: lease().expires_at,
+            last_event_at: 105,
+            last_sequence: 3,
+            lease: Some(lease()),
+            accepted_requests: &accepted_requests,
+        };
+        let event = SelectionEvent {
+            role: &controller,
+            event: &expiry,
+            kind: EventKind::Automatic,
+            revision: 4,
+            sequence: 4,
+            request_id: "expire-4",
+            lease_generation: None,
+        };
+        let evaluate =
+            |state, event| package.evaluate_event(state, event, facts(), &BTreeSet::new());
+        let transition = evaluate(state, event).unwrap();
+        assert_eq!(transition.id(), iri("expire-builder-claim-transition"));
+        assert_eq!(transition.next_state(), iri("ready"));
+        assert_eq!(
+            evaluate(
+                SelectionState {
+                    now: state.now - 1,
+                    ..state
+                },
+                SelectionEvent {
+                    lease_generation: Some(lease().generation),
+                    ..event
+                },
+            )
+            .unwrap_err(),
+            Denied::Guard
+        );
+        assert_eq!(
+            evaluate(
+                state,
+                SelectionEvent {
+                    revision: 3,
+                    ..event
+                }
+            )
+            .unwrap_err(),
+            Denied::Guard
+        );
+        assert_eq!(
+            evaluate(
+                state,
+                SelectionEvent {
+                    sequence: 3,
+                    ..event
+                }
+            )
+            .unwrap_err(),
+            Denied::Guard
+        );
+    }
+
+    #[test]
     fn start_build_leaves_the_claimed_state() {
         let package = Package::parse_turtle(PREVIEW).unwrap();
         let start = iri("start-build");
