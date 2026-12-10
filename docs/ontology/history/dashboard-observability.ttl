@@ -14,7 +14,7 @@ tx:dashboardScopedCommandActionResponseLossChange a tx:PullRequest ;
     tx:state "draft" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/234> ;
     rdfs:label "Test recovery after loss of a committed command action response" ;
-    rdfs:comment "The product revision is 2927899e841d93731f883083d1a7c4397de38b8b. Its base is the PR 233 merge cbebb06ca2bd4e2068c93e50a1562b6886e17eeb. PR 233 changes the hourly observer and leaves the runtime code for this test unchanged. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "The product revision is d14a268bde3aa3ed9efe98d3de6e7f2046110d60. Its base is the PR 235 merge 9a5cc4dfc945ad33540d4697bf5abd4cb12ff832. PR 233 changed the hourly observer. PR 235 rewrote the existing mirror inspection guard with the same short-circuit behavior. This entry also records the edits to both repository ontology graphs.",
         "The local proof uses signed loopback requests and synthetic redacted command observations. Dev post-commit response loss and managed B2 qualification remain pending." ;
     tx:affects tx:agentActivityDashboardQualification,
         tx:dashboardScopedCommandActionResponseLoss,
@@ -23,10 +23,11 @@ tx:dashboardScopedCommandActionResponseLossChange a tx:PullRequest ;
         tx:taskCommandExecutionHistory ;
     tx:evidence commit:2f917801d83c35c93ce0a5ac957c4456cd8efc47,
         commit:983aac37c3907fcb54fcfd7ff4b4913abf88e682,
-        commit:2927899e841d93731f883083d1a7c4397de38b8b,
+        commit:d14a268bde3aa3ed9efe98d3de6e7f2046110d60,
+        commit:9a5cc4dfc945ad33540d4697bf5abd4cb12ff832,
         commit:cbebb06ca2bd4e2068c93e50a1562b6886e17eeb,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/crates/cli/src/action_response_loss.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/qa/test_action_response_loss.py> ;
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_action_response_loss.py> ;
     tx:follows tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardStandaloneReaderQualificationChange ;
     tx:verification "The local b2-dashboard-postcommit-body-product-test-receipt.json has SHA-256 ce7419561f76c9204148606d94870e5f28021856d4025581b1b6491cea0deb03. The local dashboard-b2-postcommit-body.jsonl has SHA-256 91b9d470b99595f4fa8f943d484db6c2cd7f3ae636d08dd0d35363ec4e76224f.",
@@ -34,16 +35,16 @@ tx:dashboardScopedCommandActionResponseLossChange a tx:PullRequest ;
         "With the fault disabled, the SQLite and local workerd tests failed at the expected pending-batch assertion because the outbox accepted the response. With the fault enabled, each witness used signed requests to read two committed events and their command projections while the batch stayed pending. On each host, the CLI blocked one retry before the witness opened the latch. Exact replay returned the original receipt and cursors. The test checked the response body digest. The action and command histories had no duplicate events.",
         "The CLI suite passed 193 tests with 20 ignored. The Python command activity suite passed 11 tests. The compiled fault marker was present in the CLI test executable and absent from both standard binaries.",
         "On the PR 232 base, independent review reproduced the control failure and passing signed test on SQLite and workerd. Its local review log SHA-256 is fed0b74920b009ee6016a9b33c83b4e7e926bf11b2523b5a033d79485d4cf3f7." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/qa/test_action_response_loss.py>,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/qa/test_command_activity.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_action_response_loss.py>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_command_activity.py> ;
     tx:workItem "dashboard-command-history-qualification" .
 
 tx:discardOnlyTheSelectedCommandActionResponse a tx:Decision ;
     rdfs:label "Discard one selected command action response in the CLI test executable" ;
     rdfs:comment "Discard the body after a successful read and receipt check. Block the selected retry until an independent witness confirms the committed events and their projections. Use the existing outbox for exact replay." ;
     tx:affects tx:dashboardScopedCommandActionResponseLoss ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/crates/cli/src/action_response_loss.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/qa/test_action_response_loss.py> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_action_response_loss.py> ;
     tx:recordedIn tx:dashboardScopedCommandActionResponseLossChange .
 
 tx:dashboardStandaloneReaderQualificationChange a tx:PullRequest ;

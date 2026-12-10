@@ -51,11 +51,11 @@ tx:dashboardScopedCommandActionResponseLoss a tx:Capability ;
     rdfs:seeAlso tx:dashboardScopedCommandActionResponseLossChange,
         tx:taskActionEvidence,
         tx:taskCommandExecutionHistory ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/crates/cli/src/action_response_loss.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/integrations/agent-turn/scripts/activity.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/integrations/agent-turn/scripts/activity.py> ;
     tx:partOf tx:agentActivityDashboardQualification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2927899e841d93731f883083d1a7c4397de38b8b/qa/test_action_response_loss.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_action_response_loss.py> .
 
 tx:dashboardLiveQualification a tx:Capability ;
     rdfs:label "Qualify dashboard command history and Codex startup on scoped Dev fixtures" ;
