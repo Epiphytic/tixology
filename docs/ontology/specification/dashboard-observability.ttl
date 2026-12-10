@@ -16,6 +16,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualification,
+        tx:dashboardScopedCommandActionResponseLoss,
         tx:dashboardStandaloneReaderQualificationChange,
         tx:localAgentActivityDashboard,
         tx:taskActionEvidence,
@@ -39,6 +40,22 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/f7d5631aa22da5de18e1ceb544673883c9479e44/qa/dashboard_assigned_fixtures.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
+
+tx:dashboardScopedCommandActionResponseLoss a tx:Capability ;
+    rdfs:label "Check recovery after loss of a scoped command action response" ;
+    rdfs:comment "Use signed loopback fixtures on SQLite and local workerd. The Unix CLI test executable selects one POST to /tasks/{id}/actions. Match the origin, project, tix route, session signer, claim generation, enrolled run, request SHA-256 and ordered command event IDs.",
+        "Read the complete successful response body. Check the receipt for the selected events. Record the receipt in the private test latch. Return a transport failure to the caller. Keep the batch pending in the outbox. Block another selected send until the witness opens the latch.",
+        "Use a separate signer for the witness reads before replay. Check both committed command events, their run bindings and their cursors. Check the ordered command history, latest command and status with the latest command. Open the latch after these checks.",
+        "Retry through the outbox with the same request bytes. Check the original response digest, event IDs and cursors. Check that the outbox accepts the batch and that the action and command histories stay the same.",
+        "Check successful requests for a different body and an independently enrolled run. Check that a selected HTTP 409 passes through and leaves the latch unused. The standard tix and tixology binaries omit the fault code." ;
+    rdfs:seeAlso tx:dashboardScopedCommandActionResponseLossChange,
+        tx:taskActionEvidence,
+        tx:taskCommandExecutionHistory ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/action_response_loss.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/integrations/agent-turn/scripts/activity.py> ;
+    tx:partOf tx:agentActivityDashboardQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/qa/test_action_response_loss.py> .
 
 tx:dashboardLiveQualification a tx:Capability ;
     rdfs:label "Qualify dashboard command history and Codex startup on scoped Dev fixtures" ;

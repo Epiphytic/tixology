@@ -10,7 +10,9 @@ tx:history tx:includes tx:rdfPublicationE1Change,
 
 tx:rdfMirrorInspectionClippyChange a tx:PullRequest ;
     tx:number 235 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:9a5cc4dfc945ad33540d4697bf5abd4cb12ff832 ;
+    tx:mergedAt "2026-12-10T10:14:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/235> ;
     rdfs:label "Fix the RDF mirror inspection Clippy error" ;
     rdfs:comment "Use a Rust let chain in pending_rdf_mirror to check for the delivery schema before reading the checkpoint for the requested binding scope. If the delivery schema or checkpoint is absent, use the request cursor. If the checkpoint is present, use the greater of the request cursor and the confirmed sequence. The existing RDF mirror capture contract and its verification links still apply." ;
