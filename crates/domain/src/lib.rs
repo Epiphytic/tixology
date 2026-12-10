@@ -193,6 +193,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0062_workflow_working_rework.sql"),
     include_str!("../../../migrations/0063_linked_claim_context.sql"),
     include_str!("../../../migrations/0064_workflow_working_ontology_resume.sql"),
+    include_str!("../../../migrations/0065_workflow_staged_builder_hold.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -549,11 +550,34 @@ fn dispatch_with_context(
                 "tasks",
                 _,
                 "workflow",
+                "working-builder-hold",
+                "request" | "ack" | "expire" | "force" | "resume",
+            ]
+            | [
+                "tasks",
+                _,
+                "workflow",
                 "attempts",
                 _,
                 "events" | "reviews" | "enroll" | "start" | "dispatch",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "working-builder-hold",
+                "checkpoint",
+                event,
+            ],
+        ) => {
+            return operation
+                .read_working_builder_checkpoint(id, event)
+                .map(|body| Reply { status: 200, body });
+        }
         #[cfg(feature = "workflow-role-preview")]
         (
             "GET",
@@ -1005,6 +1029,14 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "working-role-expiry"] => operation.expire_working_role_lease(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "working-role-resume"] => operation.resume_working_ontology(id),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "working-builder-hold",
+            action @ ("request" | "ack" | "expire" | "force" | "resume"),
+        ] => operation.apply_working_builder_hold(id, action),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)
