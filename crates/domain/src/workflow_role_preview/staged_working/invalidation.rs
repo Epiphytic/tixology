@@ -55,7 +55,10 @@ impl Operation<'_> {
         }
         self.check_live_authorization(node, approval)?;
         let context = self.working_authorized_context(node, binding, approval)?;
-        if context["state"] != ACTIVE || !self.working_rework_available(&node.id)? {
+        if context["state"] != ACTIVE
+            || !self.working_rework_available(&node.id)?
+            || self.pinned_working_recovery_proof(approval)?.is_some()
+        {
             return Err(stale());
         }
         let lineage = self.claim_lineage(grant)?;

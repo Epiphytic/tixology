@@ -129,6 +129,7 @@ impl Operation<'_> {
             &approved,
             Some(&authorization),
         )?;
+        self.require_recovered_integrator(node, grant, &authorization)?;
         Ok(lineage)
     }
 

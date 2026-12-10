@@ -23,6 +23,18 @@ DROP TABLE IF EXISTS rdf_mirror_managers;
 DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
 DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 
+-- Remove integrator recovery before its hold, proof and approval ledgers.
+DROP TRIGGER IF EXISTS workflow_working_integrator_resume_event_guard;
+DROP TRIGGER IF EXISTS workflow_working_recovered_integrator_lease_guard;
+DROP TRIGGER IF EXISTS workflow_working_recovered_integrator_claim_guard;
+DROP TRIGGER IF EXISTS workflow_working_recovered_integrator_terminal_guard;
+DROP TRIGGER IF EXISTS workflow_working_pinned_recovery_proof_guard;
+DROP TRIGGER IF EXISTS workflow_working_pinned_recovery_invalidation_guard;
+DROP VIEW IF EXISTS workflow_working_integrator_recovery_exclusions;
+DROP VIEW IF EXISTS workflow_working_integrator_recovery_holds;
+DROP TABLE IF EXISTS workflow_working_integrator_resumes;
+DROP TABLE IF EXISTS workflow_working_integrator_observations;
+
 -- Remove the staged invalidation ledger before its approval and lease targets.
 DROP TRIGGER IF EXISTS workflow_working_integrator_successor_guard;
 DROP VIEW IF EXISTS workflow_working_integrator_predecessors;

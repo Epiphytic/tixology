@@ -2,7 +2,7 @@
 
 Use the preview build values from workflow_lifecycle_first_event. Enable
 working roles, set PYTHONPATH to crates/native/scripts and use a fixture signer.
-Use schema 72 hosts for qualification. Supply schema 71 successor predecessor
+Use current schema hosts for qualification. Supply schema 71 successor predecessor
 paths to test the expired lease upgrade. The approval predecessor paths use
 schema 70. Use --successor-only with schema 71 to reproduce the successor failure.
 """
@@ -17,7 +17,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import sleep, time
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import native, worker
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
@@ -120,7 +120,7 @@ def expired_integration(host, options, state, signer, *, predecessor=None, race_
         assert hint["route"] == claim_route.removeprefix(PROJECT)
         for key in ("grant_id", "expected_sequence", "expected_generation", "authorization_event_id", "approval_digest"):
             assert hint[key] == next_claim[key]
-        check_schema(state, 72)
+        check_schema(state, latest_schema_version())
         fresh = json.loads(successor_raw)
         assert fresh["generation"] == lease["generation"] + 1
         assert fresh["sequence"] == lease["sequence"] + 1
@@ -250,7 +250,7 @@ def historical_integrator(host, options, state, signer, *, predecessor=None):
             send("POST", invalidation_route, blocked, actor=former, status=403)
             assert "route" not in step(send, workflow, "invalidate-integration-head", former)
             raise AssertionError("historical integrator approved the replacement but cannot invalidate it")
-        check_schema(state, 72)
+        check_schema(state, latest_schema_version())
         assert send("GET", workflow) == before
         assert "route" not in step(send, workflow, "claim-integration", 9)
         reject_historical_approval_insert(state, json.loads(approval_receipt), conflicting, patch)

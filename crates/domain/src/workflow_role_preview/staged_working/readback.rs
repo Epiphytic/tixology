@@ -11,6 +11,7 @@ use crate::{
 use super::{
     BUILDER, NS, STAGED_INVALIDATING_ROLE,
     integration::ROLE as INTEGRATOR,
+    integrator_recovery::{HELD as INTEGRATOR_HELD, RESUME as INTEGRATOR_RESUME},
     invalidation::NAME as INVALIDATION,
     resume::{HELD_STAGE, RESUME_NAME},
     reviews::{ReviewWitness, Stage},
@@ -49,6 +50,9 @@ impl Operation<'_> {
             }
             Some("rework-enrollment") if self.working_rework_schema()? => {
                 ("enroll-rework", "attempts/1/enroll")
+            }
+            Some(INTEGRATOR_HELD) if self.working_integrator_recovery_schema()? => {
+                (INTEGRATOR_RESUME, "working-integrator-resume")
             }
             Some(HELD_STAGE) if self.working_ontology_resume_schema()? => {
                 (RESUME_NAME, "working-role-resume")
@@ -116,7 +120,18 @@ impl Operation<'_> {
             if self.add_builder_hold_step(node, &binding, stage, sequence, &name, step)? {
                 continue;
             }
-            if name == RESUME_NAME {
+            if name == INTEGRATOR_RESUME {
+                let Some(witness) =
+                    self.working_integrator_resume_hint(node, &binding, sequence)?
+                else {
+                    step["unavailable"] =
+                        json!("current_observation_and_independent_hold_controller_required");
+                    continue;
+                };
+                step.as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .extend(witness);
+            } else if name == RESUME_NAME {
                 let Some(witness) = self.working_resume_step_witness(node, &binding, sequence)?
                 else {
                     step["unavailable"] = json!("independent_hold_controller_required");
