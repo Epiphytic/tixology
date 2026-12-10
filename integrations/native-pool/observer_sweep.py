@@ -1,6 +1,7 @@
 """Read bounded, independently classified signed ticket observations."""
 
 from bisect import bisect_left
+import re
 import subprocess
 import time
 
@@ -13,6 +14,42 @@ READ_OUTAGE_REASONS = {operation: f"signed_{operation}_read_outage"
 READS_DEGRADED = "signed_ticket_reads_degraded"
 SWEEP_DEFERRED = "sweep_budget"
 TASK_STATES = {"open", "claimed", "completed", "awaiting_review", "reviewing", "held", "accepted"}
+DETACHED_RESERVATION = "detached-reassignment-reservation.json"
+DETACHED_UNRESOLVED = "detached_reassignment_reservation_unresolved"
+
+
+def detached_reservation(slot):
+    """Return fence evidence without following or reading the marker."""
+    try:
+        (slot / DETACHED_RESERVATION).lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        pass
+    return {"state": "unknown", "detached_reservation": DETACHED_RESERVATION}
+
+
+def observe_roster_slots(pool, guardian, candidates, *, numbers, reservations_only=False):
+    from slot_capacity import observe_slots
+
+    fenced = {number: row for number in numbers
+              if (row := detached_reservation(pool / f"slot-{number}")) is not None}
+    rows = observe_slots(pool, guardian, candidates, reservations_only=reservations_only,
+                         numbers=[number for number in numbers if number not in fenced])
+    rows.update({f"slot-{number}": row for number, row in fenced.items()})
+    return rows
+
+
+def detached_reservations(pool, roles):
+    """Keep sampled fences and check for new markers before publishing."""
+    evidence = {slot: row["detached_reservation"] for slot, row in roles.items()
+                if row.get("detached_reservation")}
+    for slot in pool.glob("slot-*"):
+        if slot.name not in evidence and re.fullmatch(r"slot-[1-9][0-9]*", slot.name):
+            fence = detached_reservation(slot)
+            if fence is not None:
+                evidence[slot.name] = fence["detached_reservation"]
+    return evidence
 
 
 class ReadFailure(Exception):
