@@ -8,13 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep, time_ns
 
-from rdf_revision_index import project_db
+from rdf_revision_index import project_db, schema_version
 from run import ROOT, native, worker
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate,
     refused_pin, request,
 )
-from workflow_staged_builder_claim import retain_previous_pin
+from workflow_staged_builder_claim import CLAIM_DIGEST, claim_new_package, retain_previous_pin
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
 from workflow_rework_profile import ISSUER, ONTOLOGY, TECHNICAL, grant_request
 from signing import build_signer
@@ -23,8 +23,9 @@ DIGEST = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
 PACKAGE = ROOT / "crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl"
 
 
-def stage_working_package(send, *, allow_pin=False):
-    earlier = retain_previous_pin(send)
+def stage_working_package(send, *, allow_pin=False, previous_pin=None):
+    earlier = retain_previous_pin(send) if previous_pin is None else previous_pin
+    assert send("GET", WORKFLOW) == earlier
     name = "working-role-admission-candidate"
     candidate(send, name)
     body = {"digest": DIGEST, "turtle": PACKAGE.read_text(), "staged_qualification": QUALIFICATION}
@@ -58,8 +59,9 @@ def reject_artifact_notification(host_state):
 
 
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
-                                    expire=False, hints=False, keys=False, rollback_state=None, prepare=None):
-    stage_working_package(send, allow_pin=True)
+                                    expire=False, hints=False, keys=False, rollback_state=None,
+                                    prepare=None, previous_pin=None):
+    stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
     if prepare is not None:
         prepare()
     name = "working-role-admission-candidate"
@@ -245,11 +247,46 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     return state["workflow"]["state"], [event["transition"] for event in state["receipts"]]
 
 
+def record_prior_state(send, state):
+    earlier = retain_previous_pin(send)
+    claim_new_package(send, state, previous_pin=earlier)
+    node = PROJECT + "/tasks/claim-admission-candidate/workflow"
+    pin = send("GET", node, actor=3)
+    assert pin["workflow"]["state"] == BUILD + "in-progress"
+    with closing(sqlite3.connect(project_db(state))) as conn:
+        assert schema_version(conn) == 59
+        lease_event, grant = conn.execute(
+            "SELECT event_id, grant_id FROM workflow_staged_builder_leases "
+            "WHERE task_id = 'claim-admission-candidate' AND generation = 2"
+        ).fetchone()
+    body = {
+        "workflow_digest": CLAIM_DIGEST, "expected_revision": pin["work_revision"],
+        "expected_state": BUILD + "claimed", "expected_sequence": 6,
+        "lease_generation": 2, "lease_event_id": lease_event,
+        "enrollment_grant_id": grant, "idempotency_key": "start-build",
+    }
+    receipt = send("POST", node + "/attempts/1/start", body, actor=3, raw=True)
+    return earlier, node, pin, body, receipt
+
+
+def check_prior_state(send, state, before):
+    earlier, node, pin, body, receipt = before
+    assert send("GET", WORKFLOW) == earlier
+    assert send("GET", node, actor=3) == pin
+    assert send("POST", node + "/attempts/1/start", body, actor=3, raw=True) == receipt
+    with closing(sqlite3.connect(project_db(state))) as conn:
+        assert schema_version(conn) == 60
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    return earlier
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", choices=["native", "workerd", "both"], default="both")
     parser.add_argument("--native-bin", type=Path)
     parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--predecessor-native-bin", type=Path)
+    parser.add_argument("--predecessor-worker-config", type=Path)
     parser.add_argument("--working", action="store_true")
     parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--reclaim", action="store_true")
@@ -262,23 +299,37 @@ def main():
     if args.expire and (args.reclaim or args.renew or args.reviews):
         parser.error("working expiry ends this fixture in unconfirmed hold")
 
-    def exercise(send, state):
+    if (args.predecessor_native_bin or args.predecessor_worker_config) and not args.working:
+        parser.error("predecessor qualification requires --working")
+
+    def exercise(send, state, prior):
+        previous_pin = check_prior_state(send, state, prior) if prior else None
         if args.working or args.reviews or args.reclaim or args.renew or args.expire or args.hints or args.keys or args.rollback:
             return builder_to_independent_dispatch(send, reviews=args.reviews, reclaim=args.reclaim, renew=args.renew, expire=args.expire, hints=args.hints, keys=args.keys,
-                                                   rollback_state=state if args.rollback else None)
+                                                   rollback_state=state if args.rollback else None, previous_pin=previous_pin)
         return stage_working_package(send)
     signer = build_signer()
     results = []
     with TemporaryDirectory(prefix="workflow-staged-working-roles-") as temp:
         root = Path(temp)
         if args.host in ("native", "both"):
-            with native(root / "sqlite", executable=args.native_bin, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer), root / "sqlite"))
-            print("SQLite signed 0.5 staging and pin fence passed")
+            state = root / "sqlite"
+            previous = None
+            if args.predecessor_native_bin:
+                with native(state, executable=args.predecessor_native_bin, workflow_role_preview=True) as origin:
+                    previous = record_prior_state(request(origin, signer), state)
+            with native(state, executable=args.native_bin, workflow_role_preview=True) as origin:
+                results.append(exercise(request(origin, signer), state, previous))
+            print("SQLite signed 0.5 qualification passed")
         if args.host in ("workerd", "both"):
-            with worker(root / "workerd", config=args.worker_config, workflow_role_preview=True) as origin:
-                results.append(exercise(request(origin, signer), root / "workerd"))
-            print("workerd signed 0.5 staging and pin fence passed")
+            state = root / "workerd"
+            previous = None
+            if args.predecessor_worker_config:
+                with worker(state, config=args.predecessor_worker_config, workflow_role_preview=True) as origin:
+                    previous = record_prior_state(request(origin, signer), state)
+            with worker(state, config=args.worker_config, workflow_role_preview=True) as origin:
+                results.append(exercise(request(origin, signer), state, previous))
+            print("workerd signed 0.5 qualification passed")
     if len(results) == 2:
         assert results[0] == results[1]
 
