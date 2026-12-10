@@ -201,7 +201,7 @@ def qualify(open_preview, signer, state, open_default=None, open_predecessor=Non
         assert send("POST", EVENTS, body, actor=2, raw=True) == receipt
         assert send("GET", WORKFLOW, actor=2) == after
     with closing(sqlite3.connect(project_db(state))) as db:
-        assert schema_version(db) == 55
+        assert schema_version(db) == 56
         notes = db.execute(
             """SELECT task_id, workflow_digest, work_revision, transition, from_state, to_state,
                       actor, request_id, event_id, recorded_at FROM workflow_handoff_notifications"""
