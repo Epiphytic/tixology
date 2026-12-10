@@ -433,3 +433,76 @@ fn claim_next_negotiates_linked_live_intake_without_reloading_graph_bytes() {
         "urn:fixture:project-root"
     );
 }
+
+#[test]
+fn linked_default_rechecks_at_most_64_candidates_in_each_source() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        (TASK, format!("/task/{TASK}/")),
+        ("hidden-root", "/task/other/".into()),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({"id":"linked-reader-task","parent_id":"root-task","branch":format!("/task/{TASK}/"),
+               "recipient":CHILD,"actions":["read","claim"],"delegable":false}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({"id":"linked-reader-spec","parent_id":"root-spec","branch":"/spec/repository/",
+               "recipient":CHILD,"actions":["read"],"delegable":false}),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":90}),
+        200,
+    );
+
+    for (hidden, expected_status) in [(63, 200), (64, 429), (128, 429)] {
+        let graph = (0..hidden).map(|row| format!(
+            "<urn:aaa:hidden:{row:04}> <urn:fixture:edge> <urn:tixology:node:alpha:hidden-root> .\n"
+        )).chain(["<urn:zzz:visible> <urn:fixture:label> \"visible\" .".to_owned()])
+            .collect::<String>();
+        publish(
+            &mut host,
+            "/spec/repository/",
+            "default-root-budget",
+            &graph,
+        );
+        let result = host.invoke(CHILD, "POST", LINKED_INTAKE, json!({}), expected_status);
+        if expected_status == 200 {
+            assert_eq!(result["selection"]["root"], "urn:zzz:visible");
+        } else {
+            assert!(result["error"].as_str().unwrap().contains("explicit root"));
+        }
+    }
+
+    let explicit = host.invoke(
+        CHILD,
+        "POST",
+        LINKED_INTAKE,
+        json!({"root":"urn:zzz:visible","depth":0}),
+        200,
+    );
+    assert_eq!(
+        explicit["neighborhood"]["entities"][0]["iri"],
+        "urn:zzz:visible"
+    );
+}
+

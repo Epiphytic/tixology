@@ -429,21 +429,29 @@ impl Operation<'_> {
                 return Ok(iri.clone());
             }
         }
+        let mut limited = false;
         for revision in &sources {
-            if let Some(row) = self
+            let row = self
                 .query(
                     include_str!("rdf_neighborhood_default_root.sql"),
                     &[json!(revision), ranges.clone()],
                 )?
                 .pop()
-            {
-                return row["entity"]
-                    .as_str()
-                    .and_then(|term| term.strip_prefix('<'))
+                .ok_or_else(Failure::internal)?;
+            if let Some(entity) = row["entity"].as_str() {
+                return entity
+                    .strip_prefix('<')
                     .and_then(|term| term.strip_suffix('>'))
                     .map(str::to_owned)
                     .ok_or_else(Failure::internal);
             }
+            limited |= row["limited"] == 1;
+        }
+        if limited {
+            return Err(Failure::new(
+                429,
+                "default linked intake root search reached its limit; supply an explicit root",
+            ));
         }
         Err(if complete {
             not_found()
