@@ -3513,7 +3513,10 @@ tx:useOneStagedMaintainerIndependenceCheck a tx:Decision ;
 
 tx:history tx:includes tx:workflowStagedExpiredIntegratorSuccessorChange .
 
-tx:workflowStagedExpiredIntegratorSuccessorChange a tx:Change ;
+tx:workflowStagedExpiredIntegratorSuccessorChange a tx:PullRequest ;
+    tx:number 240 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/240> ;
     rdfs:label "Allow an independent staged integrator successor after lease expiry" ;
     rdfs:comment "The pending change uses product revision 18a20904911cbff796bd96b8cd8044e504e7d006 on base 13b708a28ae2887ae5d730361796c1f88880b9c4, the PR 237 merge. This entry also records the edits to both repository ontology graphs.",
         "Schema 72 adds a host transition from integrating to integrating. The host checks the latest unretired claim, its effective expiry, and the exact current approval. The transition keeps the approved artifact, target, work revision and package digest. The successor uses a different holder and designated grant. The host checks grant lineage and gives the successor the next sequence and generation.",
