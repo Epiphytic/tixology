@@ -175,6 +175,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0057_rdf_committed_proofs.sql"),
     include_str!("../../../migrations/0058_workflow_staged_role_ledger.sql"),
     include_str!("../../../migrations/0059_rdf_neighborhood_adjacency.sql"),
+    include_str!("../../../migrations/0060_workflow_staged_working_roles.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -512,7 +513,12 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         (
             "POST",
-            ["tasks", _, "workflow", "leases" | "review-leases"]
+            [
+                "tasks",
+                _,
+                "workflow",
+                "leases" | "review-leases" | "lease-renewals" | "working-role-expiry",
+            ]
             | [
                 "tasks",
                 _,
@@ -913,6 +919,10 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "leases"] => operation.claim_preview_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "lease-renewals"] => operation.renew_working_role_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "working-role-expiry"] => operation.expire_working_role_lease(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)

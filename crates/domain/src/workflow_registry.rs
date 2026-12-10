@@ -15,8 +15,14 @@ pub(super) const LIFECYCLE_PHASE_DIGEST: &str =
 pub(super) const LIFECYCLE_CLAIM_DIGEST: &str =
     "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
 
+pub(super) const LIFECYCLE_WORKING_DIGEST: &str =
+    "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
+
 pub(super) fn staged_lifecycle_digest(digest: &str) -> bool {
-    matches!(digest, LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST)
+    matches!(
+        digest,
+        LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST | LIFECYCLE_WORKING_DIGEST
+    )
 }
 
 const SUGGESTION_INTAKE: &str =

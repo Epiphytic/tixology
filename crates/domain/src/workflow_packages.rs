@@ -558,6 +558,10 @@ impl Operation<'_> {
                     })
                     .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
+            #[cfg(feature = "workflow-role-preview")]
+            if lifecycle && digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
+                self.add_working_step_readback(&node, revision, state, &mut result["steps"])?;
+            }
             result["receipts"] = json!(self.workflow_receipts(id)?);
             #[cfg(feature = "workflow-role-preview")]
             if let Some(claim) = builder_claim {

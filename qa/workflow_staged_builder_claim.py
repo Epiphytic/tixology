@@ -63,7 +63,7 @@ def reject_claim_notification(state):
             conn.executescript("DROP TRIGGER reject_staged_claim_notification;")
 
 
-def claim_new_package(send, state, *, previous_pin=None):
+def claim_new_package(send, state, *, previous_pin=None, expected_schema=None):
     stage_claim_package(send, expect_refused=False, seeded=previous_pin is not None)
     node = PROJECT + "/tasks/claim-admission-candidate"
     workflow = node + "/workflow"
@@ -180,7 +180,7 @@ def claim_new_package(send, state, *, previous_pin=None):
     if previous_pin is not None:
         assert send("GET", WORKFLOW, actor=3) == previous_pin
     with closing(sqlite3.connect(project_db(state))) as conn:
-        assert schema_version(conn) == latest_schema_version()
+        assert schema_version(conn) == (latest_schema_version() if expected_schema is None else expected_schema)
         assert conn.execute(
             "SELECT generation FROM workflow_staged_builder_leases ORDER BY generation"
         ).fetchall() == [(1,), (2,)]

@@ -179,6 +179,9 @@ impl Operation<'_> {
                 "invalid workflow build start sequence",
             ));
         }
+        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
+            return self.start_working_builder(&node, attempt, &input);
+        }
         if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
             return self.start_staged_builder(&node, attempt, &input);
         }
@@ -295,7 +298,7 @@ impl Operation<'_> {
             .transpose()
     }
 
-    fn restricted_dispatch_grant(&self, grant: &Grant) -> Result<bool, Failure> {
+    pub(super) fn restricted_dispatch_grant(&self, grant: &Grant) -> Result<bool, Failure> {
         Ok(!self
             .query(
                 "SELECT 1 AS other_role FROM workflow_review_authority WHERE grant_id = ?1
@@ -333,6 +336,12 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let attempt = attempt_number(segment)?;
+        if self
+            .workflow_pin(id)?
+            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+        {
+            return self.dispatch_working_artifact(&node, attempt, &self.parse()?);
+        }
         let input: ArtifactDispatch = self.parse()?;
         if !valid_sha256(&input.artifact_sha256) || input.artifact_event_id.is_empty() {
             return Err(Failure::bad_request("invalid workflow artifact evidence"));

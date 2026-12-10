@@ -22,6 +22,7 @@ mod build_dispatch;
 mod builder_ready;
 mod builder_wake;
 mod staged_claim;
+mod staged_working;
 pub(super) use staged_claim::{
     CLAIM_TRANSITION as STAGED_CLAIM_TRANSITION, EXPIRY_TRANSITION as STAGED_EXPIRY_TRANSITION,
 };
@@ -487,6 +488,9 @@ impl Operation<'_> {
         {
             return Err(Failure::bad_request("invalid builder lease request"));
         }
+        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
+            return self.claim_working_builder(&node, &input);
+        }
         if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
             return self.claim_staged_builder(&node, &input);
         }
@@ -574,6 +578,12 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let attempt = attempt_number(segment)?;
+        if self
+            .workflow_pin(id)?
+            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+        {
+            return self.submit_working_artifact(&node, attempt, &self.parse()?);
+        }
         let input: AttemptSubmit = self.parse()?;
         if input.lease_generation <= 0
             || input.role != BUILDER
@@ -1005,6 +1015,24 @@ impl Operation<'_> {
         let attempt = attempt_number(segment)?;
         if !valid_sha256(sha) {
             return Err(not_found());
+        }
+        if self
+            .workflow_pin(id)?
+            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+        {
+            if attempt != 1 {
+                return Err(not_found());
+            }
+            return self.query(
+                "SELECT a.task_id, 1 AS attempt, a.event_id, a.sha256, a.base, a.head, a.bytes, a.patch,
+                        e.digest AS workflow_digest, e.work_revision
+                 FROM workflow_working_artifacts a JOIN workflow_working_role_events e
+                   ON e.task_id = a.task_id AND e.event_id = a.event_id AND e.artifact_event_id = a.event_id
+                 JOIN task_workflow_pins p ON p.task_id = e.task_id AND p.digest = e.digest
+                 WHERE a.task_id = ?1 AND a.sha256 = ?2 AND e.transition = ?3
+                 ORDER BY e.sequence DESC LIMIT 1",
+                &[json!(id), json!(sha), json!(SUBMIT_TRANSITION)],
+            )?.pop().ok_or_else(not_found);
         }
         let digest = self.preview_pin_digest(id)?.ok_or_else(not_found)?;
         self.query(
