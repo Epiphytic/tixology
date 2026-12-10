@@ -373,7 +373,8 @@ tx:detachedReleaseReceiptByClaim a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0052_detached_review_claim_receipts.sql> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/detached_release_upgrade.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a539d2b390d1c2c6a8ac7f98193b66de9be3ca23/crates/native/src/store.rs#L775>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/detached_release_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:detachedReviewRoleEnrollment a tx:Capability ;
@@ -989,7 +990,8 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         "After a detached changes_requested decision, a new authorized lease can give the current builder the exact reviewed artifact identity and the instructions that the reviewer designated for the builder.",
         "An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.",
         "Before release, the supervisor compares earlier retained bindings with the current binding if the claim ID is the same. Each field must match. A difference stops release and keeps the retained journal. After service acknowledgement, the supervisor moves earlier acknowledged journals for the same claim to private archives.",
-        "For a supported ordinary claim, the supervised launcher requires detached-review-v1 from both the local CLI capability command and signed service discovery. The local command works without project resolution, a signer or network access. The worker can prepare review with an exact artifact head or prepare a hold with a named successor and evidence. Under this capability, review-ready prepares a release for the supervisor. Preparation stores a stable operation ID under the private bound generation and work revision. A CLI or service without the capability retains the established claim review path.",
+        "The local tix turn-update --capabilities command writes a JSON object to standard output. Its protocols array contains detached-review-v1 followed by attended-detached-recovery-v1. The command works without project resolution, signer credentials or network access. It does not read or write the local configuration or state.",
+        "For a supported ordinary claim, the supervised launcher requires detached-review-v1 from both the local CLI capability command and signed service discovery. The worker can prepare review with an exact artifact head or prepare a hold with a named successor and evidence. Under this capability, review-ready prepares a release for the supervisor. Preparation stores a stable operation ID under the private bound generation and work revision. A CLI or service without the capability retains the established claim review path.",
         "For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.",
         "A stopped host with a retained receipt and a current ordinary lease can use the attended recovery procedure. It requires exact artifact evidence and a separate signed recovery approval. The original managed signer submits for detached review.",
         "The supervisor requires a clean host exit, acknowledged informational Stop, and durable enqueue and acknowledged delivery of final activity before arming the stored release. A final file write that fails transiently gets one retry of the deferred batch. Failed final enqueue or abnormal collector termination leaves the handoff unarmed. Durably recorded and delivered coverage gaps account for unavailable observation. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer replays the exact armed operation through the CLI so successful acknowledgement also retires the old local lease custody. A matching signed receipt readback can authorize another exact replay. If release conflicts, the exact receipt is absent, and fresh signed task and role status exclude the original generation and effect, the launcher quarantines the original local evidence and stops that invocation. Ambiguous failures remain armed. If the restarted CLI lacks the transport capability, the launcher preserves the armed operation, sends no release and stops before dispatch." ;
@@ -1004,6 +1006,7 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         tx:detachedReleaseReceiptByClaim,
         tx:detachedReviewFeedbackIntake,
         tx:detachedReviewRoleEnrollment,
+        tx:historicalDetachedReleaseMigrationFixtureChange,
         tx:interruptedWorkerSupervisionRecoveryChange,
         tx:legacyChangesRequestedDetachedHoldChange,
         tx:linkedWorktreeHandoffCheckpoint,
@@ -1018,6 +1021,7 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         tx:slot1EvidenceOnlyExitQualification,
         tx:supervisedWorkerLoop ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2f917801d83c35c93ce0a5ac957c4456cd8efc47/crates/cli/src/main.rs#L1560>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
@@ -1034,7 +1038,7 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1680>,
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1691>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_capabilities.rs>,
+        <https://github.com/Epiphytic/tixology/pull/238/files>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py#L1113>,

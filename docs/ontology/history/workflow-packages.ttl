@@ -3515,7 +3515,9 @@ tx:history tx:includes tx:workflowStagedExpiredIntegratorSuccessorChange .
 
 tx:workflowStagedExpiredIntegratorSuccessorChange a tx:PullRequest ;
     tx:number 240 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:6bf86f314e5230b2852dc2ca920461397ef69c8a ;
+    tx:mergedAt "2026-12-10T10:52:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/240> ;
     rdfs:label "Allow an independent staged integrator successor after lease expiry" ;
     rdfs:comment "The pending change uses product revision 18a20904911cbff796bd96b8cd8044e504e7d006 on base 13b708a28ae2887ae5d730361796c1f88880b9c4, the PR 237 merge. This entry also records the edits to both repository ontology graphs.",

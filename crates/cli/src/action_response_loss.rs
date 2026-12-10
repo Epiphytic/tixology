@@ -140,7 +140,7 @@ impl Armed {
                     })
                     && row.as_object().is_some_and(|object| object.len() == 2)
             })
-            || !receipt.as_object().is_some_and(|object| object.len() == 1)
+            || receipt.as_object().is_none_or(|object| object.len() != 1)
         {
             return Err(failure("action response does not identify the selected batch").into());
         }
