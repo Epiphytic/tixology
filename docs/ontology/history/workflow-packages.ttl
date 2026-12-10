@@ -2961,7 +2961,9 @@ tx:history tx:includes tx:workflowLifecycleBuilderClaimPreviewChange .
 
 tx:workflowLifecycleBuilderClaimPreviewChange a tx:PullRequest ;
     tx:number 182 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:93c76b70afb7c0fa9e3bb9ac70d67b53e4c96b77 ;
+    tx:mergedAt "2026-12-10T01:00:21Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/182> ;
     rdfs:label "feat(workflow): stage the versioned builder claim preview" ;
     rdfs:comment "Add the automatic expiry transition to a new predetermined-tree package version. Preserve the reviewed 0.3.0-preview bytes and existing pins. Add only the exact-source entry to the staged admission catalog. Runtime claim and expiry dispatch require subsequent host integration." ;
