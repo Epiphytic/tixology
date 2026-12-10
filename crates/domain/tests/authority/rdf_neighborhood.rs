@@ -1165,6 +1165,15 @@ fn signed_rdf_retrieval_filters_private_citations_before_paging() {
         neighbors["items"][0]["object"],
         "<urn:engineering:citation>"
     );
+    assert_eq!(neighbors["items"][0]["target"], "urn:engineering:citation");
+    let incoming = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-retrieval/follow",
+        json!({"iri":"urn:engineering:citation","direction":"incoming","page_size":1}),
+        200,
+    );
+    assert_eq!(incoming["items"][0]["target"], "urn:decision");
     let explain = json!({"subject":"urn:decision","predicate":"urn:status",
         "object":"\"Approved\"","citation_predicates":["urn:cites"],"page_size":1});
     let first = host.invoke(
@@ -1190,6 +1199,7 @@ fn signed_rdf_retrieval_filters_private_citations_before_paging() {
     );
     assert_eq!(last["items"][0]["kind"], "citation");
     assert_eq!(last["items"][0]["object"], "<urn:engineering:citation>");
+    assert_eq!(last["items"][0]["target"], "urn:engineering:citation");
     assert!(last["cursor"].is_null());
 
     host.invoke(
@@ -1235,4 +1245,39 @@ fn signed_rdf_retrieval_filters_private_citations_before_paging() {
         200,
     );
     host.invoke(CHILD, "POST", "/imports/rdf-retrieval/explain", next, 409);
+}
+
+#[test]
+fn signed_rdf_retrieval_explains_the_term_returned_by_follow() {
+    let mut host = Host::new();
+    host.bootstrap();
+    import(
+        &mut host,
+        "lexical",
+        r#"<urn:decision> <urn:label> "Memo\u0085\"approved\""@en ."#,
+    );
+    let found = host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-retrieval/find",
+        json!({"query":"\"APPROVED\"","page_size":1}),
+        200,
+    );
+    assert_eq!(found["items"][0]["iri"], "urn:decision");
+    let follow = host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-retrieval/follow",
+        json!({"iri":"urn:decision","direction":"outgoing","page_size":1}),
+        200,
+    );
+    let object = &follow["items"][0]["object"];
+    let explained = host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-retrieval/explain",
+        json!({"subject":"urn:decision","predicate":"urn:label","object":object,"page_size":1}),
+        200,
+    );
+    assert_eq!(explained["items"], follow["items"]);
 }

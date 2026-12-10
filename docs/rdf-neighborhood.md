@@ -85,16 +85,21 @@ Use `--direction incoming` to follow statements that have the IRI as their
 object. The default direction is outgoing. Omit `--predicate` to include all
 predicates. The result includes the RDF subject, predicate and object of each
 statement. The subject and object use N-Triples terms. The predicate uses an
-IRI without angle brackets.
+IRI without angle brackets. The `target` field gives the linked IRI without
+angle brackets. It gives the object for outgoing links and the subject for
+incoming links. A literal or blank-node target has a null `target` field.
+Query text, each IRI argument and the explain object can use up to 4,096
+UTF-8 bytes each.
 
 Explain accepts a named subject and an IRI predicate. Supply the object as an
 N-Triples IRI or literal. Explain returns one assertion row for each readable
 source that asserts the statement. Citation rows share its subject and exact
-source version. Repeat `--citation-predicate` to select the predicates that
-link the subject to evidence. The defaults are
+source version. Supply up to 16 `--citation-predicate` arguments to select
+the predicates that link the subject to evidence. The defaults are
 `http://www.w3.org/ns/prov#wasDerivedFrom` and
-`urn:tixology:repo:evidence`. Follow the citation object to read further RDF
-statements about the evidence. Tix makes no requests to citation targets.
+`urn:tixology:repo:evidence`. Use a citation row's `target` with `rdf-follow`
+to read statements about the evidence in any readable source. Tix makes no
+requests to citation targets.
 
 Find, follow and explain each return `items`, `cursor`, `complete` and
 `truncated`. Use `--page-size` to set the page size from 1 to 64. If a

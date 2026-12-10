@@ -54,17 +54,9 @@ fn object_term(value: &str) -> Result<String, Failure> {
     if matches!(object, Term::BlankNode(_)) {
         return Err(invalid());
     }
-    let triple = oxrdf::Triple::new(
-        NamedNodeRef::new_unchecked("urn:subject"),
-        NamedNodeRef::new_unchecked("urn:predicate"),
-        object,
-    );
-    let canonical = tixology::rdf::encode_v1_statement(&triple, |_, _| Err(invalid()))?;
-    canonical
-        .strip_prefix("<urn:subject> <urn:predicate> ")
-        .and_then(|line| line.strip_suffix(" .\n"))
-        .map(str::to_owned)
-        .ok_or_else(invalid)
+    // Match the persisted assertion term. The v1 transfer codec can use a
+    // different, equivalent escape sequence for the same literal.
+    Ok(object.to_string())
 }
 
 const EXACT_SUBJECT: &str = "a.subject=?3";
@@ -186,14 +178,19 @@ fn predicate_value(value: &str) -> Result<&str, Failure> {
     Ok(value)
 }
 
+fn named_iri(term: &Value) -> Option<&str> {
+    term.as_str()?.strip_prefix('<')?.strip_suffix('>')
+}
+
 fn assertions(kind: usize, subject: &str, predicate: &str, object: &str, filter: &str) -> String {
     format!(
         "SELECT {kind} AS kind, r.destination, r.source, r.version,
                 {subject} AS subject, {predicate} AS predicate, {object} AS object
-         FROM json_each(?1) AS selected
-         CROSS JOIN rdf_index_revisions AS r ON r.id=selected.value
-         CROSS JOIN rdf_assertions AS a ON a.revision=r.id
-         WHERE ({filter}) AND a.neighborhood_partition IN visible_partitions"
+         FROM visible_partitions AS visible
+         CROSS JOIN rdf_index_revisions AS r ON r.id=visible.revision
+         CROSS JOIN rdf_assertions AS a ON a.revision=visible.revision
+             AND a.neighborhood_partition=visible.id
+         WHERE {filter}"
     )
 }
 
@@ -212,6 +209,13 @@ impl Operation<'_> {
         }
         let mut selection: Selection = serde_json::from_value(body).map_err(|_| invalid())?;
         let (arms, bindings) = selection.select()?;
+        let target_field = match &selection {
+            Selection::Follow {
+                direction: Direction::Incoming,
+                ..
+            } => "subject",
+            _ => "object",
+        };
         let query_key = stable_key(&("rdf-retrieval-v1", selection, page.page_size))?;
         let scope_key = self.neighborhood_scope_key()?;
         let current = read_ranges(self.read_branches()?)?;
@@ -236,16 +240,13 @@ impl Operation<'_> {
             (sources, current, complete, 0)
         };
 
-        let (mut items, truncated) = self.retrieval_items(&arms, bindings, &sources, &ranges)?;
+        let (mut items, truncated) =
+            self.retrieval_items(&arms, bindings, &sources, &ranges, target_field)?;
         for item in &mut items {
             let fields = item.as_object_mut().ok_or_else(Failure::internal)?;
             if action == "find" {
                 let term = fields.remove("subject").ok_or_else(Failure::internal)?;
-                let name = term
-                    .as_str()
-                    .and_then(|term| term.strip_prefix('<'))
-                    .and_then(|term| term.strip_suffix('>'))
-                    .ok_or_else(Failure::internal)?;
+                let name = named_iri(&term).ok_or_else(Failure::internal)?;
                 fields.insert("iri".into(), json!(name));
                 for key in ["kind", "predicate", "object"] {
                     fields.remove(key);
@@ -256,7 +257,9 @@ impl Operation<'_> {
                 } else {
                     "citation"
                 };
+                let target = json!(named_iri(&fields[target_field]));
                 fields.insert("kind".into(), json!(kind));
+                fields.insert("target".into(), target);
             }
         }
         let checksum = stable_key(&(&items, truncated))?;
@@ -288,13 +291,14 @@ impl Operation<'_> {
         [root, predicate, object, citation_predicates]: [Value; 4],
         sources: &[String],
         ranges: &ReadRanges,
+        target_field: &str,
     ) -> Result<(Vec<Value>, bool), Failure> {
         let sort = "kind,destination,source,version,subject,predicate,object";
         // Filter scope before ordering and taking either visible result limit.
         // Only send a size sentinel if the next row exceeds the byte budget.
         let sql = format!(
             "WITH visible_partitions AS MATERIALIZED (
-                SELECT p.id
+                SELECT p.id,p.revision
                 FROM json_each(?1) AS selected
                 CROSS JOIN rdf_neighborhood_partitions AS p ON p.revision=selected.value
                 WHERE p.required_count=(
@@ -307,9 +311,10 @@ impl Operation<'_> {
                 )
              ), exact AS (
                 SELECT a.revision
-                FROM json_each(?1) AS selected
-                CROSS JOIN rdf_assertions AS a ON a.revision=selected.value
-                WHERE {EXACT_ASSERTION} AND a.neighborhood_partition IN visible_partitions
+                FROM visible_partitions AS visible
+                CROSS JOIN rdf_assertions AS a ON a.revision=visible.revision
+                    AND a.neighborhood_partition=visible.id
+                WHERE {EXACT_ASSERTION}
              ), candidates AS (
                 SELECT kind,destination,source,version,subject,predicate,object
                 FROM ({arms})
@@ -320,7 +325,10 @@ impl Operation<'_> {
                   row_number() OVER ordered AS row_number,
                   sum(length(CAST(destination AS BLOB))+length(CAST(source AS BLOB))+
                       length(CAST(subject AS BLOB))+length(CAST(predicate AS BLOB))+
-                      length(CAST(object AS BLOB))+128) OVER ordered AS bytes
+                      length(CAST(object AS BLOB))+
+                      CASE WHEN substr({target_field},1,1)='<'
+                      THEN length(CAST({target_field} AS BLOB))-2 ELSE 0 END + 128
+                  ) OVER ordered AS bytes
                 FROM candidates
                 WINDOW ordered AS (ORDER BY {sort} ROWS UNBOUNDED PRECEDING)
              )

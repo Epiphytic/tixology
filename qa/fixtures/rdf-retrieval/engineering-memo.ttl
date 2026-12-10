@@ -1,0 +1,4 @@
+@prefix company: <urn:company:> .
+
+<urn:engineering:memo> company:label "Engineering approval memo" ;
+    company:cites company:decision .
