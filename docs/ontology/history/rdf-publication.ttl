@@ -12,7 +12,7 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
     tx:mergedAt "2026-12-10T05:56:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/204> ;
     rdfs:label "test(rdf): qualify modular ontology round-trips across hosts" ;
-    rdfs:comment "Draft PR 204 adds local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
+    rdfs:comment "PR 204 added local E1 tests for repository graph replay, linked module checksums and pinned Geas replay. The test revision c2c2c1c9666fd152cfce69b25b5db53601e73801 starts at the PR 203 merge d58f004c73ecce50e373778a50ee70758c10e506.",
         "The signed D2 prerequisite and signed E1 closeout are pending." ;
     tx:affects tx:committedRdfSourceChecksum,
         tx:geasProjectionQualification,
@@ -24,15 +24,19 @@ tx:rdfPublicationE1Change a tx:PullRequest ;
         tx:repositoryOntologySyncClient ;
     tx:evidence commit:d58f004c73ecce50e373778a50ee70758c10e506,
         commit:c2c2c1c9666fd152cfce69b25b5db53601e73801,
+        commit:3c328c548905dd014ae8f049c021121a00c461ad,
+        commit:435b5a096b743ccfec17ec55ef43ff94c50129e9,
         <https://github.com/Epiphytic/tixology/blob/d58f004c73ecce50e373778a50ee70758c10e506/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#e-qualify-on-both-hosts-and-roll-out>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2120> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2120>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e1/turns?after=2231> ;
     tx:follows tx:linkedOntologyIntakeChange,
         tx:rdfMirrorDeliveryChange,
         tx:repositoryOntologySyncClientChange ;
     tx:verification "Native SQLite and local workerd replayed the repository specification and history at their respective destinations. Exact and reordered equivalent inputs gave skipped receipts and kept source version 1. Changed content gave HTTP 409. The exported graphs matched the inputs.",
         "In a two-file fixture, reformatting one file changed its file SHA-256. Moving statements between modules changed both file hashes. Each operation changed the manifest SHA-256. Both kept the semantic SHA-256, committed transport SHA-256 and depth-two traversal. An edge edit changed the semantic and transport SHA-256 values, advanced the retained source from version 1 to version 2 and changed the depth-two target on both hosts. Signed fixture exports matched the expected six triples at every stage.",
         "Each host ran 12 instrumented sync actions. Each action sent GET /imports/rdf-stage and POST /imports/rdf-stage/checksum. The 24 requests per host transferred zero full graphs. An unchanged pull failed the request check when the negative control added one signed export with a 381-byte response.",
-        "Each host passed 344 signed Geas cases. Compact and reordered equivalent inputs kept the original source graph. Changed input gave HTTP 409. Both hosts returned the same 82,696-byte export with SHA-256 a5e3c108c4c95716cfd2affb089c51b896d92f75c4cd70c2e0f4f934d9821da1." ;
+        "Each host passed 344 signed Geas cases. Compact and reordered equivalent inputs kept the original source graph. Changed input gave HTTP 409. Both hosts returned the same 82,696-byte export with SHA-256 a5e3c108c4c95716cfd2affb089c51b896d92f75c4cd70c2e0f4f934d9821da1.",
+        "Signed turn 2232 records the merge milestone. The reviewed head 3c328c548905dd014ae8f049c021121a00c461ad and the merge commit have the same Git tree." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/geas_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/tests/imports.rs> ;
@@ -1192,6 +1196,51 @@ tx:rdfMirrorStatusReadOnlyChange a tx:PullRequest ;
         "Both hosts returned HTTP 401 for read-only Bearer requests to POST /imports/rdf-mirror/retry and POST /imports/rdf-mirror/bind. Both also returned HTTP 401 for POST requests to /imports/rdf-mirror/status/retry, /imports/rdf-mirror/status-retry, /imports/rdf-mirror/status/ and /imports/rdf-mirror/status?unexpected=1.",
         "The Bearer regression qualification applies to disposable local hosts. A dev deployment and live Durable Object route propagation are outside its scope." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
+
+tx:history tx:includes tx:rdfPublicationE2Change .
+
+tx:rdfPublicationE2Change a tx:PullRequest ;
+    tx:number 213 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/213> ;
+    rdfs:label "test(rdf): profile staged publication and traversal bounds" ;
+    rdfs:comment "Draft PR 213 adds a signed local RDF profile for native SQLite and local workerd. The profiler and report are at 3a3baa5d0d7a88c2e9832cdc91c0c3125325973d. The run built the native server, signer and Worker from ff1fa0e206e035ac9b864ddc16fb06deefdb42e9. The product build inputs match the draft base, PR 212 merge ee8537f25838993f745a7094dd010823bfc7699f. The ontology inputs came from the PR 208 merge, 00a55183b1c67a6281d43f2650937a1d7026a3ba.",
+        "Each fixture used one warm-up and three timed repetitions on macOS 26.6 arm64. The timer ran from after signing through the full response. After each successful publication, the profiler checked the stored destination, source and version. A staged payload reference identifies the archive commit path. Without that reference, a ready assertion revision identifies the indexed commit path. The profiler recorded the warm-up mode and the timed modes in order. It grouped all timed requests for each publication by workload, host and commit mode. The mixed-mode test checks these groups and the exclusion of the warm-up from the timings.",
+        "This profile is an E2 milestone. Integration still requires the signed E1 and D2 gates. The PR 204 and PR 200 merges are local qualification milestones. E2 stays open. The checks at and just above the byte, part, work, retention and staging limits also stay open." ;
+    tx:affects tx:rdfImports,
+        tx:rdfNeighborhood,
+        tx:rdfPublicationProfile,
+        tx:repositoryOntologies,
+        tx:resumableRdfPublication,
+        tx:stagedRdfValidation ;
+    tx:evidence commit:00a55183b1c67a6281d43f2650937a1d7026a3ba,
+        commit:07221ee0107a188ca76e854c61a635605e9b0605,
+        commit:3a3baa5d0d7a88c2e9832cdc91c0c3125325973d,
+        commit:68695fd6e27da1409a8cd9b254e898605f515594,
+        commit:ee8537f25838993f745a7094dd010823bfc7699f,
+        commit:ff1fa0e206e035ac9b864ddc16fb06deefdb42e9,
+        <https://github.com/Epiphytic/tixology/blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-e2> ;
+    tx:follows tx:linkedOntologyIntakeChange,
+        tx:rdfMirrorStatusReadOnlyChange,
+        tx:rdfPublicationE1Change ;
+    tx:verification "Both hosts indexed 1,000 and 8,192 named assertions. The 8,192-assertion input used 32 parts. Manifests for 8,193, 10,000 and 100,000 assertions returned HTTP 413 at commit with zero parts sent. After abort, the source version was 0. The 8,193-assertion manifest used 33 parts and stayed within the part and byte publication limits. The 100,000-assertion manifest also exceeded the publication part limit. Transfer of these larger inputs is unverified. Both hosts archived the 5,244-assertion specification closure and used both publication modes for the 60-assertion vocabulary closure. The 11,906-assertion history closure exceeded the publication limit. Both hosts published all 14 history files separately and checked every part.",
+        "The advertised publication limits were 8,192 statements, 64 parts and 2 MiB. The part limits were 256 statements and 48 KiB. The begin body limit was 64 KiB. The manifest bound for a minimum-size begin envelope was 817 parts. The staging limits were 64 MiB per transfer and 256 MiB per project, with four open uploads per principal and sixteen per project.",
+        "Both hosts recovered the same upload ID and missing parts after restart with one part stored. They completed version 1, returned the same receipt on repeated commit and returned every part byte for byte. Both accepted the connected 256-node graph with 2,048 assertions. They transferred nine parts for the 257-node graph and returned HTTP 400 during validation. Both accepted the 4,096-edge hidden partition. Its 4,097-edge counterpart returned HTTP 413 on the final part.",
+        "On the direct neighborhood route, a separate scoped reader saw the same 34 entities in pages of 16, 16 and 2 at depth two on both hosts. The pages matched before and after adding the indexed hidden partition to the same destination. The continuation decisions also matched. Separate signed hash-only requests matched the final page SHA-256 1478ffc524afb4617f02c8482e0e23e6abcb953fb0ea96e3be5165147cfef7eb. Depth three returned HTTP 400.",
+        "The mode sequences start with the warm-up, followed by timed samples 1 through 3. Both hosts used archive, archive, archive, archive for the specification closure. For the vocabulary closure, SQLite used indexed, indexed, indexed, archive. Workerd used indexed, archive, indexed, indexed. For workflow-packages.ttl, SQLite used indexed, indexed, indexed, archive. Workerd used indexed, indexed, archive, archive. For workflows.ttl, SQLite used indexed, archive, archive, indexed. Workerd used archive, archive, archive, archive. The other 12 history files used indexed mode on both hosts for all timed samples. Every archive publication had readable parts.",
+        "For the indexed 8,192-assertion workload on SQLite, p50 and p95 were 60.373 and 160.104 ms for part upload, 36.235 and 109.722 ms for advance, 84.265 and 102.134 ms for commit, and 9.485 and 114.389 ms for part read. The corresponding workerd pairs were 17.312 and 86.525 ms, 7.551 and 9.612 ms, 8.495 and 8.528 ms, and 5.151 and 9.671 ms. Each host timed 96 part uploads, 102 advances, three commits and 96 part reads.",
+        "For the archived specification closure, commit p50 and p95 were 11.856 and 13.153 ms on SQLite and 8.351 and 9.263 ms on workerd, with three samples per host. For the indexed vocabulary closure, they were 28.257 and 33.807 ms on SQLite and 7.865 and 8.855 ms on workerd, with two samples per host. For the archived vocabulary closure, the single result was 22.458 ms on SQLite and 7.628 ms on workerd.",
+        "For workflow-packages.ttl, SQLite timed two indexed commits and one archive commit. Workerd timed one indexed commit and two archive commits. For workflows.ttl, the cross-host comparison can use only archive mode, with two SQLite samples and three workerd samples. Compare the same workload, mode and request.",
+        "With the hidden partition, SQLite p50 and p95 were 10.738 and 10.893 ms for the first page, 10.333 and 11.042 ms for continuation, and 10.393 and 10.414 ms for a hash-only request. The corresponding workerd pairs were 9.137 and 9.519 ms, 9.666 and 12.398 ms, and 10.012 and 14.058 ms. Each host timed three first pages, six continuations and three hash-only requests. Native server RSS stayed at 25,296 KiB and its process CPU increased by 0.15 seconds. Workerd RSS went from 509,584 to 523,456 KiB and its process CPU increased by 0.16 seconds.",
+        "For the 8,192-assertion workload, native server RSS was 21,856 KiB before and 22,816 KiB after. Workerd RSS was 418,208 KiB before and 521,776 KiB after. The measured CPU changes were 6.36 seconds for the native server and 4.36 seconds for workerd. These intervals include warm-up and background activity. Peak RSS and per-invocation Worker CPU are unverified.",
+        "The three Worker modules measured 1,482,822 gzip bytes in the current run. The earlier run at 00a55183b1c67a6281d43f2650937a1d7026a3ba measured 1,481,503 bytes. The baseline before PR 198 at d279ba08e59f022cd25603305227498eb68438d7 measured 1,420,224 bytes. The increase of 61,279 bytes or 4.31 percent applies to the earlier run and the pre-PR 198 baseline. It includes all Worker changes between those two revisions.",
+        "The SQLite and workerd publication stores each had 77 publication records. SQLite had 69 indexed and eight archive publications. Workerd had 66 indexed and eleven archive publications. These totals include warm-ups. SQLite had 69 ready revisions, 90,469 assertions in ready revisions and 152,473,600 SQLite page bytes. Workerd had 66 ready revisions, 87,174 assertions in ready revisions and 172,199,936 SQLite page bytes. Each separate fan-out store had five indexed publications, five ready revisions and 16,450 assertions in ready revisions. The respective fan-out sizes were 45,359,104 and 47,247,360 SQLite page bytes.",
+        "Python SQLite 3.50.4 reported the degree primary key and the covering forward assertion index on both fan-out databases. The partition query also used the keys for the partition, requirements and nodes. These query plans identify the access paths. Actual traversal row reads and final commit row writes remain unmeasured. The requirement for bounded final commit writes independent of graph size stays open." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3a3baa5d0d7a88c2e9832cdc91c0c3125325973d/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a3baa5d0d7a88c2e9832cdc91c0c3125325973d/qa/rdf-profile.md>,
+        <https://github.com/Epiphytic/tixology/blob/3a3baa5d0d7a88c2e9832cdc91c0c3125325973d/qa/test_rdf_profile.py> ;
+    tx:workItem "rdf-publication-e2" .
 
 tx:fenceMirrorRetryWithBindingGeneration a tx:Decision ;
     rdfs:label "Require the current binding generation for mirror retry" ;
