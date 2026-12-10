@@ -868,7 +868,9 @@ tx:history tx:includes tx:stagedRdfCliRecoveryChange .
 
 tx:stagedRdfCliRecoveryChange a tx:PullRequest ;
     tx:number 184 ;
-    tx:state "open" ;
+    tx:mergeCommit commit:d8f9b7956b4ab35002228b499741f00ef99c2960 ;
+    tx:mergedAt "2026-12-10T01:16:59Z"^^xsd:dateTime ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/184> ;
     rdfs:label "fix(cli): recover interrupted staged RDF uploads" ;
     rdfs:comment "Use the HTTP recovery deadline for stage requests that can replay safely. Begin rediscovers the scoped upload and advance continues its durable validation. Part and commit reuse exact signed events to recover the previously recorded response.",
