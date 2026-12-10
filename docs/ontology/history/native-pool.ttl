@@ -2392,7 +2392,7 @@ tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:PullRequest ;
     rdfs:comment "The predecessor release named an ancestor of the clean registered checkout. The detached release check requires the same commit. A later signed status read showed completion of the predecessor tix.",
         "On December 10, 2026, the guardian used the signed terminal status to settle the predecessor before the idle reconnect. The 02:46 UTC monitor reported Slot 3 idle and a separate coordinator reservation for Slot 2.",
         "The coordinator's private recovery record shows that Slot 3 later resumed M2 after the coordinator restored the exact signed previous checkout artifact.",
-        "The PR 199 candidate applies the Slot 3 recovery document from Slot 1 artifact bound by the signed native handoff 56db27a42c79ef4934ea55011aa27009fef69ada to the PR 198 merge." ;
+        "PR 199 applied the Slot 3 recovery document from the Slot 1 artifact bound by the signed native handoff 56db27a42c79ef4934ea55011aa27009fef69ada to the PR 198 merge. The merge receipt identifies reviewed head af5683bc69400c70647d9962751db68f1ac3de2f." ;
     tx:affects tx:nativePoolRolloverReleaseReceipt,
         tx:observeCoordinatorReservedNativeSlot,
         tx:repositoryOntologies ;
@@ -2400,12 +2400,48 @@ tx:nativePoolSlotThreeIdleRecoveryDispositionChange a tx:PullRequest ;
         commit:cf7f8a728ee089cba569f45486a69e6db6831804,
         commit:7471b324f99bb91180113eca35f0f8f3b9f1ba4d,
         commit:d705e70f7135e3443afd5ada382b3065156d0508,
-        <https://github.com/Epiphytic/tixology/blob/d705e70f7135e3443afd5ada382b3065156d0508/docs/slot-3-idle-recovery.md> ;
+        commit:af5683bc69400c70647d9962751db68f1ac3de2f,
+        <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/slot-3-idle-recovery.md>,
+        <https://github.com/Epiphytic/tixology/pull/199> ;
     tx:follows tx:nativePoolRetainedClaimEvidenceChange ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d705e70f7135e3443afd5ada382b3065156d0508/qa/test_native_pool_rollover.py#L238>,
         <https://github.com/Epiphytic/tixology/blob/d705e70f7135e3443afd5ada382b3065156d0508/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-observer-provider-lease-e2a94435-221155-checkpoint",
         "pool-slot3-supervisor-missing-d27d4f0b48ba" .
+
+tx:history tx:includes tx:nativePoolIsolatedReleaseRolloverChange .
+
+tx:nativePoolIsolatedReleaseRolloverChange a tx:PullRequest ;
+    tx:number 201 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/201> ;
+    rdfs:label "fix(native-pool): recover isolated signed rollover checkpoints" ;
+    rdfs:comment "The Slot 3 M2 recovery record identifies the clean managed checkout 51d7264d1407a5d96aee4acd8428fb992552ffb6 and the separate signed release artifact e360d376674dc796df479cfef189e1ccc78c4646. Coordinator comment 2196 records the manual recovery with the exact signed previous checkout artifact. The same M2 generation resumed. See slot3-m2-certified-checkout-resume.json in the retained review records. Live deployment of the patch remains pending.",
+        "The patch adds archive verification to managed rollover on the PR 199 merge base. It keeps the exact checkout release path. Same-task reclaim requires signed feedback for the exact isolated release. Rollover to a different task uses the exact isolated release and an existing, distinct signed claim. It requires a clean checkout at the saved initial HEAD and settled journals. This change also updates both repository graphs.",
+        "The operator guide gives the patch order and tells operators to check the patch on a private copy of the source files. It tells operators to stop runtime processes before they replace source files and to keep the original files, slot records and checkpoint bundles." ;
+    tx:affects tx:nativePoolIsolatedReleaseRollover,
+        tx:nativePoolRolloverReleaseReceipt,
+        tx:repositoryOntologies ;
+    tx:evidence commit:8b29d019f3dc01faf58924a8d4eecec8030ffebb,
+        commit:bf8bf7ef2bcbf1a106f7ba1be2272a14f03333ca,
+        <https://github.com/Epiphytic/tixology/blob/e58525a799e80caf88cecfffd7fa2746e9a8e107/integrations/native-pool/README.md#recover-a-release-from-an-isolated-checkout>,
+        <https://github.com/Epiphytic/tixology/blob/bf8bf7ef2bcbf1a106f7ba1be2272a14f03333ca/integrations/native-pool/rollover-isolated-release.patch>,
+        <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/slot-3-idle-recovery.md> ;
+    tx:follows tx:nativePoolAutomatedDetachedReviewFeedbackChange,
+        tx:nativePoolSlotThreeIdleRecoveryDispositionChange ;
+    tx:verification "The retained rollover-cross-ticket-sol.jsonl log records the exact test test_cross_ticket_rollover_verifies_isolated_release_without_intake_feedback. Before the cross-task fix, it failed with workspace rollover requires verified completion or exact detached release of its prior tix. With the fix it passed and checked that the launcher made no intake request.",
+        "The retained rollover-root-local.log records both local fixture runs. With TIXOLOGY_POOL_TEST_RUNTIME set to the staged runtime, python3 -B qa/test_native_pool_rollover.py -v passed 29 tests on the pre-receipt layout and 29 on the installed regulated receipt layout with the original generic sources. The second run set TIXOLOGY_POOL_TEST_BASELINE=1. The fixtures check installation, a repeated launch after success, retry after a failed fetch, byte-for-byte source rollback and refusal when the evidence is insufficient." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/bf8bf7ef2bcbf1a106f7ba1be2272a14f03333ca/qa/test_native_pool_rollover.py>,
+        <https://github.com/Epiphytic/tixology/blob/e58525a799e80caf88cecfffd7fa2746e9a8e107/qa/test_native_pool_rollover.py#L548>,
+        <https://github.com/Epiphytic/tixology/blob/e58525a799e80caf88cecfffd7fa2746e9a8e107/qa/test_native_pool_rollover.py#L585> .
+
+tx:verifyIsolatedReleaseInSeparateGitRepository a tx:Decision ;
+    rdfs:label "Verify the signed archive in a temporary Git repository" ;
+    rdfs:comment "Verify the bundle against the signed release before the launcher uses the managed checkout again. Keep the archived commit separate from the saved managed commit. Use signed intake feedback for reclaim of the same task. For rollover to a different task, check the existing incoming claim and predecessor status independently of feedback." ;
+    tx:affects tx:nativePoolIsolatedReleaseRollover ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bf8bf7ef2bcbf1a106f7ba1be2272a14f03333ca/integrations/native-pool/rollover-isolated-release.patch>,
+        <https://github.com/Epiphytic/tixology/blob/bf8bf7ef2bcbf1a106f7ba1be2272a14f03333ca/qa/test_native_pool_rollover.py#L470> ;
+    tx:recordedIn tx:nativePoolIsolatedReleaseRolloverChange .
 
 tx:history tx:includes tx:nativePoolOverlappingBoundHostReceiptsChange .
 
