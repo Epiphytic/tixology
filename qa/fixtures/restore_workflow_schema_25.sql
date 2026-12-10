@@ -1,3 +1,8 @@
+-- Remove the schema 68 exact claim columns before replaying migrations.
+DROP INDEX task_claim_exact_operations;
+ALTER TABLE task_claim_acquisitions DROP COLUMN exact_request_digest;
+ALTER TABLE task_claim_acquisitions DROP COLUMN exact_operation_id;
+
 -- Remove linked claim context before restoring the RDF and task tables.
 DROP TRIGGER IF EXISTS rdf_inline_claim_head_update;
 DROP TRIGGER IF EXISTS rdf_inline_claim_head_delete;
