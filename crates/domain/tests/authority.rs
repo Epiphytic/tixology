@@ -2152,12 +2152,17 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
         "/history/query",
         "/search?q=x",
         "/imports/rdf-neighborhood",
+        "/imports/rdf-retrieval/find",
+        "/imports/rdf-retrieval/follow",
+        "/imports/rdf-retrieval/explain",
     ] {
         assert!(is_read_only("POST", route), "{route}");
     }
     for route in [
         "/exports/nonexistent",
         "/imports/rdf-neighborhood/backfill",
+        "/imports/rdf-retrieval/unknown",
+        "/imports/rdf-retrieval/find/other",
         "/exports/jsonld/other",
         "/search/rebuild",
         "/tasks/claim-next",
