@@ -161,6 +161,9 @@ def assess(snapshot, now=None):
                 issues.append({"slot": slot, "reason": "handoff_role_pending", "binding": binding})
     for role in snapshot.get("role_issues", []):
         issues.append({"slot": role, "reason": "role_unverified"})
+    role_queues = snapshot.get("role_queues", [])
+    pending_roles = dict.fromkeys(page["role"] for page in role_queues if page["visible_count"] or page["has_more"])
+    issues.extend({"slot": role, "reason": "role_queue_pending"} for role in pending_roles)
     productive = len(evidence)
     state = "unresolved"
     if not issues:
@@ -173,7 +176,7 @@ def assess(snapshot, now=None):
     eligible = {ticket for row in rows for ticket in (row.get("ready") or [])}
     return dict(state=state, productivity=productive, issues=issues, slot_states=slots,
                 configured_slots=roster, shortfall=len(roster) - productive, eligible_count=len(eligible),
-                evidence=evidence, queue=queue, verification_version=VERIFICATION_VERSION)
+                evidence=evidence, queue=queue, role_queues=role_queues, verification_version=VERIFICATION_VERSION)
 
 
 def read_json(path, default=None):
@@ -204,6 +207,9 @@ def issue_key(issue):
 
 def reconcile(prior, snapshot, result):
     pending = {issue_key(item): item for item in prior}
+    verified_roles = {page["role"] for page in result["role_queues"]}
+    failed_roles = snapshot.get("role_issues", [])
+    pending_roles = {issue["slot"] for issue in result["issues"] if issue["reason"] == "role_queue_pending"}
     receipts = {}
     for receipt in snapshot.get("settled", []):
         binding = exact_binding(receipt)
@@ -242,12 +248,15 @@ def reconcile(prior, snapshot, result):
                            for worker in productive_rows)
                        or any(ticket[2] in item["eligible"] and kinds - {"successor_claimed"}
                               for ticket, kinds in receipts.items()))
+        elif item["reason"] == "role_queue_pending":
+            cleared = slot in failed_roles or slot in verified_roles and slot not in pending_roles
+        elif item["reason"] == "role_unverified":
+            cleared = slot not in failed_roles and "pool_process_scan" not in failed_roles
         else:
             current = result["slot_states"].get(slot)
             cleared = (result["slot_states"].get(slot) == "productive"
                        or result["state"] == "queue_complete" and result["slot_states"].get(slot) == "idle"
                        or item["reason"] in {"idle", "human_blocked"} and current != item["reason"]
-                       or item["reason"] == "role_unverified" and slot not in snapshot.get("role_issues", [])
                        or item["reason"] == "no_slot_evidence" and bool(rows)
                        or item["reason"] == "queue_observations_conflict" and result["state"] in HEALTHY)
         if cleared:
@@ -329,7 +338,7 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
                 after = observe()
                 final = reconcile(pending, after, assess(after, clock()))
             except OBSERVATION_ERRORS as error:
-                result.update(state="unresolved", observation_error=type(error).__name__)
+                result.update(state="unresolved", observation_error=type(error).__name__, role_queues=[])
             else:
                 write_json(state / "observed-post.json", after)
                 pending = final["issues"]

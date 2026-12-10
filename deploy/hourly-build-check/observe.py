@@ -37,6 +37,11 @@ recovered path using its scoped identity. Check prior recovery traces and signed
 receipts for uncertain writes before retrying. Leave the exact remaining blocker
 if recovery is unsafe or evidence is missing. A successful exit, lease renewal
 or report is not proof of recovery.
+For each role_queue_pending issue, use only its enrolled role identity to read
+the current approvals and detached review queues. Reconcile the applicable
+review, approval or integration work and verify it with signed readback.
+Record role, queue and counts in the report. Include ticket or proposal
+identifiers only when needed to identify a remaining blocker.
 Use only the configured builder slots. Each slot needs a distinct worker with a
 current signed claim and attributable build, edit, test or diagnosis. Recheck
 eligibility for each shortfall. Leave a gated or human-only slot incomplete.
@@ -50,7 +55,9 @@ RECONCILE_ONLY = """
 The signed dev queue summary reports zero remaining tickets.
 Reconcile existing claims, role queues and pending receipts. Read the current
 observation at {observation} and the check result at {result}.
-Use the current signed reads for each assigned role.
+For each role_queue_pending issue, use only its enrolled role identity to read
+the current approvals and detached review queues. Record role, queue and counts
+in the report. Include identifiers only when needed to identify a blocker.
 Verify each retained ticket, claimant, generation and receipt before reporting
 a result. Report any conflict between the queue summary and the host evidence.
 Keep unresolved items pending for the next check. Do not claim, launch, retry
@@ -226,6 +233,12 @@ class Coordinator:
                       f"Visible ready tickets {result['eligible_count']}.", file=report)
                 for item in result["issues"]:
                     print(f"- {item['slot']} {item['reason']}", file=report)
+                if result.get("role_queues"):
+                    print("\n### Role queue evidence\n", file=report)
+                    for page in result["role_queues"]:
+                        continuation = "continuation available" if page["has_more"] else "no continuation"
+                        print(f"- {page['role']} {page['queue']}: {page['visible_count']} visible, "
+                              f"{continuation}.", file=report)
                 if result["state"] == "unresolved":
                     print(f"Next recovery attempt at or after {utc(result['retry_after'])}.", file=report)
                 if result["evidence"]:

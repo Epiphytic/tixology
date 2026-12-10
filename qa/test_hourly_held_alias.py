@@ -147,7 +147,7 @@ class HeldAliasObservation(unittest.TestCase):
         pool.guardian.scoped_selector.return_value = ["--identity-file", "/fixture/identity"]
         pool.guardian.signed_command.side_effect = self.read
         pool.check_signer = Mock()
-        pool.roles = lambda: []
+        pool.roles = lambda: ([], [])
         self.hosts = {str(self.bound): [self.host]}
         pool.hosts = lambda: self.hosts
         self.ordinary = {n: worker(n) for n in (1, 2, 4, 5)}

@@ -267,11 +267,155 @@ class CompletionTests(unittest.TestCase):
             pool.state = pool.root = Path(directory)
             pool.config = {"builder_capacity": 1, "queue_root": "legacy", "queue_reader": READER}
             pool.hosts = lambda: {}
-            pool.roles = lambda: []
+            pool.config["approval_roles"] = []
             pool.observe_slot = lambda *_: (self.idle, [])
             with patch.object(native, "queue_readback", return_value=self.queue) as read:
                 self.assertEqual(pool.observe()["queue"], self.queue)
             read.assert_called_once_with(pool.state, READER)
+
+    def test_verified_role_pages_replace_the_old_failure_and_keep_builder_shortfall(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = object.__new__(native.Pool)
+            pool.state = pool.root = Path(directory)
+            pages = {"implementation": (0, False, 0), "operations": (20, True, 7),
+                     "ontology": (0, False, 0), "tix": (20, True, 1)}
+            pool.config = {"builder_capacity": 5, "approval_roles": list(pages)}
+            pool.hosts = lambda: {}
+            pool.observe_slot = lambda number, *_: (dict(self.idle, slot=f"slot-{number}"), [])
+            pool.observe_held_alias = lambda row, *_: row
+            role_key = "e" * 64
+            for role in pages:
+                path = pool.root / "review" / role
+                path.mkdir(parents=True)
+                hourly.write_json(path / "identity.json", dict(profile=role, public_key=role_key))
+
+            def read(identity, *args):
+                approvals, more, detached = pages[identity["profile"]]
+                if args == ("approvals", "list"):
+                    return dict(proposals=[{"id": "private-row"}] * approvals,
+                                next="private-cursor" if more else None)
+                self.assertEqual(args, ("request", "GET", "/tasks/detached-review/queue"))
+                return dict(reviews=[{"task_id": "private-row"}] * detached, next=None)
+
+            old = {"slot": "operations", "reason": "role_unverified", "since": NOW - 3600}
+            durable = pool.state / "latest-check.json"
+            hourly.write_json(durable, {"state": "unresolved", "issues": [old], "sampled_at": NOW - 5,
+                                        "verification_version": hourly.VERIFICATION_VERSION,
+                                        "attempt": 3, "retry_after": NOW + 60})
+            pool.guardian = type("Guardian", (), {"signed_command": staticmethod(read)})()
+            with patch.object(pool, "check_signer"), patch.object(native.time, "time", return_value=NOW), \
+                    patch.object(native, "queue_readback", return_value={"state": "incomplete"}):
+                def forbidden(*_):
+                    self.fail("the role classification reset the existing retry deadline")
+
+                result = hourly.cycle(pool.state, pool.observe, forbidden, lambda: NOW)
+
+            self.assertEqual(
+                [issue for issue in result["issues"] if issue["slot"] in pages],
+                [dict(slot="operations", reason="role_queue_pending", since=NOW),
+                 dict(slot="tix", reason="role_queue_pending", since=NOW)],
+            )
+            self.assertEqual((result["state"], result["productivity"], result["shortfall"],
+                              result["eligible_count"], result["attempt"], result["retry_after"]),
+                             ("unresolved", 0, 5, 0, 3, NOW + 60))
+            expected = [
+                dict(role=role, queue=queue, visible_count=count, has_more=more)
+                for role, approvals, next_approvals, reviews in (
+                    ("implementation", 0, False, 0), ("operations", 20, True, 7),
+                    ("ontology", 0, False, 0), ("tix", 20, True, 1),
+                )
+                for queue, count, more in (("approvals", approvals, next_approvals),
+                                           ("detached_review", reviews, False))
+            ]
+            observation = hourly.read_json(pool.state / "observed.json")
+            self.assertEqual(observation["role_issues"], [])
+            self.assertEqual(observation["role_queues"], expected)
+            self.assertEqual(hourly.read_json(durable)["role_queues"], expected)
+            for path in (durable, pool.state / "observed.json"):
+                for private in ("private-row", "private-cursor", role_key):
+                    self.assertNotIn(private, path.read_text())
+
+    def test_failed_role_read_discards_partial_and_prior_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = object.__new__(native.Pool)
+            pool.state = pool.root = Path(directory)
+            pool.config = {"builder_capacity": 1, "approval_roles": ["operations"]}
+            pool.hosts = lambda: {}
+            pool.observe_slot = lambda *_: (self.idle, [])
+            identity_path = pool.root / "review" / "operations" / "identity.json"
+            identity_path.parent.mkdir(parents=True)
+            hourly.write_json(identity_path, dict(profile="operations", public_key=OWNER))
+            proof = [dict(role="operations", queue="approvals", visible_count=1, has_more=False),
+                     dict(role="operations", queue="detached_review", visible_count=0, has_more=False)]
+            prior = snapshot(self.idle, queue=self.queue, role_queues=proof)
+            pool.guardian = type("Guardian", (), {})()
+            for failure, signer_error, bad_reply in (
+                ("signer", ValueError("private signer"), None),
+                ("detached read", None, OSError("private failure")),
+                ("malformed cursor", None, {"reviews": [], "next": []}),
+                ("oversized page", None, {"reviews": [{}] * 51, "next": None}),
+                ("missing cursor", None, {"reviews": []}),
+            ):
+                with self.subTest(failure=failure), patch.object(pool, "check_signer", side_effect=signer_error), \
+                        patch.object(native.time, "time", return_value=NOW), \
+                        patch.object(native, "queue_readback", return_value=self.queue), \
+                        patch.object(pool.guardian, "signed_command", create=True, side_effect=[
+                            {"proposals": [{"id": "private-row"}], "next": None}, bad_reply,
+                        ]):
+                    first = hourly.reconcile([], prior, hourly.assess(prior))
+                    view = pool.observe()
+                    result = hourly.reconcile(first["issues"], view, hourly.assess(view))
+                    self.assertEqual(result["issues"],
+                                     [dict(slot="operations", reason="role_unverified", since=NOW)])
+                    self.assertEqual(result.get("role_queues"), [])
+                    self.assertEqual(result["state"], "unresolved")
+
+    def test_pending_roles_block_completion_until_a_fresh_empty_read(self):
+        queue = dict(role="operations", queue="approvals", visible_count=0, has_more=True)
+        detached = dict(role="operations", queue="detached_review", visible_count=0, has_more=False)
+        view = snapshot(self.idle, queue=self.queue, role_queues=[queue, detached])
+        pending = hourly.reconcile([], view, hourly.assess(view))
+        self.assertEqual(pending["issues"], [dict(slot="operations", reason="role_queue_pending", since=NOW)])
+        self.assertEqual(pending["state"], "unresolved")
+        legacy = snapshot(self.idle, queue=self.queue)
+        self.assertEqual(hourly.reconcile(pending["issues"], legacy, hourly.assess(legacy))["state"],
+                         "unresolved")
+        empty = dict(view, role_queues=[dict(queue, has_more=False), detached])
+        final = hourly.reconcile(pending["issues"], empty, hourly.assess(empty))
+        self.assertEqual((final["issues"], final["state"]), ([], "queue_complete"))
+
+    def test_report_renders_current_role_counts_and_drops_them_on_post_observation_failure(self):
+        queues = [dict(role="tix", queue="approvals", visible_count=20, has_more=True),
+                  dict(role="tix", queue="detached_review", visible_count=1, has_more=False)]
+        view = snapshot(self.idle, queue=self.queue, role_queues=queues)
+        for post_failed in (False, True):
+            with self.subTest(post_failed=post_failed), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                views = iter([view, OSError("private failure") if post_failed else view])
+                coordinator = deployment.Coordinator(state, None)
+
+                def observe():
+                    sample = next(views)
+                    if isinstance(sample, OSError):
+                        raise sample
+                    return sample
+
+                def operator(result):
+                    self.assertFalse(result["dispatch_allowed"])
+                    return 0
+
+                with patch.object(deployment, "trace_summary"):
+                    result = hourly.cycle(state, observe, operator, lambda: NOW, finish=coordinator.finish)
+                self.assertEqual(result["state"], "unresolved")
+                report = (state / "latest.md").read_text()
+                if post_failed:
+                    self.assertEqual(result.get("role_queues"), [])
+                    self.assertNotIn("Role queue evidence", report)
+                    self.assertNotIn("private failure", report)
+                else:
+                    self.assertEqual(result.get("role_queues"), queues)
+                    self.assertIn("tix approvals: 20 visible, continuation available.", report)
+                    self.assertIn("tix detached_review: 1 visible, no continuation.", report)
 
     def test_process_scan_failure_preserves_queue_evidence_for_reconciliation(self):
         with tempfile.TemporaryDirectory() as directory:
