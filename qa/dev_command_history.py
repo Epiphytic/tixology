@@ -153,7 +153,7 @@ def history(cli, env, route):
     return records, elapsed_ms(start)
 
 
-def provider(commands, stalled, stop, ticket):
+def provider(commands, stalled, stop, ticket, assignments=ASSIGNMENT):
     class Responses(Handler):
         calls = 0
 
@@ -169,7 +169,7 @@ def provider(commands, stalled, stop, ticket):
             call = type(self).calls
             type(self).calls += 1
             if ticket and call == 0 and any(
-                    (marker.encode() in body) != (task == ticket) for task, marker in ASSIGNMENT.items()):
+                    (marker.encode() in body) != (task == ticket) for task, marker in assignments.items()):
                 self.send_error(422, "Codex received incorrect fixture assignment context")
                 return
             if stalled is not None and call == 1:
@@ -218,14 +218,15 @@ def kill_group(process, sig):
         pass
 
 
-def host_launch(plugin, mode, root, env, *, loopback):
+def host_launch(plugin, mode, root, env, *, loopback, assignment=None):
     kill = mode == "kill"
     commands = ["false"] if mode == SECOND else COMMANDS
     expected = [1] if mode == SECOND else CODES[:1] if kill else CODES
     stalled = threading.Event() if kill else None
     stop = threading.Event()
-    ticket = (SECOND if mode == SECOND else FIRST) if loopback else None
-    responses = provider(commands, stalled, stop, ticket)
+    ticket, markers = assignment or ((SECOND if mode == SECOND else FIRST) if loopback else None, ASSIGNMENT)
+    responses = provider(commands, stalled, stop, ticket, markers)
+    isolated = loopback or assignment is not None
     pid_file = root / "host.pid"
     tap = root / "codex"
     codex = shutil.which("codex")
@@ -236,7 +237,7 @@ def host_launch(plugin, mode, root, env, *, loopback):
     )
     tap.chmod(0o700)
     env = {**env, "TIXOLOGY_DEBUG_COMMAND_HISTORY": "" if mode == "disabled" else "1"}
-    if loopback:
+    if isolated:
         env["TIXOLOGY_QUAL_PLUGIN"] = str(plugin)
     with serving(responses) as (_, provider_origin), (root / "host-stderr").open("w+b") as stderr:
         args = [
@@ -252,7 +253,7 @@ def host_launch(plugin, mode, root, env, *, loopback):
             "-c", "analytics.enabled=false", "-c", "feedback.enabled=false",
             "-c", "check_for_update_on_startup=false",
         ]
-        if loopback:
+        if isolated:
             args += ["--ignore-user-config", "--disable", "plugins", "--disable", "apps",
                      "--disable", "shell_snapshot", "-c", "mcp_servers={}", *hook_flags(plugin)]
         args += ["Run the qualification fixture."]
@@ -305,7 +306,7 @@ def host_launch(plugin, mode, root, env, *, loopback):
                      "runtime_ms": runtime_ms, "provider_requests": responses.calls}
 
 
-def run(plugin, mode, root, env, *, fault=None):
+def run(plugin, mode, root, env, *, fault=None, assignment=None):
     cli = env["TIXOLOGY_TURN_BINARY"]
     binding = json.loads(Path(env["TIXOLOGY_TURN_BINDING"]).read_bytes())
     task = binding["ticket"]
@@ -324,7 +325,7 @@ def run(plugin, mode, root, env, *, fault=None):
     launch.mkdir(mode=0o700)
     if fault is not None:
         before_host = fault("drop" if mode == "reconnect" else "status")["requests"]
-    session, report = host_launch(plugin, mode, launch, env, loopback=fault is not None)
+    session, report = host_launch(plugin, mode, launch, env, loopback=fault is not None, assignment=assignment)
     if fault is not None:
         after_host = fault("restore" if mode == "reconnect" else "status")
         report["launcher_tix_http_requests"] = after_host["requests"] - before_host
