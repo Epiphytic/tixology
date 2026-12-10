@@ -238,17 +238,17 @@ def repository(root, env):
     return checkout, base, git(env, checkout, "rev-parse", "HEAD")
 
 
-def install(root, env, cwd, codex):
+def install(root, env, cwd, codex, *, revision=REVISION):
     snapshot = root / "market"
     if hasattr(tarfile, "data_filter"):
-        extract_snapshot(snapshot, revision=REVISION)
+        extract_snapshot(snapshot, revision=revision)
     else:
         # Python 3.11 without the tarfile backport. Extract only the pinned
         # repository's reviewed marketplace and plugin through Git and tar.
         snapshot.mkdir()
         source = Path(__file__).resolve().parents[1]
         bundle = subprocess.check_output(
-            ["git", "--no-replace-objects", "archive", REVISION, ".agents/plugins", "integrations/agent-turn"],
+            ["git", "--no-replace-objects", "archive", revision, ".agents/plugins", "integrations/agent-turn"],
             cwd=source, env=env, timeout=10,
         )
         subprocess.run(["tar", "-xf", "-"], input=bundle, cwd=snapshot, env=env, check=True, timeout=10)

@@ -7,13 +7,15 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         "Use disposable loopback SQLite to check command history from new Codex PTY launches. Check collection with the setting enabled and disabled. Check that a completed command remains after SIGKILL. After SQLite accepts a command batch, close the HTTP connection before the worker receives the response. Check that the outbox retries the pending batch and receives the original receipt. Check that replay preserves the event IDs.",
         "In the same scoped worker signing session, complete the first tix and claim the second tix. Check that each launch receives only its current assignment marker. Check that the two tix retain separate event IDs, run IDs and claim generations. Use a separate viewer with read access to the first tix. In Chrome, check the latest command, redacted history, exit codes, mobile layout and HTTP 404 for the second tix.",
         "For scoped Dev qualification, create and assign each fixture and delegate its leaf grant in one signed handoff. Use one worker identity to produce evidence for both fixtures in sequence under distinct claim generations. Confirm completion for the exact first claim and revoke its grant before creating the second fixture. Preserve the assignment and record the signed status when cleanup leaves an interrupted fixture open.",
-        "For standalone qualification, use a separate read-only lifecycle identity. Check its exact grant scopes. Use one Chrome session for each completed tix. Check the latest command and ordered history against the signed fixture records. Check denial outside the dashboard root and signed read denial after grant revocation." ;
+        "For standalone qualification, use a separate read-only lifecycle identity. Check its exact grant scopes. Use one Chrome session for each completed tix. Check the latest command and ordered history against the signed fixture records. Check denial outside the dashboard root and signed read denial after grant revocation.",
+        "Use the combined qualification driver to check managed Codex startup, loss of a committed command response, and detached review on one scoped child. Check the signed dashboard projections before the outbox retries the command batch." ;
     rdfs:seeAlso tx:agentActivityDashboardQualificationChange,
         tx:boundFileActivity,
         tx:boundGitActivity,
         tx:boundHostActivity,
         tx:boundCodexCommandActivity,
         tx:dashboardAssignedFixturesChange,
+        tx:dashboardCombinedB2Qualification,
         tx:dashboardCommandHistoryQualificationChange,
         tx:dashboardLiveQualification,
         tx:dashboardManagedB2LocalQualification,
@@ -43,6 +45,25 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022> .
 
+tx:dashboardCombinedB2Qualification a tx:Capability ;
+    rdfs:label "Check managed Codex startup and command response recovery on one child" ;
+    rdfs:comment "Use disposable loopback projects on native SQLite and local workerd. Run once with the fault off and once with the fault on. Use the installed trusted agent-turn plugin and the native signing broker. Match the fresh SessionStart receipt and the signed claim enrollment to the exact child, grant and work revision.",
+        "Use the normal CLI except for the selected command batch. Build the QA CLI from a disposable source archive. Select one redacted command for the exact target, signer, claim generation and enrolled run. Match the request digest and event ID. Save the first-attempt marker and synchronize it to disk before the HTTP exchange. If the first attempt has a marker and no receipt, block another send of that batch.",
+        "With the fault on, withhold the successful response at the caller after the service commits the command. Check that the outbox keeps the batch pending with a transport failure. Use the operator profile to check the signed action, event ID, cursor, run and generation. Compare the history, latest command and status projections. Open the latch after these checks. Let the product outbox send the same bytes once. Check that the returned receipt bytes and the signed projections stay the same.",
+        "Check one informational Stop, final activity and one detached release. Use the worker profile to read its exact submit receipt. Use the independent reviewer profile to check the signed queue and detached state. Have the reviewer acquire a review lease and accept the exact checkpoint. Use the operator profile to record closeout for the fixture merge. Check completed status and empty queues. Retire both leaf grants. Have the issuer revoke the temporary operator grant. Check operator read denial. Have the issuer confirm completed status.",
+        "If a review or closeout write is uncertain, read the exact receipt with the signing profile. Keep the same operation ID for this read.",
+        "For Dev, use an isolated macOS VM and the exact Dev origin and project. The driver checks for macOS and its hypervisor indicator. Use a clean reviewed revision, both reviewed CLI digests and a private scope manifest pinned by SHA-256. The manifest identifies the native profiles, grant ancestry, quota, child and terminal actions. Use the reviewed private journal directory. If a write remains uncertain, keep the journal and private workspace for signed reconciliation of the same child. Block a new child while a prior child has an unresolved disposition. The combined live Dev run remains pending." ;
+    rdfs:seeAlso tx:dashboardCombinedB2QualificationChange,
+        tx:dashboardLiveQualification,
+        tx:dashboardManagedB2LocalQualification,
+        tx:dashboardScopedCommandActionResponseLoss ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_transport.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_managed_startup.py> ;
+    tx:partOf tx:agentActivityDashboardQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/2002151497a3d454dbb006c22fc76b9b3c1d3eb5/qa/test_b2_dashboard_driver.py> .
+
 tx:dashboardManagedB2LocalQualification a tx:Capability ;
     rdfs:label "Check managed Codex startup and detached review on local hosts" ;
     rdfs:comment "Use the pinned marketplace and service builds in an isolated credential store with a synthetic provider and loopback traffic. Compare the installed plugin bytes with the pinned source. Use hooks/list and config/batchWrite to trust the exact reported hashes. Check the installed source and trust again in a fresh app-server.",
@@ -54,6 +75,7 @@ tx:dashboardManagedB2LocalQualification a tx:Capability ;
     rdfs:seeAlso tx:boundCodexCommandActivity,
         tx:boundGitActivity,
         tx:boundHostIntake,
+        tx:dashboardCombinedB2Qualification,
         tx:dashboardLiveQualification,
         tx:dashboardManagedB2LocalQualificationChange,
         tx:detachedReviewRoleEnrollment,
@@ -72,7 +94,8 @@ tx:dashboardScopedCommandActionResponseLoss a tx:Capability ;
         "Use a separate signer for the witness reads before replay. Check both committed command events, their run bindings and their cursors. Check the ordered command history, latest command and status with the latest command. Open the latch after these checks.",
         "Retry through the outbox with the same request bytes. Check the original response digest, event IDs and cursors. Check that the outbox accepts the batch and that the action and command histories stay the same.",
         "Check successful requests for a different body and an independently enrolled run. Check that a selected HTTP 409 passes through and leaves the latch unused. The standard tix and tixology binaries omit the fault code." ;
-    rdfs:seeAlso tx:dashboardScopedCommandActionResponseLossChange,
+    rdfs:seeAlso tx:dashboardCombinedB2Qualification,
+        tx:dashboardScopedCommandActionResponseLossChange,
         tx:taskActionEvidence,
         tx:taskCommandExecutionHistory ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d14a268bde3aa3ed9efe98d3de6e7f2046110d60/crates/cli/src/action_response_loss.rs>,
@@ -97,6 +120,7 @@ tx:dashboardLiveQualification a tx:Capability ;
     rdfs:seeAlso tx:boundHostIntake,
         tx:dashboardAssignedFixturesChange,
         tx:dashboardCommandHistoryDisplay,
+        tx:dashboardCombinedB2Qualification,
         tx:dashboardLiveQualificationChange,
         tx:dashboardStandaloneReaderQualificationChange,
         tx:taskCommandExecutionHistory ;
