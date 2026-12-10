@@ -928,19 +928,19 @@ tx:attendedOriginalSignerRecovery a tx:Capability ;
         "A different signer with current scoped read and approve authority verifies the attendance and artifact evidence. POST /tasks/{id}/detached-review/recovery-approval records this approval. Its scope includes the task path, original signer, claim ID, generation, work revision, artifact head and evidence SHA-256. Use the selected project and task in the request route. GET /tasks/{id}/detached-review/recovery-approval/{operation} returns the signed record to the original owner or a scoped approver with read access.",
         "Run submit in the original managed signing session with --attended-recovery and the original turn binding. The command checks the retained host receipt under the host lock. It stops for a live bound host or an unresolved or competing delivery in the original outbox. It checks the signed approval and the exact current claim. A pending work revision, a managed workflow pin, an existing detached state or legacy readiness prevents fresh submission. The service checks the current lease and approver authority before release. The command saves the exact operation and approval in the private binding.json.attended-recovery record before submission.",
         "The signed submit releases the original lease and records the artifact as awaiting_review. The receipt includes the exact recovery approval. After a lost response, repeat the same command and arguments. A fresh broker can replay the retained operation after release and verify the original receipt. The CLI retires the matching managed lease after receipt verification. Replay can return the same receipt after review and closeout. Approval authorizes submission only. Independent detached review and operations closeout require separate signed actions." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/README.md#submit-an-attended-recovery>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/README.md#submit-an-attended-recovery>,
         tx:detachedReleaseReceiptByClaim,
         tx:slot5AttendedOriginalSignerRecoveryChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/crates/cli/src/session.rs>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/crates/domain/src/task_detached_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/scripts/attended-recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/scripts/detached_handoff.py>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/integrations/agent-turn/scripts/lease_heartbeat.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/attended-recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/detached_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/scripts/lease_heartbeat.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/attended_recovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/attended_recovery_hosts.py>,
-        <https://github.com/Epiphytic/tixology/blob/210fe2130ba4cfbf9f7245a1d53fc25954cb1f3b/qa/tests/detached_claim_review.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/attended_recovery_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/qa/tests/detached_claim_review.rs> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
     rdfs:label "Release the ordinary builder after an acknowledged handoff" ;
