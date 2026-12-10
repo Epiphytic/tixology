@@ -205,6 +205,13 @@ class SyncSession:
         with lock_agreement(self.state):
             base = self.agreement()
             snapshot = read_git_snapshot(self.repo, revision, self.family)
+            ancestry = subprocess.run(
+                ["git", "-C", str(self.repo), "merge-base", "--is-ancestor", base["git_revision"], revision],
+                env=local_git_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            if ancestry.returncode == 1:
+                raise ValueError("the pushed commit does not contain the agreed Git revision")
+            ancestry.check_returncode()
             publisher.verify_revision(revision)
             manifest = source_manifest(self.family, snapshot)
             proof = self.current()

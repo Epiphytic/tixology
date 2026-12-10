@@ -141,6 +141,29 @@ class SyncRepositoryOntology(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Tix changed"):
             peer.push(local, RefusedPublisher())
 
+    def test_push_cannot_undo_a_pulled_commit_not_yet_on_main(self):
+        adopted = {**self.files, MODULE: self.files[MODULE].replace(b'"01"', b'"09"')}
+        local = self.commit(adopted)
+        session, peer = self.session(adopted, 8)
+        session.adopt(local)
+        before = self.state.read_bytes()
+        peer.calls.clear()
+
+        class MainPublisher:
+            def verify_revision(self, revision):
+                pass
+
+            def prepare(self, raw):
+                return "a" * 64
+
+            def upload(self, *args):
+                raise AssertionError("push would undo the peer's reviewed edit")
+
+        with self.assertRaisesRegex(ValueError, "does not contain the agreed"):
+            session.push(self.revision, MainPublisher())
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertFalse(peer.calls)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Exercise the repository ontology command on real signed local hosts."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -47,7 +48,7 @@ def exercise(args, directory, proxy, origin):
     def run(command, data=None, expected=0):
         result = subprocess.run(command, cwd=repo, env=env, input=data,
                                 capture_output=True, timeout=55)
-        if result.returncode != expected:
+        if expected is not None and result.returncode != expected:
             raise AssertionError(f"{command[:3]} returned {result.returncode}: {result.stderr.decode()}")
         return result
 
@@ -90,6 +91,7 @@ def exercise(args, directory, proxy, origin):
         ("GET", "rdf-stage"), ("POST", "checksum"),
     ], proxy.observations
     metadata_bytes = next(row[4] for row in proxy.observations if row[1].endswith(CHECKSUM))
+    metadata_payload_bytes = sum(row[4] for row in proxy.observations if row[1].endswith("/checksum/part"))
 
     tix("import", "turtle", DESTINATION, "specification", "-", "--policy", "trust_import",
         "--expected-version", "1", data=IMPORT + REMOTE)
@@ -109,14 +111,43 @@ def exercise(args, directory, proxy, origin):
     assert json.loads(sync("adopt").stdout)["git_revision"] == peer_revision
     final_revision = commit("reviewed repository change", FINAL)
     proxy.observations.clear()
-    receipt = json.loads(sync("push").stdout)
+    proxy.hold_next("commit")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(sync, "push", None)
+        try:
+            assert proxy.interrupted.wait(timeout=30), "staged commit response could not be intercepted"
+        finally:
+            proxy.continue_response.set()
+        first_push = pending.result()
+    if first_push.returncode:
+        assert json.loads(state.read_text())["remote_version"] == 2
+        receipt = json.loads(sync("push").stdout)
+    else:
+        receipt = json.loads(first_push.stdout)
     assert receipt["git_revision"] == final_revision and receipt["remote_version"] == 3, receipt
     assert not any(row[1].endswith("/checksum/part") for row in proxy.observations)
-    assert sum(row[1].endswith("/commit") and row[2] == 200 for row in proxy.observations) == 1
+    assert len({row[1] for row in proxy.observations if row[1].endswith("/commit") and row[2] == 200}) == 1
     proxy.observations.clear()
     replay = json.loads(sync("push").stdout)
     assert replay == receipt and not any(row[1].endswith("/commit") for row in proxy.observations)
     assert sync("pull").stdout == b""
+
+    commit("candidate racing a Tix write", FINAL + b'<urn:fixture:x> <urn:fixture:race> "local" .\n')
+    before_race = state.read_bytes()
+    proxy.hold_next("before-commit")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(sync, "push", None)
+        try:
+            assert proxy.interrupted.wait(timeout=30), "staged commit could not be paused"
+            competing = FINAL + b'<urn:fixture:x> <urn:fixture:race> "peer" .\n'
+            tix("import", "turtle", DESTINATION, "specification", "-", "--policy", "trust_import",
+                data=IMPORT + competing)
+        finally:
+            proxy.continue_response.set()
+        stale = pending.result()
+    assert stale.returncode and state.read_bytes() == before_race, stale
+    peer_check = json.loads(sync("check").stdout)
+    assert peer_check["service_changed"] and peer_check["source_version"] == 4, peer_check
 
     history_root = "docs/ontology/history.ttl"
     history_part = "docs/ontology/history/records.ttl"
@@ -140,11 +171,14 @@ def exercise(args, directory, proxy, origin):
     assert not result["service_changed"] and not result["repository_changed"], result
     assert not any(row[1].endswith("/checksum/part") for row in proxy.observations)
     assert sum(row[1].endswith(CHECKSUM) and row[2] == 200 for row in proxy.observations) == 3
+    history_payload_bytes = sum(row[4] for row in proxy.observations if row[1].endswith("/checksum/part"))
 
-    return dict(metadata_bytes=metadata_bytes, metadata_payload_bytes=0, patch_bytes=len(patch),
+    return dict(metadata_bytes=metadata_bytes, metadata_payload_bytes=metadata_payload_bytes,
+                patch_bytes=len(patch),
                 version=receipt["remote_version"], graph_sha256=receipt["graph_sha256"],
                 transport_sha256=receipt["remote_sha256"], history_signed_bindings=3,
-                history_payload_bytes=0, seconds=round(monotonic() - started, 3))
+                history_payload_bytes=history_payload_bytes, lost_response_recovered=True,
+                competing_revision=peer_check["source_version"], seconds=round(monotonic() - started, 3))
 
 
 def main():
@@ -159,7 +193,14 @@ def main():
     with TemporaryDirectory(prefix="tix-repository-sync-") as target:
         directory = Path(target)
         with hosted(host, directory / "service", **options) as (proxy, origin, _):
-            print(json.dumps(exercise(args, directory, proxy, origin), sort_keys=True))
+            result = exercise(args, directory, proxy, origin)
+            result["source_revision"] = subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+            result["cli_sha256"] = digest(args.tix.read_bytes())
+            tested_host = args.native if args.host == "native" else args.worker_config
+            if tested_host is not None:
+                result["host_input_sha256"] = digest(tested_host.read_bytes())
+            print(json.dumps(result, sort_keys=True))
 
 
 if __name__ == "__main__":
