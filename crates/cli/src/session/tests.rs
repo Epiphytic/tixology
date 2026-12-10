@@ -4,6 +4,36 @@ use std::io::{BufRead, BufReader};
 const TEST_CHILD: &str = "session::tests::cli_child";
 
 #[test]
+fn isolated_exact_claim_session() {
+    let Some(arguments) = env::var_os("TIX_TEST_SESSION_COMMAND") else {
+        return;
+    };
+    let command: Vec<String> = serde_json::from_str(arguments.to_str().unwrap()).unwrap();
+    let command: Vec<_> = command.into_iter().map(OsString::from).collect();
+    let key: u8 = env::var("TIX_TEST_SESSION_KEY").unwrap().parse().unwrap();
+    let profile = env::var("TIXOLOGY_PROFILE").unwrap();
+    let origin = env::var("TIXOLOGY_ORIGIN").unwrap();
+    let project = env::var("TIXOLOGY_PROJECT").unwrap();
+    let outcome = run(
+        &command,
+        Launch {
+            profile: &profile,
+            supplied_profile: Some(&profile),
+            explicit_selection: true,
+            identity_file: None,
+            site: None,
+            target: Target::new(Some(&origin), Some(&project)).unwrap(),
+        },
+        &Credentials::Nostr(Zeroizing::new(format!("{key:064x}"))),
+    );
+    if let Err((code, error)) = outcome {
+        eprintln!("{error}");
+        std::process::exit(code.into());
+    }
+    std::process::exit(0);
+}
+
+#[test]
 fn cli_child() {
     if let Some(action) = env::var_os("TIX_TEST_LEASE_ACTION") {
         use sha2::{Digest, Sha256};

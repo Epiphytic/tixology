@@ -82,6 +82,7 @@ enum Action {
         target: String,
         lease: Option<String>,
     },
+    CheckManaged(String),
     Sign {
         url: String,
         method: String,
@@ -428,6 +429,14 @@ impl<'a> Broker<'a> {
         self.leases.retain(|_, lease| lease.expires > time);
         match action {
             Action::PublicKey => Ok(Some(Zeroizing::new(self.public_key.clone()))),
+            Action::CheckManaged(target) => {
+                if target != self.target.url.as_str() || self.managed_leases.is_none() {
+                    return Err(input_error(
+                        "exact claim requires a managed signing session for this project",
+                    ));
+                }
+                Ok(None)
+            }
             Action::Check { target, lease } => {
                 if target != self.target.url.as_str() {
                     return Err(input_error(
@@ -633,8 +642,23 @@ fn bound_claim(target: &Target) -> std::result::Result<Option<(String, String)>,
 
 fn missing_lease() -> CliError {
     input_error(
-        "signing session has no live lease for the turn binding. Clear TIXOLOGY_TURN_BINDING and run claim-next as the same signing identity to recover the claim",
+        "signing session has no live lease for the turn binding. Recover the original claim with the same signing identity before launching",
     )
+}
+
+pub(crate) fn check_managed(
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    let Credentials::Session(signer) = credentials else {
+        return Err(input_error(
+            "exact claim requires a managed signing session",
+        ));
+    };
+    let target = Target::new(Some(origin), Some(project))?;
+    signer.exchange(&Action::CheckManaged(target.url.to_string()))?;
+    Ok(())
 }
 
 pub(crate) fn check(

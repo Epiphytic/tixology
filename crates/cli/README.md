@@ -228,6 +228,43 @@ coordinator.
 Run local setup, key management and the scoped-secret runtime separately
 from signing sessions.
 
+### Bind an exact claim
+
+Use `tix claim-exact` with an operation file from the coordinator. The caller
+must check the coordinator authorization for the exact operation. The CLI
+checks the signer and project against the managed signing session.
+
+The operation file contains `origin`, `project`, `ticket`, and `request`.
+The request contains `lease_seconds` and `exact`. The `exact` object contains
+`operation_id`, `path`, `signer`, `grant`, `version`, and
+`previous_generation`. Use JSON `null` only if the task has no previous
+generation.
+
+1. Select a new private directory for the isolated destination.
+2. Start an unbound session with the enrolled signer.
+3. Run the command with the coordinator's operation file.
+
+```sh
+tix claim-exact --operation authorized.json --state-dir /absolute/private/destination
+```
+
+The CLI saves `operation.json` before it requests the lease. The broker saves
+the token in the OS credential store. The CLI then creates `binding.json`.
+
+If the result is uncertain, run the same command with the saved
+`operation.json`. Use the same directory and signer. If evidence differs,
+stop and contact the coordinator. Use `claim-exact` for recovery of this
+operation.
+
+To start one host, set `TIXOLOGY_TURN_BINDING` to the absolute path of
+`binding.json`. Use the agent-turn launcher with `--expected-signer` and the
+enrolled signer. The one-shot launcher reads the bound task and records the
+host receipt in `binding.json.exit.json`. Check the signed task status when
+the launch result is uncertain. Compare the host receipt with the turn
+binding before a second launch. The managed `--loop` uses queue selection.
+Reserved Slot 2 launch automation requires a separate change to perform these
+checks before a launch or a restart.
+
 ## JWT authentication
 
 Set `TIXOLOGY_ACCESS_TOKEN` to an access token from the server’s configured
