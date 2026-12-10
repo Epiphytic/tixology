@@ -5,17 +5,20 @@
 
 tx:history tx:includes tx:nativePoolRetainedHeartbeatReadbackChange .
 
-tx:nativePoolRetainedHeartbeatReadbackChange a tx:Change ;
+tx:nativePoolRetainedHeartbeatReadbackChange a tx:PullRequest ;
+    tx:number 242 ;
+    tx:state "draft" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/242> ;
     rdfs:label "Verify retained heartbeat renewal with signed status" ;
-    rdfs:comment "Product commit 742b7c2af4eb8752d717d3c09f0a75d53eb91590 has parent 13b708a28ae2887ae5d730361796c1f88880b9c4, the PR 237 merge. The private verification record identifies the earlier PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb as its base. Its three product file digests match the product commit. This entry also records the edits to both repository ontology graphs.",
+    rdfs:comment "Product commit 9347c882a492cae4b533e6e3c24eeb6b893e0d1c has parent db701717215a9af2eb8ebeae78627d841d80f127, the PR 238 merge. The private verification record identifies the earlier PR 239 merge ba44b238ba66384231cd2e987a377fdeea7fb3fb as its base. Its three product file digests match the product commit. This entry also records the edits to both repository ontology graphs.",
         "The saved signed operations queue read 1031-operations-pending.json contains pending proposal 1f2746118e8253c5bc0c738c77cafa404ae334feb09099baea0532dccd6fb4eb. It records the lost heartbeat response, CLI exit 3 and guardian stop at 19:44:21 UTC. It records a signed status read under the original dashboard signer with generation 69109bc0 and expiry 19:59:17 UTC. That read shows the original lease was still live at the time of the read.",
         "Use the existing Slot 2 checkpoint incident for custody evidence. Signed comment 1910 records quarantine of the original dashboard checkout, ledger, outbox and RDF A3 row. Comment 1930 records the verified Git checkpoint for the incident hold. Later signed status and detached reads show the checkpoint incident held and the dashboard tix completed under generation a5014859. The old generation remains retired. The pending proposal and this source change give no authority to renew or restart it.",
         "The installer uses the exclusive guardian lock and exact source digests. It backs up only recover-slot.py in a private directory outside the pool. Guarded restore checks the original bytes and mode in the backup and refuses a busy guardian or a later source change. The tests and installer copy no credentials. Live installation is pending. The installed source SHA-256 before and after qualification was e157ce0971178bef4f8378adc69e6613b44f3dc38d19408bd3742d487307bf6a. The fixture patch output SHA-256 was bedfd6048b05761cb52812c9ba2c5f99e38b43a9828a530c70c74fc244d81338." ;
     tx:affects tx:repositoryOntologies,
         tx:supervisedWorkerLoop,
         tx:verifyRetainedNativeHeartbeat ;
-    tx:evidence commit:742b7c2af4eb8752d717d3c09f0a75d53eb91590,
-        commit:13b708a28ae2887ae5d730361796c1f88880b9c4,
+    tx:evidence commit:9347c882a492cae4b533e6e3c24eeb6b893e0d1c,
+        commit:db701717215a9af2eb8ebeae78627d841d80f127,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-retained-heartbeat.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained-heartbeat.patch>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display>,
