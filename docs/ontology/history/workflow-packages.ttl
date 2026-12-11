@@ -3981,7 +3981,9 @@ tx:history tx:includes tx:workflowStagedExplicitTechnicalHoldChange .
 
 tx:workflowStagedExplicitTechnicalHoldChange a tx:PullRequest ;
     tx:number 261 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d120ed1ff457f32b3aaa6711747e215adbed8a44 ;
+    tx:mergedAt "2026-12-11T20:14:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/261> ;
     rdfs:label "Add explicit staged technical-review holds" ;
     rdfs:comment "Schema 79 enables explicit technical-review hold routes on the qualified ungated working profile. Require the exact prior ontology approval and preserve independent control, stage-specific checkpoint retention and key separation. The change adds five ledger shapes, updates both ontology graphs and reconciles PR 260." ;
@@ -3993,9 +3995,9 @@ tx:workflowStagedExplicitTechnicalHoldChange a tx:PullRequest ;
     tx:evidence commit:67e89b4fb6f59e6974c9fb697410d3271f8818bb,
         commit:283725b451ad124c6d74136f2da9d5d373b940da,
         commit:0e071a983a28f8896fdf6c6e84bdac52a4cbbb94,
-        commit:7c056ee4e770fddaf7c1b3cb573bb2c7924e045f,
+        commit:d120ed1ff457f32b3aaa6711747e215adbed8a44,
         <https://github.com/Epiphytic/tixology/pull/261/files>,
-        <https://github.com/Epiphytic/tixology/blob/283725b451ad124c6d74136f2da9d5d373b940da/migrations/0079_workflow_staged_technical_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/d120ed1ff457f32b3aaa6711747e215adbed8a44/migrations/0079_workflow_staged_technical_review_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/0e071a983a28f8896fdf6c6e84bdac52a4cbbb94/qa/workflow_review_holds.py> ;
     tx:follows tx:workflowStagedExplicitOntologyHoldChange,
         tx:workflowStagedTechnicalHoldResumeChange ;
@@ -4015,3 +4017,37 @@ tx:bindExplicitTechnicalHoldToPriorOntologyApproval a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0079_workflow_staged_technical_review_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/0e071a983a28f8896fdf6c6e84bdac52a4cbbb94/qa/workflow_review_holds.py> ;
     tx:recordedIn tx:workflowStagedExplicitTechnicalHoldChange .
+
+tx:history tx:includes tx:workflowUngatedHeldHeadSuccessorFixturesChange .
+
+tx:workflowUngatedHeldHeadSuccessorFixturesChange a tx:PullRequest ;
+    tx:number 262 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/262> ;
+    rdfs:label "Verify ungated held-head successor fixtures across both intake paths" ;
+    rdfs:comment "Add test-only working successors for the predetermined-tree and suggestion-pool packages. Each adds two direct changed-head rework declarations. Validate both package identities and preserve the predecessor graphs. The signed local fixture exercises refusal and legacy replay. This change updates both ontology graphs and reconciles PR 261." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowHeldHeadSuccessorFixture,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowUngatedHeldHeadSuccessorFixtures ;
+    tx:evidence commit:d120ed1ff457f32b3aaa6711747e215adbed8a44,
+        commit:68dde5f52f2ffe4cf6a6732661f2b7f954d352d7,
+        <https://github.com/Epiphytic/tixology/pull/262/files>,
+        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> ;
+    tx:follows tx:workflowHeldHeadSuccessorFixtureChange,
+        tx:workflowStagedSuggestionSuccessorFixtureChange ;
+    tx:verification "The exact locked workflow suites passed 49 default tests and 93 preview tests. The fixtures select the signed direct rework edges for both held states and require exact changed-head evidence and an inactive lease. They refuse a stale revision or sequence, duplicate request, active lease, dependent maintainer, missing evidence and exhausted rework.",
+        "Both local hosts at schema 79 returned HTTP 400 for staged admission, HTTP 404 for the receipt and HTTP 400 for explicit pinning for both successors and the existing unqualified working suggestion fixture. Stored project data and signed readback matched the pre-attempt state. After restart an authorized legacy expiry retry returned the original receipt bytes. The exact transcript has SHA-256 1a4bd794f17cdd070292a5846439f723a12b80757c4573437a687bb15bcee0b6." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:validateHeldHeadReworkForBothUngatedWorkingPackages a tx:Decision ;
+    rdfs:label "Use the same held-head rework declarations for both ungated intake paths" ;
+    rdfs:comment "Use distinct versioned successor fixtures for the two intake paths and preserve their predecessor identity. Test the same signed-event selector requirements and retain separate qualification for provider evidence and host adapters. Keep successor admission fenced until the runtime can execute the complete approved lifecycle." ;
+    tx:affects tx:workflowLifecyclePreviewPackages,
+        tx:workflowUngatedHeldHeadSuccessorFixtures ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> ;
+    tx:recordedIn tx:workflowUngatedHeldHeadSuccessorFixturesChange .
