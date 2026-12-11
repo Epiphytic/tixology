@@ -19,13 +19,15 @@ import tomllib
 from traceback import print_exc
 from unittest.mock import patch
 
-from rdf_revision_index import project_db
+from rdf_revision_index import project_db, schema_version
 from run import native, worker
-from test_workflow_integration_hold_schema import check_sealed_capabilities, check_signed_intake_scope
+from test_workflow_integration_hold_schema import (
+    applied_catalog, check_sealed_capabilities, check_signed_intake_scope, compare_applied_catalog, migrate_before_hold,
+)
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
 from workflow_staged_changed_head import observation as changed_head
-from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request, without_reply
+from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request, step, without_reply
 from workflow_staged_integrator_recovery import (
     BUILD, CLOSER, CONTROLLER, HELD, PROJECT, hold_designation, prepare_hold, snapshot,
 )
@@ -102,9 +104,13 @@ def predecessor_request(host, options, state, signer, *, expect_red, schema, che
             with closing(sqlite3.connect(source, uri=True)) as persisted, closing(sqlite3.connect(":memory:")) as db:
                 persisted.backup(db)
                 db.execute("PRAGMA foreign_keys = ON")
+                with closing(sqlite3.connect(":memory:")) as baseline:
+                    migrate_before_hold(baseline)
+                    compare_applied_catalog(applied_catalog(baseline), applied_catalog(db))
                 check_sealed_capabilities(db)
                 check_signed_intake_scope(db, task, body["authorization_event_id"], body["lease_event_id"])
-            print(f"{host.__name__}: applied capability table sealed and signed intake tuple exact", flush=True)
+            print(f"{host.__name__}: applied catalog preserves guard order, capability seal and exact signed intake",
+                  flush=True)
         before = send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True)
         view = json.loads(before)
         assert view["workflow"]["state"] == ACTIVE
@@ -165,6 +171,8 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, 
     with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
         task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False)
+        with closing(sqlite3.connect(project_db(state))) as db:
+            recorded_schema = schema_version(db)
         scope = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
         scope.update(hold_event_id=hold["event_id"], expected_sequence=hold["sequence"] + 1)
         claim_route, old_claim, *_ = integration["claim"]
@@ -186,6 +194,9 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, 
         observed = provider_request(integration, scope, kind=kind)
         observation_raw = send("POST", observe_route, observed, actor=7, raw=True)
         resume["observation_event_id"] = json.loads(observation_raw)["event_id"]
+        hint = step(send, workflow, "integrating-hold-resume-unconfirmed", CONTROLLER_ACTOR)
+        assert hint["route"] == resume_route.removeprefix(PROJECT)
+        assert hint["observation_event_id"] == resume["observation_event_id"]
         resume_raw = send("POST", resume_route, resume, actor=CONTROLLER_ACTOR, raw=True)
         assert json.loads(resume_raw)["to_state"] == BUILD + "ready-to-push"
         replays = (
@@ -213,9 +224,11 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, 
         for route, body, actor, raw in replays:
             assert send("POST", route, body, actor=actor, raw=True) == raw
         assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
-    print(f"{host.__name__}: automatic {kind} recovery rejected four stale or non-ready writes (409)", flush=True)
+    print(f"{host.__name__}: automatic {kind} recovery {recorded_schema}->{schema} used the legacy resume route "
+          "and rejected four stale or non-ready writes (409)", flush=True)
     for route, _, _, raw in replays:
         print(json.dumps({"host": host.__name__, "legacy_case": kind, "route": route,
+                          "recorded_schema": recorded_schema, "replayed_schema": schema,
                           "after_restart": "byte-identical", "receipt": raw.decode(),
                           "workflow_rows_sha256": after_digest}), flush=True)
 

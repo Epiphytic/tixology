@@ -39,6 +39,11 @@ SUCCESSORS = (
         "381fee69fa83e3a53850efe72f8869cd79e29f17f3f9588763d9fca66d52b2f1",
     ),
 )
+APPROVAL_SUCCESSOR = (
+    "predetermined-tree-lifecycle-approval-enabled-hold-rework-preview",
+    "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71",
+    "89abb80caaab5aeed81d8ce21dfb8762d2bf3684d555d9c84635a52127c1381b",
+)
 LEGACY_SUGGESTION = (
     "suggestion-pool-lifecycle-working-preview",
     "38eb8535e770c7983321d8a00b6d6e4abf3957c93cb7cb7e8a444b81f571be6f",
@@ -65,7 +70,10 @@ def signed_readback(send, held_workflow, tasks):
     ))
 
 
-def cold_refusals(host, options, state, signer, label):
+def cold_refusals(host, options, state, signer, label, *, include_approval=False):
+    packages = (*SUCCESSORS, LEGACY_SUGGESTION)
+    if include_approval:
+        packages = (*packages, APPROVAL_SUCCESSOR)
     with host(state, **options) as origin:
         send = request(origin, signer)
         _, held_workflow, _, (expiry_route, expiry_body, expiry_receipt), _ = prepare_hold(
@@ -73,14 +81,14 @@ def cold_refusals(host, options, state, signer, label):
         )
         check_schema(state, latest_schema_version())
         tasks = []
-        for index in range(len(SUCCESSORS) + 1):
+        for index in range(len(packages)):
             name = f"cold-held-source-{index}"
             candidate(send, name)
             tasks.append(f"{PROJECT}/tasks/{name}")
         before = signed_readback(send, held_workflow, tasks)
         rows = project_snapshot(state)
 
-        for package, task in zip((*SUCCESSORS, LEGACY_SUGGESTION), tasks, strict=True):
+        for package, task in zip(packages, tasks, strict=True):
             body = staged_body(package)
             assert send("POST", PACKAGES_ROUTE, body, status=400) == UNRECOGNIZED, package[0]
             assert project_snapshot(state) == rows, (package[0], "stage")
@@ -119,7 +127,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("native-bin", "worker-config", "signer"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--expect-stage-success", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect-stage-success", action="store_true")
+    mode.add_argument("--include-approval-successor", action="store_true",
+                      help="also verify cold refusal of the exact approval-enabled successor")
     args = parser.parse_args()
     signer = args.signer.resolve(strict=True)
     config = args.worker_config.resolve(strict=True)
@@ -147,7 +158,7 @@ def main():
                 if args.expect_stage_success:
                     failures.extend(probe_stage_success(host, options, state, signer, label))
                 else:
-                    cold_refusals(host, options, state, signer, label)
+                    cold_refusals(host, options, state, signer, label, include_approval=args.include_approval_successor)
     if failures:
         raise SystemExit("\n".join(failures))
 

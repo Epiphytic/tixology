@@ -522,6 +522,17 @@ SELECT task_id, actor, request_id, event_id FROM workflow_working_integrator_obs
 UNION ALL
 SELECT task_id, actor, request_id, event_id FROM workflow_working_integration_hold_observations;
 
+-- Restore the later guards in SQL B's order so the established role-event
+-- checks retain their relative order when the legacy resume guard is replaced.
+DROP TRIGGER workflow_working_technical_review_hold_claim_key_guard;
+DROP TRIGGER workflow_working_technical_review_hold_guard;
+DROP TRIGGER workflow_working_technical_resume_guard;
+DROP TRIGGER workflow_working_review_hold_claim_key_guard;
+DROP TRIGGER workflow_working_review_hold_guard;
+DROP TRIGGER workflow_working_ontology_resume_guard;
+DROP TRIGGER workflow_working_disabled_approval_guard;
+DROP TRIGGER workflow_working_recovered_integrator_terminal_guard;
+DROP TRIGGER workflow_working_recovered_integrator_claim_guard;
 DROP TRIGGER workflow_working_integrator_resume_event_guard;
 CREATE TRIGGER workflow_working_integrator_resume_event_guard
 BEFORE INSERT ON workflow_working_role_events
@@ -563,6 +574,296 @@ BEGIN
             )
       );
 END;
+
+CREATE TRIGGER workflow_working_recovered_integrator_claim_guard
+BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition = 'https://tixology.dev/workflows/reviewed-build#claim-integration-transition'
+AND EXISTS (
+    SELECT 1 FROM workflow_working_integrator_recovery_exclusions excluded
+    WHERE excluded.task_id = NEW.task_id AND excluded.work_revision = NEW.work_revision
+      AND excluded.artifact_event_id = NEW.artifact_event_id
+      AND (excluded.actor = NEW.actor OR excluded.grant_id = NEW.grant_id)
+)
+BEGIN SELECT RAISE(ABORT, 'working recovery requires a new independent claim'); END;
+
+CREATE TRIGGER workflow_working_recovered_integrator_terminal_guard
+BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition = 'https://tixology.dev/workflows/reviewed-build#closeout-transition'
+AND EXISTS (
+    SELECT 1 FROM workflow_working_integrator_recovery_exclusions excluded
+    WHERE excluded.task_id = NEW.task_id AND excluded.artifact_event_id = NEW.artifact_event_id
+      AND (excluded.actor = NEW.actor OR excluded.grant_id = NEW.grant_id)
+)
+BEGIN SELECT RAISE(ABORT, 'working recovery closeout requires a new independent signer'); END;
+
+CREATE TRIGGER workflow_working_disabled_approval_guard
+BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition = 'https://tixology.dev/workflows/reviewed-build#approve-technical-with-gate-transition'
+BEGIN SELECT RAISE(ABORT, 'working technical approval gate is disabled'); END;
+
+CREATE TRIGGER workflow_working_ontology_resume_guard BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition = 'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-resume-unconfirmed-transition'
+AND NOT EXISTS (SELECT 1 FROM workflow_working_review_hold_proofs proof
+    WHERE proof.task_id = NEW.task_id AND proof.event_id = NEW.event_id AND proof.action = 'resume')
+AND NOT EXISTS (
+    SELECT 1 FROM workflow_working_ontology_expiries expiry
+    JOIN workflow_hold_authority designation ON designation.task_id = expiry.task_id
+        AND designation.grant_id = NEW.grant_id AND designation.recorded_at <= NEW.recorded_at
+    JOIN nodes node ON node.id = expiry.task_id
+    JOIN grants controller ON controller.id = designation.grant_id AND controller.branch = node.path
+        AND controller.tree = 'task' AND controller.actions IN (32, 33)
+        AND controller.delegable = 0 AND controller.parent_id IS NOT NULL
+    WHERE expiry.task_id = NEW.task_id AND expiry.digest = NEW.digest
+        AND expiry.work_revision = NEW.work_revision AND expiry.sequence = NEW.sequence - 1
+        AND expiry.artifact_event_id = NEW.artifact_event_id AND expiry.holder <> NEW.actor
+        AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = NEW.actor)
+        AND expiry.lease_generation = (SELECT MAX(generation) FROM workflow_working_role_leases
+            WHERE task_id = NEW.task_id AND role = expiry.resume_role)
+)
+BEGIN SELECT RAISE(ABORT, 'ontology resume requires the current unconfirmed expiry and a scoped controller'); END;
+
+CREATE TRIGGER workflow_working_review_hold_guard BEFORE INSERT ON workflow_working_role_events
+BEGIN
+    SELECT RAISE(ABORT, 'working review hold proof requires its exact event')
+    WHERE EXISTS (
+        SELECT 1 FROM workflow_working_review_hold_proofs proof
+        WHERE proof.event_id = NEW.event_id
+          AND NEW.transition <> 'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-' ||
+              CASE proof.action
+                WHEN 'ack' THEN 'acknowledge'
+                WHEN 'resume' THEN CASE NEW.from_state
+                    WHEN 'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-confirmed'
+                        THEN 'resume-confirmed'
+                    ELSE 'resume-unconfirmed' END
+                ELSE proof.action END || '-transition'
+    );
+
+    SELECT RAISE(ABORT, 'working review hold requires exact scoped evidence and lease')
+    WHERE (
+        NEW.transition IN (
+            'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-request-transition',
+            'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-acknowledge-transition',
+            'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-expire-transition',
+            'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-force-transition',
+            'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-resume-confirmed-transition')
+        OR (NEW.transition = 'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-resume-unconfirmed-transition'
+            AND EXISTS (SELECT 1 FROM workflow_working_review_hold_proofs WHERE event_id = NEW.event_id))
+    ) AND NOT EXISTS (
+        SELECT 1 FROM workflow_working_review_hold_proofs proof
+        JOIN workflow_working_lease_fences lease ON lease.task_id = proof.task_id
+            AND lease.event_id = proof.lease_event_id AND lease.role = proof.target_role
+            AND lease.work_revision = NEW.work_revision AND lease.digest = NEW.digest
+        JOIN workflow_working_role_events claim ON claim.task_id = lease.task_id AND claim.event_id = lease.event_id
+            AND claim.transition = 'https://tixology.dev/workflows/reviewed-build#claim-ontology-review-transition'
+            AND claim.artifact_event_id = proof.artifact_event_id
+        JOIN grants grant ON grant.id = NEW.grant_id AND grant.recipient = NEW.actor AND grant.revoked_at IS NULL
+        JOIN nodes node ON node.id = proof.task_id
+        LEFT JOIN workflow_working_review_hold_proofs opened ON opened.event_id = proof.hold_event_id
+            AND opened.action = 'request' AND opened.task_id = proof.task_id
+            AND opened.lease_event_id = proof.lease_event_id AND opened.artifact_event_id = proof.artifact_event_id
+        LEFT JOIN workflow_working_role_events pending ON pending.task_id = opened.task_id
+            AND pending.event_id = opened.event_id AND pending.work_revision = NEW.work_revision
+        LEFT JOIN workflow_working_review_hold_proofs settled ON settled.event_id = proof.resolution_event_id
+            AND settled.task_id = proof.task_id AND settled.hold_event_id = opened.event_id
+            AND settled.lease_event_id = proof.lease_event_id AND settled.artifact_event_id = proof.artifact_event_id
+        LEFT JOIN workflow_working_role_events resolved ON resolved.task_id = settled.task_id
+            AND resolved.event_id = settled.event_id AND resolved.work_revision = NEW.work_revision
+        WHERE proof.task_id = NEW.task_id AND proof.event_id = NEW.event_id
+          AND proof.artifact_event_id = NEW.artifact_event_id
+          AND lease.generation = (SELECT MAX(generation) FROM workflow_working_role_leases
+              WHERE task_id = proof.task_id AND role = proof.target_role)
+          AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = NEW.actor)
+          AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
+          AND CASE proof.action
+              WHEN 'request' THEN claim.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+              WHEN 'ack' THEN pending.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+                  AND NEW.actor = lease.holder AND NEW.grant_id = lease.grant_id
+              WHEN 'force' THEN pending.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+              WHEN 'expire' THEN pending.sequence = NEW.sequence - 1 AND lease.effective_expires_at <= NEW.recorded_at
+              WHEN 'resume' THEN resolved.sequence = NEW.sequence - 1 AND lease.active_until <= NEW.recorded_at
+                  AND ((settled.action = 'ack' AND NEW.from_state =
+                        'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-confirmed')
+                       OR (settled.action IN ('expire', 'force') AND NEW.from_state =
+                        'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-unconfirmed'))
+              ELSE 0 END
+          AND CASE proof.action
+              WHEN 'ack' THEN proof.checkpoint_event_id = NEW.event_id
+              WHEN 'resume' THEN proof.checkpoint_event_id IS settled.checkpoint_event_id
+              ELSE proof.checkpoint_event_id IS (
+                  SELECT retained.event_id FROM workflow_working_review_hold_proofs retained
+                  JOIN workflow_working_role_events recorded USING (task_id, event_id)
+                  WHERE retained.task_id = NEW.task_id AND retained.action = 'ack'
+                    AND retained.artifact_event_id = NEW.artifact_event_id
+                    AND recorded.work_revision = NEW.work_revision AND recorded.digest = NEW.digest
+                    AND recorded.sequence < NEW.sequence
+                  ORDER BY recorded.sequence DESC LIMIT 1)
+              END
+          AND (proof.action = 'ack' OR (
+              grant.branch = node.path AND grant.tree = 'task' AND grant.actions IN (32, 33)
+              AND grant.delegable = 0 AND grant.parent_id IS NOT NULL AND NEW.actor <> lease.holder
+              AND EXISTS (SELECT 1 FROM workflow_hold_authority designation
+                  WHERE designation.task_id = NEW.task_id AND designation.grant_id = grant.id
+                    AND designation.recorded_at <= NEW.recorded_at)))
+    );
+END;
+
+CREATE TRIGGER workflow_working_review_hold_claim_key_guard BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition IN (
+    'https://tixology.dev/workflows/reviewed-build#claim-ontology-review-transition',
+    'https://tixology.dev/workflows/reviewed-build#claim-technical-review-transition')
+AND EXISTS (
+    SELECT 1 FROM workflow_working_review_hold_proofs proof
+    JOIN workflow_working_role_events resume USING (task_id, event_id)
+    WHERE resume.task_id = NEW.task_id AND resume.work_revision = NEW.work_revision
+      AND resume.request_id = NEW.request_id AND proof.action = 'resume'
+)
+BEGIN SELECT RAISE(ABORT, 'working review claim cannot reuse a hold-resume request key'); END;
+
+CREATE TRIGGER workflow_working_technical_resume_guard BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition = 'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-resume-unconfirmed-transition'
+AND NOT EXISTS (SELECT 1 FROM workflow_working_technical_review_hold_proofs proof
+    WHERE proof.task_id = NEW.task_id AND proof.event_id = NEW.event_id AND proof.action = 'resume')
+AND NOT EXISTS (
+    SELECT 1 FROM workflow_working_technical_expiries expiry
+    JOIN workflow_hold_authority designation ON designation.task_id = expiry.task_id
+        AND designation.grant_id = NEW.grant_id AND designation.recorded_at <= NEW.recorded_at
+    JOIN nodes node ON node.id = expiry.task_id
+    JOIN task_work_state work ON work.task_id = expiry.task_id
+        AND work.effective_revision = NEW.work_revision AND work.pending_revision IS NULL
+    JOIN grants controller ON controller.id = designation.grant_id AND controller.branch = node.path
+        AND controller.tree = 'task' AND controller.actions IN (32, 33)
+        AND controller.delegable = 0 AND controller.parent_id IS NOT NULL
+        AND controller.recipient = NEW.actor AND controller.revoked_at IS NULL
+        AND (controller.expires_at IS NULL OR NEW.recorded_at / 1000000 < controller.expires_at)
+    WHERE expiry.task_id = NEW.task_id AND expiry.digest = NEW.digest
+        AND expiry.work_revision = NEW.work_revision AND expiry.sequence = NEW.sequence - 1
+        AND expiry.artifact_event_id = NEW.artifact_event_id
+        AND expiry.effective_expires_at <= NEW.recorded_at
+        AND NEW.actor NOT IN (expiry.holder, expiry.ontology_actor, expiry.artifact_actor)
+        AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = NEW.actor)
+        AND expiry.lease_generation = (SELECT MAX(generation) FROM workflow_working_role_leases
+            WHERE task_id = NEW.task_id AND role = expiry.resume_role)
+        AND expiry.ontology_sequence = (SELECT MAX(sequence) FROM workflow_working_role_events
+            WHERE task_id = NEW.task_id AND artifact_event_id = NEW.artifact_event_id
+              AND transition = 'https://tixology.dev/workflows/reviewed-build#approve-ontology-transition')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'technical resume requires the current unconfirmed expiry, ontology approval and scoped controller');
+END;
+
+CREATE TRIGGER workflow_working_technical_review_hold_guard BEFORE INSERT ON workflow_working_role_events
+BEGIN
+    SELECT RAISE(ABORT, 'working review hold proof requires its exact event')
+    WHERE EXISTS (
+        SELECT 1 FROM workflow_working_technical_review_hold_proofs proof
+        WHERE proof.event_id = NEW.event_id
+          AND NEW.transition <> 'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-' ||
+              CASE proof.action
+                WHEN 'ack' THEN 'acknowledge'
+                WHEN 'resume' THEN CASE NEW.from_state
+                    WHEN 'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-confirmed'
+                        THEN 'resume-confirmed'
+                    ELSE 'resume-unconfirmed' END
+                ELSE proof.action END || '-transition'
+    );
+
+    SELECT RAISE(ABORT, 'working review hold requires exact scoped evidence and lease')
+    WHERE (
+        NEW.transition IN (
+            'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-request-transition',
+            'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-acknowledge-transition',
+            'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-expire-transition',
+            'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-force-transition',
+            'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-resume-confirmed-transition')
+        OR (NEW.transition = 'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-resume-unconfirmed-transition'
+            AND EXISTS (SELECT 1 FROM workflow_working_technical_review_hold_proofs WHERE event_id = NEW.event_id))
+    ) AND NOT EXISTS (
+        SELECT 1 FROM workflow_working_technical_review_hold_proofs proof
+        JOIN workflow_working_lease_fences lease ON lease.task_id = proof.task_id
+            AND lease.event_id = proof.lease_event_id AND lease.role = proof.target_role
+            AND lease.work_revision = NEW.work_revision AND lease.digest = NEW.digest
+        JOIN workflow_working_role_events claim ON claim.task_id = lease.task_id AND claim.event_id = lease.event_id
+            AND claim.transition = 'https://tixology.dev/workflows/reviewed-build#claim-technical-review-transition'
+            AND claim.artifact_event_id = proof.artifact_event_id
+        JOIN workflow_working_artifacts artifact ON artifact.task_id = proof.task_id
+            AND artifact.event_id = proof.artifact_event_id AND artifact.work_revision = NEW.work_revision
+        JOIN workflow_working_role_events approved ON approved.task_id = proof.task_id
+            AND approved.event_id = proof.ontology_event_id AND approved.artifact_event_id = proof.artifact_event_id
+            AND approved.digest = NEW.digest AND approved.work_revision = NEW.work_revision
+            AND approved.transition = 'https://tixology.dev/workflows/reviewed-build#approve-ontology-transition'
+        JOIN workflow_working_reviews ontology ON ontology.task_id = approved.task_id
+            AND ontology.event_id = approved.event_id AND ontology.artifact_event_id = proof.artifact_event_id
+            AND ontology.work_revision = NEW.work_revision AND ontology.disposition = 'approve'
+        JOIN task_work_state work ON work.task_id = proof.task_id
+            AND work.effective_revision = NEW.work_revision AND work.pending_revision IS NULL
+        JOIN grants grant ON grant.id = NEW.grant_id AND grant.recipient = NEW.actor AND grant.revoked_at IS NULL
+        JOIN nodes node ON node.id = proof.task_id
+        LEFT JOIN workflow_working_technical_review_hold_proofs opened ON opened.event_id = proof.hold_event_id
+            AND opened.action = 'request' AND opened.task_id = proof.task_id
+            AND opened.ontology_event_id = proof.ontology_event_id AND opened.lease_event_id = proof.lease_event_id AND opened.artifact_event_id = proof.artifact_event_id
+        LEFT JOIN workflow_working_role_events pending ON pending.task_id = opened.task_id
+            AND pending.event_id = opened.event_id AND pending.work_revision = NEW.work_revision
+        LEFT JOIN workflow_working_technical_review_hold_proofs settled ON settled.event_id = proof.resolution_event_id
+            AND settled.task_id = proof.task_id AND settled.hold_event_id = opened.event_id
+            AND settled.ontology_event_id = proof.ontology_event_id AND settled.lease_event_id = proof.lease_event_id AND settled.artifact_event_id = proof.artifact_event_id
+        LEFT JOIN workflow_working_role_events resolved ON resolved.task_id = settled.task_id
+            AND resolved.event_id = settled.event_id AND resolved.work_revision = NEW.work_revision
+        WHERE proof.task_id = NEW.task_id AND proof.event_id = NEW.event_id
+          AND proof.artifact_event_id = NEW.artifact_event_id
+          AND approved.sequence < claim.sequence
+          AND approved.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events
+              WHERE task_id = proof.task_id AND artifact_event_id = proof.artifact_event_id
+                AND transition = approved.transition)
+          AND lease.generation = (SELECT MAX(generation) FROM workflow_working_role_leases
+              WHERE task_id = proof.task_id AND role = proof.target_role)
+          AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = NEW.actor)
+          AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
+          AND CASE proof.action
+              WHEN 'request' THEN claim.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+              WHEN 'ack' THEN pending.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+                  AND NEW.actor = lease.holder AND NEW.grant_id = lease.grant_id
+              WHEN 'force' THEN pending.sequence = NEW.sequence - 1 AND lease.active_until > NEW.recorded_at
+              WHEN 'expire' THEN pending.sequence = NEW.sequence - 1 AND lease.effective_expires_at <= NEW.recorded_at
+              WHEN 'resume' THEN resolved.sequence = NEW.sequence - 1 AND lease.active_until <= NEW.recorded_at
+                  AND ((settled.action = 'ack' AND NEW.from_state =
+                        'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-confirmed')
+                       OR (settled.action IN ('expire', 'force') AND NEW.from_state =
+                        'https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-unconfirmed'))
+              ELSE 0 END
+          AND CASE proof.action
+              WHEN 'ack' THEN proof.checkpoint_event_id = NEW.event_id
+              WHEN 'resume' THEN proof.checkpoint_event_id IS settled.checkpoint_event_id
+              ELSE proof.checkpoint_event_id IS (
+                  SELECT retained.event_id FROM workflow_working_technical_review_hold_proofs retained
+                  JOIN workflow_working_role_events recorded USING (task_id, event_id)
+                  WHERE retained.task_id = NEW.task_id AND retained.action = 'ack'
+                    AND retained.ontology_event_id = proof.ontology_event_id
+                    AND retained.artifact_event_id = NEW.artifact_event_id
+                    AND recorded.work_revision = NEW.work_revision AND recorded.digest = NEW.digest
+                    AND recorded.sequence < NEW.sequence
+                  ORDER BY recorded.sequence DESC LIMIT 1)
+              END
+          AND (proof.action = 'ack' OR (
+              grant.branch = node.path AND grant.tree = 'task' AND grant.actions IN (32, 33)
+              AND grant.delegable = 0 AND grant.parent_id IS NOT NULL
+              AND NEW.actor NOT IN (lease.holder, approved.actor, artifact.actor)
+              AND EXISTS (SELECT 1 FROM workflow_hold_authority designation
+                  WHERE designation.task_id = NEW.task_id AND designation.grant_id = grant.id
+                    AND designation.recorded_at <= NEW.recorded_at)))
+    );
+END;
+
+CREATE TRIGGER workflow_working_technical_review_hold_claim_key_guard BEFORE INSERT ON workflow_working_role_events
+WHEN NEW.transition IN (
+    'https://tixology.dev/workflows/reviewed-build#claim-ontology-review-transition',
+    'https://tixology.dev/workflows/reviewed-build#claim-technical-review-transition')
+AND EXISTS (
+    SELECT 1 FROM workflow_working_technical_review_hold_proofs proof
+    JOIN workflow_working_role_events resume USING (task_id, event_id)
+    WHERE resume.task_id = NEW.task_id AND resume.work_revision = NEW.work_revision
+      AND resume.request_id = NEW.request_id AND proof.action = 'resume'
+)
+BEGIN SELECT RAISE(ABORT, 'working review claim cannot reuse a hold-resume request key'); END;
 
 DROP VIEW workflow_working_integrator_recovery_exclusions;
 CREATE VIEW workflow_working_integrator_recovery_exclusions AS
@@ -649,6 +950,8 @@ WHERE NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = maintainer.recipi
   AND NOT EXISTS (SELECT 1 FROM workflow_working_superseded_integrations invalidation
                   WHERE invalidation.authorization_event_id = authorization.event_id);
 
+-- Keep the approval-history check in its SQL B position relative to authorization.
+DROP TRIGGER workflow_working_integration_approval_history_guard;
 DROP TRIGGER workflow_working_integration_authorization_guard;
 CREATE TRIGGER workflow_working_integration_authorization_guard
 BEFORE INSERT ON workflow_working_integration_authorizations
@@ -722,3 +1025,12 @@ OR NOT EXISTS (
       AND json_extract(NEW.receipt, '$.integration_target.ref') = json_extract(NEW.receipt, '$.pull_request.target_ref')
 )
 BEGIN SELECT RAISE(ABORT, 'working integration authorization requires the current reviewed artifact and exact authority'); END;
+
+CREATE TRIGGER workflow_working_integration_approval_history_guard
+BEFORE INSERT ON workflow_working_integration_authorizations
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_role_leases
+    WHERE task_id = NEW.task_id AND holder = NEW.actor
+      AND role = 'https://tixology.dev/workflows/reviewed-build#integrator'
+)
+BEGIN SELECT RAISE(ABORT, 'working integration approval requires independence from prior integrators'); END;

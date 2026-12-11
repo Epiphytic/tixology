@@ -12,6 +12,44 @@ CAPABILITY_SEALED = "working workflow profile capabilities are sealed"
 PINNED_MERGE = "explicit hold cannot invalidate an observed merge"
 HOLD_MIGRATION = next(MIGRATIONS.glob("00*_workflow_staged_integration_hold.sql"))
 AUTHORIZATIONS = "workflow_working_integration_authorizations"
+REPLACED_SQL = {
+    "workflow_working_role_transitions",
+    "workflow_working_lease_fences",
+    "workflow_working_request_keys",
+    "workflow_working_integrator_resume_event_guard",
+    "workflow_working_integrator_recovery_exclusions",
+    "workflow_working_rework_rounds",
+    "workflow_working_live_integration_authorizations",
+    "workflow_working_integration_authorization_guard",
+}
+
+
+def applied_catalog(db):
+    return db.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid",
+    ).fetchall()
+
+
+def compare_applied_catalog(before, after):
+    retained = {name: definition for _, name, _, definition in before}
+    actual = {name: definition for _, name, _, definition in after}
+    assert retained.keys() <= actual.keys()
+    assert {name for name in retained if retained[name] != actual[name]} == REPLACED_SQL
+    for table in {table for kind, _, table, _ in before if kind == "trigger"}:
+        expected = [name for kind, name, owner, _ in before if kind == "trigger" and owner == table]
+        observed = [name for kind, name, owner, _ in after
+                    if kind == "trigger" and owner == table and name in retained]
+        assert observed == expected, (table, expected, observed)
+
+def apply_migration(db, path):
+    db.executescript("BEGIN IMMEDIATE;\n" + path.read_text() + "\nCOMMIT;")
+
+
+def migrate_before_hold(db):
+    db.execute("PRAGMA foreign_keys = ON")
+    for path in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")):
+        if path.name[:4] < HOLD_MIGRATION.name[:4]:
+            apply_migration(db, path)
 
 
 def check_sealed_capabilities(db):
@@ -85,16 +123,15 @@ class IntegrationHoldSchema(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.db.execute("PRAGMA foreign_keys = ON")
-        for path in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")):
-            if path.name[:4] < HOLD_MIGRATION.name[:4]:
-                self.migrate(path)
-
-    def migrate(self, path):
-        self.db.executescript("BEGIN IMMEDIATE;\n" + path.read_text() + "\nCOMMIT;")
+        migrate_before_hold(self.db)
 
     def upgrade(self):
-        self.migrate(HOLD_MIGRATION)
+        apply_migration(self.db, HOLD_MIGRATION)
+
+    def test_upgrade_preserves_existing_profile_guard_order(self):
+        before = applied_catalog(self.db)
+        self.upgrade()
+        compare_applied_catalog(before, applied_catalog(self.db))
 
     def test_upgrade_preserves_legacy_evidence_and_profile_admission(self):
         seed_terminal_evidence(self.db)
