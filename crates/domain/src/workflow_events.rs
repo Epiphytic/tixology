@@ -793,6 +793,15 @@ impl Operation<'_> {
                 "proposal does not approve this task revision",
             ));
         }
+        if !self.query(
+            "SELECT proposal_id FROM workflow_staged_follow_up_approvals WHERE proposal_id = ?1",
+            &[json!(proposal_id)],
+        )?.is_empty() {
+            return Err(Failure::new(
+                409,
+                "staged follow-up approval requires staged suggestion intake",
+            ));
+        }
         let proposer = proposal["proposer"]
             .as_str()
             .ok_or_else(Failure::internal)?;

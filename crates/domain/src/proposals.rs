@@ -13,6 +13,9 @@ use crate::{
     validate_id,
 };
 
+#[cfg(feature = "workflow-role-preview")]
+mod staged_follow_up;
+
 const MAX_GRAPH_EDITS: usize = 16;
 const MAX_VERSION: i64 = 9_007_199_254_740_991;
 const PAGE_SIZE: usize = 20;
@@ -517,15 +520,24 @@ impl Operation<'_> {
                 Err(failure) => return Err(failure),
             }
         };
-        let row = self.query(
+        let reviewed = self.save_proposal_review(id, outcome, revisions)?;
+        self.mark_proposal_dirty(id)?;
+        parse_row(reviewed)?.response(self.req.now)
+    }
+
+    fn save_proposal_review(
+        &self,
+        id: &str,
+        outcome: &str,
+        revisions: Option<String>,
+    ) -> Result<Value, Failure> {
+        self.query(
             "UPDATE proposals SET outcome = ?2, reviewer = ?3, reviewed_at = ?4, resulting_revisions = ?5
              WHERE id = ?1 AND outcome = 'pending' RETURNING *",
             &[json!(id), json!(outcome), json!(self.req.principal), json!(self.now_micros), json!(revisions)],
         )?
         .pop()
-        .ok_or_else(|| Failure::new(409, "proposal already reviewed"))?;
-        self.mark_proposal_dirty(id)?;
-        parse_row(row)?.response(self.req.now)
+        .ok_or_else(|| Failure::new(409, "proposal already reviewed"))
     }
 
     fn mark_proposal_dirty(&self, id: &str) -> Result<(), Failure> {
