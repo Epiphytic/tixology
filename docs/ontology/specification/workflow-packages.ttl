@@ -301,14 +301,33 @@ tx:workflowStagedSuggestionSuccessorFixture a tx:Capability ;
     rdfs:comment "The 0.4.0-working-preview suggestion fixture uses proposal intake followed by the staged working lifecycle and ungated technical approval. It has 46 declared transitions and 27 states. Its package digest is 38eb8535e770c7983321d8a00b6d6e4abf3957c93cb7cb7e8a444b81f571be6f, its contract digest is 5756d8df04be62caded40e1b9cd8d3f2a249c681bfe885c4722e01978c9c659b, and its Turtle SHA-256 is 02ed8d5f5c8b0e00a1ecf9d9e17d0945eedd49d4a6b536ea59d1bfd2747d4b75.",
         "The default grammar refuses the working fixture. The preview selector checks signed suggestion intake, enrollment, claim, five expiry boundaries and technical approval with either value of the caller approval fact. The package omits the task authorization gate.",
         "Signed schema 76 fixtures on SQLite and workerd check default builds and preview builds with and without a matching binding. Staged admission, ordinary admission, relabeled admission, activation and explicit acceptance refuse the candidate. The signed checks compare ready queue, task status, workflow status, activation and durable workflow rows. The positive staged-admission expectation fails with HTTP 400 and unrecognized staged lifecycle package source on both bound preview hosts.",
-        "A bound preview host can replay the existing 0.3.0-preview suggestion staging receipt, and explicit acceptance still refuses that digest. For the earlier builtin suggestion pin, preview hosts require independent proposal approval and intake, deny stale and proposer requests, advance to enrollment and return a byte-identical receipt on retry. The successor requires separately qualified signed intake and enrollment." ;
+        "A bound preview host can replay the existing 0.3.0-preview suggestion staging receipt, and explicit acceptance still refuses that digest. For the earlier builtin suggestion pin, preview hosts require independent proposal approval and intake, deny stale and proposer requests, advance to enrollment and return a byte-identical receipt on retry. Schema 78 can record staged proposal approval. The successor still requires separately qualified signed intake and enrollment." ;
     rdfs:seeAlso tx:workflowLifecyclePreviewPackages,
+        tx:workflowStagedFollowUpApprovalProvenance,
         tx:workflowStagedSuggestionSuccessorFixtureChange,
         tx:workflowSuggestionIntake ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-preview.ttl> ;
     tx:partOf tx:workflowLifecycleStagedAdmission ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_suggestion_working_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_suggestion_intake.py> .
+
+tx:workflowStagedFollowUpApprovalProvenance a tx:Capability ;
+    rdfs:label "Record independently signed approval of a staged follow-up" ;
+    rdfs:comment "The workflow-role-preview host accepts a body-bound signed POST /proposals/{id}/staged/approve for a pending, current follow-up proposal. The request supplies a normalized change digest, exact review grant, enrollment issuer and idempotency key. The caller needs current read scope and approve or write authority. The selected live grant covers the parent and resulting child. The approval checks the proposer's suggest authority and excludes the proposer and issuer from the applicable review grant lineage.",
+        "The host atomically creates one unaccepted child and records the approved proposal result and immutable receipt. The receipt binds proposer, reviewer, parent, child, node version, work revision, issuer, grant lineage, signed event, review time and credential mechanism. Approval creates no acceptance, pin, claim or lease. Schema 78 prevents legacy suggestion intake from consuming this approval.",
+        "Under current review authorization, an exact signed retry returns the original receipt bytes after restart. The operation compares the exact signed request body under the same reviewer and key. Reusing the key for a different body or proposal returns HTTP 409. A revoked review grant prevents replay. Default builds return HTTP 404 for this preview route.",
+        "Signed SQLite and local workerd fixtures cover managed and standalone parents, split read and review grants, occupied child rollback, competing approvals, receipt immutability and a persisted schema 77-to-78 upgrade. They preserve legacy signed proposal approvals and ordinary suggestion intake. The staged successor requires a separate signed intake adapter and qualification." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedFollowUpApprovalProvenanceChange,
+        tx:workflowStagedSuggestionSuccessorFixture,
+        tx:workflowSuggestionIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals/staged_follow_up.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0078_workflow_staged_follow_up_approvals.sql> ;
+    tx:partOf tx:reviewedProposals ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_follow_up_approval.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_suggestion_intake.py> .
 
 tx:workflowPhaseCoveragePreview a tx:Capability ;

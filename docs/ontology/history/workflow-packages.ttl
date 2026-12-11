@@ -3897,7 +3897,9 @@ tx:history tx:includes tx:workflowStagedExplicitOntologyHoldChange .
 
 tx:workflowStagedExplicitOntologyHoldChange a tx:PullRequest ;
     tx:number 259 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:da68e920f29ebdf817f8d503cd1da4835bab5b5d ;
+    tx:mergedAt "2026-12-11T19:52:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/259> ;
     rdfs:label "Support explicit staged ontology-review holds" ;
     rdfs:comment "Schema 77 adds the explicit ontology-review hold routes and immutable hold evidence for the qualified ungated working profile. The ledger retires the exact review generation and preserves the last verified checkpoint across repeated holds. New review follows a freshly claimed generation. This change also updates the cold inventory, updates both ontology graphs and reconciles the PR 258 merge." ;
@@ -3908,12 +3910,10 @@ tx:workflowStagedExplicitOntologyHoldChange a tx:PullRequest ;
         tx:workflowW2aColdTransitionCoverage ;
     tx:evidence commit:559f4ebfa260614fd120017580d0024f6ad21d03,
         commit:545c3a10aa900b4aff3f8a0e2372751ea7295446,
-        commit:6e2bef2633c198c5d0e5cc8036b7849fb7e0e3f0,
-        commit:a153791b085d35426009b93c1c15373f52e72c9c,
+        commit:da68e920f29ebdf817f8d503cd1da4835bab5b5d,
         commit:10e0357e8b9b3f30f2c9864ec034d5e7369fa704,
-        commit:605ed39cf1e7f59834cb9ac2287ed3c666fe409a,
         <https://github.com/Epiphytic/tixology/pull/259/files>,
-        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/migrations/0077_workflow_staged_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/da68e920f29ebdf817f8d503cd1da4835bab5b5d/migrations/0077_workflow_staged_review_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
         tx:workflowStagedTechnicalHoldResumeChange,
@@ -3935,3 +3935,42 @@ tx:bindExplicitOntologyHoldToReviewLeaseAndCheckpoint a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> ;
     tx:recordedIn tx:workflowStagedExplicitOntologyHoldChange .
+
+tx:history tx:includes tx:workflowStagedFollowUpApprovalProvenanceChange .
+
+tx:workflowStagedFollowUpApprovalProvenanceChange a tx:PullRequest ;
+    tx:number 260 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/260> ;
+    rdfs:label "Preserve signed provenance for staged follow-up approvals" ;
+    rdfs:comment "Schema 78 records an immutable staged approval receipt with exact proposal, scope, review grant lineage, enrollment issuer and child revision. Insert the unaccepted child and receipt atomically with the approval outcome. Prevent legacy suggestion intake from consuming this approval. This change updates both ontology graphs and reconciles PR 259." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:reviewedProposals,
+        tx:workflowStagedFollowUpApprovalProvenance,
+        tx:workflowStagedSuggestionSuccessorFixture,
+        tx:workflowSuggestionIntake ;
+    tx:evidence commit:da68e920f29ebdf817f8d503cd1da4835bab5b5d,
+        commit:fb2f137716498a9113871978356576f35855fdb6,
+        commit:984e8efe5643dd9c915abe43e7be9ba01a7f157b,
+        <https://github.com/Epiphytic/tixology/pull/260/files>,
+        <https://github.com/Epiphytic/tixology/blob/984e8efe5643dd9c915abe43e7be9ba01a7f157b/migrations/0078_workflow_staged_follow_up_approvals.sql>,
+        <https://github.com/Epiphytic/tixology/blob/984e8efe5643dd9c915abe43e7be9ba01a7f157b/qa/workflow_staged_follow_up_approval.py> ;
+    tx:follows tx:workflowStagedSuggestionSuccessorFixtureChange,
+        tx:workflowSuggestionPoolReplayQualificationChange ;
+    tx:verification "The exact signed fixture passed on SQLite and local workerd in preview and default configurations, including persisted schema 77-to-78 upgrades. Preview tests covered managed and standalone follow-ups, split grants, competing approvals, occupied-child rollback and exact authorized replay after restart. Legacy proposal approvals and builtin suggestion intake replayed byte-identically. An injected transaction error preserved the pending proposal and absent child before successful retry.",
+        "The locked domain suite passed 47 tests. The staged suggestion refusal fixture passed six host/build combinations at schema 78. The staged successor remained unqualified. The exact revision 984e8efe5643dd9c915abe43e7be9ba01a7f157b transcript has SHA-256 17964f5180c672db8215c0da3100e4b02cef083086f4bac4a9007921b3a9a380." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_follow_up_approval.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_suggestion_intake.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindStagedFollowUpReceiptToSignedProposalApproval a tx:Decision ;
+    rdfs:label "Preserve staged follow-up approval for its eventual authorized intake" ;
+    rdfs:comment "Bind the exact normalized proposal, signed request, review grant and ordered authority lineage in a separate receipt. Create the child unaccepted and update the approval atomically. Fence legacy suggestion intake so the future staged adapter must explicitly consume the receipt for its exact child revision." ;
+    tx:affects tx:reviewedProposals,
+        tx:workflowStagedFollowUpApprovalProvenance,
+        tx:workflowSuggestionIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals/staged_follow_up.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0078_workflow_staged_follow_up_approvals.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_follow_up_approval.py> ;
+    tx:recordedIn tx:workflowStagedFollowUpApprovalProvenanceChange .
