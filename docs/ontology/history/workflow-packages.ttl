@@ -3741,7 +3741,10 @@ tx:restoreStagedWorkingLeaseIdentitiesWhenAddingProfiles a tx:Decision ;
 
 tx:history tx:includes tx:workflowStagedTechnicalHoldResumeChange .
 
-tx:workflowStagedTechnicalHoldResumeChange a tx:Change ;
+tx:workflowStagedTechnicalHoldResumeChange a tx:PullRequest ;
+    tx:number 255 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/255> ;
     rdfs:label "Recover expired technical review holds on the qualified staged profile" ;
     rdfs:comment "Schema 76 adds the technical-review resume adapter and storage guard for a qualified ungated working-role pin. It reconstructs the exact expired technical lease and prior ontology approval. An independent controller can move the same artifact and work revision back to technical-review-ready for a new lease. The CLI adds resume-technical and shares request construction with ontology resume. This change records both ontology updates and reconciles PR 253." ;
     tx:affects tx:migrations,
@@ -3752,6 +3755,7 @@ tx:workflowStagedTechnicalHoldResumeChange a tx:Change ;
     tx:evidence commit:fa9bba2367a5d57e7984c72374ff79a84b41d94a,
         commit:9d69e777b9e2ee3bbdfee258f81673b17aa8e746,
         commit:aafdcbb57db41e0372efab826862aee40485048e,
+        <https://github.com/Epiphytic/tixology/pull/255/files>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
