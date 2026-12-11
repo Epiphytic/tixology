@@ -365,6 +365,40 @@ fn assert_staged_working_sql(db: &rusqlite::Connection) {
     }
 }
 
+fn assert_staged_working_sql_intakes(db: &rusqlite::Connection) {
+    assert_staged_working_sql(db);
+    let mut rust_intakes: Vec<_> = StagedProfile::ALL
+        .into_iter()
+        .filter(|profile| profile.supports_working_roles())
+        .map(|profile| {
+            let transition = profile.intake_transition();
+            let (_, ordinal) = profile.step(transition).expect("working profile intake");
+            (
+                profile.digest().to_owned(),
+                profile.initial_state().to_owned(),
+                transition.to_owned(),
+                i64::try_from(ordinal).expect("SQL ordinal"),
+            )
+        })
+        .collect();
+    rust_intakes.sort_unstable();
+
+    let mut query = db
+        .prepare(
+            "SELECT digest, initial_state, intake_transition, ordinal
+             FROM workflow_working_profile_intakes ORDER BY digest",
+        )
+        .expect("applied working profile intake registry");
+    let sql_intakes = query
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(sql_intakes, rust_intakes);
+}
+
 #[test]
 fn staged_working_profiles_match_the_migrated_sql_registry() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -373,7 +407,7 @@ fn staged_working_profiles_match_the_migrated_sql_registry() {
         db.execute_batch(&format!("BEGIN;\n{migration}\nCOMMIT;"))
             .unwrap();
     }
-    assert_staged_working_sql(&db);
+    assert_staged_working_sql_intakes(&db);
 }
 
 #[test]
@@ -389,4 +423,15 @@ fn staged_working_profiles_match_both_live_host_schemas() {
                 .unwrap();
         assert_staged_working_sql(&db);
     }
+}
+
+#[test]
+#[ignore = "requires a database migrated by the host under test"]
+fn staged_working_profile_intakes_match_live_host_schema() {
+    let path = std::env::var_os("TIXOLOGY_QA_PROFILE_INTAKE_DB")
+        .expect("provide the applied host database path");
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert_staged_working_sql_intakes(&db);
 }
