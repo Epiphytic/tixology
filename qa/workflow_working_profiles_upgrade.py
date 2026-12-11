@@ -23,9 +23,8 @@ from urllib.parse import urlsplit
 from rdf_revision_index import project_db, schema_version
 from run import native, worker
 from signing import authorize
-from test_lifecycle_admission_rollback import project_snapshot
 from test_workflow_working_profiles_schema import (
-    LEASES, PROFILES, SEALS, lease_triggers, schema_objects,
+    LEASES, PROFILES, RESTORE_FAULTS, SEALS, faulty_migration, lease_triggers, schema_objects,
 )
 from workflow_approval_enabled_lifecycle import disabled_control, exact_unqualified_refusals
 from workflow_disabled_approval_fence import approve
@@ -49,6 +48,7 @@ CHILDREN = (
 )
 FAILURE_TABLE = "fixture_reject_working_profile_migration"
 FAILURE_TRIGGER = "workflow_working_profile_no_delete"
+COPY_FAULT_ROUTE = "/_qa-working-profile-restore"
 
 
 def seed_signed_case(name, send, state):
@@ -100,14 +100,23 @@ def signed_ledger(send, workflow):
 
 
 def stored(state, version):
-    rows = project_snapshot(state)
-    rows.pop("tixology_schema", None)
-    rows.pop(PROFILES, None)
-    with closing(sqlite3.connect(project_db(state))) as db:
+    # After workerd stops or rolls a Durable Object back, a WAL-mode database
+    # can need to recreate its shared-memory file. Open the database in rw
+    # mode but disallow SQL writes on this inspection connection.
+    path = project_db(state)
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)) as db:
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
         assert schema_version(db) == version
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         schema = schema_objects(db)
+        rows = {}
+        for kind, name in schema:
+            if (kind == "table" and not name.startswith(("sqlite_", "_cf_"))
+                    and name not in {"consumed_events", "tixology_schema", PROFILES}):
+                quoted = '"' + name.replace('"', '""') + '"'
+                rows[name] = Counter(db.execute(f"SELECT * FROM {quoted}"))
         if version == CANDIDATE:
             assert db.execute(f"SELECT * FROM {PROFILES}").fetchall() == [(DIGEST, 0)]
         else:
@@ -139,7 +148,83 @@ def check_failed_migration(open_candidate, state, workflow, signer):
             db.execute(f"DROP TABLE {FAILURE_TABLE}")
 
 
-def upgrade(name, open_base, open_candidate, state, signer):
+def workerd_copy_faults(config, root):
+    settings = tomllib.loads(config.read_text())
+    shim = config.parent / settings["main"]
+    module = "./" + os.path.relpath(shim, root)
+    faults = {key: faulty_migration(key) for key in RESTORE_FAULTS}
+    project = PROJECT.rsplit("/", 1)[1]
+    (root / "restore-probe.mjs").write_text(
+        f'import App, {{ Project as RustProject }} from {json.dumps(module)};\n'
+        + f'const [probe, project, faults] = {json.dumps([COPY_FAULT_ROUTE, project, faults])};\n'
+        + """
+export default class extends App {
+    fetch(request) {
+        const url = new URL(request.url);
+        if (request.method !== "POST" || url.hostname !== "127.0.0.1" || url.pathname !== probe) {
+            return super.fetch(request);
+        }
+        const projects = this.env.PROJECTS;
+        return projects.get(projects.idFromName(project)).fetch(request);
+    }
+}
+export class Project extends RustProject {
+    constructor(ctx, env) { super(ctx, env); this.fixtureStorage = ctx.storage; }
+    fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname !== probe) return super.fetch(request);
+        const fault = url.searchParams.get("fault");
+        if (!Object.hasOwn(faults, fault)) return new Response("unknown fixture", { status: 404 });
+        try {
+            this.fixtureStorage.transactionSync(() => this.fixtureStorage.sql.exec(faults[fault]));
+        } catch (error) {
+            return Response.json({ error: error.message }, { status: 409 });
+        }
+        return new Response("commit");
+    }
+}
+"""
+    )
+    wrapper = root / "restore-probe.toml"
+    original = config.read_text()
+    main = f'main = "{settings["main"]}"'
+    assert original.count(main) == 1
+    wrapper.write_text(original.replace(main, 'main = "restore-probe.mjs"'))
+    return wrapper
+
+
+def check_copy_faults(state, config):
+    before = stored(state, BASE)
+    if config is None:
+        for name in RESTORE_FAULTS:
+            with closing(sqlite3.connect(project_db(state))) as db:
+                db.execute("PRAGMA foreign_keys = ON")
+                try:
+                    db.executescript("BEGIN IMMEDIATE;\n" + faulty_migration(name) + "\nCOMMIT;")
+                except sqlite3.IntegrityError as error:
+                    assert "CHECK constraint failed" in str(error), error
+                    assert db.in_transaction
+                    db.rollback()
+                else:
+                    raise AssertionError(f"SQLite accepted restore fault {name}")
+            assert stored(state, BASE) == before
+        return
+
+    with TemporaryDirectory(prefix="copy-probe-", dir=config.parent) as directory:
+        wrapper = workerd_copy_faults(config, Path(directory))
+        for name in RESTORE_FAULTS:
+            with worker(state, config=wrapper) as origin:
+                address = urlsplit(origin)
+                with closing(HTTPConnection(address.hostname, address.port, timeout=10)) as conn:
+                    conn.request("POST", f"{COPY_FAULT_ROUTE}?fault={name}")
+                    response = conn.getresponse()
+                    payload = response.read()
+                    assert response.status == 409, payload
+                    assert "CHECK constraint failed" in json.loads(payload)["error"], payload
+            assert stored(state, BASE) == before
+
+
+def upgrade(name, open_base, open_candidate, state, signer, *, base_worker_config):
     with open_base(state) as origin:
         send = request(origin, signer)
         workflow, replays = seed_signed_case(name, send, state)
@@ -158,6 +243,7 @@ def upgrade(name, open_base, open_candidate, state, signer):
     old_schema, old_triggers, old_leases, old_rows = stored(state, BASE)
     assert old_leases
     if name == "approved":
+        check_copy_faults(state, base_worker_config)
         check_failed_migration(open_candidate, state, workflow, signer)
         assert stored(state, BASE) == (old_schema, old_triggers, old_leases, old_rows)
     with open_candidate(state) as origin:
@@ -232,12 +318,13 @@ def main():
                     started = monotonic()
                     leases, replays, children = upgrade(
                         name, open_base, open_candidate, root / label / name, signer,
+                        base_worker_config=previous if key == "config" else None,
                     )
                     coverage.update(children)
                     print(f"{label} 74 -> 75 {name}: {leases} lease rowids, {replays} raw replays, "
                           f"workflow rows and lease triggers unchanged ({monotonic() - started:.2f}s)", flush=True)
                 assert all(coverage[table] for table in CHILDREN), coverage
-                print(f"{label}: fail-closed rollback/retry and all seven child types verified: {dict(coverage)}",
+                print(f"{label}: exact restore faults, upgrade rollback/retry and all seven child types: {dict(coverage)}",
                       flush=True)
 
 

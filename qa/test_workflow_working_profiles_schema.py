@@ -16,6 +16,14 @@ SEALS = {
     "workflow_working_profile_no_update",
     "workflow_working_profile_no_delete",
 }
+MIGRATION = MIGRATIONS / "0075_workflow_working_profiles.sql"
+RESTORE_FAULTS = {
+    "omitted": (
+        "ORDER BY rid;",
+        f"WHERE rid <> (SELECT MIN(rid) FROM {STAGED})\nORDER BY rid;",
+    ),
+    "shifted-rowid": ("\nSELECT rid, task_id", "\nSELECT rid + 100, task_id"),
+}
 
 
 def lease_triggers(db):
@@ -31,6 +39,13 @@ def schema_objects(db):
             "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL",
         )
     }
+
+
+def faulty_migration(fault):
+    original, altered = RESTORE_FAULTS[fault]
+    migration = MIGRATION.read_text()
+    assert migration.count(original) == 1
+    return migration.replace(original, altered)
 
 
 class WorkingProfilesSchema(unittest.TestCase):
@@ -107,22 +122,18 @@ class WorkingProfilesSchema(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_copy_assertion_aborts_if_a_referenced_lease_would_be_lost(self):
-        restore = "ORDER BY rid;"
-        omission = f"WHERE rid <> (SELECT MIN(rid) FROM {STAGED})\n{restore}"
-        self.assert_copy_failure(restore, omission)
+        self.assert_copy_failure("omitted")
 
     def test_copy_assertion_aborts_if_a_lease_rowid_changes_with_no_foreign_key_violation(self):
-        self.assert_copy_failure("\nSELECT rid, task_id", "\nSELECT rid + 100, task_id")
+        self.assert_copy_failure("shifted-rowid")
 
-    def assert_copy_failure(self, original_clause, altered_clause):
+    def assert_copy_failure(self, fault):
         self.migrate(74)
         seed_terminal_evidence(self.db)
         before_schema = schema_objects(self.db)
         before_data = self.snapshot()
-        original = self.migration_sql()
-        self.assertEqual(original.count(original_clause), 1)
         with self.assertRaisesRegex(sqlite3.IntegrityError, "CHECK constraint failed"):
-            self.apply_profile_migration(original.replace(original_clause, altered_clause))
+            self.apply_profile_migration(faulty_migration(fault))
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
         self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (74,))
@@ -137,13 +148,8 @@ class WorkingProfilesSchema(unittest.TestCase):
         return (self.db.execute(f"PRAGMA table_xinfo({LEASES})").fetchall(),
                 *(self.db.execute(f"PRAGMA table_info({view})").fetchall() for view in LEASE_VIEWS))
 
-    def migration_sql(self):
-        matches = [path for path in self.paths if path.name.startswith("0075_")]
-        self.assertEqual(len(matches), 1)
-        return matches[0].read_text()
-
     def apply_profile_migration(self, sql=None):
-        sql = self.migration_sql() if sql is None else sql
+        sql = MIGRATION.read_text() if sql is None else sql
         self.db.executescript("BEGIN IMMEDIATE;\n" + sql + "\nPRAGMA user_version = 75;\nCOMMIT;")
 
     def snapshot(self):
