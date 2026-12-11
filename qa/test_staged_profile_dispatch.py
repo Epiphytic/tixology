@@ -60,6 +60,12 @@ CONSUMERS = {
     "workflow_role_preview/staged_working/rework.rs": {"enroll_workflow_attempt"},
 }
 
+WORKING_INTAKE_CONSUMERS = {
+    "builder_hold.rs": "working_builder_hold_lineage",
+    "integration.rs": "working_integration_context",
+    "resume.rs": "working_resume_lineage",
+}
+
 HASH_LITERAL = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 TOKEN = re.compile(
     r'//[^\n]*|/\*.*?\*/|r(?P<hashes>\#+)"[\s\S]*?"(?P=hashes)|'
@@ -125,6 +131,16 @@ class StagedProfileSourceBoundary(unittest.TestCase):
                         violations.append(f"{relative}:{line}: {token}")
         self.assertEqual(violations, [], "\n".join(violations))
         self.assertEqual(len(compatibility_occurrences), 1)
+
+    def test_working_intake_authority_uses_the_bound_profile_transition(self):
+        base = ROOT / "crates/domain/src/workflow_role_preview/staged_working"
+        violations = []
+        for file, name in WORKING_INTAKE_CONSUMERS.items():
+            tokens = function_tokens(base / file).get(name, set())
+            if ("working_intake_transition" not in tokens or "PHASE_INTAKE" in tokens
+                    or any("accept-phase-transition" in token for token in tokens)):
+                violations.append(f"{file}:{name}")
+        self.assertEqual(violations, [], "\n".join(violations))
 
     def test_staged_ingress_and_readback_consume_the_closed_profile(self):
         dispatch = {

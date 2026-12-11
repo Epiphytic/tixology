@@ -273,6 +273,11 @@ fn staged_profiles_keep_their_exact_intake_contracts() {
             profile.initial_state(),
             "https://tixology.dev/workflows/reviewed-build#design-scoped"
         );
+        #[cfg(feature = "workflow-role-preview")]
+        assert_eq!(
+            Package::parse_turtle(source).unwrap().initial(),
+            profile.initial_state(),
+        );
         assert!(
             archive
                 .steps

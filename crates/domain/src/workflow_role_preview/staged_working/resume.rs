@@ -149,7 +149,7 @@ impl Operation<'_> {
                     json!(binding.task),
                     json!(binding.digest),
                     json!(binding.revision),
-                    json!(crate::workflow_registry::PHASE_INTAKE),
+                    json!(super::working_intake_transition(binding)?),
                 ],
             )?
             .pop()

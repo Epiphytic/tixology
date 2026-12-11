@@ -127,7 +127,7 @@ impl Operation<'_> {
              WHERE pin.task_id = ?1
              ORDER BY approved.sequence DESC LIMIT 1",
             &[json!(node.id), json!(binding.revision), artifact["event_id"].clone(),
-              json!(format!("{NS}accept-phase-transition")), json!(format!("{NS}dispatch-artifact-transition")),
+              json!(super::working_intake_transition(binding)?), json!(format!("{NS}dispatch-artifact-transition")),
               json!(format!("{NS}approve-technical-transition"))],
         )?.pop().ok_or_else(stale)?;
         for (output, input) in [

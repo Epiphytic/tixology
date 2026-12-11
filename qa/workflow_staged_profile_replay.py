@@ -194,6 +194,9 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
+    for name in list(os.environ):
+        if name.startswith("TIXOLOGY_"):
+            del os.environ[name]
     signer = build_signer()
     start = monotonic()
     with TemporaryDirectory(prefix="staged-profile-host-") as settings:

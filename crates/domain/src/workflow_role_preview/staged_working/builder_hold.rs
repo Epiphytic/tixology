@@ -8,7 +8,6 @@ use crate::{
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
     workflow_integration_preview::{independent_of, stored_lineage},
-    workflow_registry::PHASE_INTAKE,
 };
 
 use super::{BUILDER, NS, WorkingEvent, stale};
@@ -145,7 +144,7 @@ impl Operation<'_> {
                     json!(binding.task),
                     json!(binding.digest),
                     json!(binding.revision),
-                    json!(PHASE_INTAKE),
+                    json!(super::working_intake_transition(binding)?),
                 ],
             )?
             .pop()

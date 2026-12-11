@@ -80,6 +80,12 @@ fn required_sequence(input: Option<i64>) -> Result<u64, Failure> {
         .ok_or_else(|| Failure::bad_request("working workflow requires expected_sequence"))
 }
 
+fn working_intake_transition(binding: &EnrollmentBinding) -> Result<&'static str, Failure> {
+    StagedProfile::working(&binding.digest)
+        .map(StagedProfile::intake_transition)
+        .ok_or_else(stale)
+}
+
 impl Operation<'_> {
     pub(crate) fn staged_working_pin(&self, task: &str) -> Result<Option<String>, Failure> {
         let Some(pin) = self.workflow_pin(task)? else {
