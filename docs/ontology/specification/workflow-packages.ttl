@@ -440,6 +440,7 @@ tx:workflowLifecycleApprovalEnabledFixture a tx:Capability ;
         "A signed local qualification fixture compares technical approval at work revision 1 and sequence 10 with an active technical lease. The qualified ungated profile reaches ready-to-push, records one review, one role event and one notification, retires the exact lease and replays the same receipt bytes. The corresponding enabled qualification assertion requires approval-request-ready and offers the phase reviewer an approval request. The enabled path currently stops at staged admission on SQLite and local workerd." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixtureChange,
         tx:workflowLifecycleSignedApprovalSplitFixtureChange,
+        tx:workflowHeldHeadSuccessorFixture,
         tx:workflowLifecycleStagedAdmission,
         tx:workflowStagedDisabledApprovalFence ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl> ;
@@ -447,6 +448,19 @@ tx:workflowLifecycleApprovalEnabledFixture a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_approval_enabled_refusal.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py> .
+
+tx:workflowHeldHeadSuccessorFixture a tx:Capability ;
+    rdfs:label "Model changed-head rework from a held integration" ;
+    rdfs:comment "The test-only 0.6.0-approval-enabled-preview package retains its predecessor's 49 transition declarations and adds two. Its package digest is df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71, its contract digest is f796b8d9c29cfd3065bf06cc4149bd5f6f5245889f6cf70a8b5d7d92896ab00b, and its Turtle SHA-256 is 89abb80caaab5aeed81d8ce21dfb8762d2bf3684d555d9c84635a52127c1381b.",
+        "The preview selector sends each of integrating-hold-confirmed and integrating-hold-unconfirmed directly to rework-enrollment for a signed integration-head-changed event. It requires an independent maintainer, observed changed-head evidence, a current revision, a fresh event, available rework and an inactive integration lease. Both values of integrationAuthorized allow invalidation when these requirements hold.",
+        "The two existing working package digests retain their immutable declarations. The default grammar rejects the new fixture. The fixture's scope is selector behavior. Its digest has no runtime registration, signed admission, storage adapter or local Lean proof." ;
+    rdfs:seeAlso tx:workflowHeldHeadSuccessorFixtureChange,
+        tx:workflowLeanApprovalQualification,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedIntegratorHoldRecovery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl> ;
+    tx:partOf tx:workflowLifecycleApprovalEnabledFixture ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_held_head_successor.rs> .
 
 tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:label "Workflow lifecycle transition qualification" ;
