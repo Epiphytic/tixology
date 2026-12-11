@@ -40,6 +40,7 @@ struct Row {
     transport: Option<Transport>,
     explicit_transport: Option<Transport>,
     signed_evidence: Option<SignedEdgeEvidence>,
+    explicit_signed_evidence: Option<SignedEdgeEvidence>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -467,6 +468,26 @@ fn reviewed_working_transition_inventory() {
         technical_resume.explicit_transport.as_ref().unwrap().path,
         "working-review-hold/technical/resume",
     );
+    for (name, row) in inventory
+        .rows
+        .iter()
+        .filter(|(name, _)| name.starts_with("technical-in-review-hold-"))
+    {
+        let signed = if name.ends_with("-resume-unconfirmed") {
+            &row.explicit_signed_evidence
+        } else {
+            &row.signed_evidence
+        }
+        .as_ref()
+        .expect("missing signed technical hold evidence");
+        assert_eq!(
+            signed.commit, "283725b451ad124c6d74136f2da9d5d373b940da",
+            "{name}"
+        );
+        assert_eq!(signed.profile, "qualified-working", "{name}");
+        assert_eq!(signed.fixture, "qa/workflow_review_holds.py", "{name}");
+        assert!(root().join(&signed.fixture).is_file());
+    }
     let explicit_technical_guard = compact(&schema.explicit_technical_hold_guard);
     for required in [
         "workflow_working_technical_review_hold_proofs",
