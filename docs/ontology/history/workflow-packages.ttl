@@ -4224,7 +4224,9 @@ tx:history tx:includes tx:workflowStagedExplicitIntegrationHoldChange .
 
 tx:workflowStagedExplicitIntegrationHoldChange a tx:PullRequest ;
     tx:number 267 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:80cf6ddc14da7ea33c908e43fe74f32cc3854719 ;
+    tx:mergedAt "2026-12-11T21:29:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/267> ;
     rdfs:label "Qualify signed held integration recovery for the predetermined-tree successor" ;
     rdfs:comment "Add signed explicit integration hold and recovery, and seal the exact ungated predetermined-tree 0.6.0-working-preview digest behind staged admission and matching build qualification. Carry unchanged-head and exact-merge observations into a fresh integrator lease. Send a verified changed head directly to rework enrollment and retire the old authorization for future integration. This change updates both ontology graphs and reconciles PR 266." ;
@@ -4239,6 +4241,7 @@ tx:workflowStagedExplicitIntegrationHoldChange a tx:PullRequest ;
     tx:evidence commit:6e926f6c762b63ec170953dcbd6da05642de0f77,
         commit:91471487ec4f5d7942265ef5a98041c8b33569cb,
         commit:2ac669b85b4b6bc19df12c67cd6de2a4cb212dec,
+        commit:80cf6ddc14da7ea33c908e43fe74f32cc3854719,
         <https://github.com/Epiphytic/tixology/pull/267/files>,
         <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0082_workflow_staged_integration_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0083_workflow_held_successor_qualification.sql> ;
@@ -4265,3 +4268,50 @@ tx:bindExplicitIntegrationHoldToSealedCapability a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_role_preview/staged_working/integration_hold.rs>,
         <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0083_workflow_held_successor_qualification.sql> ;
     tx:recordedIn tx:workflowStagedExplicitIntegrationHoldChange .
+
+tx:history tx:includes tx:workflowStagedSuggestionSelectionChange .
+
+tx:workflowStagedSuggestionSelectionChange a tx:PullRequest ;
+    tx:number 268 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/268> ;
+    rdfs:label "Qualify signed staged suggestion selection" ;
+    rdfs:comment "Seal the exact suggestion working successor with its own build qualifier. Require a separate signed selection of the independently approved child and bind its ordered intake and enrollment to the original approval, current revision, scoped grants and designated issuer. Reuse qualified working transitions and held integration recovery after enrollment. This change updates both ontology graphs and reconciles PR 267." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedExplicitIntegrationHold,
+        tx:workflowStagedFollowUpApprovalProvenance,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedSuggestionSelection,
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowUngatedHeldHeadSuccessorFixtures ;
+    tx:evidence commit:80cf6ddc14da7ea33c908e43fe74f32cc3854719,
+        commit:bd3a01917ea36bbf21dd1c607dd9752d0d6b153d,
+        commit:afec844ee0987a0eca5a41874f385aa2f4c3ce16,
+        <https://github.com/Epiphytic/tixology/pull/268/files>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/migrations/0084_workflow_staged_suggestion_selections.sql>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/crates/domain/src/proposals/staged_follow_up/intake.rs> ;
+    tx:follows tx:workflowStagedExplicitIntegrationHoldChange,
+        tx:workflowStagedFollowUpApprovalProvenanceChange,
+        tx:workflowUngatedHeldHeadSuccessorFixturesChange ;
+    tx:verification "Persisted schema 78 projects on SQLite and local workerd exercised managed and standalone parents through independently signed selection, intake at ordinal 1, enrollment at ordinal 2 and builder claim at ordinal 3. Authorized restart replays returned the original selection and intake bytes. The public bd3a0191 transplant repeats the four signed smoke cases. The selection and transplant smoke transcript SHA-256 hashes are 9ac962a7887a6d711eb4d65931e91714a33a91ccd3310c94a000f9379d8ff1e4 and 8d2fed7bdaa311b01c916eb165c39d2be10edb23f36a825ce47435ab43e9919d.",
+        "Persisted schema 83 projects on both hosts preserved the signed approval and exercised six explicit held-integration continuations in total. The unchanged-open and exact-merge paths reached closeout and checked atomic notification rollback. The changed-head paths went directly to rework, obtained fresh provider authorization and completed closeout. Four selected automatic continuation cases and two original working-profile cases retained signed receipt replay. The continuation transcript SHA-256 is 6d61a6b4772f09927365d937586037acb5addb4242e9b7e9f55ca32fc6837382.",
+        "Twelve signed refusal cases on default, unbound and wrong-marker builds preserved durable state. Applied schema tests covered the sealed bindings, direct write fences and rollback on each host and parent type. The tested a2e5fdeb runtime has the same Rust sources and migration SQL statements as bd3a0191. The cold and applied schema transcript SHA-256 hashes are fc84b225a0d5e0afa4bd92a89fc4441e6a56c80329724f7941281a0bf6f011af and fb6b3590aa2c3ce04858203f41a79c8af205376642de7f9f9773e8ff305f386c.",
+        "The signed compatibility fixture at afec844e verifies HTTP 409 from generic acceptance for the selected suggestion profile digest, with unchanged durable rows, and retains earlier refusal and automatic expiry replay on both hosts." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/qa/workflow_signed_staged_suggestion_intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/qa/workflow_staged_suggestion_selection_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/qa/workflow_staged_suggestion_selection_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/qa/workflow_staged_suggestion_continuation.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:separateSuggestionSelectionFromProposalApproval a tx:Decision ;
+    rdfs:label "Require signed selection before a staged suggestion can enter working intake" ;
+    rdfs:comment "Keep the independently approved child unaccepted until the original reviewer signs selection with live review and workflow authority. Record selection and its exact pin atomically. Require the original proposal witness and the scoped issuer in the next two receipts. Continue with the common working lifecycle only after enrolled builder authority is recorded. Keep the suggestion and predetermined build qualifiers separate." ;
+    tx:affects tx:workflowStagedFollowUpApprovalProvenance,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedSuggestionSelection ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/crates/domain/src/proposals/staged_follow_up/intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/migrations/0084_workflow_staged_suggestion_selections.sql> ;
+    tx:recordedIn tx:workflowStagedSuggestionSelectionChange .
