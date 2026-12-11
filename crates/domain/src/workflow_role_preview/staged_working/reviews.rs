@@ -1,7 +1,10 @@
-use super::{NS, WorkingEvent, WorkingLease, conflict, stale};
+use super::{NS, WorkingEvent, WorkingLease, conflict, stale, task_approval::GATED_TECHNICAL};
 use crate::{
-    Failure, Operation, authority::Grant, forest::StoredNode,
-    workflow_enrollment::EnrollmentBinding, workflow_registry::WorkflowAdapter,
+    Failure, Operation,
+    authority::Grant,
+    forest::StoredNode,
+    workflow_enrollment::EnrollmentBinding,
+    workflow_registry::{StagedProfile, WorkflowAdapter},
     workflow_reviews::Review,
 };
 use serde::Deserialize;
@@ -96,8 +99,9 @@ impl Stage {
     fn decision(
         self,
         transition: &str,
+        digest: &str,
     ) -> Result<(&'static str, &'static str, &'static str), Failure> {
-        let (_, approval, _, _, next) = self.names();
+        let (approval, next) = self.approval_edge(digest);
         let rejection = match self {
             Self::Ontology => REQUEST_ONTOLOGY_CHANGES,
             Self::Technical => REQUEST_TECHNICAL_CHANGES,
@@ -108,6 +112,18 @@ impl Stage {
             Ok((rejection, "request-changes", "rework-enrollment"))
         } else {
             Err(stale())
+        }
+    }
+
+    pub(super) fn approval_edge(self, digest: &str) -> (&'static str, &'static str) {
+        if self.technical()
+            && StagedProfile::working(digest).and_then(StagedProfile::working_approval_gate)
+                == Some(true)
+        {
+            (GATED_TECHNICAL, "approval-request-ready")
+        } else {
+            let (_, approval, _, _, next) = self.names();
+            (approval, next)
         }
     }
 }
@@ -288,7 +304,8 @@ impl Operation<'_> {
         if attempt != 1 || input.expected_state != format!("{NS}{active}") {
             return Err(stale());
         }
-        let (name, disposition, next) = stage.decision(&input.transition)?;
+        let (name, disposition, next) =
+            stage.decision(&input.transition, &input.workflow_digest)?;
         let binding = self.working_binding(
             node,
             &input.workflow_digest,

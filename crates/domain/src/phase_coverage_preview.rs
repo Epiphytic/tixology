@@ -88,6 +88,7 @@ impl Operation<'_> {
         self.require_workflow_approval(path)?;
         let input: Designation = self.parse()?;
         validate_id(&input.grant_id)?;
+        self.reject_working_task_approval_designated_grant(&input.grant_id)?;
         let grant = self
             .live_grant(&input.grant_id)?
             .filter(|grant| exact_approval_leaf(grant, path))

@@ -528,7 +528,6 @@ fn approval_participant_sets_exclude_reviewers_requester_issuer_and_dispatcher()
         ontology_reviewer: actor("ontology"),
         technical_reviewer: actor("technical"),
         dispatcher: actor("dispatcher"),
-        proposer: Some(actor("proposer")),
     };
     let lineage = |principal| {
         json!([
@@ -536,7 +535,7 @@ fn approval_participant_sets_exclude_reviewers_requester_issuer_and_dispatcher()
             {"id": "root", "parent_id": null, "issuer": "root-holder", "recipient": "root-holder"},
         ])
     };
-    for prior in ["builder", "ontology", "technical", "dispatcher", "proposer"] {
+    for prior in ["builder", "ontology", "technical", "dispatcher"] {
         assert_eq!(
             subjects
                 .require_requester(prior, &lineage(prior))
@@ -557,7 +556,6 @@ fn approval_participant_sets_exclude_reviewers_requester_issuer_and_dispatcher()
         "dispatcher",
         "issuer",
         "acceptance",
-        "proposer",
         "requester",
     ] {
         assert_eq!(

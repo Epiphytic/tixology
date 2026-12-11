@@ -756,7 +756,17 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         (
             "POST",
-            ["workflow", "task-authorization-authority"]
+            [
+                "workflow",
+                "task-authorization-authority" | "working-task-approval-authority",
+            ]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "working-task-approval",
+                "request" | "decision",
+            ]
             | ["tasks", _, "workflow", "authorization-requests"]
             | [
                 "tasks",
@@ -1158,6 +1168,18 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ["workflow", "integration-authority"] => operation.designate_integration_authority(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "working-task-approval-authority"] => {
+            operation.designate_working_task_approver()
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "working-task-approval", "request"] => {
+            operation.request_working_task_approval(id)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "working-task-approval", "decision"] => {
+            operation.decide_working_task_approval(id)
+        }
         #[cfg(feature = "workflow-role-preview")]
         [
             "tasks",

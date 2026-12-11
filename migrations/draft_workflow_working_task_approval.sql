@@ -3,6 +3,8 @@ CREATE TABLE workflow_working_task_approval_authority (
     task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
     grant_id TEXT NOT NULL UNIQUE REFERENCES grants(id),
     designated_by TEXT NOT NULL,
+    designator_grant_id TEXT NOT NULL REFERENCES grants(id),
+    designator_lineage TEXT NOT NULL CHECK (json_valid(designator_lineage) AND json_type(designator_lineage) = 'array'),
     event_id TEXT NOT NULL UNIQUE,
     recorded_at INTEGER NOT NULL CHECK (recorded_at >= 0)
 );
@@ -52,9 +54,32 @@ CREATE TABLE workflow_working_task_approval_decisions (
     FOREIGN KEY (task_id, event_id) REFERENCES workflow_working_role_events(task_id, event_id) DEFERRABLE INITIALLY DEFERRED
 );
 
+CREATE TRIGGER workflow_working_task_approval_designator_guard BEFORE INSERT ON workflow_working_task_approval_authority
+WHEN NOT EXISTS (
+    SELECT 1 FROM consumed_events signed
+    JOIN grants root ON root.id = NEW.designator_grant_id
+    WHERE signed.id = NEW.event_id AND signed.valid_until >= NEW.recorded_at / 1000000
+      AND root.recipient = NEW.designated_by AND root.branch = '/task/' AND root.tree = 'task'
+      AND root.parent_id IS NULL AND root.depth = 1 AND (root.actions & 32) = 32
+      AND root.revoked_at IS NULL AND (root.expires_at IS NULL OR NEW.recorded_at / 1000000 < root.expires_at)
+      AND NOT EXISTS (SELECT 1 FROM projected_grant_parents WHERE grant_id = root.id)
+      AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = root.recipient)
+      AND json_array_length(NEW.designator_lineage) = 1
+      AND (SELECT COUNT(*) FROM json_each(NEW.designator_lineage, '$[0]')) = 4
+      AND json_extract(NEW.designator_lineage, '$[0].id') = root.id
+      AND json_extract(NEW.designator_lineage, '$[0].issuer') = root.issuer
+      AND json_extract(NEW.designator_lineage, '$[0].recipient') = root.recipient
+      AND json_type(NEW.designator_lineage, '$[0].parent_id') = 'null'
+)
+BEGIN SELECT RAISE(ABORT, 'task approval designation requires a signed workflow root'); END;
+
 CREATE TRIGGER workflow_working_task_approval_authority_guard BEFORE INSERT ON workflow_working_task_approval_authority
 WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority
     WHERE grant_id = NEW.grant_id OR event_id = NEW.event_id)
+OR EXISTS (SELECT 1 FROM workflow_phase_authority WHERE grant_id = NEW.grant_id)
+OR EXISTS (SELECT 1 FROM workflow_task_authorization_authority WHERE grant_id = NEW.grant_id)
+OR EXISTS (SELECT 1 FROM workflow_phase_coverage_authority WHERE grant_id = NEW.grant_id)
+OR EXISTS (SELECT 1 FROM workflow_working_integration_authority WHERE grant_id = NEW.grant_id)
 OR NOT EXISTS (
     SELECT 1 FROM task_workflow_pins pin
     JOIN workflow_working_profiles profile ON profile.digest = pin.digest AND profile.approval_gate = 1
@@ -67,6 +92,26 @@ OR NOT EXISTS (
       AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = grant.recipient)
 )
 BEGIN SELECT RAISE(ABORT, 'task approval requires an admitted task and exact approver designation'); END;
+
+CREATE TRIGGER workflow_phase_working_task_approval_guard BEFORE INSERT ON workflow_phase_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate phase authority'); END;
+
+CREATE TRIGGER workflow_phase_working_task_approval_update_guard BEFORE UPDATE OF grant_id ON workflow_phase_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate phase authority'); END;
+
+CREATE TRIGGER workflow_legacy_task_working_task_approval_guard BEFORE INSERT ON workflow_task_authorization_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate legacy task authorization'); END;
+
+CREATE TRIGGER workflow_coverage_working_task_approval_guard BEFORE INSERT ON workflow_phase_coverage_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate phase coverage'); END;
+
+CREATE TRIGGER workflow_integration_working_task_approval_guard BEFORE INSERT ON workflow_working_integration_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate working integration authority'); END;
 
 -- Rebuild the work epoch from signed evidence and the current pin. A prior
 -- artifact can never stand in for the enrollment that actually built this one.
@@ -159,6 +204,23 @@ OR NOT EXISTS (
       )
 )
 BEGIN SELECT RAISE(ABORT, 'task approval request requires the exact current work and requester'); END;
+
+CREATE TRIGGER workflow_working_task_approval_request_approver_guard BEFORE INSERT ON workflow_working_task_approval_requests
+WHEN NOT EXISTS (
+    SELECT 1 FROM workflow_working_task_approval_context scope
+    JOIN workflow_working_task_approval_authority designation ON designation.task_id = scope.task_id
+    JOIN grants grant ON grant.id = designation.grant_id AND grant.branch = scope.path
+    WHERE scope.task_id = NEW.task_id AND scope.technical_event_id = NEW.technical_event_id
+      AND designation.recorded_at <= NEW.recorded_at AND grant.tree = 'task'
+      AND grant.actions IN (32, 33) AND grant.parent_id IS NOT NULL AND grant.delegable = 0
+      AND grant.revoked_at IS NULL AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
+      AND grant.recipient NOT IN (
+          NEW.actor, scope.enrollment_issuer, scope.acceptance_actor, scope.builder, scope.ontology_actor,
+          scope.technical_actor, scope.dispatcher
+      )
+      AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = grant.recipient)
+)
+BEGIN SELECT RAISE(ABORT, 'task approval request requires a live approver'); END;
 
 CREATE TRIGGER workflow_working_task_approval_decision_guard BEFORE INSERT ON workflow_working_task_approval_decisions
 WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_decisions prior

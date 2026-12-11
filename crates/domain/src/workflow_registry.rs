@@ -139,7 +139,7 @@ impl StagedProfile {
             }
     }
 
-    fn working_approval_gate(self) -> Option<bool> {
+    pub(super) fn working_approval_gate(self) -> Option<bool> {
         match self {
             Self::Phase | Self::BuilderClaim => None,
             Self::Working | Self::WorkingHeldSuccessor | Self::SuggestionWorking => Some(false),

@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
@@ -7,6 +8,10 @@ use crate::{
 };
 
 use super::stale;
+
+mod runtime;
+
+pub(super) const GATED_TECHNICAL: &str = "approve-technical-with-gate";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct ApprovalEpoch<'a> {
@@ -52,7 +57,8 @@ pub(super) struct ApprovalRequest<'a> {
     pub(super) recorded_at: u64,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Outcome {
     Approve,
     Reject,
@@ -279,7 +285,6 @@ pub(super) struct ApprovalParticipants<'a> {
     pub(super) ontology_reviewer: PriorActor<'a>,
     pub(super) technical_reviewer: PriorActor<'a>,
     pub(super) dispatcher: PriorActor<'a>,
-    pub(super) proposer: Option<PriorActor<'a>>,
 }
 
 impl ApprovalParticipants<'_> {
@@ -289,10 +294,7 @@ impl ApprovalParticipants<'_> {
             self.ontology_reviewer,
             self.technical_reviewer,
             self.dispatcher,
-        ]
-        .into_iter()
-        .chain(self.proposer)
-        {
+        ] {
             independent_authority(actor, lineage, prior.principal, prior.lineage)?;
         }
         Ok(())

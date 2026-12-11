@@ -240,8 +240,12 @@ def decision(db, **changes):
     insert(db, DECISIONS, fields | changes)
 
 
-def designate(db):
+def designate(db, *, authenticated=True):
+    if authenticated:
+        db.execute("INSERT INTO consumed_events VALUES ('designation', 10)")
+    root = {"id": "root", "parent_id": None, "issuer": "root-holder", "recipient": "root-holder"}
     insert(db, AUTHORITY, dict(task_id=TASK, grant_id="approver", designated_by="root-holder",
+                              designator_grant_id="root", designator_lineage=json.dumps([root]),
                               event_id="designation", recorded_at=1_000_000))
 
 
@@ -269,6 +273,17 @@ class WorkingTaskApprovalStorage(unittest.TestCase):
             request_event(self.db)
             notice(self.db, REQUEST_ID)
 
+    def test_approver_designation_requires_authenticated_designator(self):
+        seed_gated_prerequisites(self.db)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "signed workflow root"), self.db:
+            designate(self.db, authenticated=False)
+
+    def test_request_requires_live_designated_approver(self):
+        seed_gated_prerequisites(self.db)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "live approver"), self.db:
+            self.open_request()
+        self.assertEqual(self.db.execute(f"SELECT COUNT(*) FROM {REQUESTS}").fetchone(), (0,))
+
     def test_exact_approval_projects_pin_and_is_append_only(self):
         seed_gated_prerequisites(self.db)
         with self.db:
@@ -287,6 +302,8 @@ class WorkingTaskApprovalStorage(unittest.TestCase):
 
     def test_wrong_request_epoch_head_and_authority_roll_back(self):
         seed_gated_prerequisites(self.db)
+        with self.db:
+            designate(self.db)
         for wrong in (
             {"digest": DISABLED}, {"work_revision": 2}, {"round": 1}, {"head": "0" * 40},
             {"enrollment_event_id": "old"}, {"technical_event_id": "ontology-review"}, {"sequence": 12},
@@ -396,6 +413,8 @@ class WorkingTaskApprovalStorage(unittest.TestCase):
 
     def test_partial_or_mismatched_effect_does_not_leave_request_or_pin(self):
         seed_gated_prerequisites(self.db)
+        with self.db:
+            designate(self.db)
         for missing in ("event", "notice", "matching-notice", "matching-event"):
             with self.subTest(missing=missing), self.assertRaises(sqlite3.IntegrityError), self.db:
                 request(self.db)
