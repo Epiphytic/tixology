@@ -52,6 +52,9 @@ example : usableApproval current {request with technicalReviewEvent := "new-tech
 example : usableApproval {current with head := "new-head"} request (some approval) = false :=
   by decide
 example : usableApproval {current with epoch := 4} request (some approval) = false := by decide
+example : usableApproval {current with revision := 2} request (some approval) = false := by decide
+example : usableApproval {current with artifact := "different-artifact"} request
+    (some approval) = false := by decide
 example :
     let reworked := {current with artifact := "second-artifact", revision := 2, epoch := 4}
     let newRequest := {request with eventId := "second-request", work := reworked}
