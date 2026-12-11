@@ -1,3 +1,5 @@
+mod intake;
+
 use super::{Approval, Change, Proposal, Scopes, child_of, decode, proposal_not_found};
 use crate::{
     Failure, Operation,
@@ -98,7 +100,13 @@ impl Operation<'_> {
         };
         let parent = self.load_node(parent_id)?;
         let child = child_of(&parent, child_id, title)?;
-        let lineage = self.staged_follow_up_authority(&proposal, &scopes, &child.path, &input)?;
+        let lineage = self.staged_follow_up_authority(
+            &proposal,
+            &scopes,
+            &child.path,
+            &input.review_grant_id,
+            &input.enrollment_issuer,
+        )?;
 
         let fingerprint = request_digest(&self.req.body);
         if let Some(prior) = self
@@ -168,12 +176,13 @@ impl Operation<'_> {
         proposal: &Proposal,
         scopes: &Scopes,
         child_path: &str,
-        input: &Input,
+        review_grant_id: &str,
+        enrollment_issuer: &str,
     ) -> Result<Value, Failure> {
         // This is the single time-dependent authorization for both creation and
         // replay, in the same transaction as the sidecar. SQL checks structure.
         let grant = self
-            .live_grant(&input.review_grant_id)?
+            .live_grant(review_grant_id)?
             .filter(|grant| {
                 grant.recipient == self.req.principal
                     && grant.tree == "task"
@@ -188,9 +197,9 @@ impl Operation<'_> {
         let lineage = self.claim_lineage(&grant.id)?;
         let entries = lineage.as_array().ok_or_else(Failure::internal)?;
         if proposal.proposer == self.req.principal
-            || input.enrollment_issuer == self.req.principal
-            || input.enrollment_issuer == proposal.proposer
-            || lineage_includes(entries, &input.enrollment_issuer)
+            || enrollment_issuer == self.req.principal
+            || enrollment_issuer == proposal.proposer
+            || lineage_includes(entries, enrollment_issuer)
             || lineage_includes(entries, &proposal.proposer)
         {
             return Err(Failure::forbidden());

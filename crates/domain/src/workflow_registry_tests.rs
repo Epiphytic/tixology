@@ -348,6 +348,33 @@ fn exact_working_held_successor_has_independent_build_qualification() {
 }
 
 #[test]
+fn suggestion_successor_requires_its_own_exact_build_qualification() {
+    let profile = StagedProfile::SuggestionWorking;
+    let source = profile.source();
+    let package = tixology_workflow::ArchivedPackage::parse_turtle(source.source).unwrap();
+    assert_eq!(hex_digest(&package.digest), SUGGESTION_WORKING_DIGEST);
+    assert!(exact_staged_source(
+        SUGGESTION_WORKING_DIGEST,
+        source.source
+    ));
+    assert!(!exact_staged_source(
+        SUGGESTION_WORKING_DIGEST,
+        &format!("# semantic-equivalent alternate source\n{}", source.source),
+    ));
+    assert_eq!(
+        profile.qualified_on_build(),
+        cfg!(feature = "workflow-role-preview")
+            && option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")
+            && option_env!("TIXOLOGY_LIFECYCLE_SUGGESTION_SUCCESSOR")
+                == Some(SUGGESTION_WORKING_DIGEST),
+    );
+    assert!(matches!(
+        profile.step(SUGGESTION_INTAKE),
+        Some((WorkflowAdapter::Suggestion, 1))
+    ));
+}
+
+#[test]
 fn approval_enabled_sources_have_no_staged_identity() {
     for (source, digest) in [
         (
@@ -453,6 +480,35 @@ fn staged_working_profiles_match_the_migrated_sql_registry() {
         db.execute_batch(&format!("BEGIN;\n{migration}\nCOMMIT;"))
             .unwrap();
     }
+    let suggestion_binding = db
+        .query_row(
+            "SELECT p.approval_gate, i.initial_state, i.intake_transition, i.ordinal, c.capability
+         FROM workflow_working_profiles p
+         JOIN workflow_working_profile_intakes i USING (digest)
+         JOIN workflow_working_profile_capabilities c USING (digest)
+         WHERE p.digest = ?1",
+            [SUGGESTION_WORKING_DIGEST],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .expect("migrated exact suggestion binding");
+    assert_eq!(
+        suggestion_binding,
+        (
+            false,
+            StagedProfile::SuggestionWorking.initial_state().to_owned(),
+            SUGGESTION_INTAKE.to_owned(),
+            1_i64,
+            "explicit-integration-hold".to_owned()
+        )
+    );
     assert_staged_working_sql_intakes(&db);
 }
 

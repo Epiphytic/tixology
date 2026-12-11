@@ -434,6 +434,10 @@ impl Operation<'_> {
                                 Err(failure) => return Err(failure),
                             }
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        Some(WorkflowAdapter::Suggestion) if profile == Some(StagedProfile::SuggestionWorking) => {
+                            self.selected_suggestion_blocker(&node, revision)?
+                        }
                         Some(adapter) => self.intake_blocker(id, &node.path, adapter, None)?,
                         #[cfg(feature = "workflow-role-preview")]
                         None if authorization_status.is_some()
@@ -865,6 +869,9 @@ impl Operation<'_> {
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
         let recognized_profile = StagedProfile::recognize(digest);
+        if recognized_profile == Some(StagedProfile::SuggestionWorking) {
+            return Err(conflict("workflow requires signed staged suggestion selection"));
+        }
         #[cfg(feature = "workflow-role-preview")]
         if rework_preview_digest(digest) || recognized_profile.is_some() {
             self.require_preview_signed_body()?;
