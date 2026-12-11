@@ -4182,7 +4182,9 @@ tx:history tx:includes tx:workflowStagedWorkingProfileGuardsChange .
 
 tx:workflowStagedWorkingProfileGuardsChange a tx:PullRequest ;
     tx:number 266 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:6e926f6c762b63ec170953dcbd6da05642de0f77 ;
+    tx:mergedAt "2026-12-11T21:05:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/266> ;
     rdfs:label "Bind SQL working-role guards to the sealed profile intake" ;
     rdfs:comment "Resolve working pin state and intake authority from the sealed profile declaration in the affected migration 0081 views and triggers. Preserve the earlier approval fence, legacy preview paths and existing durable storage. This change updates both ontology graphs and reconciles PR 265." ;
@@ -4195,6 +4197,7 @@ tx:workflowStagedWorkingProfileGuardsChange a tx:PullRequest ;
         commit:af4729e2a95038c3e54b86d46ab288dcec30a382,
         commit:caa2db179e818d16da6c68243234f059a4e9cddb,
         commit:524606960246ec3dbed5e4e2023c2bdfa1918fa1,
+        commit:6e926f6c762b63ec170953dcbd6da05642de0f77,
         <https://github.com/Epiphytic/tixology/pull/266/files>,
         <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/migrations/0081_workflow_working_profile_guards.sql> ;
     tx:follows tx:workflowStagedDisabledApprovalFenceChange,
@@ -4216,3 +4219,49 @@ tx:useTheSealedWorkingIntakeForActiveSqlGuards a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/migrations/0081_workflow_working_profile_guards.sql>,
         <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guard_upgrade.py> ;
     tx:recordedIn tx:workflowStagedWorkingProfileGuardsChange .
+
+tx:history tx:includes tx:workflowStagedExplicitIntegrationHoldChange .
+
+tx:workflowStagedExplicitIntegrationHoldChange a tx:PullRequest ;
+    tx:number 267 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/267> ;
+    rdfs:label "Qualify signed held integration recovery for the predetermined-tree successor" ;
+    rdfs:comment "Add signed explicit integration hold and recovery, and seal the exact ungated predetermined-tree 0.6.0-working-preview digest behind staged admission and matching build qualification. Carry unchanged-head and exact-merge observations into a fresh integrator lease. Send a verified changed head directly to rework enrollment and retire the old authorization for future integration. This change updates both ontology graphs and reconciles PR 266." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedExplicitIntegrationHold,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowUngatedHeldHeadSuccessorFixtures,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:6e926f6c762b63ec170953dcbd6da05642de0f77,
+        commit:91471487ec4f5d7942265ef5a98041c8b33569cb,
+        commit:2ac669b85b4b6bc19df12c67cd6de2a4cb212dec,
+        <https://github.com/Epiphytic/tixology/pull/267/files>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0082_workflow_staged_integration_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0083_workflow_held_successor_qualification.sql> ;
+    tx:follows tx:workflowStagedIntegratorHoldRecoveryChange,
+        tx:workflowStagedWorkingProfileGuardsChange,
+        tx:workflowUngatedHeldHeadSuccessorFixturesChange ;
+    tx:verification "SQLite and local workerd with the exact opted-in product at 91471487 each passed six signed explicit integration hold cases and two inherited automatic recovery cases, including original receipt replay after restart. The four explicit changed-head cases exercised fresh build, provider authority and closeout after rework. The upgrade fixtures preserved older schema 81 approvals, claims, expiry, observation and resume receipts byte for byte through schema 83. The fresh and upgrade transcript SHA-256 hashes are 37218f998d5b572f432dd531087ee73d7bf45b55ff7e7117c5a940889fb542bf and f135c561d6f8aa2bfb5b8cc4cf2f3cee418877acf25d1b32d7337ee722abd9b2.",
+        "The same qualified hosts passed ten builder hold cases and sixteen ontology and technical review hold cases across both hosts. The six locked transition inventory tests compared the exact selector and the sealed capability. Refusal fixtures checked default and unbound builds, missing or different qualification, wrong source, and missing intake or capability. The default admission and task approval policy stay unchanged.",
+        "The product sources and migration SQL statements are unchanged between the tested 91471487 revision and 2ac669b8. The latter adds QA and updates a migration comment. Signed QA using ordinary and alternate intake setup passed on both hosts, with closeout, transactional notification failure and five original receipt replays per host." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_integrating_holds.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_review_holds.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_staged_builder_hold.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_ungated_held_head_successors.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/tests/workflow_transition_coverage.rs> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindExplicitIntegrationHoldToSealedCapability a tx:Decision ;
+    rdfs:label "Qualify explicit integration holds per immutable working profile" ;
+    rdfs:comment "Keep explicit hold out of the original working profile. Require a sealed profile, intake and capability binding as well as the exact opted-in build and stored staged qualification. Bind provider evidence to the resolved hold and original approval. Require a fresh integrator lease for unchanged-head or exact-merge recovery, and route a verified changed head directly to rework. Retain the original automatic expiry route and receipt format." ;
+    tx:affects tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedExplicitIntegrationHold,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_role_preview/staged_working/integration_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0083_workflow_held_successor_qualification.sql> ;
+    tx:recordedIn tx:workflowStagedExplicitIntegrationHoldChange .

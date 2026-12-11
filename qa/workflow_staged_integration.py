@@ -54,17 +54,29 @@ def step(send, workflow, transition, actor):
                 if row["transition"] == BUILD + transition + "-transition")
 
 
-def prepare(send):
-    state, _ = builder_to_independent_dispatch(send, reviews=True)
-    assert state == BUILD + "ready-to-push"
-    task = "working-role-admission-candidate"
-    workflow = PROJECT + "/tasks/" + task + "/workflow"
+def prepare(send, *, package=None, intake_setup=None):
+    if package is None and intake_setup is None:
+        state, _ = builder_to_independent_dispatch(send, reviews=True)
+        assert state == BUILD + "ready-to-push"
+        task = "working-role-admission-candidate"
+        workflow = PROJECT + "/tasks/" + task + "/workflow"
+    else:
+        options = {"package": package} if package is not None else {}
+        route, review = builder_to_independent_dispatch(
+            send, reviews=True, pause_technical=True, intake_setup=intake_setup, **options,
+        )
+        reviewed = send("POST", route, review, actor=5)
+        assert reviewed["to_state"] == BUILD + "ready-to-push"
+        workflow = route.removesuffix("/attempts/1/reviews")
+        task = workflow.split("/")[-2]
     view = send("GET", workflow)
+    assert view["workflow"]["state"] == BUILD + "ready-to-push"
     events = {row["transition"]: row["event_id"] for row in view["receipts"]}
-    return task, workflow, view, events, send("GET", WORKFLOW)
+    legacy = send("GET", WORKFLOW) if intake_setup is None else None
+    return task, workflow, view, events, legacy
 
 
-def reject_orphan_lease(state, task, revision, grant, expected_error):
+def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=DIGEST):
     now = int(time() * 1_000_000)
     with closing(sqlite3.connect(project_db(state))) as db:
         db.execute("PRAGMA foreign_keys = ON")
@@ -75,7 +87,7 @@ def reject_orphan_lease(state, task, revision, grant, expected_error):
                         (task_id, role, generation, digest, work_revision, holder, grant_id,
                          event_id, recorded_at, expires_at)
                     VALUES (?, ?, 1, ?, ?, ?, ?, 'fixture-unapproved-integrator', ?, ?)
-                    """, (task, BUILD + "integrator", DIGEST, revision, INTEGRATOR, grant, now, now + 30_000_000))
+                    """, (task, BUILD + "integrator", digest, revision, INTEGRATOR, grant, now, now + 30_000_000))
         except sqlite3.IntegrityError as error:
             assert expected_error in str(error), error
         else:
@@ -90,13 +102,15 @@ def approve_and_claim(send, case, state, *, lease_seconds=300):
     maintainer = designate(send, task, "maintainer", MAINTAINER)
     integrator = designate(send, task, "integrator", INTEGRATOR)
     revision = view["work_revision"]
-    reject_orphan_lease(state, task, revision, integrator, "working integration lease requires")
+    workflow_digest = view["workflow"]["digest"]
+    reject_orphan_lease(state, task, revision, integrator, "working integration lease requires",
+                        digest=workflow_digest)
     send("POST", PROJECT + "/phases/authority", {"grant": integrator}, status=409)
     reviewer = designate(send, task, "integrator", TECHNICAL, "technical-as-integrator")
     shared_actor = designate(send, task, "integrator", MAINTAINER, "maintainer-as-integrator")
     assert "route" not in step(send, workflow, "claim-integration", 8)
     patch = artifact(1)
-    common = {"workflow_digest": DIGEST, "expected_revision": revision}
+    common = {"workflow_digest": workflow_digest, "expected_revision": revision}
     evidence = {name + "_event_id": events[BUILD + transition + "-transition"] for name, transition in (
         ("artifact", "submit"), ("ontology", "approve-ontology"), ("technical", "approve-technical"),
     )}
@@ -124,7 +138,7 @@ def approve_and_claim(send, case, state, *, lease_seconds=300):
     assert send("GET", context, actor=8)["authorization"] == approved
     send("GET", context, actor=7, status=403)
     send("POST", approval_route, {**approval, "idempotency_key": "duplicate-approval"}, actor=7, status=409)
-    reject_orphan_lease(state, task, revision, integrator, "FOREIGN KEY constraint failed")
+    reject_orphan_lease(state, task, revision, integrator, "FOREIGN KEY constraint failed", digest=workflow_digest)
 
     sequence = view["receipts"][-1]["sequence"] + 1
     witness = {**common, "authorization_event_id": approved["event_id"], "approval_digest": digest}

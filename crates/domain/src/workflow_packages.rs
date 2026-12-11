@@ -690,7 +690,11 @@ impl Operation<'_> {
             use crate::workflow_registry::exact_staged_source;
 
             self.require_preview_signed_body()?;
-            if !exact_staged_source(&input.digest, &input.turtle) {
+            let available = match StagedProfile::recognize(&input.digest) {
+                Some(profile) => self.held_successor_available(profile, &input.digest)?,
+                None => true,
+            };
+            if !available || !exact_staged_source(&input.digest, &input.turtle) {
                 return Err(Failure::bad_request(
                     "unrecognized staged lifecycle package source",
                 ));

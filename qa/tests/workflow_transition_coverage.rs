@@ -1,6 +1,8 @@
 //! The selector and SQLite ledger are inspected independently.
 //! A matched shape and a named route are static evidence. Signed runtime
 //! behavior still requires the host fixtures listed in the inventory.
+//! Conditional integration hold shapes require a sealed profile capability.
+//! They do not change the historical signed evidence or selector counts.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,6 +43,15 @@ struct Row {
     explicit_transport: Option<Transport>,
     signed_evidence: Option<SignedEdgeEvidence>,
     explicit_signed_evidence: Option<SignedEdgeEvidence>,
+    conditional_integration_hold: Option<ConditionalIntegrationHold>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionalIntegrationHold {
+    capability: String,
+    ledger: LedgerFields,
+    transport: Transport,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -68,6 +79,7 @@ struct SignedEdgeEvidence {
     profile: String,
 }
 
+type LedgerFields = (Option<String>, String, String);
 type LedgerRow = (String, String, String, Option<String>, String, String);
 type SelectorRows = BTreeMap<String, Value>;
 
@@ -76,6 +88,9 @@ struct Schema {
     ledger: Vec<LedgerRow>,
     profiles: Vec<(String, u64)>,
     active_digests: Vec<String>,
+    profile_capabilities: Vec<(String, String)>,
+    integration_hold_edges: Vec<(String, LedgerRow)>,
+    integration_hold_guards: BTreeMap<String, String>,
     event_guard: String,
     approval_fence: String,
     technical_resume_guard: String,
@@ -118,25 +133,36 @@ impl Inventory {
     }
 
     fn expected_ledger(&self) -> Vec<LedgerRow> {
+        let successor = HeldSuccessorInventory::read();
         let mut rows: Vec<_> = self
             .rows
             .iter()
+            .chain(&successor.added_rows)
             .filter_map(|(name, row)| {
-                let (lease_role, lease_rule, artifact_rule) = row.ledger.as_ref()?;
-                Some((
-                    name.clone(),
-                    row.selector[0].as_str().unwrap().to_owned(),
-                    row.selector[1].as_str().unwrap().to_owned(),
-                    lease_role.clone(),
-                    lease_rule.clone(),
-                    artifact_rule.clone(),
-                ))
+                let fields = row.ledger.as_ref().or_else(|| {
+                    row.conditional_integration_hold
+                        .as_ref()
+                        .map(|hold| &hold.ledger)
+                })?;
+                Some(ledger_row(name, row, fields))
             })
             .collect();
         rows.extend(self.legacy_extra_ledger_rows.iter().cloned());
         rows.sort();
         rows
     }
+}
+
+fn ledger_row(name: &str, row: &Row, fields: &LedgerFields) -> LedgerRow {
+    let (lease_role, lease_rule, artifact_rule) = fields;
+    (
+        name.to_owned(),
+        row.selector[0].as_str().unwrap().to_owned(),
+        row.selector[1].as_str().unwrap().to_owned(),
+        lease_role.clone(),
+        lease_rule.clone(),
+        artifact_rule.clone(),
+    )
 }
 
 fn local(iri: &str) -> &str {
@@ -203,6 +229,7 @@ assert list(early) == list(range(1, 17))
 assert all(len(early[version]) == (2 if version == 4 else 1) for version in early)
 db = sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys = ON')
+db.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 5)
 later = [root / filename for filename in numbered if int(Path(filename).name[:4]) > 16]
 assert [int(path.name[:4]) for path in later] == list(range(17, 17 + len(later)))
 for sql in ['\n'.join(files) for files in early.values()] + [path.read_text() for path in later]:
@@ -217,10 +244,22 @@ def local(iri):
     assert iri is None or iri.startswith(prefix), iri
     return None if iri is None else iri[len(prefix):]
 
+def ledger_row(t, f, s, r, l, a):
+    return (local(t).removesuffix('-transition'), local(f), local(s), local(r), l, a)
+
+guards = {
+    name: trigger('workflow_working_integration_hold_' + name)
+    for name in ('proof_scope', 'observation_guard', 'event_guard')
+}
+
 print(json.dumps({
-    'ledger': [(local(t).removesuffix('-transition'), local(f), local(s), local(r), l, a) for t, f, s, r, l, a in rows],
+    'ledger': [ledger_row(*row) for row in rows],
     'active_digests': [row[0] for row in db.execute('SELECT digest FROM workflow_activations WHERE digest IS NOT NULL')],
     'profiles': db.execute('SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest').fetchall(),
+    'profile_capabilities': db.execute('SELECT digest, capability FROM workflow_working_profile_capabilities').fetchall(),
+    'integration_hold_edges': [(action, ledger_row(*row))
+        for action, *row in db.execute('SELECT * FROM workflow_working_integration_hold_edges')],
+    'integration_hold_guards': guards,
     'event_guard': trigger('workflow_working_event_guard'),
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
     'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
@@ -311,7 +350,7 @@ fn assert_named_transport(row: &Row, transport: &Transport, source: &str, guard:
         .collect();
     let action_route = matches!(
         route[0].as_str(),
-        r#""working-builder-hold""# | r#""working-review-hold""#
+        r#""working-builder-hold""# | r#""working-review-hold""# | r#""working-integration-hold""#
     );
     let router_pattern = if action_route {
         let action = route.pop().unwrap();
@@ -397,14 +436,20 @@ fn reviewed_working_transition_inventory() {
     compare_ledger(inventory.expected_ledger(), schema.ledger).unwrap();
     assert_eq!(
         schema.profiles,
-        [(inventory.qualified_working_digest.clone(), 0)]
+        [
+            (
+                HeldSuccessorInventory::read().qualified_working_successor_digest,
+                0
+            ),
+            (inventory.qualified_working_digest.clone(), 0),
+        ]
     );
     assert!(schema.compatibility_receipts);
     let guard = compact(&schema.event_guard);
-    assert!(guard.contains(&format!(
-        "ANDNEW.digest='{}'",
-        inventory.qualified_working_digest
-    )));
+    assert!(
+        guard.contains("EXISTS(SELECT1FROMworkflow_working_profile_intakesWHEREdigest=NEW.digest)")
+    );
+    assert!(!guard.contains(&inventory.qualified_working_digest));
     assert!(guard.contains("edge.roleISNEW.lease_role"));
     assert!(guard.contains("pin.digest=NEW.digest"));
 
@@ -585,6 +630,9 @@ fn cold_inventory_rejects_extra_sql_rows() {
     assert!(error.contains("unreviewed-hop"), "{error}");
 }
 
+const WORKING_HELD_SUCCESSOR: &str = include_str!(
+    "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl"
+);
 const HELD_SUCCESSOR: &str = include_str!(
     "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
 );
@@ -594,6 +642,8 @@ const HELD_SUCCESSOR: &str = include_str!(
 struct HeldSuccessorInventory {
     package_digest: String,
     contract_digest: String,
+    qualified_working_successor_digest: String,
+    qualified_working_successor_contract_digest: String,
     added_rows: BTreeMap<String, Row>,
 }
 
@@ -623,6 +673,7 @@ impl HeldSuccessorInventory {
 
 #[test]
 fn cold_inventory_covers_exact_held_successor() {
+    let inventory = Inventory::read();
     let expected = HeldSuccessorInventory::read();
     let package = Package::parse_turtle(HELD_SUCCESSOR).unwrap();
     let hex =
@@ -633,10 +684,43 @@ fn cold_inventory_covers_exact_held_successor() {
     compare_selectors(&rows, &selector_rows(&package)).unwrap();
     assert_eq!(rows.len(), 51);
 
+    let working = Package::parse_turtle(WORKING_HELD_SUCCESSOR).unwrap();
+    assert_eq!(
+        hex(working.digest()),
+        expected.qualified_working_successor_digest
+    );
+    assert_eq!(
+        hex(working.contract_digest()),
+        expected.qualified_working_successor_contract_digest
+    );
+    let mut working_rows = inventory.expected_selectors(false);
+    for (name, row) in &expected.added_rows {
+        assert!(
+            working_rows
+                .insert(name.to_owned(), row.selector.clone())
+                .is_none()
+        );
+    }
+    compare_selectors(&working_rows, &selector_rows(&working)).unwrap();
+    assert_eq!(working_rows.len(), 52);
+
     let schema = migrated_schema();
     assert_eq!(
         schema.profiles,
-        [(Inventory::read().qualified_working_digest, 0)]
+        [
+            (
+                HeldSuccessorInventory::read().qualified_working_successor_digest,
+                0
+            ),
+            (inventory.qualified_working_digest.clone(), 0),
+        ]
+    );
+    assert_eq!(
+        schema.profile_capabilities,
+        [(
+            expected.qualified_working_successor_digest.clone(),
+            "explicit-integration-hold".to_owned()
+        )],
     );
     assert!(!schema.active_digests.contains(&expected.package_digest));
     let router = compact(include_str!("../../crates/domain/src/lib.rs"));
@@ -647,9 +731,10 @@ fn cold_inventory_covers_exact_held_successor() {
     let registry = include_str!("../../crates/domain/src/workflow_registry.rs");
     assert!(!admission.contains(&expected.package_digest));
     assert!(!registry.contains(&expected.package_digest));
+    assert!(registry.contains(&expected.qualified_working_successor_digest));
 
-    // The existing invalidation route uses an active lease and cannot serve
-    // either held-state edge. No independent signed route or SQL edge exists.
+    // The active-lease route is separate from the explicit held route.
+    // Only the exact working successor has the explicit hold capability.
     assert!(invalidation.contains("context[\"state\"]!=ACTIVE"));
     assert!(invalidation.contains("?6<lease.active_until"));
     for (name, row) in &expected.added_rows {
@@ -657,10 +742,92 @@ fn cold_inventory_covers_exact_held_successor() {
         assert!(row.explicit_transport.is_none());
         assert!(row.signed_evidence.is_none());
         assert_transport(row, &router, &schema.event_guard);
-        assert!(schema.ledger.iter().all(|entry| entry.0 != *name));
-        assert!(!router.contains(name));
         assert!(!invalidation.contains(name));
     }
+    let mut shapes = Vec::new();
+    for (name, row) in inventory.rows.iter().chain(&expected.added_rows) {
+        let Some(hold) = &row.conditional_integration_hold else {
+            continue;
+        };
+        assert_eq!(hold.capability, "explicit-integration-hold");
+        assert_named_transport(row, &hold.transport, &router, &schema.event_guard);
+        assert!(row.explicit_signed_evidence.is_none());
+        if let Some(legacy) = &row.ledger {
+            // The single unconfirmed-resume ledger row has two routes.
+            assert_eq!(legacy, &hold.ledger);
+            assert_eq!(name, "integrating-hold-resume-unconfirmed");
+            assert_eq!(
+                row.transport.as_ref().unwrap().path,
+                "working-integrator-resume"
+            );
+        } else {
+            assert_eq!(row.storage, Storage::Missing);
+            assert!(row.signed_evidence.is_none());
+        }
+        let action = hold
+            .transport
+            .path
+            .strip_prefix("working-integration-hold/")
+            .unwrap();
+        shapes.push((action.to_owned(), ledger_row(name, row, &hold.ledger)));
+    }
+    assert_eq!(shapes.len(), 8);
+    shapes.sort();
+    let mut observed = schema.integration_hold_edges;
+    observed.sort();
+    assert_eq!(observed, shapes);
+    assert!(router.contains(
+        r#"["tasks",id,"workflow","working-integration-hold","observation",]=>operation.observe_explicit_working_integration_hold(id)"#
+    ));
+    for (guard, terms) in [
+        (
+            "proof_scope",
+            &[
+                "approval.artifact_event_id=claim.artifact_event_id",
+                "lease.event_id=NEW.lease_event_id",
+                "lease.generation=(SELECTMAX(generation)",
+            ][..],
+        ),
+        (
+            "observation_guard",
+            &[
+                "assigned.kind='maintainer'",
+                "observer.revoked_atISNULL",
+                "NEW.observed_at>=held.recorded_at",
+                "NEW.actorNOTIN(held.holder,artifact.actor,ontology.actor,technical.actor)",
+            ][..],
+        ),
+        (
+            "event_guard",
+            &[
+                "NEW.lease_generation=lease.generation",
+                "NEW.actor=lease.holderANDNEW.grant_id=lease.grant_id",
+                "actor.revoked_atISNULL",
+                "FROMworkflow_hold_authoritydesignated",
+                "proof.checkpoint_event_idIS",
+                "WHEN'ack'THENNEW.event_id",
+                "observation.resolution_event_id=held.event_id",
+                "workflow_working_pinned_integration_merges",
+            ][..],
+        ),
+    ] {
+        let guard = compact(&schema.integration_hold_guards[guard]);
+        for term in [
+            "JOINworkflow_working_profile_capabilitiescapabilityONcapability.digest=pin.digest",
+            "capability.capability='explicit-integration-hold'",
+        ]
+        .into_iter()
+        .chain(terms.iter().copied())
+        {
+            assert!(guard.contains(term), "explicit hold guard missing {term}");
+        }
+    }
+    println!(
+        "held successor selector: {} rows; {} explicit SQL shapes require a sealed capability; {} capability grants",
+        rows.len(),
+        shapes.len(),
+        schema.profile_capabilities.len()
+    );
 }
 
 #[test]

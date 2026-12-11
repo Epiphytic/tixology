@@ -29,7 +29,13 @@ impl Operation<'_> {
             Some("ready") => ("claim-build", "leases"),
             Some("claimed") => ("expire-builder-claim", "leases"),
             Some("in-progress") => ("submit", "attempts/1/events"),
-            Some("hold-requested" | "on-hold" | "builder-hold-unconfirmed") => ("", ""),
+            Some(
+                "hold-requested"
+                | "on-hold"
+                | "builder-hold-unconfirmed"
+                | "integrating-hold-requested"
+                | "integrating-hold-confirmed",
+            ) => ("", ""),
             Some("committed") => ("dispatch-artifact", "attempts/1/dispatch"),
             Some("ontology-ready") => ("claim-ontology-review", "review-leases"),
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
@@ -122,6 +128,11 @@ impl Operation<'_> {
             else {
                 continue;
             };
+            if self
+                .add_explicit_integration_hold_step(node, &binding, stage, sequence, &name, step)?
+            {
+                continue;
+            }
             if self.add_explicit_review_hold_step(node, &binding, stage, sequence, &name, step)? {
                 continue;
             }

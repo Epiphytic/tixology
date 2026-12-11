@@ -27,12 +27,14 @@ from signing import build_signer
 from workflow_build_dispatch_preview import artifact, commit_body, start_body
 from workflow_lifecycle_first_event import BRANCH, BUILD, BUILDER, PROJECT, request
 from workflow_staged_working_roles import (
-    CONTROLLER, DIGEST, builder_to_independent_dispatch, resume_ontology_hold,
+    CONTROLLER, HELD_SUCCESSOR_PACKAGE, WORKING_ROLE_PACKAGE, builder_to_independent_dispatch, resume_ontology_hold,
 )
 
 
-def prepare(send, short):
-    case = builder_to_independent_dispatch(send, pause_builder=True, builder_lease_seconds=5 if short else 60)
+def prepare(send, short, package=WORKING_ROLE_PACKAGE):
+    case = builder_to_independent_dispatch(
+        send, package=package, pause_builder=True, builder_lease_seconds=5 if short else 60,
+    )
     task = case["task"]
     send("POST", PROJECT + "/grants", {
         "id": "builder-hold-control", "parent_id": "root-task", "recipient": CONTROLLER,
@@ -58,7 +60,7 @@ def wait_for_expiry(lease):
 
 def command(case, state, sequence, key):
     return {
-        "workflow_digest": DIGEST, "expected_revision": case["claim"]["expected_revision"],
+        "workflow_digest": case["claim"]["workflow_digest"], "expected_revision": case["claim"]["expected_revision"],
         "expected_state": BUILD + state, "expected_sequence": sequence, "idempotency_key": key,
         "lease_generation": case["lease"]["generation"], "lease_event_id": case["lease"]["event_id"],
         "grant_id": "builder-hold-control",
@@ -87,7 +89,7 @@ def reject_stale_builder(send, case, sequence, *, pending=False):
     lease, grant = case["lease"], case["grant"]
     revision = case["claim"]["expected_revision"]
     renewal = {
-        "idempotency_key": "stale-heartbeat", "workflow_digest": DIGEST,
+        "idempotency_key": "stale-heartbeat", "workflow_digest": case["claim"]["workflow_digest"],
         "expected_revision": revision, "expected_state": BUILD + "in-progress",
         "role": BUILD + "builder", "grant_id": grant, "lease_generation": lease["generation"],
         "lease_event_id": lease["event_id"], "expected_expires_at": lease["expires_at"], "lease_seconds": 180,
@@ -96,7 +98,7 @@ def reject_stale_builder(send, case, sequence, *, pending=False):
     if pending:
         send("POST", workflow + "/lease-renewals", {**renewal, "expected_state": BUILD + "hold-requested"},
              actor=3, status=400)
-    submit = {**commit_body(DIGEST, revision, grant, lease, artifact(2), "stale-submit"),
+    submit = {**commit_body(case["claim"]["workflow_digest"], revision, grant, lease, artifact(2), "stale-submit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": sequence,
               "lease_event_id": lease["event_id"], "start_event_id": case["started"]["event_id"]}
     send("POST", workflow + "/attempts/1/events", submit, actor=3, status=409)
@@ -159,7 +161,7 @@ def resume_and_claim(send, case, held, state, *, next_lease_seconds=60):
     if resumed["checkpoint_event_id"]:
         assert claim_hint["checkpoint_event_id"] == resumed["checkpoint_event_id"]
         checkpoint = send("GET", PROJECT + claim_hint["checkpoint_route"], actor=3)
-        assert checkpoint["workflow_digest"] == DIGEST
+        assert checkpoint["workflow_digest"] == case["claim"]["workflow_digest"]
         assert checkpoint["checkpoint"] == {**artifact(2), "bytes": len(artifact(2)["patch"].encode())}
         assert resumed["checkpoint"] == {key: value for key, value in checkpoint["checkpoint"].items() if key != "patch"}
     else:
@@ -175,10 +177,10 @@ def resume_and_claim(send, case, held, state, *, next_lease_seconds=60):
     assert fresh["generation"] == case["lease"]["generation"] + 1
     assert send("POST", route, body, actor=7, raw=True) == resumed_raw
     status = send("GET", workflow)
-    assert status["workflow"]["digest"] == DIGEST
+    assert status["workflow"]["digest"] == case["claim"]["workflow_digest"]
     assert status["workflow"]["state"] == BUILD + "claimed"
     assert [r["sequence"] for r in status["receipts"]] == list(range(1, fresh["sequence"] + 1))
-    fresh_start = {**start_body(DIGEST, body["expected_revision"], case["grant"], fresh, f"fresh-start-{generation}"),
+    fresh_start = {**start_body(case["claim"]["workflow_digest"], body["expected_revision"], case["grant"], fresh, f"fresh-start-{generation}"),
                    "expected_state": BUILD + "claimed", "expected_sequence": fresh["sequence"] + 1}
     send("POST", workflow + "/attempts/1/start", {
         **fresh_start, "lease_generation": case["lease"]["generation"], "lease_event_id": case["lease"]["event_id"],
@@ -198,6 +200,9 @@ def main():
     parser.add_argument("--predecessor-worker-config", type=Path)
     parser.add_argument("--default-native-bin", type=Path)
     parser.add_argument("--default-worker-config", type=Path)
+    parser.add_argument("--held-successor", action="store_true",
+                        help="use the exact predetermined held successor on qualified hosts")
+    parser.add_argument("--signer", type=Path, help="use a prebuilt fixture signer")
     parser.add_argument("--scenario", choices=("automatic", "ack", "no-progress", "expire", "force", "all"), default="all")
     parser.add_argument("--expect-red", action="store_true")
     parser.add_argument("--ontology-compat", action="store_true", help="Replay PR205 across the schema upgrade")
@@ -205,7 +210,11 @@ def main():
     if not (args.native_bin or args.worker_config):
         parser.error("supply at least one preview host")
     outcomes = []
-    signer = build_signer()
+    if args.held_successor and (args.predecessor_native_bin or args.predecessor_worker_config
+                                or args.expect_red or args.ontology_compat):
+        parser.error("--held-successor selects positive fresh cases on qualified hosts")
+    package = HELD_SUCCESSOR_PACKAGE if args.held_successor else WORKING_ROLE_PACKAGE
+    signer = args.signer.resolve(strict=True) if args.signer else build_signer()
     with TemporaryDirectory(prefix="staged-builder-hold-") as temp:
         root = Path(temp)
         os.environ.update(CLOUDFLARE_CF_FETCH_ENABLED="false", CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"),
@@ -228,7 +237,7 @@ def main():
                 original = predecessor if scenario == "automatic" and predecessor else preview
                 with host(state, **{key: original, "crash_on_exit": True}) as origin:
                     send = request(origin, signer)
-                    case = prepare(send, scenario in ("automatic", "expire"))
+                    case = prepare(send, scenario in ("automatic", "expire"), package)
                     if scenario == "automatic":
                         held = automatic_expiry(send, case)
                         if args.expect_red:
