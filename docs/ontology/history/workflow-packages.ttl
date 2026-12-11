@@ -3701,7 +3701,10 @@ tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workflowStagedWorkingProfileStorageChange .
 
-tx:workflowStagedWorkingProfileStorageChange a tx:Change ;
+tx:workflowStagedWorkingProfileStorageChange a tx:PullRequest ;
+    tx:number 254 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/254> ;
     rdfs:label "Bind working-role leases to a sealed profile without changing the staged policy" ;
     rdfs:comment "Schema 75 uses a profile foreign key for working-role leases and retains the staged-admission key. Seed only the qualified ungated digest and seal the profile registry. Rebuild the lease table transactionally, preserve rowids and dependent references, and restore the six existing lease triggers in order. This change also updates both repository ontology graphs." ;
     tx:affects tx:migrations,
@@ -3709,8 +3712,9 @@ tx:workflowStagedWorkingProfileStorageChange a tx:Change ;
         tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:8a4a21f143ea2649f66a4dd71727ac4c2fab08bd,
-        commit:246af4a13c0ab3a3a13bdf562614b44ed6651155,
-        commit:f3a821843abd9ea539b1bd33caa9920a42853a01,
+        commit:f80626976597c88d3f775c1863b58e8ece2cd299,
+        commit:eefda8a447254af17fb978e07fdb0263b13b2dce,
+        <https://github.com/Epiphytic/tixology/pull/254/files>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
     tx:follows tx:workflowLifecycleSignedApprovalSplitFixtureChange,
