@@ -1698,7 +1698,8 @@ tx:workflowStagedDisabledApprovalFence a tx:Capability ;
         "The local regression checks signed status, ready queue, stored rows and receipts on SQLite and workerd. It covers fresh schema 74 and persisted schema 73 upgrades with either an active technical review lease or a recorded technical approval." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowLifecyclePreviewPackages,
-        tx:workflowStagedDisabledApprovalFenceChange ;
+        tx:workflowStagedDisabledApprovalFenceChange,
+        tx:workflowStagedWorkingProfileGuards ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py> .
@@ -1744,9 +1745,25 @@ tx:workflowStagedWorkingProfileIntakeStorage a tx:Capability ;
         "Fresh and upgraded hosts have the same declaration. The SQL intake descriptor supports consistency checks against Rust. Existing admission, dispatch and qualification continue to use their established predicates. Applying the additive migration preserves the existing schema definitions, workflow evidence and signed receipt replay." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowStagedProfileDispatch,
-        tx:workflowStagedWorkingProfileIntakeStorageChange ;
+        tx:workflowStagedWorkingProfileIntakeStorageChange,
+        tx:workflowStagedWorkingProfileGuards ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql> ;
     tx:partOf tx:workflowStagedWorkingProfileStorage ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/workflow_registry_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/qa/workflow_working_profile_intakes.py> .
+
+tx:workflowStagedWorkingProfileGuards a tx:Capability ;
+    rdfs:label "Enforce the sealed profile intake in active working-role SQL" ;
+    rdfs:comment "Schema 81 resolves working-role pin membership and the required initial state through the sealed SQL profile binding for the exact pin digest. Working integration and closeout read the intake receipt for that same digest and work revision at the sealed ordinal 1 transition. Event and lease validation retain their exact task pin checks.",
+        "The migration replaces ten active view and trigger definitions and preserves the existing SQL object set, trigger order, staged profile declarations and schema 74 disabled approval guard. Previously qualified and ordinary legacy pins retain their stored evidence and signed replay. Existing qualification and admission remain in force." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedWorkingProfileGuardsChange,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/migrations/0081_workflow_working_profile_guards.sql> ;
+    tx:partOf tx:workflowStagedWorkingProfileIntakeStorage ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guards.py>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guard_upgrade.py> .

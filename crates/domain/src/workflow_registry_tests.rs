@@ -347,20 +347,24 @@ fn assert_staged_working_sql(db: &rusqlite::Connection) {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(rust_profiles, sql_profiles);
-    for (digest, _) in rust_profiles {
-        for guard in [
-            "workflow_working_pin_initial_guard",
-            "workflow_working_pin_guard",
-            "workflow_working_event_guard",
-        ] {
-            let sql: String = db
-                .query_row(
-                    "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
-                    [guard],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(sql.contains(&digest), "{guard} does not protect {digest}");
+    for guard in [
+        "workflow_working_pin_initial_guard",
+        "workflow_working_pin_guard",
+        "workflow_working_event_guard",
+    ] {
+        let sql: String = db
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+                [guard],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            sql.contains("workflow_working_profile_intakes"),
+            "{guard} must use the sealed intake contract"
+        );
+        for digest in rust_profiles.keys() {
+            assert!(!sql.contains(digest), "{guard} hardcodes {digest}");
         }
     }
 }

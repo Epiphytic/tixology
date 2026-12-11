@@ -45,8 +45,15 @@ def check_schema(db):
         hits = tuple(digest for digest in digests if digest in sql)
         if hits:
             actual[name] = kind, hits, sha256(" ".join(sql.split()).encode()).hexdigest()
-    expected = {name: (kind, (digest,), fingerprint)
-                for name, (kind, digest, fingerprint, _) in SQL_INVENTORY.items()}
+    guard_sql, = db.execute(
+        "SELECT sql FROM sqlite_schema WHERE name = 'workflow_working_event_guard'"
+    ).fetchone()
+    profile_driven = "workflow_working_profile_intakes" in guard_sql
+    expected = {
+        name: (kind, (digest,), fingerprint)
+        for name, (kind, digest, fingerprint, _) in SQL_INVENTORY.items()
+        if not profile_driven or digest != WORKING_DIGEST
+    }
     assert actual == expected, (actual, expected)
     assert db.execute("SELECT digest, approval_gate FROM workflow_working_profiles").fetchall() == [
         (WORKING_DIGEST, 0),
