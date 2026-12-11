@@ -44,6 +44,7 @@ struct Row {
     signed_evidence: Option<SignedEdgeEvidence>,
     explicit_signed_evidence: Option<SignedEdgeEvidence>,
     conditional_integration_hold: Option<ConditionalIntegrationHold>,
+    conditional_task_approval: Option<ConditionalTaskApproval>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +53,14 @@ struct ConditionalIntegrationHold {
     capability: String,
     ledger: LedgerFields,
     transport: Transport,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionalTaskApproval {
+    ledger: LedgerFields,
+    transport: Transport,
+    signed_evidence: SignedEdgeEvidence,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -93,6 +102,8 @@ struct Schema {
     integration_hold_guards: BTreeMap<String, String>,
     event_guard: String,
     approval_fence: String,
+    task_approval_event_guard: String,
+    task_approval_claim_guard: String,
     technical_resume_guard: String,
     explicit_review_hold_guard: String,
     explicit_technical_hold_guard: String,
@@ -139,11 +150,19 @@ impl Inventory {
             .iter()
             .chain(&successor.added_rows)
             .filter_map(|(name, row)| {
-                let fields = row.ledger.as_ref().or_else(|| {
-                    row.conditional_integration_hold
-                        .as_ref()
-                        .map(|hold| &hold.ledger)
-                })?;
+                let fields = row
+                    .ledger
+                    .as_ref()
+                    .or_else(|| {
+                        row.conditional_integration_hold
+                            .as_ref()
+                            .map(|hold| &hold.ledger)
+                    })
+                    .or_else(|| {
+                        row.conditional_task_approval
+                            .as_ref()
+                            .map(|approval| &approval.ledger)
+                    })?;
                 Some(ledger_row(name, row, fields))
             })
             .collect();
@@ -262,6 +281,8 @@ print(json.dumps({
     'integration_hold_guards': guards,
     'event_guard': trigger('workflow_working_event_guard'),
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
+    'task_approval_event_guard': trigger('workflow_working_task_approval_event_guard'),
+    'task_approval_claim_guard': trigger('workflow_working_task_approval_claim_guard'),
     'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
     'explicit_review_hold_guard': trigger('workflow_working_review_hold_guard'),
     'explicit_technical_hold_guard': trigger('workflow_working_technical_review_hold_guard'),
@@ -448,14 +469,60 @@ fn reviewed_working_transition_inventory() {
     assert!(guard.contains("pin.digest=NEW.digest"));
 
     let fence = compact(&schema.approval_fence);
+    let gated = HeldSuccessorInventory::read();
+    let event_guard = compact(&schema.task_approval_event_guard);
+    let mut gated_edges = Vec::new();
     let router = compact(&fs::read_to_string(root().join("crates/domain/src/lib.rs")).unwrap());
     for (id, row) in &inventory.rows {
         assert_transport(row, &router, &guard);
         if row.storage == Storage::Fenced {
-            assert!(fence.contains(&format!("WHENNEW.transition='{BUILD}{id}-transition'")));
+            assert!(fence.contains(&format!(
+                "WHEN(NEW.transition='{BUILD}{id}-transition'ANDNOTEXISTS(SELECT1FROMworkflow_working_profilesWHEREdigest=NEW.digestANDapproval_gate=1))"
+            )));
             assert!(fence.contains("RAISE(ABORT,"));
         }
+        if let Some(approval) = &row.conditional_task_approval {
+            gated_edges.push(id.as_str());
+            assert_named_transport(row, &approval.transport, &router, &guard);
+            assert_eq!(approval.signed_evidence.profile, gated.package_digest);
+            assert_eq!(
+                approval.signed_evidence.commit,
+                "2a2e459940b464b9197dbdb66dc8154d9987b8a4"
+            );
+            assert_eq!(
+                approval.signed_evidence.fixture,
+                "qa/workflow_approval_enabled_lifecycle.py"
+            );
+            if let Some(legacy) = row.ledger.as_ref() {
+                assert_eq!(legacy, &approval.ledger);
+            } else {
+                assert!(event_guard.contains(&format!("'{BUILD}{id}-transition'")));
+            }
+        }
     }
+    assert_eq!(
+        gated_edges,
+        [
+            "approve-task",
+            "approve-technical-with-gate",
+            "reject-task",
+            "request-approval"
+        ]
+    );
+    assert!(fence.contains(&format!(
+        "OR(NEW.transition='{BUILD}approve-technical-transition'ANDEXISTS(SELECT1FROMworkflow_working_profilesWHEREdigest=NEW.digestANDapproval_gate=1))"
+    )));
+    assert!(event_guard.contains("proof.authority_lineage=NEW.authority_lineage"));
+    assert!(event_guard.contains("proof.request_digest=NEW.request_digest"));
+    let claim_guard = compact(&schema.task_approval_claim_guard);
+    assert!(claim_guard.contains("digest=NEW.digestANDapproval_gate=1"));
+    assert!(claim_guard.contains("task_approval.work_revision=NEW.work_revision"));
+    assert!(
+        claim_guard.contains(
+            "json_extract(observation.evidence,'$.pull_request.head')=task_approval.head"
+        )
+    );
+    assert!(claim_guard.contains("pinned.authorization_event_id=authorization.event_id"));
     // An open hold uses its own proof, while an automatic ontology expiry
     // can still resume through the historical expiry receipt.
     let implicit = &inventory.rows["ontology-in-review-hold-resume-unconfirmed"];
@@ -651,10 +718,11 @@ impl HeldSuccessorInventory {
         .unwrap()
     }
 
-    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 3] {
+    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 4] {
         [
             (self.qualified_suggestion_successor_digest.clone(), 0),
             (self.qualified_working_successor_digest.clone(), 0),
+            (self.package_digest.clone(), 1),
             (inventory.qualified_working_digest.clone(), 0),
         ]
     }
@@ -737,6 +805,10 @@ fn cold_inventory_covers_exact_held_successor() {
                 expected.qualified_working_successor_digest.clone(),
                 "explicit-integration-hold".to_owned(),
             ),
+            (
+                expected.package_digest.clone(),
+                "explicit-integration-hold".to_owned()
+            ),
         ],
     );
     assert!(!schema.active_digests.contains(&expected.package_digest));
@@ -757,7 +829,8 @@ fn cold_inventory_covers_exact_held_successor() {
     let admission = include_str!("../../crates/domain/src/workflow_lifecycle_admission.rs");
     let registry = include_str!("../../crates/domain/src/workflow_registry.rs");
     assert!(!admission.contains(&expected.package_digest));
-    assert!(!registry.contains(&expected.package_digest));
+    assert!(registry.contains(&expected.package_digest));
+    assert!(registry.contains(r#"option_env!("TIXOLOGY_LIFECYCLE_TASK_APPROVAL_SUCCESSOR")"#));
     assert!(registry.contains(&expected.qualified_working_successor_digest));
 
     // The active-lease route is separate from the explicit held route.
