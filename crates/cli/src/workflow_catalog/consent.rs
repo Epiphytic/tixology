@@ -374,19 +374,48 @@ fn offer(
 }
 
 pub(crate) fn after_local_init(directory: &Path) -> Result<()> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Ok(());
+    if io::stdin().is_terminal() && io::stderr().is_terminal() {
+        offer(
+            directory,
+            &bundled_entries()?,
+            true,
+            &mut io::stdin().lock(),
+            &mut io::stderr().lock(),
+        )?;
     }
-    let official = bundled_entries()?;
-    offer(
-        directory,
-        &official,
-        true,
-        &mut io::stdin().lock(),
-        &mut io::stderr().lock(),
-    )?;
+    apply_automatic_update(directory, true)
+}
+
+pub(crate) fn on_cli_use() {
+    let Some(client) = init::client_path() else {
+        return;
+    };
+    let directory = client.parent().expect("client path has a directory");
+    if let Err((_, error)) = apply_automatic_update(directory, false) {
+        eprintln!("Warning: workflow catalog update: {error}");
+    }
+}
+
+fn apply_automatic_update(directory: &Path, report_skips: bool) -> Result<()> {
     if Consent::read(directory)?.is_some_and(|consent| consent.status == Status::Enabled) {
+        let official = bundled_entries()?;
+        // Metadata is sufficient when no installation is needed. Upgrade
+        // validates all retained source bytes before it can replace the catalog.
+        if Catalog::read_record(&directory.join(NAME))?.is_some_and(|catalog| {
+            official.iter().all(|candidate| {
+                catalog.entries.iter().any(|entry| {
+                    entry.id == candidate.id
+                        && entry.version == candidate.version
+                        && entry.digest == candidate.digest
+                })
+            })
+        }) {
+            return Ok(());
+        }
         let report = upgrade_with(directory, &official, false)?;
+        if !report_skips {
+            return Ok(());
+        }
         for entry in report["entries"]
             .as_array()
             .expect("upgrade report entries")

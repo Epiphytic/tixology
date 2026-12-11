@@ -1,5 +1,6 @@
 use tixology_workflow::{
-    ArchivedPackage, BoundaryFixture, Denied, EventKind, Evidence, Facts, Package, ValidationError,
+    AdapterArgument, AdapterOperation, ArchivedPackage, BoundaryFixture, Denied, EventKind,
+    Evidence, Facts, Package, ValidationError,
 };
 
 #[test]
@@ -767,5 +768,40 @@ fn changed_head_vocabulary_is_preview_only() {
         assert!(parsed.is_ok(), "{term}: {:?}", parsed.err());
         #[cfg(not(feature = "workflow-role-preview"))]
         assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
+    }
+}
+
+#[test]
+fn registered_signed_adapter_accepts_typed_context_bindings() {
+    let declarations = "p:publish w:argument w:taskId, w:workRevision .";
+    let bound = validate(&format!("{GRAPH}\n{declarations}")).unwrap();
+    let adapter = bound.transitions().next().unwrap().adapter().unwrap();
+    assert_eq!(adapter.operation, AdapterOperation::SubmitArtifact);
+    assert_eq!(
+        adapter.arguments,
+        [AdapterArgument::TaskId, AdapterArgument::WorkRevision]
+            .into_iter()
+            .collect()
+    );
+    assert_ne!(bound.digest(), validate(GRAPH).unwrap().digest());
+    assert_ne!(
+        bound.contract_digest(),
+        validate(GRAPH).unwrap().contract_digest()
+    );
+
+    for graph in [
+        format!("{GRAPH}\np:publish w:argument <urn:external:execute> ."),
+        format!("{GRAPH}\np:publish w:argument \"1.0.0\" ."),
+        format!("{GRAPH}\np:ready w:argument w:taskId ."),
+        format!(
+            "{}\n{declarations}",
+            GRAPH.replace(" ;\n    w:operation w:submitArtifact", "")
+        ),
+        format!(
+            "{}\n{declarations}",
+            GRAPH.replace("w:SignedEvent", "w:AutomaticEvent")
+        ),
+    ] {
+        assert_eq!(validate(&graph).unwrap_err(), ValidationError::Schema);
     }
 }

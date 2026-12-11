@@ -173,6 +173,9 @@ enum WorkflowCommand {
     /// Activate a workflow package for new task pins
     Activate {
         workflow: String,
+        /// Path to the exact approved qualification report for managed activation
+        #[arg(long)]
+        qualification_report: Option<std::path::PathBuf>,
         #[arg(long, value_parser = execution_trace::hex_id::<64>)]
         digest: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
@@ -666,6 +669,7 @@ fn workflow_activation_request(
     digest: Option<&str>,
     expected_generation: u64,
     idempotency_key: &str,
+    report_file: Option<&Path>,
 ) -> Result<Request> {
     // The server uses the exact body bytes to identify a replay.
     #[derive(Serialize)]
@@ -674,19 +678,43 @@ fn workflow_activation_request(
         digest: Option<&'a str>,
         expected_generation: u64,
         idempotency_key: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        qualification_report: Option<&'a str>,
     }
 
     validate_id(idempotency_key)?;
+    let qualification_report = report_file.map(read_qualification_report).transpose()?;
     let body = serde_json::to_vec(&ActivationBody {
         workflow,
         digest,
         expected_generation,
         idempotency_key,
+        qualification_report: qualification_report.as_deref(),
     })?;
     if body.len() > MAX_BODY {
         return Err("request body exceeds 64 KiB".into());
     }
     Ok(Request::new(Method::POST, WORKFLOW_ACTIVATIONS, Some(body)))
+}
+
+fn read_qualification_report(path: &Path) -> Result<String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("qualification report must be a regular file".into());
+    }
+    let mut report = Vec::new();
+    file.take(MAX_BODY as u64 + 1).read_to_end(&mut report)?;
+    if report.is_empty() || report.len() > MAX_BODY {
+        return Err("qualification report must contain between 1 and 65536 bytes".into());
+    }
+    Ok(String::from_utf8(report)?)
 }
 
 impl Request {
@@ -765,6 +793,7 @@ impl Command {
             Self::Workflow(WorkflowCommand::Activate {
                 workflow,
                 digest,
+                qualification_report,
                 expected_generation,
                 operation_key,
             }) => workflow_activation_request(
@@ -772,14 +801,19 @@ impl Command {
                 Some(&digest),
                 expected_generation,
                 &operation_key,
+                qualification_report.as_deref(),
             )?,
             Self::Workflow(WorkflowCommand::Deactivate {
                 workflow,
                 expected_generation,
                 operation_key,
-            }) => {
-                workflow_activation_request(&workflow, None, expected_generation, &operation_key)?
-            }
+            }) => workflow_activation_request(
+                &workflow,
+                None,
+                expected_generation,
+                &operation_key,
+                None,
+            )?,
             Self::Workflow(WorkflowCommand::Migrate {
                 task,
                 from_digest,
@@ -1541,6 +1575,14 @@ fn main() -> ExitCode {
     }
     execution_trace::begin_recovery(command.clone(), options.debug);
     let is_trace_control = matches!(options.command, Command::Trace(_));
+    let can_update_catalog = !matches!(
+        options.command,
+        Command::Trace(_)
+            | Command::Init(_)
+            | Command::Setup(_)
+            | Command::Dashboard(_)
+            | Command::Workflow(WorkflowCommand::Catalog(_) | WorkflowCommand::Validate { .. })
+    );
     #[cfg(target_os = "macos")]
     keystore::configure_interaction(allows_keychain_ui(
         &options.command,
@@ -1552,6 +1594,9 @@ fn main() -> ExitCode {
         execution_trace::begin(clock, &options, command);
         run(options, explicit_signer, explicit_site)
     };
+    if can_update_catalog && result.is_ok() {
+        workflow_catalog::on_cli_use();
+    }
     let code = result.as_ref().err().map_or(0, |(code, _)| *code);
     execution_trace::finish_recovery(clock, code, false);
     if !is_trace_control {
@@ -2443,6 +2488,34 @@ mod workflow_activation_tests {
                 panic!("expected {error}");
             };
             assert!(actual.to_string().contains(error), "{actual}");
+        }
+    }
+
+    #[test]
+    fn workflow_activation_passes_exact_qualification_report() {
+        let fixture = tempfile::NamedTempFile::new().unwrap();
+        let path = fixture.path().to_str().unwrap();
+        let args = [
+            "activate",
+            WORKFLOW,
+            "--digest",
+            DIGEST,
+            "--expected-generation",
+            "0",
+            "--operation-key",
+            "enable",
+            "--qualification-report",
+            path,
+        ];
+        let report = "{\n  \"fixture\": \"both gates\"\n}\n";
+        std::fs::write(path, report).unwrap();
+        let activation = request(&args).unwrap();
+        assert_eq!(activation.route, WORKFLOW_ACTIVATIONS);
+        let body: Value = serde_json::from_slice(activation.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["qualification_report"], report);
+        for invalid in [Vec::new(), vec![0xff], vec![b' '; MAX_BODY + 1]] {
+            std::fs::write(path, invalid).unwrap();
+            assert!(request(&args).is_err());
         }
     }
 

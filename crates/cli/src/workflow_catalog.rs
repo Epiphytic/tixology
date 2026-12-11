@@ -59,6 +59,8 @@ pub(crate) enum Command {
     Select { iri: String, version: String },
     /// Show the local workflow preferences for the project
     Selected,
+    /// Write the exact Turtle source of a local project selection
+    Export { iri: String },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -218,6 +220,20 @@ impl Catalog {
     }
 
     fn read_file(path: &Path, official: &[Entry]) -> Result<Option<Self>> {
+        let Some(catalog) = Self::read_record(path)? else {
+            return Ok(None);
+        };
+        let mut keys = BTreeSet::new();
+        for entry in &catalog.entries {
+            entry.validate(official)?;
+            if !keys.insert((&entry.id, &entry.version)) {
+                return Err(invalid("duplicate workflow IRI and version"));
+            }
+        }
+        Ok(Some(catalog))
+    }
+
+    fn read_record(path: &Path) -> Result<Option<Self>> {
         let Some(bytes) = read_bounded(path, MAX_CATALOG_BYTES, "catalog")? else {
             return Ok(None);
         };
@@ -228,13 +244,6 @@ impl Catalog {
         }
         if catalog.entries.len() > MAX_ENTRIES {
             return Err(invalid("too many packages"));
-        }
-        let mut keys = BTreeSet::new();
-        for entry in &catalog.entries {
-            entry.validate(official)?;
-            if !keys.insert((&entry.id, &entry.version)) {
-                return Err(invalid("duplicate workflow IRI and version"));
-            }
         }
         Ok(Some(catalog))
     }
@@ -324,16 +333,20 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let official = bundled_entries()?;
     match command {
         Command::Inspect => return Catalog::read(&path, &official)?.print(),
-        Command::Select { .. } | Command::Selected => {
+        Command::Select { .. } | Command::Selected | Command::Export { .. } => {
             let target = preferences::Target::resolve(options)?;
             let choice = match command {
                 Command::Select { iri, version } => Some((iri.as_str(), version.as_str())),
                 _ => None,
             };
-            return preferences::run(directory, target, choice, || {
+            let read_catalog = || {
                 Catalog::read_file(&path, &official)?
                     .ok_or_else(|| invalid("catalog is not installed"))
-            });
+            };
+            if let Command::Export { iri } = command {
+                return preferences::export(directory, &target, iri, read_catalog);
+            }
+            return preferences::run(directory, target, choice, read_catalog);
         }
         Command::Install | Command::Add { .. } => {}
         Command::Consent(_) | Command::Upgrade { .. } => unreachable!(),
@@ -383,4 +396,4 @@ fn ensure_directory(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) use consent::after_local_init;
+pub(crate) use consent::{after_local_init, on_cli_use};

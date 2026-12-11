@@ -17,6 +17,46 @@ It does not invoke that operation.
 See the [workflow operating inventory](operating-inventory.md) for the
 package operations, agent-turn hooks, skills and task-loop procedures.
 
+## Local package selection and updates
+
+The CLI embeds the official catalog. The first `tix init` installs it into
+the user's Tixology configuration directory. Interactive setup offers updates
+from the installed CLI bundle. Inspect or change that consent with
+`tix workflow catalog consent inspect|enable|revoke`. After opt-in, a successful
+ordinary CLI command can install a bundled version whose contract matches the
+approved version. Use `tix workflow catalog upgrade --preview` to see eligibility
+and `tix workflow catalog install` to install the current bundle manually.
+
+Validate custom Turtle with `tix workflow validate FILE`, then install it with
+`tix workflow catalog add FILE`. Use a workflow IRI outside the official
+Tixology namespaces. For an enrolled worktree, run
+`tix workflow catalog select IRI VERSION` to record that version and digest
+for the project. Outside an enrolled checkout, specify `--origin` and
+`--project`. `tix workflow catalog selected` lists the local pins. Select an
+earlier retained version to roll back a local pin. Export the exact selected
+Turtle with `tix workflow catalog export IRI`. A local selection can supply an
+admission artifact. Project activation still requires the scoped project
+operation. For managed activation, pass the approved report file with
+`tix workflow activate IRI --digest DIGEST --expected-generation GENERATION
+--operation-key KEY --qualification-report FILE`. The CLI preserves the
+report bytes for the server’s exact approval check.
+
+## Adapter arguments
+
+A signed transition can declare an allowlisted operation and the typed
+inputs the caller supplies from the current task context.
+
+```turtle
+build:submit-transition w:operation w:submitArtifact ;
+    w:argument w:taskId, w:workRevision .
+```
+
+`w:taskId` denotes the scoped task identifier. `w:workRevision` denotes the
+unsigned current revision. Arguments require a registered operation on a
+signed transition. Existing operation-only packages remain valid. The package
+and contract digests include argument declarations. Package declarations
+grant no executable permissions.
+
 ## Boundary fixture declarations
 
 Use `w:boundaryFixture` on a transition to declare a handoff test.
