@@ -3,11 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:nativePoolExpirySourceUpgradeChange .
+
+tx:nativePoolExpirySourceUpgradeChange a tx:Change ;
+    rdfs:label "Install the reviewed expiry module during detached recovery setup" ;
+    rdfs:comment "The installer previously replaced the recognized activity helper and kept the preceding source bytes. An older prefix could keep the expiry check that rejected acknowledged archives. The installer now checks the whole source against recognized components and installs the expiry module from the reviewed checkout. Use the existing rollback and install commands to update a runtime after its launch reservations have been resolved. This change also records updates to both repository ontology graphs." ;
+    tx:affects tx:recoverExpiredReassignedNativeCheckout,
+        tx:repositoryOntologies,
+        tx:settleAcknowledgedSelectorArchive ;
+    tx:evidence commit:3bc04e09cdbfb78359e65b4bead4082a6ef6ab28,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md> ;
+    tx:follows tx:nativePoolAcknowledgedArchiveReassignmentChange,
+        tx:nativePoolArchiveFixtureExpectedSignerChange ;
+    tx:verification "On the base, three new installer tests showed that fresh installation and rollback followed by installation kept the old prefix. They also showed that installation accepted an unrecognized prefix. The disposable installer suite passed all 12 tests after the change. It checked replacement with the exact tracked bytes, rollback, and refusal of unknown source bytes before any write." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment_installer.py> ;
+    tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" .
+
 tx:history tx:includes tx:nativePoolArchiveFixtureExpectedSignerChange .
 
 tx:nativePoolArchiveFixtureExpectedSignerChange a tx:PullRequest ;
     tx:number 248 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:3bc04e09cdbfb78359e65b4bead4082a6ef6ab28 ;
+    tx:mergedAt "2026-12-11T05:48:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/248> ;
     rdfs:label "fix(qa): pin the archived recovery fixture to its enrolled signer" ;
     rdfs:comment "The pointer restart fixture reads the public key from its disposable identity pointer and supplies that key to the launcher as the expected signer. The launcher still checks the signing session against the expected key. This change also records updates to both repository ontology graphs." ;

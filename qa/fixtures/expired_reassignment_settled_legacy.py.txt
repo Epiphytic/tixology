@@ -1,0 +1,39 @@
+def settled(common, slot, signed_status, read_receipt, owner, now, *, successor=None):
+    """Check all retained claim journals and look for other live local claims."""
+    checked = set()
+    for path in sorted((slot / "loop").glob("*/binding.json")):
+        if path.resolve(strict=True) != path:
+            return False
+        bound = common.binding_snapshot(path)
+        if common.unsettled(common.inspect_outbox(path)):
+            return False
+        journal = path.with_suffix(".json.sqlite3")
+        if journal.exists():
+            with closing(sqlite3.connect(f"file:{quote(str(journal), safe='/')}?mode=ro",
+                                         uri=True, timeout=2)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='handoff' AND type='table'").fetchone():
+                    rows = db.execute("SELECT payload, armed FROM handoff").fetchmany(2)
+                    if rows:
+                        if len(rows) != 1 or rows[0][1] != 1:
+                            return False
+                        payload = json.loads(rows[0][0])
+                        if (bound.get("signer") != owner or not operation_matches(payload, bound)
+                                or not signed_release({
+                                    **bound, "operation_id": payload["operation_id"],
+                                    "revision": payload["revision"],
+                                }, read_receipt)):
+                            return False
+        ticket = bound["ticket"]
+        if ticket == successor or ticket in checked or bound.get("signer") != owner:
+            continue
+        status = signed_status(ticket)
+        if status.get("id") != ticket or status.get("status") not in {
+            "open", "completed", "claimed", "held", "awaiting_review",
+        }:
+            return False
+        if status["status"] == "claimed" and (
+            not live(status, ticket, now) or status["claimant"] == owner
+        ):
+            return False
+        checked.add(ticket)
+    return True
