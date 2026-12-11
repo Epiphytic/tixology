@@ -129,9 +129,28 @@ def probe_stage_success(host, options, state, signer, label, packages):
                 assert receipt["status"] == "staged" and receipt["digest"] == body["digest"], receipt
                 assert send("POST", PACKAGES_ROUTE, body, raw=True) == receipt_raw
                 assert send("GET", receipt_route(body["digest"]), raw=True) == receipt_raw
-                print(f"{label} {package[0]}: exact signed stage, identical replay, alternate source refused", flush=True)
+                after = project_snapshot(state)
+                stale = {**body, "staged_qualification": {**QUALIFICATION, "engine_revision": "0" * 40}}
+                assert send("POST", PACKAGES_ROUTE, stale, status=409) == {
+                    "error": "staged lifecycle admission has a different qualification binding",
+                }
+                mismatched = {**body, "digest": WORKING_DIGEST}
+                assert send("POST", PACKAGES_ROUTE, mismatched, status=400) == {
+                    "error": "workflow package digest does not match source",
+                }
+                assert project_snapshot(state) == after
+                print(f"{label} {package[0]}: exact signed stage and byte-identical replay; "
+                      "alternate source, digest and stale binding refused", flush=True)
             except AssertionError as error:
                 failures.append(f"{label} {package[0]}: {error}")
+        if packages == SUCCESSORS[:1]:
+            after = project_snapshot(state)
+            for cold in (SUCCESSORS[1], APPROVAL_SUCCESSOR):
+                body = staged_body(cold)
+                assert send("POST", PACKAGES_ROUTE, body, status=400) == UNRECOGNIZED
+                send("GET", receipt_route(body["digest"]), status=404)
+            assert project_snapshot(state) == after
+            print(f"{label}: unrelated suggestion and approval successors stayed cold", flush=True)
     return failures
 
 
