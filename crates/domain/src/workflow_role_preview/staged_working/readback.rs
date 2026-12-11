@@ -232,12 +232,10 @@ impl Operation<'_> {
                 }
             } else if matches!(
                 name.as_str(),
-                "claim-ontology-review"
-                    | "claim-technical-review"
-                    | "approve-ontology"
-                    | "approve-technical"
-                    | GATED_TECHNICAL
-            ) || rejection == Some(name.as_str())
+                "claim-ontology-review" | "claim-technical-review" | "approve-ontology"
+            ) || (name == entry.0
+                && matches!(name.as_str(), "approve-technical" | GATED_TECHNICAL))
+                || rejection == Some(name.as_str())
             {
                 if rejection == Some(name.as_str()) && !self.working_rework_available(&node.id)? {
                     step["unavailable"] = json!("rework_round_limit");

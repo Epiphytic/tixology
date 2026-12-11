@@ -80,7 +80,7 @@ impl Outcome {
     }
 }
 
-fn epoch_from_row(row: &Value) -> Result<ApprovalEpoch<'_>, Failure> {
+pub(super) fn epoch_from_row(row: &Value) -> Result<ApprovalEpoch<'_>, Failure> {
     Ok(ApprovalEpoch {
         task: text(row, "task_id")?,
         digest: text(row, "digest")?,
@@ -198,7 +198,7 @@ impl Operation<'_> {
         Ok((node, digest))
     }
 
-    fn working_task_approval_enabled(&self, digest: &str) -> Result<bool, Failure> {
+    pub(super) fn working_task_approval_enabled(&self, digest: &str) -> Result<bool, Failure> {
         Ok(StagedProfile::working(digest).and_then(StagedProfile::working_approval_gate) == Some(true)
             && self.qualified_staged_profile(digest)?.is_some()
             && !self.query(
@@ -272,7 +272,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn task_approval_scope(&self, node: &StoredNode) -> Result<Value, Failure> {
+    pub(super) fn task_approval_scope(&self, node: &StoredNode) -> Result<Value, Failure> {
         self.query(
             "SELECT * FROM workflow_working_task_approval_context
              WHERE task_id = ?1 ORDER BY technical_sequence DESC LIMIT 1",
@@ -387,6 +387,20 @@ impl Operation<'_> {
         let epoch = epoch_from_row(&scope)?;
         if !input.matches(epoch)
             || epoch.technical_review_sequence.checked_add(1) != Some(input.expected_sequence)
+        {
+            return Err(stale());
+        }
+        if let Some(prior) = self.query(
+            "SELECT request.*, request.sequence - 1 AS technical_sequence
+             FROM workflow_working_task_approval_requests request
+             JOIN workflow_working_task_approval_decisions decision
+               ON decision.task_id = request.task_id AND decision.request_event_id = request.event_id
+             WHERE request.task_id = ?1 AND request.digest = ?2 AND request.work_revision = ?3
+               AND decision.outcome = 'reject'
+             ORDER BY request.sequence DESC LIMIT 1",
+            &[json!(task), json!(binding.digest), json!(binding.revision)],
+        )?.pop()
+            && !epoch.follows_rejection(epoch_from_row(&prior)?)
         {
             return Err(stale());
         }
@@ -714,7 +728,7 @@ impl Operation<'_> {
     }
 }
 
-fn request_from_row(row: &Value) -> Result<ApprovalRequest<'_>, Failure> {
+pub(super) fn request_from_row(row: &Value) -> Result<ApprovalRequest<'_>, Failure> {
     Ok(ApprovalRequest {
         epoch: epoch_from_row(row)?,
         event: text(row, "event_id")?,

@@ -9,6 +9,7 @@ use crate::{
 
 use super::stale;
 
+mod provider;
 mod runtime;
 
 pub(super) const GATED_TECHNICAL: &str = "approve-technical-with-gate";

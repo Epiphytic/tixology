@@ -136,6 +136,7 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         self.check_live_authorization(node, approval)?;
+        self.require_task_approval_for_provider(node, binding, approval, None)?;
         let context = self.working_authorized_context(node, binding, approval)?;
         let lineage = self.claim_lineage(grant)?;
         self.require_independent_working_maintainer(node, &lineage, &context)?;
@@ -151,6 +152,7 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.hold_controller(node, grant)?;
         self.check_live_authorization(node, approval)?;
+        self.require_task_approval_for_provider(node, binding, approval, None)?;
         let context = self.working_authorized_context(node, binding, approval)?;
         let lineage = self.claim_lineage(grant)?;
         self.require_independent_working_integrator(node, &lineage, &context, Some(approval))?;
@@ -302,6 +304,11 @@ impl Operation<'_> {
                 validate_proof(proof, pull, &approval, self.now_micros)?;
             }
         }
+        let head = match &input.observation {
+            ProviderObservation::Open { pull_request } => &pull_request.head,
+            ProviderObservation::Merged { proof, .. } => &proof.head,
+        };
+        self.require_task_approval_for_provider(&node, &binding, &approval, Some(head))?;
         let evidence = json!(input.observation);
         let receipt = json!({
             "task": id, "scope": scope, "observation": evidence,

@@ -429,3 +429,81 @@ BEGIN SELECT RAISE(ABORT, 'task approval records are immutable'); END;
 CREATE TRIGGER workflow_working_task_approval_decisions_no_delete
 BEFORE DELETE ON workflow_working_task_approval_decisions
 BEGIN SELECT RAISE(ABORT, 'task approval records are immutable'); END;
+
+-- Bind provider authorization to the approved head of the current work.
+CREATE VIEW workflow_working_task_approval_integration_basis AS
+SELECT request.task_id, request.digest, request.work_revision, request.artifact_event_id,
+       request.technical_event_id, request.head, request.actor AS requester, decision.actor AS approver,
+       decision.sequence, decision.event_id, decision.decision_digest
+FROM workflow_working_task_approval_requests request
+JOIN workflow_working_task_approval_decisions decision ON decision.task_id = request.task_id
+    AND decision.request_event_id = request.event_id AND decision.outcome = 'approve'
+JOIN workflow_working_task_approval_context scope ON scope.task_id = request.task_id
+    AND scope.digest = request.digest AND scope.work_revision = request.work_revision
+    AND scope.round = request.round AND scope.enrollment_event_id = request.enrollment_event_id
+    AND scope.artifact_event_id = request.artifact_event_id AND scope.technical_event_id = request.technical_event_id
+    AND scope.head = request.head
+JOIN workflow_working_role_events approved ON approved.task_id = request.task_id AND approved.event_id = decision.event_id
+    AND approved.transition = 'https://tixology.dev/workflows/reviewed-build#approve-task-transition';
+
+CREATE TABLE workflow_working_task_approval_claim_observations (
+    task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
+    event_id TEXT PRIMARY KEY,
+    authorization_event_id TEXT NOT NULL REFERENCES workflow_working_integration_authorizations(event_id),
+    actor TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    evidence TEXT NOT NULL CHECK (json_valid(evidence) AND json_type(evidence) = 'object'),
+    recorded_at INTEGER NOT NULL,
+    CHECK (observed_at <= recorded_at AND observed_at > recorded_at - 300000000),
+    FOREIGN KEY (event_id) REFERENCES workflow_working_role_leases(event_id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY (task_id, event_id) REFERENCES workflow_working_role_events(task_id, event_id) DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE TRIGGER workflow_working_task_approval_claim_observation_no_update
+BEFORE UPDATE ON workflow_working_task_approval_claim_observations
+BEGIN SELECT RAISE(ABORT, 'task approval provider observations are immutable'); END;
+
+CREATE TRIGGER workflow_working_task_approval_claim_observation_no_delete
+BEFORE DELETE ON workflow_working_task_approval_claim_observations
+BEGIN SELECT RAISE(ABORT, 'task approval provider observations are immutable'); END;
+
+CREATE TRIGGER workflow_working_task_approval_claim_guard BEFORE INSERT ON workflow_working_role_leases
+WHEN NEW.role = 'https://tixology.dev/workflows/reviewed-build#integrator'
+AND EXISTS (SELECT 1 FROM workflow_working_profiles WHERE digest = NEW.digest AND approval_gate = 1)
+AND NOT EXISTS (
+    SELECT 1 FROM workflow_working_task_approval_claim_observations observation
+    JOIN workflow_working_live_integration_authorizations authorization
+      ON authorization.task_id = observation.task_id AND authorization.event_id = observation.authorization_event_id
+    JOIN workflow_working_task_approval_integration_basis task_approval
+      ON task_approval.task_id = authorization.task_id AND task_approval.digest = NEW.digest
+      AND task_approval.work_revision = NEW.work_revision
+      AND task_approval.artifact_event_id = authorization.artifact_event_id
+      AND task_approval.technical_event_id = authorization.technical_event_id
+      AND task_approval.event_id = json_extract(authorization.receipt, '$.task_approval_event_id')
+      AND task_approval.decision_digest = json_extract(authorization.receipt, '$.task_approval_digest')
+    WHERE observation.event_id = NEW.event_id AND observation.task_id = NEW.task_id
+      AND observation.actor = NEW.holder AND observation.recorded_at = NEW.recorded_at
+      AND observation.observed_at >= authorization.recorded_at
+      AND EXISTS (SELECT 1 FROM consumed_events signed WHERE signed.id = NEW.event_id
+          AND signed.valid_until >= NEW.recorded_at / 1000000)
+      AND CASE json_extract(observation.evidence, '$.kind')
+        WHEN 'open' THEN json_extract(observation.evidence, '$.pull_request.state') = 'open'
+          AND json_extract(observation.evidence, '$.pull_request.draft') = 0
+          AND json_extract(observation.evidence, '$.pull_request.merged') = 0
+          AND json_extract(observation.evidence, '$.pull_request.head') = task_approval.head
+          AND json_extract(observation.evidence, '$.pull_request.id') = json_extract(authorization.receipt, '$.pull_request.id')
+          AND json_extract(observation.evidence, '$.pull_request.number') = json_extract(authorization.receipt, '$.pull_request.number')
+          AND json_extract(observation.evidence, '$.pull_request.base') = json_extract(authorization.receipt, '$.pull_request.base')
+          AND json_extract(observation.evidence, '$.pull_request.base_repository_id') = json_extract(authorization.receipt, '$.pull_request.base_repository_id')
+          AND json_extract(observation.evidence, '$.pull_request.head_repository_id') = json_extract(authorization.receipt, '$.pull_request.head_repository_id')
+          AND json_extract(observation.evidence, '$.pull_request.target_ref') = json_extract(authorization.receipt, '$.pull_request.target_ref')
+        WHEN 'merged' THEN json_extract(observation.evidence, '$.draft') = 0
+          AND json_extract(observation.evidence, '$.proof.head') = task_approval.head
+          AND EXISTS (
+            SELECT 1 FROM workflow_working_explicit_pinned_merges pinned
+            WHERE pinned.authorization_event_id = authorization.event_id
+              AND json(pinned.proof) = json_extract(observation.evidence, '$.proof')
+          )
+        ELSE 0 END
+)
+BEGIN SELECT RAISE(ABORT, 'working task approval requires a fresh matching provider observation'); END;

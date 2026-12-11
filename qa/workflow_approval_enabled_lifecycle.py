@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep, time, time_ns
 import tomllib
 from unittest.mock import patch
 
@@ -30,11 +30,15 @@ from test_lifecycle_approval_enabled_refusal import DIGEST, SOURCE, SOURCE_SHA25
 from test_lifecycle_staged_admission import ACTIVATIONS
 from workflow_disabled_approval_fence import TASK, WORKFLOW, approve, signed_snapshot
 from workflow_hold_preview import CONTROLLER, DELEGATOR
+from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
+from workflow_integration_preview import INTEGRATOR, TARGET
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW as RETAINED_WORKFLOW, candidate, request,
 )
-from workflow_rework_profile import ISSUER
+from workflow_rework_profile import ISSUER, grant_request
 from workflow_staged_builder_claim import retain_previous_pin
+from workflow_staged_integration import step
+from workflow_squash_integration_preview import VERIFICATION
 from workflow_staged_working_roles import (
     WORKING_ROLE_PACKAGE, WorkingRolePackage, builder_to_independent_dispatch,
 )
@@ -218,7 +222,7 @@ def enabled_technical_approval(send, state, package=ENABLED_PACKAGE, *, follow=N
 
 
 
-def signed_approval_decision(send, state, package, technical, review, *, outcome, designate_route):
+def signed_approval_decision(send, state, package, technical, review, *, outcome, designate_route, provider=False):
     """Signed positive and boundary failures once the candidate routes are wired."""
     requester, approver = 7, 9
     requester_grant, approver_grant = "working-approval-requester", "working-approval-approver"
@@ -231,7 +235,30 @@ def signed_approval_decision(send, state, package, technical, review, *, outcome
             "branch": scope, "actions": ["read", "approve"], "delegable": False,
         }, status=201)
     send("POST", PROJECT + "/phases/authority", {"grant": requester_grant}, status=201)
-    send("POST", PROJECT + designate_route, {"task": TASK, "grant": approver_grant})
+    designation = {"task": TASK, "grant": approver_grant}
+    designation_route = PROJECT + designate_route
+    send("POST", PROJECT + "/grants", {
+        "id": "phase-only-approval-leaf", "parent_id": "root-task", "recipient": DELEGATOR,
+        "branch": BRANCH + TASK + "/", "actions": ["read", "approve"], "delegable": False,
+    }, status=201)
+    send("POST", PROJECT + "/phases/authority", {"grant": "phase-only-approval-leaf"}, status=201)
+    blocked_before = project_snapshot(state)
+    send("POST", designation_route, designation, actor=requester, status=403)
+    send("POST", designation_route, {**designation, "grant": "phase-only-approval-leaf"}, status=409)
+    barred_step = step(send, WORKFLOW, "request-approval", requester)
+    assert "route" not in barred_step
+    early = {
+        "workflow_digest": package.digest, "expected_state": APPROVAL_READY,
+        "expected_revision": technical["work_revision"], "expected_sequence": technical["sequence"] + 1, "round": 0,
+        "enrollment_event_id": review["enrollment_event_id"],
+        "artifact_event_id": review["review"]["artifact_event_id"], "technical_event_id": technical["event_id"],
+        "head": review["review"]["head"], "grant_id": requester_grant, "idempotency_key": "without-live-approver",
+    }
+    send("POST", WORKFLOW + "/working-task-approval/request", early, actor=requester, status=409)
+    assert project_snapshot(state) == blocked_before
+    signed_designation = send("POST", designation_route, designation, raw=True)
+    assert send("POST", designation_route, designation, raw=True) == signed_designation
+    send("POST", PROJECT + "/phases/authority", {"grant": approver_grant}, status=409)
 
     def read_step(transition, actor, suffix, grant):
         view = send("GET", WORKFLOW, actor=actor)
@@ -291,7 +318,207 @@ def signed_approval_decision(send, state, package, technical, review, *, outcome
     if outcome == "reject":
         assert decided["reason"] == decision["reason"]
         refuse(request_route, {**request, "idempotency_key": "repeat-rejected-round"}, requester, 409)
+        if provider:
+            fresh_technical, fresh_review = replacement_work(send, package, decided)
+            refuse(request_route, {
+                **request, "idempotency_key": "reuse-prior-approval-epoch",
+                "expected_sequence": fresh_technical["sequence"] + 1,
+            }, requester, 409)
+            _, _, hint = read_step("request-approval", requester, "request", requester_grant)
+            fresh_request = {
+                **request, "round": hint["round"], "expected_sequence": hint["expected_sequence"],
+                "technical_event_id": fresh_technical["event_id"], "idempotency_key": "fresh-round-request",
+                "artifact_event_id": fresh_review["review"]["artifact_event_id"],
+                "enrollment_event_id": fresh_review["enrollment_event_id"], "head": fresh_review["review"]["head"],
+            }
+            assert (fresh_request["round"], fresh_request["expected_revision"]) == (1, request["expected_revision"])
+            assert all(fresh_request[key] != request[key] for key in (
+                "technical_event_id", "artifact_event_id", "enrollment_event_id", "head",
+            ))
+            fresh_raw = send("POST", request_route, fresh_request, actor=requester, raw=True)
+            assert send("POST", request_route, request, actor=requester, raw=True) == request_raw
+            assert send("POST", decision_route, decision, actor=approver, raw=True) == decided_raw
+            _, _, hint = read_step("approve-task", approver, "decision", approver_grant)
+            fresh_decision = {
+                **fresh_request, "expected_state": BUILD + "waiting-for-approval", "decision": "approve",
+                "expected_sequence": hint["expected_sequence"], "request_event_id": json.loads(fresh_raw)["event_id"],
+                "grant_id": approver_grant, "idempotency_key": "fresh-round-approval",
+            }
+            fresh_approved = send("POST", decision_route, fresh_decision, actor=approver)
+            assert fresh_approved["to_state"] == BUILD + "ready-to-push"
+            verify_provider_approval(send, state, package, fresh_technical, fresh_review, approver_grant, fresh_approved)
+    elif provider:
+        verify_provider_approval(send, state, package, technical, review, approver_grant, decided)
     return f"independent requester and approver recorded {outcome}; exact scope denials and replay preserved"
+
+
+def verify_provider_approval(send, state, package, technical, review, approver_grant, decision):
+    maintainer, integrator = 10, 8
+    deployer = "a0434d9e47f3c86235477c7b1ae6ae5d3442d49b1943c2b752a68e2a47e247c7"
+    for grant, role, public_key in (
+        ("provider-maintainer", "maintainer", deployer),
+        ("provider-integrator", "integrator", INTEGRATOR),
+    ):
+        send("POST", PROJECT + "/grants", {
+            "id": grant, "parent_id": "root-task", "recipient": public_key,
+            "branch": BRANCH + TASK + "/", "actions": ["read", "approve"], "delegable": False,
+        }, status=201)
+        send("POST", PROJECT + "/workflow/integration-authority", {"task": TASK, "grant": grant, "kind": role})
+    artifact = review["review"]
+    pull = {
+        "id": "9007199254740995", "number": "7", "state": "open",
+        "base_repository_id": TARGET["repository_id"], "head_repository_id": TARGET["repository_id"],
+        "target_ref": TARGET["ref"], "base": artifact["base"], "head": artifact["head"],
+    }
+    route = WORKFLOW + "/attempts/1/integration-authorizations"
+    scope = {"workflow_digest": package.digest, "expected_revision": 1}
+    provider = {
+        **scope, "grant_id": "provider-maintainer", "idempotency_key": "authorize-gated-provider",
+        "artifact_event_id": artifact["artifact_event_id"], "ontology_event_id": artifact["ontology_event_id"],
+        "technical_event_id": technical["event_id"], "integration_target": TARGET, "pull_request": pull,
+    }
+    exact = {
+        **provider, "task_approval_event_id": decision["event_id"], "task_approval_digest": decision["decision_digest"],
+    }
+    original = project_snapshot(state)
+    send("POST", route, provider, actor=maintainer, status=409)
+    send("POST", route, {**exact, "task_approval_digest": "0" * 64}, actor=maintainer, status=409)
+    send("POST", route, {**exact, "pull_request": {**pull, "head": "f" * 40}}, actor=maintainer, status=409)
+    send("POST", route, {**exact, "grant_id": approver_grant}, actor=9, status=403)
+    assert project_snapshot(state) == original
+    raw = send("POST", route, exact, actor=maintainer, raw=True)
+    approved = json.loads(raw)
+    assert approved["task_approval_event_id"] == decision["event_id"]
+    assert approved["task_approval_digest"] == decision["decision_digest"]
+    assert send("POST", route, exact, actor=maintainer, raw=True) == raw
+    claim_route = WORKFLOW + "/attempts/1/integration-leases"
+    claim = {
+        **scope, "grant_id": "provider-integrator", "idempotency_key": "gated-provider-claim",
+        "authorization_event_id": approved["event_id"], "approval_digest": approved["approval_digest"],
+        "expected_generation": 0, "expected_sequence": decision["sequence"] + 1, "lease_seconds": 60,
+    }
+    rows = project_snapshot(state)
+    send("POST", claim_route, claim, actor=integrator, status=409)
+    observation = {"observed_at": time_ns() // 1000,
+                   "observation": {"kind": "open", "pull_request": {**pull, "draft": False, "merged": False}}}
+    wrong = {"observed_at": observation["observed_at"], "observation": {
+        "kind": "open", "pull_request": {**pull, "draft": False, "merged": False, "head": "f" * 40},
+    }}
+    send("POST", claim_route, {**claim, "provider_observation": wrong}, actor=integrator, status=409)
+    assert project_snapshot(state) == rows
+    exact_claim = {**claim, "provider_observation": observation}
+    claimed = send("POST", claim_route, exact_claim, actor=integrator, raw=True)
+    assert send("POST", claim_route, exact_claim, actor=integrator, raw=True) == claimed
+    lease = json.loads(claimed)
+
+    merged_at = approved["recorded_at"] // 1_000_000 + 1
+    sleep(max(0, merged_at - time() + .03))
+    proof = {
+        "merge_commit": "b" * 40, "merge_parent_count": 1, "first_parent": pull["base"],
+        "target_tip": "c" * 40, "target_contains_merge": True, "merge_tree": "d" * 40,
+        "reviewed_head_tree": "d" * 40, "pull_request_id": pull["id"], "pull_request_number": pull["number"],
+        "base_repository_id": pull["base_repository_id"], "head_repository_id": pull["head_repository_id"],
+        "target_ref": pull["target_ref"], "head": pull["head"], "verification": VERIFICATION,
+        "reported_merged_at": merged_at,
+    }
+    record_route = WORKFLOW + "/attempts/1/integrations"
+    record = {
+        **scope, "grant_id": "provider-integrator", "idempotency_key": "gated-provider-record",
+        "expected_sequence": lease["sequence"] + 1,
+        "authorization_event_id": approved["event_id"], "approval_digest": approved["approval_digest"],
+        "lease_generation": lease["generation"], "lease_event_id": lease["event_id"], "proof": proof,
+    }
+    rows = project_snapshot(state)
+    send("POST", record_route, {**record, "proof": {**proof, "head": "f" * 40}}, actor=integrator, status=409)
+    assert project_snapshot(state) == rows
+    recorded = send("POST", record_route, record, actor=integrator, raw=True)
+    assert json.loads(recorded)["to_state"] == BUILD + "closeout-ready"
+    assert send("POST", record_route, record, actor=integrator, raw=True) == recorded
+
+    closer, grant = 11, "gated-provider-closer"
+    send("POST", PROJECT + "/grants", {
+        "id": grant, "parent_id": "root-task", "actions": ["read", "approve"], "delegable": False,
+        "branch": BRANCH + TASK + "/", "recipient": "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+    }, status=201)
+    send("POST", PROJECT + "/workflow/integration-authority", {"task": TASK, "grant": grant, "kind": "integrator"})
+    hint = step(send, WORKFLOW, "closeout", closer)
+    closeout = {
+        **scope, "idempotency_key": "gated-provider-closeout",
+        **{field: hint[field] for field in (
+            "grant_id", "integration_event_id", "approval_digest", "integration_target",
+            "lease_event_id", "lease_generation", "merge_commit", "reviewed_head", "expected_sequence",
+        )},
+    }
+    closeout_route = WORKFLOW + "/attempts/1/closeout"
+    rows = project_snapshot(state)
+    send("POST", closeout_route, {**closeout, "reviewed_head": "f" * 40}, actor=closer, status=409)
+    assert project_snapshot(state) == rows
+    closed = send("POST", closeout_route, closeout, actor=closer, raw=True)
+    assert json.loads(closed)["to_state"] == BUILD + "done"
+    assert send("POST", closeout_route, closeout, actor=closer, raw=True) == closed
+
+
+def replacement_work(send, package, rejected):
+    attempt = WORKFLOW + "/attempts/1"
+    digest, revision = package.digest, rejected["work_revision"]
+    basis = {**rejected, "attempt": 1}
+    grants = grant_request(TASK, revision, basis, digest=digest)
+    result = send("POST", PROJECT + "/tasks/provision", grants, actor=6, status=201)
+    replacement = next(row["id"] for row in result["grants"] if row["actions"] == ["claim"])
+    base = {"workflow_digest": digest, "expected_revision": revision}
+    enrollment = send("POST", attempt + "/enroll", {
+        **base, "expected_state": BUILD + "rework-enrollment",
+        "expected_sequence": rejected["sequence"] + 1, "expected_binding_generation": 1,
+        "rejected_attempt": 1, "rejection_event_id": rejected["event_id"],
+        "enrollment_grant_id": replacement, "idempotency_key": "gated-replacement-enroll",
+    }, actor=3)
+    hint = step(send, WORKFLOW, "claim-build", 3)
+    claim = send("POST", WORKFLOW + "/leases", {
+        **base, "expected_state": BUILD + "ready", "expected_sequence": hint["expected_sequence"],
+        "expected_generation": hint["expected_generation"], "enrollment_grant_id": replacement,
+        "role": BUILD + "builder", "attempt": 1, "lease_seconds": 60, "idempotency_key": "gated-replacement-claim",
+    }, actor=3)
+    started = send("POST", attempt + "/start", {
+        **start_body(digest, revision, replacement, claim, "gated-replacement-start"),
+        "expected_state": BUILD + "claimed", "expected_sequence": claim["sequence"] + 1,
+    }, actor=3)
+    patch = artifact(2)
+    committed = send("POST", attempt + "/events", {
+        **commit_body(digest, revision, replacement, claim, patch, "gated-replacement-submit"),
+        "expected_state": BUILD + "in-progress", "expected_sequence": started["sequence"] + 1,
+        "lease_event_id": claim["event_id"], "start_event_id": started["event_id"],
+    }, actor=3)
+    send("POST", attempt + "/dispatch", {
+        **dispatch_body(digest, revision, committed, patch, "gated-replacement-dispatch"),
+        "expected_state": BUILD + "committed", "expected_sequence": committed["sequence"] + 1,
+    }, actor=2)
+    evidence = {"artifact_event_id": committed["event_id"]}
+    for name, actor, ready in (
+        ("ontology", 4, "ontology-ready"), ("technical", 5, "technical-review-ready"),
+    ):
+        hint = step(send, WORKFLOW, f"claim-{name}-review", actor)
+        scoped = {
+            **base, "role": BUILD + f"{name}-reviewer", "review_grant_id": f"{name}-review",
+            "enrollment_event_id": enrollment["event_id"],
+        }
+        lease = send("POST", WORKFLOW + "/review-leases", {
+            **scoped, **evidence, "expected_state": BUILD + ready, "expected_sequence": hint["expected_sequence"],
+            "expected_generation": hint["expected_generation"], "lease_seconds": 60, "attempt": 1,
+            "idempotency_key": f"gated-replacement-{name}-lease",
+        }, actor=actor)
+        review = {
+            **scoped, "transition": GATED if name == "technical" else BUILD + "approve-ontology-transition",
+            "expected_state": BUILD + f"{name}-in-review", "expected_sequence": lease["sequence"] + 1,
+            "lease_generation": lease["generation"], "lease_event_id": lease["event_id"],
+            "review": {**evidence, **{field: patch[field] for field in ("base", "head", "sha256")},
+                       "verification": "localGitDiff", "findings": f"Independent replacement {name} review"},
+            "idempotency_key": f"gated-replacement-{name}-review",
+        }
+        receipt = send("POST", attempt + "/reviews", review, actor=actor)
+        evidence[f"{name}_event_id"] = receipt["event_id"]
+    assert receipt["to_state"] == APPROVAL_READY
+    return receipt, review
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -306,6 +533,8 @@ def main():
                         help="project-relative working approver designation route in the qualified test build")
     parser.add_argument("--check-gate-off-routes", action="store_true",
                         help="check scoped signed route denials against an ungated project")
+    parser.add_argument("--provider-approval", action="store_true",
+                        help="qualify the separate maintained provider authorization and current head")
     parser.add_argument("--schema", type=int, choices=range(74, latest_schema_version() + 1), default=74,
                         help="expected schema for the unqualified probes")
     args = parser.parse_args()
@@ -341,6 +570,7 @@ def main():
                     return signed_approval_decision(
                         send, state, package, technical, review, outcome=outcome,
                         designate_route=args.approval_designation_route,
+                        provider=args.provider_approval,
                     )
                 return enabled_technical_approval(send, state, package, follow=follow)
             return run
