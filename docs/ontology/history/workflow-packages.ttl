@@ -3605,7 +3605,9 @@ tx:history tx:includes tx:workflowStagedDisabledApprovalFenceChange .
 
 tx:workflowStagedDisabledApprovalFenceChange a tx:PullRequest ;
     tx:number 245 ;
-    tx:state "draft" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4dec3c274865d36001be6ca10b9f2b49fa856662 ;
+    tx:mergedAt "2026-12-10T23:40:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/245> ;
     rdfs:label "fix(workflow): enforce disabled approval in staged event storage" ;
     rdfs:comment "Schema 74 rejects new gated technical approval events in the working-role ledger. Qualified working pins use disabled task approval. The signed route already rejected the gated action. The migration preserves the package declarations, transition view, lease view and stored rows. This entry also records updates to both repository ontology graphs." ;
@@ -3616,6 +3618,7 @@ tx:workflowStagedDisabledApprovalFenceChange a tx:PullRequest ;
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:7af819defc9f204446d2c2a936b4e6b2baab1d37,
         commit:89289ee69eb6f5ba7bdf21aa1efaefdc026a00f4,
+        commit:b7bd23ec2b45286d99434f697e4aa162ffe3f720,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql> ;
     tx:follows tx:workflowStagedIntegratorHoldRecoveryChange ;
