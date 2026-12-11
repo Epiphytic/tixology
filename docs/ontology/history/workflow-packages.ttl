@@ -4022,7 +4022,9 @@ tx:history tx:includes tx:workflowUngatedHeldHeadSuccessorFixturesChange .
 
 tx:workflowUngatedHeldHeadSuccessorFixturesChange a tx:PullRequest ;
     tx:number 262 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead ;
+    tx:mergedAt "2026-12-11T20:22:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/262> ;
     rdfs:label "Verify ungated held-head successor fixtures across both intake paths" ;
     rdfs:comment "Add test-only working successors for the predetermined-tree and suggestion-pool packages. Each adds two direct changed-head rework declarations. Validate both package identities and preserve the predecessor graphs. The signed local fixture exercises refusal and legacy replay. This change updates both ontology graphs and reconciles PR 261." ;
@@ -4031,9 +4033,10 @@ tx:workflowUngatedHeldHeadSuccessorFixturesChange a tx:PullRequest ;
         tx:workflowLifecyclePreviewPackages,
         tx:workflowUngatedHeldHeadSuccessorFixtures ;
     tx:evidence commit:d120ed1ff457f32b3aaa6711747e215adbed8a44,
+        commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead,
         commit:68dde5f52f2ffe4cf6a6732661f2b7f954d352d7,
         <https://github.com/Epiphytic/tixology/pull/262/files>,
-        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
+        <https://github.com/Epiphytic/tixology/blob/adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
         <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> ;
     tx:follows tx:workflowHeldHeadSuccessorFixtureChange,
         tx:workflowStagedSuggestionSuccessorFixtureChange ;
@@ -4051,3 +4054,41 @@ tx:validateHeldHeadReworkForBothUngatedWorkingPackages a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
         <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> ;
     tx:recordedIn tx:workflowUngatedHeldHeadSuccessorFixturesChange .
+
+tx:history tx:includes tx:workflowHeldHeadSuccessorQualificationChange .
+
+tx:workflowHeldHeadSuccessorQualificationChange a tx:PullRequest ;
+    tx:number 263 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/263> ;
+    rdfs:label "Qualify the held-head approval successor locally" ;
+    rdfs:comment "Extend the tested package-derived Lean qualification to the exact 51-transition approval-enabled held-head fixture. Compare the new package against a per-digest cold inventory and record the two missing SQL and runtime edges. This change updates both ontology graphs and reconciles PR 262." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowHeldHeadSuccessorFixture,
+        tx:workflowHeldHeadSuccessorQualification,
+        tx:workflowLeanApprovalQualification,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead,
+        commit:3755e08b13da0c646ccc8b5bf21b631f68a21d5a,
+        commit:d17774c375d7e430bc84f9fae0b936f0e294f8be,
+        <https://github.com/Epiphytic/tixology/pull/263/files>,
+        <https://github.com/Epiphytic/tixology/blob/3755e08b13da0c646ccc8b5bf21b631f68a21d5a/crates/workflow-lean/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d17774c375d7e430bc84f9fae0b936f0e294f8be/qa/fixtures/workflow-held-successor-coverage.json> ;
+    tx:follows tx:workflowHeldHeadSuccessorFixtureChange,
+        tx:workflowLeanApprovalQualificationChange,
+        tx:workflowW2aColdTransitionCoverageChange ;
+    tx:verification "The exact 3755e08b revision passed the targeted Lean proof and repeat verification test. The actual qualify and verify-qualification commands reported the same verified result for the exact successor. The manifest SHA-256 is bbf7d36bf7ba6255477c217da541e1946be0f8f254c4265487cb095474f0666d, the receipt SHA-256 is 130850ef2c8aff8bc59ed58c7966f8edf175d976c0e4898ca95df0514bce2ba6, and the CLI transcript SHA-256 is c2122e073d57a06afd09e6f2e15fdc4e3e7a782214316961791522848981102a. The targeted Lean test transcript SHA-256 is 0770ef47dad40d6f8320026c1a0968882e0168f3d5d9db7c3a201c92df774c14.",
+        "The rebased d17774c3 revision has the same Lean source, test and successor package bytes. It passed six cold inventory tests, three preview selector tests and one default grammar test. Its transcript SHA-256 is 26c9ac9e6f8cfdf051b9dca5f9444217af5b99b03c4bdc7f46838884f5d4db66. The original exact 3755e08b cold suite also passed six tests and has transcript SHA-256 b72a7d2598b5fd805931d96ee128eeeb9b33193bcce164ee11212f71bffe9f7e." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3755e08b13da0c646ccc8b5bf21b631f68a21d5a/crates/workflow-lean/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d17774c375d7e430bc84f9fae0b936f0e294f8be/qa/tests/workflow_transition_coverage.rs> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:verifyHeldHeadProofAgainstSeparateColdInventory a tx:Decision ;
+    rdfs:label "Verify the held-head proof and the host coverage separately" ;
+    rdfs:comment "Bind local proof evidence to the exact package and contract digests. Preserve the old inventory profiles and check the two new selector declarations explicitly. Require signed runtime verification of each new adapter before considering the digest for admission." ;
+    tx:affects tx:workflowHeldHeadSuccessorQualification,
+        tx:workflowLeanApprovalQualification,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3755e08b13da0c646ccc8b5bf21b631f68a21d5a/crates/workflow-lean/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d17774c375d7e430bc84f9fae0b936f0e294f8be/qa/tests/workflow_transition_coverage.rs> ;
+    tx:recordedIn tx:workflowHeldHeadSuccessorQualificationChange .

@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -8,6 +9,9 @@ use tixology_workflow::Package;
 
 const FIXTURE: &str = include_str!(
     "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl"
+);
+const HELD_SUCCESSOR: &str = include_str!(
+    "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
 );
 const WORKING: &str =
     include_str!("../../workflow/packages/predetermined-tree-lifecycle-working-preview.ttl");
@@ -417,4 +421,40 @@ def main : IO Unit := do
         "Approval.lean",
     ]);
     run(&["-t", "0", "-DwarningAsError=true", "ApprovalCases.lean"]);
+}
+
+#[test]
+fn held_successor_qualifies_and_replays_exact_evidence() {
+    let scratch = Scratch::new();
+    let input = scratch.package("held-successor.ttl", HELD_SUCCESSOR);
+    let output = scratch.0.join("held-successor");
+    let lean = lean_path();
+    success(command("qualify", &input, &output, &lean));
+
+    let manifest = fs::read_to_string(output.join("manifest.json")).unwrap();
+    for (field, digest) in [
+        (
+            "package_digest",
+            "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71",
+        ),
+        (
+            "contract_digest",
+            "f796b8d9c29cfd3065bf06cc4149bd5f6f5245889f6cf70a8b5d7d92896ab00b",
+        ),
+    ] {
+        assert!(
+            manifest.contains(&format!(r#""{field}": "{digest}""#)),
+            "{manifest}"
+        );
+    }
+    let receipt = fs::read_to_string(output.join("qualification.json")).unwrap();
+    let manifest_sha = Sha256::digest(manifest.as_bytes());
+    assert!(receipt.contains(&format!(r#""manifest_sha256": "{manifest_sha:x}""#)));
+    assert!(receipt.contains(r#""result": "verified""#));
+    success(command("verify-qualification", &input, &output, &lean));
+    assert_eq!(
+        fs::read_to_string(output.join("qualification.json")).unwrap(),
+        receipt
+    );
+    assert_eq!(fs::read_dir(output).unwrap().count(), 3);
 }
