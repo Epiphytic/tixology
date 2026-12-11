@@ -396,6 +396,7 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
         "The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.",
         "These are selector paths. The qualified 0.5.0-preview working-role host uses the disabled approval path. At schema 74 the working-role ledger also rejects new events for the gated technical approval edge." ;
     rdfs:seeAlso tx:workflowBoundaryFixtureDeclarations,
+        tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowLifecycleAdmissionRollback,
         tx:workflowLifecycleBuilderClaimPreview,
         tx:workflowLifecycleDefaultAdmission,
@@ -413,6 +414,19 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/approval_gate_guard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
+
+tx:workflowLifecycleApprovalEnabledFixture a tx:Capability ;
+    rdfs:label "Test a separate workflow package that requires task approval" ;
+    rdfs:comment "The test fixture uses version 0.5.0-approval-enabled-preview and its own package and contract digests. The selector directs technical approval to approval-request-ready. Every path to ready-to-push passes through waiting-for-approval. A caller-supplied approval fact has no effect on transition selection.",
+        "The phase reviewer supplies the signed task authorization request and its evidence. An approver supplies the signed decision. Approval requires decision and approved authorization evidence. Rejection requires decision evidence and available rework.",
+        "The fixture stays outside the bundled and qualified package inventories. The default grammar refuses the fixture. Signed admission and pinning tests require refusal on default hosts and on preview hosts with and without build binding. The tests compare signed readback and stored schema 74 records to confirm that the refusal leaves the existing activation and pins intact." ;
+    rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixtureChange,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedDisabledApprovalFence ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl> ;
+    tx:partOf tx:workflowLifecyclePreviewPackages ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_approval_enabled_refusal.py> .
 
 tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:label "Workflow lifecycle transition qualification" ;
