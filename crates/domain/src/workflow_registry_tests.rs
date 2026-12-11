@@ -306,6 +306,48 @@ fn staged_profiles_keep_their_exact_intake_contracts() {
 }
 
 #[test]
+fn exact_working_held_successor_has_independent_build_qualification() {
+    let source = include_str!(
+        "../../workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl"
+    );
+    let digest = "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805";
+    let package = tixology_workflow::ArchivedPackage::parse_turtle(source).unwrap();
+    assert_eq!(hex_digest(&package.digest), digest);
+    let profile = StagedProfile::recognize(digest).expect("exact held successor identity");
+    assert!(exact_staged_source(digest, source));
+    let equivalent = format!("# semantic-equivalent alternate source\n{source}");
+    let equivalent_package = tixology_workflow::ArchivedPackage::parse_turtle(&equivalent).unwrap();
+    assert_eq!(hex_digest(&equivalent_package.digest), digest);
+    assert!(!exact_staged_source(digest, &equivalent));
+    assert!(!exact_staged_source(
+        StagedProfile::Working.digest(),
+        source
+    ));
+    assert_eq!(profile.working_approval_gate(), Some(false));
+    assert!(profile.supports_explicit_integration_hold());
+    assert!(!StagedProfile::Working.supports_explicit_integration_hold());
+    assert_eq!(
+        profile.initial_state(),
+        "https://tixology.dev/workflows/reviewed-build#design-scoped"
+    );
+    assert_eq!(profile.intake_transition(), PHASE_INTAKE);
+    assert!(matches!(
+        profile.step(PHASE_INTAKE),
+        Some((WorkflowAdapter::Phase, 1))
+    ));
+    assert!(matches!(
+        profile.step(ENROLL_TRANSITION),
+        Some((WorkflowAdapter::Enrollment, 2))
+    ));
+    assert_eq!(
+        profile.qualified_on_build(),
+        cfg!(feature = "workflow-role-preview")
+            && option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")
+            && option_env!("TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR") == Some(digest),
+    );
+}
+
+#[test]
 fn approval_enabled_sources_have_no_staged_identity() {
     for (source, digest) in [
         (

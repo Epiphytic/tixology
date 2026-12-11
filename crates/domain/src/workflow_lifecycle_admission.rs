@@ -56,6 +56,31 @@ pub(super) fn invalid_binding() -> Failure {
 }
 
 impl Operation<'_> {
+    pub(super) fn held_successor_available(
+        &self,
+        profile: StagedProfile,
+        digest: &str,
+    ) -> Result<bool, Failure> {
+        if !profile.supports_explicit_integration_hold() {
+            return Ok(true);
+        }
+        if !profile.qualified_on_build() || self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflow_working_profile_capabilities'",
+            &[],
+        )?.is_empty() {
+            return Ok(false);
+        }
+        Ok(!self.query(
+            "SELECT 1 FROM workflow_working_profiles profile
+             JOIN workflow_working_profile_intakes intake ON intake.digest = profile.digest
+             JOIN workflow_working_profile_capabilities capability ON capability.digest = profile.digest
+             WHERE profile.digest = ?1 AND profile.approval_gate = 0 AND intake.initial_state = ?2
+               AND intake.intake_transition = ?3 AND intake.ordinal = 1
+               AND capability.capability = 'explicit-integration-hold'",
+            &[json!(digest), json!(profile.initial_state()), json!(profile.intake_transition())],
+        )?.is_empty())
+    }
+
     pub(super) fn qualified_staged_profile(
         &self,
         digest: &str,
@@ -65,6 +90,9 @@ impl Operation<'_> {
         else {
             return Ok(None);
         };
+        if !self.held_successor_available(profile, digest)? {
+            return Ok(None);
+        }
         let staged = self
             .query(
                 "SELECT s.harness_revision, s.harness_sha256, s.engine_revision, s.engine_version,

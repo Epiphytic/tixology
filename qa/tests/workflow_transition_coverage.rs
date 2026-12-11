@@ -436,7 +436,13 @@ fn reviewed_working_transition_inventory() {
     compare_ledger(inventory.expected_ledger(), schema.ledger).unwrap();
     assert_eq!(
         schema.profiles,
-        [(inventory.qualified_working_digest.clone(), 0)]
+        [
+            (
+                HeldSuccessorInventory::read().qualified_working_successor_digest,
+                0
+            ),
+            (inventory.qualified_working_digest.clone(), 0),
+        ]
     );
     assert!(schema.compatibility_receipts);
     let guard = compact(&schema.event_guard);
@@ -624,6 +630,9 @@ fn cold_inventory_rejects_extra_sql_rows() {
     assert!(error.contains("unreviewed-hop"), "{error}");
 }
 
+const WORKING_HELD_SUCCESSOR: &str = include_str!(
+    "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl"
+);
 const HELD_SUCCESSOR: &str = include_str!(
     "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
 );
@@ -633,6 +642,8 @@ const HELD_SUCCESSOR: &str = include_str!(
 struct HeldSuccessorInventory {
     package_digest: String,
     contract_digest: String,
+    qualified_working_successor_digest: String,
+    qualified_working_successor_contract_digest: String,
     added_rows: BTreeMap<String, Row>,
 }
 
@@ -673,12 +684,44 @@ fn cold_inventory_covers_exact_held_successor() {
     compare_selectors(&rows, &selector_rows(&package)).unwrap();
     assert_eq!(rows.len(), 51);
 
+    let working = Package::parse_turtle(WORKING_HELD_SUCCESSOR).unwrap();
+    assert_eq!(
+        hex(working.digest()),
+        expected.qualified_working_successor_digest
+    );
+    assert_eq!(
+        hex(working.contract_digest()),
+        expected.qualified_working_successor_contract_digest
+    );
+    let mut working_rows = inventory.expected_selectors(false);
+    for (name, row) in &expected.added_rows {
+        assert!(
+            working_rows
+                .insert(name.to_owned(), row.selector.clone())
+                .is_none()
+        );
+    }
+    compare_selectors(&working_rows, &selector_rows(&working)).unwrap();
+    assert_eq!(working_rows.len(), 52);
+
     let schema = migrated_schema();
     assert_eq!(
         schema.profiles,
-        [(inventory.qualified_working_digest.clone(), 0)]
+        [
+            (
+                HeldSuccessorInventory::read().qualified_working_successor_digest,
+                0
+            ),
+            (inventory.qualified_working_digest.clone(), 0),
+        ]
     );
-    assert!(schema.profile_capabilities.is_empty());
+    assert_eq!(
+        schema.profile_capabilities,
+        [(
+            expected.qualified_working_successor_digest.clone(),
+            "explicit-integration-hold".to_owned()
+        )],
+    );
     assert!(!schema.active_digests.contains(&expected.package_digest));
     let router = compact(include_str!("../../crates/domain/src/lib.rs"));
     let invalidation = compact(include_str!(
@@ -688,9 +731,10 @@ fn cold_inventory_covers_exact_held_successor() {
     let registry = include_str!("../../crates/domain/src/workflow_registry.rs");
     assert!(!admission.contains(&expected.package_digest));
     assert!(!registry.contains(&expected.package_digest));
+    assert!(registry.contains(&expected.qualified_working_successor_digest));
 
     // The active-lease route is separate from the explicit held route.
-    // The latter has SQL shapes but the compiled profiles have no hold grant.
+    // Only the exact working successor has the explicit hold capability.
     assert!(invalidation.contains("context[\"state\"]!=ACTIVE"));
     assert!(invalidation.contains("?6<lease.active_until"));
     for (name, row) in &expected.added_rows {

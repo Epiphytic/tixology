@@ -39,8 +39,8 @@ def hold_designation(send, task, grant, recipient):
     send("POST", PROJECT + "/workflow/hold-authority", {"task": task, "grant": grant})
 
 
-def prepare_hold(send, state, *, repeated):
-    case = prepare(send)
+def prepare_hold(send, state, *, repeated, package=None):
+    case = prepare(send, package=package)
     task, workflow, *_ = case
     designate(send, task, "integrator", DELEGATOR, "recovery-integrator")
     if repeated:

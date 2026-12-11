@@ -26,8 +26,12 @@ from test_workflow_integration_hold_schema import (
 )
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
+from workflow_staged_changed_head import integrate_replacement, replace_artifact
 from workflow_staged_changed_head import observation as changed_head
-from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request, step, without_reply
+from workflow_staged_closeout import projection, reject_notification
+from workflow_staged_integration import (
+    INTEGRATOR, TARGET, approve_and_claim, check_schema, designate, prepare, request, step, without_reply,
+)
 from workflow_staged_integrator_recovery import (
     BUILD, CLOSER, CONTROLLER, HELD, PROJECT, hold_designation, prepare_hold, snapshot,
 )
@@ -167,10 +171,10 @@ def provider_request(integration, scope, *, kind, grant=None):
     }
 
 
-def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, check_applied):
+def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, check_applied, package=None):
     with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
-        task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False)
+        task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False, package=package)
         with closing(sqlite3.connect(project_db(state))) as db:
             recorded_schema = schema_version(db)
         scope = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
@@ -188,7 +192,8 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, 
         send("POST", claim_route, claim, actor=9, status=409)
         send("POST", resume_route, resume, actor=CONTROLLER_ACTOR, status=409)
         send("POST", observe_route, provider_request(integration, scope, kind="changed"), actor=7, status=409)
-        invalidation = {**changed_head(integration), "expected_sequence": scope["expected_sequence"]}
+        invalidation = {**changed_head(integration), "expected_sequence": scope["expected_sequence"],
+                        "workflow_digest": scope["workflow_digest"]}
         send("POST", workflow + "/attempts/1/integration-invalidations", invalidation, actor=7, status=409)
         assert snapshot(state, task) == before and durable_digest(state, task) == before_digest
         observed = provider_request(integration, scope, kind=kind)
@@ -224,22 +229,56 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, 
         for route, body, actor, raw in replays:
             assert send("POST", route, body, actor=actor, raw=True) == raw
         assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
-    print(f"{host.__name__}: automatic {kind} recovery {recorded_schema}->{schema} used the legacy resume route "
+    profile = "successor" if package else "legacy"
+    print(f"{host.__name__}: {profile} automatic {kind} recovery {recorded_schema}->{schema} used the legacy resume route "
           "and rejected four stale or non-ready writes (409)", flush=True)
     for route, _, _, raw in replays:
-        print(json.dumps({"host": host.__name__, "legacy_case": kind, "route": route,
+        print(json.dumps({"host": host.__name__, "legacy_case": kind, "profile": profile, "route": route,
                           "recorded_schema": recorded_schema, "replayed_schema": schema,
                           "after_restart": "byte-identical", "receipt": raw.decode(),
                           "workflow_rows_sha256": after_digest}), flush=True)
 
 
-def explicit_case(host, options, state, signer, package, *, outcome, kind):
+def close_recovered_integration(send, state, task, workflow, digest, merged, result):
+    closer = designate(send, task, "integrator", CLOSER, "held-successor-closer")
+    route = workflow + "/attempts/1/closeout"
+    closeout = {
+        "workflow_digest": digest, "expected_revision": merged["work_revision"],
+        "expected_sequence": merged["sequence"] + 1, "grant_id": closer,
+        "idempotency_key": "closeout-after-explicit-hold", "integration_event_id": merged["event_id"],
+        "approval_digest": merged["approval_digest"], "integration_target": TARGET,
+        "merge_commit": merged["proof"]["merge_commit"], "reviewed_head": merged["proof"]["head"],
+        "lease_event_id": result["lease_event_id"], "lease_generation": result["lease_generation"],
+    }
+    hint = step(send, workflow, "closeout", 12)
+    assert hint["route"] == route.removeprefix(PROJECT)
+    for field in ("integration_event_id", "approval_digest", "integration_target", "merge_commit",
+                  "reviewed_head", "lease_event_id", "lease_generation", "expected_sequence"):
+        assert hint[field] == closeout[field], (field, hint)
+    before = durable_digest(state, task)
+    send("POST", route, closeout, actor=9, status=403)
+    send("POST", route, {**closeout, "reviewed_head": "0" * 40}, actor=12, status=409)
+    assert durable_digest(state, task) == before
+    with reject_notification(state):
+        send("POST", route, closeout, actor=12, status=500)
+        assert durable_digest(state, task) == before
+        assert projection(state, task) == (1, None, 0, 0, 0)
+    raw = send("POST", route, closeout, actor=12, raw=True)
+    receipt = json.loads(raw)
+    assert receipt["state"] == BUILD + "done" and receipt["integration_event_id"] == merged["event_id"]
+    assert projection(state, task) == (0, receipt["recorded_at"] // 1_000_000, 1, 1, 1)
+    return route, closeout, raw, durable_digest(state, task)
+
+
+def explicit_case(host, options, state, signer, package, *, outcome, kind, schema=None, through_rework=False):
     with host(state, **options) as origin:
         send = request(origin, signer)
         task, workflow, integration, body = active_integration(
             send, state, lease_seconds=12 if outcome == "expire" else 60, package=package,
         )
         assert body["workflow_digest"] == package.digest
+        if schema is not None:
+            check_schema(state, schema)
         base = workflow + "/working-integration-hold"
         replays = []
 
@@ -342,10 +381,10 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
                    "resolution_event_id": resolution, "observation_event_id": observation_event}
         resume = {**resolve, "idempotency_key": "resume-explicit-integration-hold"}
         if kind == "changed":
-            send("POST", base + "/resume", resume, actor=CONTROLLER_ACTOR, status=409)
+            send("POST", base + "/resume", resume, actor=CONTROLLER_ACTOR, status=403)
             assert snapshot(state, task) == before
             invalidation = {**resolve, "grant_id": DISQUALIFICATION_GRANT, "idempotency_key": "invalidate-held-head"}
-            transition("invalidate", invalidation, observer, REWORK, lose_reply=True)
+            invalidation_event = transition("invalidate", invalidation, observer, REWORK, lose_reply=True)
             signed(origin, signer, "POST", claim_route, {**claim, "expected_sequence": scope["expected_sequence"] + 1},
                    actor=9, expect=(403, 409))
         else:
@@ -360,6 +399,25 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
         route, payload, actor, raw = replays[-1]
         assert send("POST", route, payload, actor=actor, raw=True) == raw
         assert snapshot(state, task) == final and durable_digest(state, task) == durable
+        if kind == "changed" and through_rework:
+            cause = {
+                "event_id": invalidation_event, "artifact_event_id": body["artifact_event_id"],
+                "work_revision": body["expected_revision"], "rework_round": 1,
+            }
+            events, patch = replace_artifact(
+                send, task, workflow, cause, digest=package.digest, excluded_assignees=(CLOSER, INTEGRATOR),
+            )
+            old_route, old_body, _, old_raw = integration["approval"]
+            carried = {**integration, "approval": (
+                old_route, {**old_body, "grant_id": DISQUALIFICATION_GRANT}, 12, old_raw,
+            )}
+            fresh, next_lease = integrate_replacement(
+                send, origin, signer, workflow, carried, events, patch, digest=package.digest,
+            )
+            assert fresh["event_id"] != body["authorization_event_id"]
+            assert next_lease["generation"] > body["lease_generation"]
+            print(f"{host.__name__}: successor {outcome}/{kind} rebuilt, obtained new authority, and closed out",
+                  flush=True)
         if kind != "changed":
             claim["expected_sequence"] += 1
             lease = send("POST", claim_route, claim, actor=9)
@@ -378,6 +436,18 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
             recorded = send("POST", integration["merge_route"], result, actor=9)
             assert recorded["proof"] == result["proof"]
             assert recorded["state"] == BUILD + "closeout-ready"
+            closeout_replay = close_recovered_integration(
+                send, state, task, workflow, package.digest, recorded, result,
+            )
+    if kind != "changed":
+        route, body, raw, durable = closeout_replay
+        with host(state, **options) as origin:
+            send = request(origin, signer)
+            assert send("GET", workflow)["workflow"]["state"] == BUILD + "done"
+            assert durable_digest(state, task) == durable
+            assert send("POST", route, body, actor=12, raw=True) == raw
+            assert durable_digest(state, task) == durable
+        print(f"{host.__name__}: successor {outcome}/{kind} closeout and notification rollback passed", flush=True)
     print(f"{host.__name__}: successor {outcome}/{kind} with {len(held_replays) + 1} exact restart replays", flush=True)
 
 
@@ -396,6 +466,10 @@ def main():
     mode.add_argument("--successor-package", type=Path,
                       help="run the opt-in matrix on an admitted ungated predetermined successor")
     parser.add_argument("--successor-digest", help="canonical workflow digest of the supplied successor")
+    parser.add_argument("--through-rework", action="store_true",
+                        help="continue the changed-head successor cases through a fresh round and closeout")
+    parser.add_argument("--with-automatic", action="store_true",
+                        help="also run automatic expiry and recovery on the same exact successor")
     args = parser.parse_args()
     if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
         parser.error("supply both legacy receipt source hosts")
@@ -405,6 +479,8 @@ def main():
         parser.error("applied hold schema probes use cold mode")
     if bool(args.successor_package) != bool(args.successor_digest):
         parser.error("supply both the successor package and its canonical digest")
+    if (args.through_rework or args.with_automatic) and not args.successor_package:
+        parser.error("additional successor cases require an exact successor package")
     package = None
     if args.successor_package:
         source = args.successor_package.resolve(strict=True)
@@ -438,7 +514,11 @@ def main():
                         for outcome, kind in (("ack", "open"), ("force", "open"), ("ack", "merged"),
                                               ("expire", "merged"), ("ack", "changed"), ("force", "changed")):
                             explicit_case(host, options, root / f"{outcome}-{kind}", signer, package,
-                                          outcome=outcome, kind=kind)
+                                          outcome=outcome, kind=kind, schema=args.schema, through_rework=args.through_rework)
+                        if args.with_automatic:
+                            for kind in ("open", "merged"):
+                                legacy_receipts(host, options, root / f"automatic-{kind}", signer, kind=kind,
+                                                schema=args.schema, predecessor=None, check_applied=False, package=package)
                     else:
                         predecessor_request(host, options, root / "project", signer,
                                             expect_red=args.expect_red, schema=args.schema,

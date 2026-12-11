@@ -1,6 +1,8 @@
 {
   "package_digest": "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71",
   "contract_digest": "f796b8d9c29cfd3065bf06cc4149bd5f6f5245889f6cf70a8b5d7d92896ab00b",
+  "qualified_working_successor_digest": "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805",
+  "qualified_working_successor_contract_digest": "0e15bd0ef63e2c9d9ac4816798711aabe16f3738413363e5d5060028ed51ca78",
   "added_rows": {
     "invalidate-confirmed-integration-hold-head": {"selector": ["integrating-hold-confirmed", "rework-enrollment", "maintainer", "integration-head-changed", "signed", ["currentRevision", "freshEvent", "independentMaintainer", "reworkAvailable"], ["activeRoleLease"], ["observedIntegrationHeadChange"], "invalidateIntegrationHead"], "storage": "missing", "ledger": null, "transport": null, "conditional_integration_hold": {"capability": "explicit-integration-hold", "ledger": [null, "authority", "latest"], "transport": {"kind": "signed-workflow-request", "path": "working-integration-hold/invalidate", "actor": "authenticated-principal"}}},
     "invalidate-unconfirmed-integration-hold-head": {"selector": ["integrating-hold-unconfirmed", "rework-enrollment", "maintainer", "integration-head-changed", "signed", ["currentRevision", "freshEvent", "independentMaintainer", "reworkAvailable"], ["activeRoleLease"], ["observedIntegrationHeadChange"], "invalidateIntegrationHead"], "storage": "missing", "ledger": null, "transport": null, "conditional_integration_hold": {"capability": "explicit-integration-hold", "ledger": [null, "authority", "latest"], "transport": {"kind": "signed-workflow-request", "path": "working-integration-hold/invalidate", "actor": "authenticated-principal"}}}

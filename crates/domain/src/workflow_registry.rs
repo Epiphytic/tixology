@@ -19,6 +19,7 @@ pub(super) enum StagedProfile {
     Phase,
     BuilderClaim,
     Working,
+    WorkingHeldSuccessor,
 }
 
 #[cfg(any(feature = "workflow-role-preview", test))]
@@ -46,7 +47,12 @@ const RECORDED_SUGGESTION: StagedSource = StagedSource {
 };
 
 impl StagedProfile {
-    const ALL: [Self; 3] = [Self::Phase, Self::BuilderClaim, Self::Working];
+    const ALL: [Self; 4] = [
+        Self::Phase,
+        Self::BuilderClaim,
+        Self::Working,
+        Self::WorkingHeldSuccessor,
+    ];
 
     pub(super) fn recognize(digest: &str) -> Option<Self> {
         Self::ALL
@@ -61,6 +67,9 @@ impl StagedProfile {
                 "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
             }
             Self::Working => "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91",
+            Self::WorkingHeldSuccessor => {
+                "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805"
+            }
         }
     }
 
@@ -83,6 +92,12 @@ impl StagedProfile {
                 ),
                 "16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2",
             ),
+            Self::WorkingHeldSuccessor => (
+                include_str!(
+                    "../../workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl"
+                ),
+                "cfbb0fcad82f1d2e20bbf39e8a786b49dac42452492dc31c5c5442071f464490",
+            ),
         };
         StagedSource {
             digest: self.digest(),
@@ -101,13 +116,20 @@ impl StagedProfile {
         cfg!(feature = "workflow-role-preview")
             && (!self.supports_working_roles()
                 || option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1"))
+            && (!self.supports_explicit_integration_hold()
+                || option_env!("TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR") == Some(self.digest()))
     }
 
     fn working_approval_gate(self) -> Option<bool> {
         match self {
             Self::Phase | Self::BuilderClaim => None,
-            Self::Working => Some(false),
+            Self::Working | Self::WorkingHeldSuccessor => Some(false),
         }
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    pub(super) fn supports_explicit_integration_hold(self) -> bool {
+        matches!(self, Self::WorkingHeldSuccessor)
     }
 
     #[cfg(feature = "workflow-role-preview")]
@@ -119,13 +141,6 @@ impl StagedProfile {
         self.working_approval_gate().is_some()
     }
 
-    #[cfg(feature = "workflow-role-preview")]
-    pub(super) fn supports_explicit_integration_hold(self) -> bool {
-        match self {
-            Self::Phase | Self::BuilderClaim | Self::Working => false,
-        }
-    }
-
     #[cfg(any(feature = "workflow-role-preview", test))]
     pub(super) fn intake_transition(self) -> &'static str {
         self.intake().0
@@ -133,7 +148,7 @@ impl StagedProfile {
 
     fn intake(self) -> (&'static str, WorkflowAdapter) {
         match self {
-            Self::Phase | Self::BuilderClaim | Self::Working => {
+            Self::Phase | Self::BuilderClaim | Self::Working | Self::WorkingHeldSuccessor => {
                 (PHASE_INTAKE, WorkflowAdapter::Phase)
             }
         }
@@ -142,7 +157,7 @@ impl StagedProfile {
     #[cfg(any(feature = "workflow-role-preview", test))]
     pub(super) fn initial_state(self) -> &'static str {
         match self {
-            Self::Phase | Self::BuilderClaim | Self::Working => {
+            Self::Phase | Self::BuilderClaim | Self::Working | Self::WorkingHeldSuccessor => {
                 "https://tixology.dev/workflows/reviewed-build#design-scoped"
             }
         }

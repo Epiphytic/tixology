@@ -197,7 +197,8 @@ def check_invalidation_storage(state, task, body):
         assert db.execute("SELECT COUNT(*) FROM workflow_working_integration_invalidations").fetchone() == (0,)
 
 
-def replace_artifact(send, task, workflow, invalidation):
+def replace_artifact(send, task, workflow, invalidation, *, digest=DIGEST,
+                     excluded_assignees=(MAINTAINER, INTEGRATOR)):
     revision = invalidation["work_revision"]
     round_ = invalidation["rework_round"]
     cause = {"invalidated_attempt": round_, "invalidation_event_id": invalidation["event_id"]}
@@ -205,12 +206,12 @@ def replace_artifact(send, task, workflow, invalidation):
     issuer_step = step(send, workflow, "enroll-rework", 6)
     assert issuer_step["rework"] == {**cause, "artifact_event_id": invalidation["artifact_event_id"]}
     assert "route" not in issuer_step
-    provision = grant_request(task, revision, {"attempt": round_, "event_id": invalidation["event_id"]}, digest=DIGEST)
+    provision = grant_request(task, revision, {"attempt": round_, "event_id": invalidation["event_id"]}, digest=digest)
     send("POST", provision_route, provision, actor=6, status=409)
     scope = provision["workflow_rework"]
     del scope["rejected_attempt"], scope["rejection_event_id"]
     scope.update(cause)
-    for excluded in (MAINTAINER, INTEGRATOR):
+    for excluded in excluded_assignees:
         send("POST", provision_route, {**provision, "assignee": excluded}, actor=6, status=403)
     granted = send("POST", provision_route, provision, actor=6, status=201)
     assert send("POST", provision_route, provision, actor=6, status=201) == granted
@@ -219,7 +220,7 @@ def replace_artifact(send, task, workflow, invalidation):
     assert all(hint[field] == value for field, value in cause.items())
     assert "rejection_event_id" not in hint
     assert "route" not in step(send, workflow, "enroll-rework", 7)
-    base = {"workflow_digest": DIGEST, "expected_revision": revision}
+    base = {"workflow_digest": digest, "expected_revision": revision}
     attempt = workflow + "/attempts/1"
     enrollment = {**base, **cause, "expected_state": BUILD + "rework-enrollment",
                   "expected_sequence": hint["expected_sequence"], "expected_binding_generation": 1,
@@ -238,17 +239,17 @@ def replace_artifact(send, task, workflow, invalidation):
         "role": BUILD + "builder", "attempt": 1, "lease_seconds": 60, "idempotency_key": "claim-after-invalidation",
     }, actor=3)
     started = send("POST", attempt + "/start", {
-        **start_body(DIGEST, revision, grant, claimed, "start-after-invalidation"),
+        **start_body(digest, revision, grant, claimed, "start-after-invalidation"),
         "expected_state": BUILD + "claimed", "expected_sequence": claimed["sequence"] + 1,
     }, actor=3)
     patch = artifact(2)
     committed = send("POST", attempt + "/events", {
-        **commit_body(DIGEST, revision, grant, claimed, patch, "submit-after-invalidation"),
+        **commit_body(digest, revision, grant, claimed, patch, "submit-after-invalidation"),
         "expected_state": BUILD + "in-progress", "expected_sequence": started["sequence"] + 1,
         "lease_event_id": claimed["event_id"], "start_event_id": started["event_id"],
     }, actor=3)
     send("POST", attempt + "/dispatch", {
-        **dispatch_body(DIGEST, revision, committed, patch, "dispatch-after-invalidation"),
+        **dispatch_body(digest, revision, committed, patch, "dispatch-after-invalidation"),
         "expected_state": BUILD + "committed", "expected_sequence": committed["sequence"] + 1,
     }, actor=2)
     events = {"artifact_event_id": committed["event_id"]}
@@ -276,7 +277,7 @@ def replace_artifact(send, task, workflow, invalidation):
     return events, patch
 
 
-def integrate_replacement(send, origin, signer, workflow, integration, events, patch):
+def integrate_replacement(send, origin, signer, workflow, integration, events, patch, *, digest=DIGEST):
     approval_route, old_approval, actor, _ = integration["approval"]
     claim_route, old_claim, integrator, _ = integration["claim"]
     merge_route, old_merge = integration["merge_route"], integration["merge"]
@@ -314,7 +315,7 @@ def integrate_replacement(send, origin, signer, workflow, integration, events, p
     result = send("POST", merge_route, merge, actor=integrator)
     task = workflow.split("/")[-2]
     closer = designate(send, task, "integrator", DELEGATOR, "replacement-closeout-integrator")
-    closeout = {"workflow_digest": DIGEST, "expected_revision": result["work_revision"],
+    closeout = {"workflow_digest": digest, "expected_revision": result["work_revision"],
                 "expected_sequence": result["sequence"] + 1, "grant_id": closer,
                 "idempotency_key": "closeout-replacement", "integration_event_id": result["event_id"],
                 "approval_digest": result["approval_digest"], "integration_target": TARGET,
