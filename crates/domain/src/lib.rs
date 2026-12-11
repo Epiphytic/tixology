@@ -207,6 +207,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0076_workflow_working_technical_resume.sql"),
     include_str!("../../../migrations/0077_workflow_staged_review_hold.sql"),
     include_str!("../../../migrations/0078_workflow_staged_follow_up_approvals.sql"),
+    include_str!("../../../migrations/0079_workflow_staged_technical_review_hold.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -573,7 +574,7 @@ fn dispatch_with_context(
                 _,
                 "workflow",
                 "working-review-hold",
-                "ontology",
+                "ontology" | "technical",
                 "request" | "ack" | "expire" | "force" | "resume",
             ]
             | [
@@ -1084,9 +1085,9 @@ fn dispatch_with_context(
             id,
             "workflow",
             "working-review-hold",
-            "ontology",
+            stage @ ("ontology" | "technical"),
             action @ ("request" | "ack" | "expire" | "force" | "resume"),
-        ] => operation.apply_working_ontology_hold(id, action),
+        ] => operation.apply_working_review_hold(id, stage, action),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)

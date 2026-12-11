@@ -40,6 +40,7 @@ struct Row {
     transport: Option<Transport>,
     explicit_transport: Option<Transport>,
     signed_evidence: Option<SignedEdgeEvidence>,
+    explicit_signed_evidence: Option<SignedEdgeEvidence>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -78,6 +79,7 @@ struct Schema {
     approval_fence: String,
     technical_resume_guard: String,
     explicit_review_hold_guard: String,
+    explicit_technical_hold_guard: String,
     ontology_resume_guard: String,
     compatibility_receipts: bool,
 }
@@ -221,6 +223,7 @@ print(json.dumps({
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
     'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
     'explicit_review_hold_guard': trigger('workflow_working_review_hold_guard'),
+    'explicit_technical_hold_guard': trigger('workflow_working_technical_review_hold_guard'),
     'ontology_resume_guard': trigger('workflow_working_ontology_resume_guard'),
     'compatibility_receipts': db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_transition_receipts'").fetchone() is not None,
 }))
@@ -310,6 +313,12 @@ fn assert_named_transport(row: &Row, transport: &Transport, source: &str, guard:
     );
     let router_pattern = if action_route {
         let action = route.pop().unwrap();
+        if route[0] == r#""working-review-hold""# {
+            let stage = route.last_mut().unwrap();
+            let pattern = r#"stage@("ontology"|"technical")"#;
+            assert!(pattern.contains(stage.as_str()), "unrecognized hold stage");
+            *stage = pattern.to_owned();
+        }
         let prefix = format!(r#""tasks",id,"workflow",{},action@("#, route.join(","));
         let (_, actions) = source.split_once(&prefix).expect("hold route missing");
         let (actions, _) = actions.split_once("),").expect("hold actions missing");
@@ -455,6 +464,47 @@ fn reviewed_working_transition_inventory() {
     assert!(ontology_guard.contains("proof.action='resume'"));
 
     let technical_resume = &inventory.rows["technical-in-review-hold-resume-unconfirmed"];
+    assert_eq!(
+        technical_resume.explicit_transport.as_ref().unwrap().path,
+        "working-review-hold/technical/resume",
+    );
+    for (name, row) in inventory
+        .rows
+        .iter()
+        .filter(|(name, _)| name.starts_with("technical-in-review-hold-"))
+    {
+        let signed = if name.ends_with("-resume-unconfirmed") {
+            &row.explicit_signed_evidence
+        } else {
+            &row.signed_evidence
+        }
+        .as_ref()
+        .expect("missing signed technical hold evidence");
+        assert_eq!(
+            signed.commit, "283725b451ad124c6d74136f2da9d5d373b940da",
+            "{name}"
+        );
+        assert_eq!(signed.profile, "qualified-working", "{name}");
+        assert_eq!(signed.fixture, "qa/workflow_review_holds.py", "{name}");
+        assert!(root().join(&signed.fixture).is_file());
+    }
+    let explicit_technical_guard = compact(&schema.explicit_technical_hold_guard);
+    for required in [
+        "workflow_working_technical_review_hold_proofs",
+        "approved.sequence<claim.sequence",
+        "approved.sequence=(SELECTMAX(sequence)",
+        "ontology.disposition='approve'",
+        "opened.ontology_event_id=proof.ontology_event_id",
+        "settled.ontology_event_id=proof.ontology_event_id",
+        "retained.ontology_event_id=proof.ontology_event_id",
+        "NEW.actorNOTIN(lease.holder,approved.actor,artifact.actor)",
+        "settled.actionIN('expire','force')",
+    ] {
+        assert!(
+            explicit_technical_guard.contains(required),
+            "explicit technical hold guard missing {required}"
+        );
+    }
     let signed = technical_resume.signed_evidence.as_ref().unwrap();
     assert_eq!(signed.commit, "bb046b06633969baedf38e8501c71309cab14376");
     assert_eq!(signed.profile, "qualified-working");

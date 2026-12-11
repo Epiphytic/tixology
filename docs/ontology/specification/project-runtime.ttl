@@ -62,6 +62,7 @@ tx:migrations a tx:Capability ;
         "Version 76 registers the staged technical-review resume transition. Its expiry view binds the technical claim to the original artifact and preceding ontology approval. A storage guard checks the current expiry, artifact, ontology approval and scoped hold controller.",
         "Version 77 records immutable explicit ontology-review hold witnesses and projects lease retirement through the review-hold events. Older ontology and technical expiry receipts retain their signed representation.",
         "Version 78 records staged follow-up approval provenance and prevents a legacy suggestion event from consuming it. The upgrade preserves prior proposal approvals and intake receipts.",
+        "Version 79 records explicit technical-review hold witnesses bound to the preceding signed ontology approval. The upgrade preserves open ontology holds and the automatic-review receipt paths from versions 77 and 78.",
         "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. Initial delivery storage requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. In a fixture build, rdf_mirror_retry_fixture.sql adds retry storage when the database has delivery storage. It also applies to an existing M2 fixture database and preserves its checkpoints and queue. Both fixture SQL files leave the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
@@ -87,6 +88,7 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedDisabledApprovalFence,
         tx:workflowStagedExplicitOntologyHold,
+        tx:workflowStagedExplicitTechnicalHold,
         tx:workflowStagedFollowUpApprovalProvenance,
         tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedWorkingProfileStorage,
