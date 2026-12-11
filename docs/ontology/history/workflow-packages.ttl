@@ -3861,7 +3861,10 @@ tx:keepStagedSuggestionSuccessorUnqualifiedUntilSignedIntake a tx:Decision ;
 
 tx:history tx:includes tx:workflowHeldHeadSuccessorFixtureChange .
 
-tx:workflowHeldHeadSuccessorFixtureChange a tx:Change ;
+tx:workflowHeldHeadSuccessorFixtureChange a tx:PullRequest ;
+    tx:number 258 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/258> ;
     rdfs:label "Model direct changed-head rework from confirmed and unconfirmed integration holds" ;
     rdfs:comment "Derive a test-only approval-enabled successor and add two held changed-head selector edges for an independent maintainer. Preserve the frozen working and approval-enabled packages. This change also updates both ontology graphs and reconciles the PR 257 merge." ;
     tx:affects tx:repositoryOntologies,
@@ -3869,6 +3872,7 @@ tx:workflowHeldHeadSuccessorFixtureChange a tx:Change ;
         tx:workflowLifecycleApprovalEnabledFixture ;
     tx:evidence commit:559f4ebfa260614fd120017580d0024f6ad21d03,
         commit:bb31004368c6a70906f5f1b1d7c7d94994af6ce9,
+        <https://github.com/Epiphytic/tixology/pull/258/files>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_held_head_successor.rs> ;
     tx:follows tx:workflowLifecycleApprovalEnabledFixtureChange,
