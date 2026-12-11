@@ -1,33 +1,28 @@
 # W2a lifecycle qualification
 
-This record applies to repository revision
-`7471b324`. Use the
-[queue recovery plan](../superpowers/plans/2026-12-06-queue-recovery.md)
-for the required lifecycle. The staged working package requires a qualified
-host, an exact staged source and an authorized explicit pin. General managed
-activation remains unavailable. The project policy requires independent
-technical review and has zero tix approval gates. Suggestion approval is a separate operation.
+The reviewed working profiles bind a tix to an immutable workflow digest. A qualified preview host requires the exact staged package source, its signed qualification binding and an authorized pin. Project policy requires independent technical review and zero task approval gates. Suggestion approval is a separate decision.
 
-## Transition evidence
+## Author and inspect a workflow
 
-| Transition | Merged evidence | Qualification still open |
-| --- | --- | --- |
-| Design or scoped → enrollment | The signed first event checks the package pin, sequence, actor and revision. Application of this event advances the staged package. [PR 174](https://github.com/Epiphytic/tixology/pull/174) | Run both intake paths through the same complete signed host lifecycle. The suggestion-pool replay in [PR 129](https://github.com/Epiphytic/tixology/pull/129) qualifies a separate path. |
-| Enrollment → ready | Signed enrollment and the legacy claim fence passed on native SQLite and local workerd, with fresh schema 56 and an upgrade from schema 55. [PR 178](https://github.com/Epiphytic/tixology/pull/178) | Include the enrollment handoff in the full restart test. |
-| Ready → claimed → in progress | Staged claim, expiry, replacement and start passed on both hosts, with fresh schema 58 and an upgrade from schema 57. [PR 185](https://github.com/Epiphytic/tixology/pull/185) | Compare dispatch and claim timing with the other roles in the complete workload. |
-| In progress → committed → ready for review | The staged working fixture checks exact artifact identity, separate dispatch and independent reviewer eligibility. It also checks atomic rollback on a notification failure. [PR 191](https://github.com/Epiphytic/tixology/pull/191) | Exercise a worker exit immediately before commit, after commit before reply, and after notification before claim on the staged package. |
-| Ready for review → in review → ready to push or rework | Signed independent ontology and technical decisions, reviewer renewal, rejection and replacement enrollment have local two-host evidence. The rework test uses fresh schema 62 and an upgrade from schema 61. [PR 191](https://github.com/Epiphytic/tixology/pull/191), [PR 197](https://github.com/Epiphytic/tixology/pull/197) | Exercise role restart and response loss through acceptance and replacement. Continue a replacement artifact through integration and closeout. |
-| Ready to push → integrating → done | The typed package selects integration and closeout. Existing integration and closeout fixtures provide evidence for earlier preview adapters. [PR 110](https://github.com/Epiphytic/tixology/pull/110), [integration fixture](../../qa/workflow_integration_preview.py), [closeout fixture](../../qa/workflow_closeout_preview.py) | Qualify signed integrator claim, wrong target, changed head, merge reconciliation and terminal closeout with the staged working pin on both hosts. Verify one closeout receipt after loss of the response. |
-| Waiting for approval → configured successor | The project uses the zero-gate package. The pure selector tests both guard values. [Approval guard tests](../../crates/workflow/tests/approval_gate_guard.rs) | Exercise both gate settings through the signed staged adapters. Verify authorized approval, stale revision rejection, the return path and a single effect on replay. Compare with the gate disabled. |
-| Active or queued → hold requested → on hold → resume | The typed selector covers hold resolution for builder, review and integration roles. The signed staged fixture checks expiry to an unconfirmed builder hold and records the trigger principal. [PR 135](https://github.com/Epiphytic/tixology/pull/135), [PR 191](https://github.com/Epiphytic/tixology/pull/191) | Verify explicit hold requests, slot retention until acknowledgment or expiry, checkpoint identity, forced-stop fencing and resume through a new role claim on both hosts. Verify that stale heartbeat and completion have no effect. The staged builder package test checks resume evidence, rejection of the prior generation and selection of a fresh builder claim. Signed resume, exact receipt replay and fencing still need two-host evidence. |
+The [predetermined tree](../../crates/workflow/packages/predetermined-tree.ttl) and [suggestion pool](../../crates/workflow/packages/suggestion-pool.ttl) provide example Turtle packages. Give a changed contract a new version. Specify reachable initial and terminal states, typed roles, evidence, guards and transitions. Keep human decisions signed. Declare handoff boundary fixtures on the transition they exercise. See the [package authoring reference](../../crates/workflow/README.md) and the [inventory of skills, hooks and workflow operations](../../crates/workflow/operating-inventory.md).
 
-The package validator includes declared boundary fixtures in its digests.
-The pure selector checks clock, sequence, role, revision, lease generation and
-request identity. The declared submit fixture and the typed lifecycle tests
-cover part of the required event matrix. See
-[PR 88](https://github.com/Epiphytic/tixology/pull/88),
-[PR 90](https://github.com/Epiphytic/tixology/pull/90) and
-[PR 110](https://github.com/Epiphytic/tixology/pull/110).
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tix
+crates/cli/target/debug/tix workflow validate crates/workflow/packages/predetermined-tree.ttl
+crates/cli/target/debug/tix workflow validate crates/workflow/packages/suggestion-pool.ttl
+```
+
+Use the project and identity already authorized for the tix when running `tix workflow status TASK`. Read the pinned digest, state and revision, then the role, required evidence and route under `steps`. A reason under `steps[].unavailable` explains the blocked transition. Send that status and evidence to the authorized coordinator before trying a different operation. The scoped status is a read. The project checks role, grant lineage, prerequisites, current revision and lease generation when it receives a signed transition request.
+
+## Reviewed lifecycle evidence
+
+| Boundary | Local verification and source |
+| --- | --- |
+| Deterministic package selection | Equivalent Turtle produces the same digest. The closed grammar and pure selector test competing guards, dangling or unreachable states, explicit signed decisions and rejection of automatic cycles. The Rust and Lean implementations select from the same validated rules. The pinned Lean kernel replays the approval witness proof. [Typed selector](https://github.com/Epiphytic/tixology/pull/110), [Lean model](https://github.com/Epiphytic/tixology/pull/252), [Lean qualification](https://github.com/Epiphytic/tixology/pull/253) |
+| Scoped phase intake, enrollment, ready, claim and start | The signed tests verify the accepted task’s immutable digest and current revision, exact effective role and epoch, blocked gates, duplicate and competing ordinals, and ready queue parity. [First event fixture](../../qa/workflow_lifecycle_first_event.py), [begin-build fixture](../../qa/workflow_build_dispatch_preview.py), [lease and workflow receipt storage](https://github.com/Epiphytic/tixology/pull/254) |
+| Suggestion intake and the working lifecycle | An independent proposal approval records the follow-up and its provenance. A separate signed selection pins the exact suggestion profile. The selected reviewer and issuer-scoped builder record intake and enrollment. SQLite and workerd retain the original approval across schema 83→84 and continue through changed-head rework, fresh authorization and closeout. [Signed intake fixture](../../qa/workflow_staged_suggestion_selection_preview.py), [continuation fixture](../../qa/workflow_staged_suggestion_continuation.py), [reviewed PR](https://github.com/Epiphytic/tixology/pull/268), [merge `98b7ace2`](https://github.com/Epiphytic/tixology/commit/98b7ace230fca9f0b2f88ea7325fd1008619dfab) |
+| Build, commit, independent reviews and rework | The signed role tests record exact artifact findings, returned next actions, independent review evidence, generation fencing, renewal, notified handoff and replacement artifact. [Working role fixture](../../qa/workflow_staged_working_roles.py), [ontology and technical hold fixtures](../../qa/workflow_review_holds.py) |
+| Integration hold, rework and closeout | The predetermined working successor exercises acknowledgment, forced stop and automatic expiry on both hosts. Held open heads can claim a fresh lease. Verified existing merges can continue to closeout. A signed changed head requires rework and fresh independent authorization. The persisted schema 81→83 test retains older exact approval, claim, expiry, provider observation and resume receipts. [Integration hold fixture](../../qa/workflow_integrating_holds.py), [reviewed PR](https://github.com/Epiphytic/tixology/pull/267), [merge `80cf6ddc`](https://github.com/Epiphytic/tixology/commit/80cf6ddc14da7ea33c908e43fe74f32cc3854719) |
 
 ## Build-start evidence
 
@@ -66,14 +61,36 @@ cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --featu
 cargo test --locked --offline --manifest-path qa/Cargo.toml --test repository_ontology
 ```
 
-## Evidence required for completion
+## Verification across hosts
 
-Run the declared boundary fixtures through the package and its supported host
-adapters. At each boundary, compare state, role, exact artifact revision, queue
-membership and evidence and receipt counts. Include reconnect, duplicate
-delivery, stale inputs, lease expiry and loss of the reply after commit.
-For each applicable handoff, verify that state, receipt, lease disposition and
-notification are committed together. Measure wake delay and queue recovery
-during the same two-host workload. The evidence above qualifies individual
-increments. The complete two-host execution and the hosted activation gate
-remain open.
+Use disposable native SQLite and local workerd state and the synthetic signer described by each fixture. Compare the same inputs and role decisions on both hosts. Compare typed state, allowed actions, queue membership, scope and receipt/evidence cardinality after mapping the server's newly generated timestamps and event IDs. For a restart or upgrade of one saved database, replaying the same authorized request must return the original receipt bytes. Preserve the original fixture inputs and exact runtime revision when comparing an upgrade. Do not export grant secrets, private keys or lease tokens in evidence.
+
+```sh
+cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview \
+  --test workflow_package --test lifecycle_conformance --test lifecycle_suggestion_working_conformance \
+  --test lifecycle_approval_enabled_conformance --test approval_gate_guard
+cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory --test repository_ontology
+cargo test --locked --manifest-path qa/Cargo.toml --features workflow-transition-inventory --test workflow_transition_coverage
+```
+
+Build the native and workerd fixtures at the recorded revisions using `workflow-role-preview`, working roles, and the synthetic qualification from `qa/workflow_lifecycle_first_event.py`. The workerd configurations use prebuilt local shims. Set `NATIVE83` and `WORKER83` to the schema 83 pair built with the exact predetermined hold qualifier, and set `SIGNER` to the disposable fixture signer.
+
+```sh
+HELD_SOURCE=crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl
+HELD_DIGEST=7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805
+python3 qa/workflow_integrating_holds.py --native-bin "$NATIVE83" --worker-config "$WORKER83" \
+  --signer "$SIGNER" --schema 83 --successor-package "$HELD_SOURCE" \
+  --successor-digest "$HELD_DIGEST" --through-rework --with-automatic
+```
+
+`TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR` must equal `HELD_DIGEST` when those fixtures are compiled. It enables an exact preview candidate. Staging and pinning still require the signed scope and qualification binding.
+
+Set `NATIVE84` and `WORKER84` to the corresponding schema 84 fixtures built with `TIXOLOGY_LIFECYCLE_SUGGESTION_SUCCESSOR=36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73`. Keep the predetermined qualifier when building a fixture that must serve that separate profile. To replay stored suggestion approvals and finish the signed lifecycle, run the same script on both hosts with their schema 83 predecessor configurations and schema 84 candidates.
+
+```sh
+python3 qa/workflow_staged_suggestion_continuation.py \
+  --native-bin "$NATIVE83" --worker-config "$WORKER83" \
+  --candidate-native-bin "$NATIVE84" --candidate-worker-config "$WORKER84" --automatic
+```
+
+Hosted activation belongs to W2b. General handoff fault injection belongs to W2c. The representative hosted trial and its queue and wake latency measures belong to W5. See the [workflow handoffs plan](../superpowers/plans/2026-12-05-workflow-handoffs.md) and [queue recovery plan](../superpowers/plans/2026-12-06-queue-recovery.md).

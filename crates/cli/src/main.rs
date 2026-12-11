@@ -32,6 +32,7 @@ mod workflow_integration;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_phase_coverage;
 mod workflow_review;
+mod workflow_status;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_task_authorization;
 mod workload_tls;
@@ -1413,6 +1414,15 @@ fn send(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
+    send_with_readback(request, url, credentials, None)
+}
+
+fn send_with_readback(
+    request: Request,
+    url: Url,
+    credentials: &Credentials,
+    workflow_status_task: Option<&str>,
+) -> std::result::Result<(), CliError> {
     let mut signed_headers = None;
     let mut exchange = |request: &Request, url: &Url, deadline, retrying| {
         http_exchange_inner(
@@ -1447,7 +1457,12 @@ fn send(
     if !body.is_empty() && !body.ends_with(b"\n") {
         output.write_all(b"\n").map_err(unknown_outcome)?;
     }
-    output.flush().map_err(unknown_outcome)
+    output.flush().map_err(unknown_outcome)?;
+    if let Some(task) = workflow_status_task {
+        drop(output);
+        workflow_status::explain(task, &body);
+    }
+    Ok(())
 }
 
 // Spool exports so a failed transfer can be replayed without emitting a
@@ -1970,12 +1985,16 @@ fn run(
         return Ok(());
     };
     let is_watch = matches!(command, Command::Watch { .. });
+    let workflow_status_task = match &command {
+        Command::Workflow(WorkflowCommand::Status { id }) => Some(id.clone()),
+        _ => None,
+    };
     let request = command.request(&credentials).map_err(input_error)?;
     let url = request.url(&origin, &project).map_err(input_error)?;
     if is_watch {
         watch(request, url, &credentials)
     } else {
-        send(request, url, &credentials)
+        send_with_readback(request, url, &credentials, workflow_status_task.as_deref())
     }
 }
 

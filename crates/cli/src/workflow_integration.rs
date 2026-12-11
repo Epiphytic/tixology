@@ -28,7 +28,7 @@ pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
 
 const INTEGRATION_RECEIPT_MISSING: &str = "integration receipt does not exist";
 const INVALIDATION_RECEIPT_MISSING: &str = "integration invalidation receipt does not exist";
-const CLOSEOUT_DIGESTS: [&str; 3] = [
+pub(super) const CLOSEOUT_DIGESTS: [&str; 3] = [
     CLOSEOUT_PREVIEW_DIGEST,
     CHANGED_HEAD_PREVIEW_DIGEST,
     PHASE_CHILD_PREVIEW_DIGEST,
@@ -77,6 +77,12 @@ impl IntegrationMethod {
         }
     }
 }
+
+pub(super) fn supports_record_digest(digest: &str) -> bool {
+    IntegrationMethod::for_digest(digest).is_some()
+}
+
+pub(super) use observation::supports_observation;
 
 #[derive(Subcommand)]
 pub(super) enum IntegrationCommand {

@@ -11,6 +11,13 @@ use crate::{
 };
 
 pub(super) const DIGEST: &str = "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
+pub(super) const SUPPORTED_DIGESTS: [&str; 5] = [
+    DIGEST,
+    SINGLE_PARENT_PREVIEW_DIGEST,
+    CLOSEOUT_PREVIEW_DIGEST,
+    CHANGED_HEAD_PREVIEW_DIGEST,
+    PHASE_CHILD_PREVIEW_DIGEST,
+];
 const ARTIFACT_READY: &str = "https://tixology.dev/workflows/reviewed-build#artifact-ready";
 const ARTIFACT_COMMITTED: &str = "https://tixology.dev/workflows/reviewed-build#artifact-committed";
 
@@ -29,7 +36,7 @@ pub(super) struct Scope {
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     work_revision: i64,
     /// Exact pinned workflow digest. Defaults to preview.7.
-    #[arg(long, default_value = DIGEST, value_parser = [DIGEST, SINGLE_PARENT_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST])]
+    #[arg(long, default_value = DIGEST, value_parser = SUPPORTED_DIGESTS)]
     workflow_digest: String,
     /// Reuse this key with identical arguments to recover a lost reply
     #[arg(long)]

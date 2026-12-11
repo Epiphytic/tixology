@@ -17,13 +17,34 @@ use std::{
 };
 
 const MAX_PATCH_BYTES: usize = 32 * 1024;
-const WORKFLOW: &str = "https://tixology.dev/workflows/reviewed-build#";
+pub(super) const WORKFLOW: &str = "https://tixology.dev/workflows/reviewed-build#";
 #[cfg(feature = "workflow-role-preview")]
 const REVIEWED_PREVIEW_DIGEST: &str =
     "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
 #[cfg(feature = "workflow-role-preview")]
 const REWORK_PREVIEW_DIGEST: &str =
     "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn uses_preview_review(digest: &str) -> bool {
+    digest == REVIEWED_PREVIEW_DIGEST || supports_review_changes(digest)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn supports_review_changes(digest: &str) -> bool {
+    matches!(
+        digest,
+        REWORK_PREVIEW_DIGEST
+            | INTEGRATION_PREVIEW_DIGEST
+            | HOLD_PREVIEW_DIGEST
+            | TASK_AUTHORIZATION_DIGEST
+            | BUILD_DISPATCH_PREVIEW_DIGEST
+            | SINGLE_PARENT_PREVIEW_DIGEST
+            | CLOSEOUT_PREVIEW_DIGEST
+            | CHANGED_HEAD_PREVIEW_DIGEST
+            | PHASE_CHILD_PREVIEW_DIGEST
+    )
+}
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Stage {
@@ -406,20 +427,7 @@ impl Args {
                     ));
                 }
             };
-            if self.preview.request_changes
-                && !matches!(
-                    workflow_digest,
-                    REWORK_PREVIEW_DIGEST
-                        | INTEGRATION_PREVIEW_DIGEST
-                        | HOLD_PREVIEW_DIGEST
-                        | TASK_AUTHORIZATION_DIGEST
-                        | BUILD_DISPATCH_PREVIEW_DIGEST
-                        | SINGLE_PARENT_PREVIEW_DIGEST
-                        | CLOSEOUT_PREVIEW_DIGEST
-                        | CHANGED_HEAD_PREVIEW_DIGEST
-                        | PHASE_CHILD_PREVIEW_DIGEST
-                )
-            {
+            if self.preview.request_changes && !supports_review_changes(workflow_digest) {
                 return Err(input_error(
                     "--request-changes requires preview.3 through preview.11",
                 ));
@@ -474,21 +482,10 @@ impl Args {
             ));
         }
         #[cfg(feature = "workflow-role-preview")]
-        if matches!(
-            artifact["workflow_digest"].as_str(),
-            Some(
-                REVIEWED_PREVIEW_DIGEST
-                    | REWORK_PREVIEW_DIGEST
-                    | INTEGRATION_PREVIEW_DIGEST
-                    | HOLD_PREVIEW_DIGEST
-                    | TASK_AUTHORIZATION_DIGEST
-                    | BUILD_DISPATCH_PREVIEW_DIGEST
-                    | SINGLE_PARENT_PREVIEW_DIGEST
-                    | CLOSEOUT_PREVIEW_DIGEST
-                    | CHANGED_HEAD_PREVIEW_DIGEST
-                    | PHASE_CHILD_PREVIEW_DIGEST
-            )
-        ) {
+        if artifact["workflow_digest"]
+            .as_str()
+            .is_some_and(uses_preview_review)
+        {
             return Err(input_error(
                 "preview review requires explicit attempt and lease input",
             ));

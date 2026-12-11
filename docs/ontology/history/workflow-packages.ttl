@@ -4273,7 +4273,9 @@ tx:history tx:includes tx:workflowStagedSuggestionSelectionChange .
 
 tx:workflowStagedSuggestionSelectionChange a tx:PullRequest ;
     tx:number 268 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:98b7ace230fca9f0b2f88ea7325fd1008619dfab ;
+    tx:mergedAt "2026-12-11T21:42:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/268> ;
     rdfs:label "Qualify signed staged suggestion selection" ;
     rdfs:comment "Seal the exact suggestion working successor with its own build qualifier. Require a separate signed selection of the independently approved child and bind its ordered intake and enrollment to the original approval, current revision, scoped grants and designated issuer. Reuse qualified working transitions and held integration recovery after enrollment. This change updates both ontology graphs and reconciles PR 267." ;
@@ -4289,6 +4291,7 @@ tx:workflowStagedSuggestionSelectionChange a tx:PullRequest ;
     tx:evidence commit:80cf6ddc14da7ea33c908e43fe74f32cc3854719,
         commit:bd3a01917ea36bbf21dd1c607dd9752d0d6b153d,
         commit:afec844ee0987a0eca5a41874f385aa2f4c3ce16,
+        commit:98b7ace230fca9f0b2f88ea7325fd1008619dfab,
         <https://github.com/Epiphytic/tixology/pull/268/files>,
         <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/migrations/0084_workflow_staged_suggestion_selections.sql>,
         <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/crates/domain/src/proposals/staged_follow_up/intake.rs> ;

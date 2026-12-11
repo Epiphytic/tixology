@@ -150,18 +150,19 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
-        if response.is_empty()
-            && matches!(
-                request_line,
-                ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
-            )
+        if request_line == WORKFLOW_STATUS_GET
+            || response.is_empty()
+                && matches!(
+                    request_line,
+                    ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
+                )
         {
             assert!(
                 matches!(
                     listener.accept(),
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
                 ),
-                "CLI sent another request after the lost reply"
+                "CLI sent an unexpected additional request"
             );
         }
         output
@@ -169,6 +170,436 @@ fn exchange_with_auth(
 }
 
 const OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+
+const WORKFLOW_STATUS_GET: &str = "GET /projects/sample/tasks/ticket/workflow HTTP/1.1";
+
+fn workflow_status_response(status: &str, body: &str) -> Output {
+    workflow_read_response(&["workflow", "status", "ticket"], status, body)
+}
+
+fn workflow_read_response(args: &[&str], status: &str, body: &str) -> Output {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    workflow_status_exchange(args, &response)
+}
+
+fn workflow_status_exchange(args: &[&str], response: &str) -> Output {
+    let mut command = cli();
+    command
+        .env_remove("TIXOLOGY_IDENTITY_FILE")
+        .env_remove("TIXOLOGY_PROFILE")
+        .env_remove("TIXOLOGY_SITE")
+        .env_remove("TIXOLOGY_RECOVERY_BUDGET_MS");
+    exchange_with(command, args, b"", WORKFLOW_STATUS_GET, b"", response)
+}
+
+fn check_workflow_status(status: serde_json::Value, expected_stderr: &str) {
+    assert_eq!(workflow_status_stderr(status), expected_stderr);
+}
+
+fn workflow_status_stderr(status: serde_json::Value) -> String {
+    let body = format!(" {}\n", serde_json::to_string_pretty(&status).unwrap());
+    let output = workflow_status_response("200 OK", &body);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, body.as_bytes());
+    String::from_utf8(output.stderr).unwrap()
+}
+
+const REVIEWED_BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const STABLE_WORKFLOW_DIGEST: &str =
+    "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const WORKING_WORKFLOW_DIGEST: &str =
+    "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
+const BUILDER_CLAIM_DIGEST: &str =
+    "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
+const BUILD_DISPATCH_DIGEST: &str =
+    "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
+const HELD_SUCCESSOR_DIGEST: &str =
+    "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805";
+const SUGGESTION_SUCCESSOR_DIGEST: &str =
+    "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73";
+const GATED_SUCCESSOR_DIGEST: &str =
+    "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71";
+
+fn offered_step(name: &str, route: &str) -> serde_json::Value {
+    serde_json::json!({
+        "transition": format!("{REVIEWED_BUILD}{name}-transition"),
+        "event": format!("{REVIEWED_BUILD}{name}"),
+        "route": route,
+        "unavailable": null,
+    })
+}
+
+fn routeless_step(transition: &str, event: &str, role: &str) -> serde_json::Value {
+    serde_json::json!({
+        "transition": format!("{REVIEWED_BUILD}{transition}-transition"),
+        "event": format!("{REVIEWED_BUILD}{event}"),
+        "role": format!("{REVIEWED_BUILD}{role}"),
+        "unavailable": null,
+    })
+}
+
+fn cli_adapter_warning(transition: &str) -> String {
+    format!(
+        "This CLI build cannot run workflow transition \"{REVIEWED_BUILD}{transition}-transition\" because an adapter is missing.\n"
+    )
+}
+
+#[test]
+fn workflow_status_reports_known_offers_without_routes() {
+    use serde_json::json;
+    let cases = [
+        (WORKING_WORKFLOW_DIGEST, "enroll", "builder"),
+        (HELD_SUCCESSOR_DIGEST, "accept-phase", "phase-reviewer"),
+        (BUILDER_CLAIM_DIGEST, "claim-build", "builder"),
+        (BUILD_DISPATCH_DIGEST, "submit", "builder"),
+    ];
+    let actual = cases.map(|(digest, name, role)| {
+        workflow_status_stderr(json!({
+            "id": "ticket",
+            "workflow": {"digest": digest},
+            "steps": [routeless_step(name, name, role)],
+        }))
+    });
+    assert_eq!(actual, cases.map(|(_, name, _)| cli_adapter_warning(name)));
+}
+
+#[test]
+fn workflow_status_reports_offers_from_sealed_working_successors() {
+    use serde_json::json;
+    use tixology_workflow::{ArchivedPackage, WORKFLOW_VOCABULARY};
+
+    let cases = [
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl"
+            ),
+            SUGGESTION_SUCCESSOR_DIGEST,
+            "accept-suggestion",
+        ),
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
+            ),
+            GATED_SUCCESSOR_DIGEST,
+            "accept-phase",
+        ),
+    ];
+    let actual = cases.map(|(source, digest, intake)| {
+        let archive = ArchivedPackage::parse_turtle(source).unwrap();
+        assert_eq!(hex::encode(archive.digest), digest);
+        [intake, "enroll"].map(|name| {
+            let id = format!("{REVIEWED_BUILD}{name}-transition");
+            let step = archive.steps.iter().find(|step| step.id == id).unwrap();
+            workflow_status_stderr(json!({
+                "id": "ticket",
+                "workflow": {"digest": digest, "state": step.from},
+                "steps": [{
+                    "transition": step.id,
+                    "event": step.event,
+                    "role": step.role,
+                    "operation": step.operation.as_deref().and_then(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)),
+                    "required_evidence": step.evidence.iter().map(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY).unwrap()).collect::<Vec<_>>(),
+                    "unavailable": null,
+                }],
+            }))
+        })
+    });
+    assert_eq!(
+        actual,
+        cases.map(|(_, _, intake)| [intake, "enroll"].map(cli_adapter_warning))
+    );
+}
+
+#[test]
+fn workflow_status_keeps_sealed_successor_offers_scoped() {
+    use serde_json::json;
+    let suggestion = routeless_step("accept-suggestion", "accept-suggestion", "tix-reviewer");
+    let phase = routeless_step("accept-phase", "accept-phase", "phase-reviewer");
+    for (digest, wrong_intake) in [
+        (SUGGESTION_SUCCESSOR_DIGEST, &phase),
+        (GATED_SUCCESSOR_DIGEST, &suggestion),
+        (BUILD_DISPATCH_DIGEST, &suggestion),
+        (
+            "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4",
+            &suggestion,
+        ),
+    ] {
+        let mut denied = routeless_step("enroll", "enroll", "builder");
+        denied["unavailable"] = json!("permission_denied");
+        let mut unsigned = routeless_step("enroll", "enroll", "builder");
+        unsigned["signed"] = json!(false);
+        check_workflow_status(
+            json!({
+                "id":"ticket",
+                "workflow":{"digest":digest},
+                "steps":[wrong_intake, denied, unsigned, routeless_step("unknown", "unknown", "builder")],
+            }),
+            "",
+        );
+    }
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": GATED_SUCCESSOR_DIGEST},
+            "steps": [
+                routeless_step("approve-technical", "approve-technical", "technical-reviewer"),
+                routeless_step("request-approval", "request-approval", "phase-reviewer"),
+            ],
+        }),
+        "",
+    );
+}
+
+#[test]
+fn workflow_status_uses_exact_pins_for_routeless_commands() {
+    use serde_json::json;
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": STABLE_WORKFLOW_DIGEST},
+            "steps": [
+                routeless_step("approve-ontology", "approve-ontology", "ontology-reviewer"),
+                routeless_step("approve-tix", "approve-tix", "tix-reviewer"),
+            ],
+        }),
+        "",
+    );
+    let names = [
+        "ontology-in-review-hold-resume-unconfirmed",
+        "technical-in-review-hold-resume-unconfirmed",
+        "invalidate-integration-head",
+    ];
+    let expected = names.map(cli_adapter_warning).concat();
+    for (digest, message) in [
+        (
+            WORKING_WORKFLOW_DIGEST,
+            if cfg!(feature = "workflow-role-preview") {
+                ""
+            } else {
+                &expected
+            },
+        ),
+        (HELD_SUCCESSOR_DIGEST, &expected),
+    ] {
+        check_workflow_status(
+            json!({
+                "id": "ticket",
+                "workflow": {"digest": digest},
+                "steps": [
+                    routeless_step(names[0], "resume-role-hold", "hold-controller"),
+                    routeless_step(names[1], "resume-role-hold", "hold-controller"),
+                    routeless_step(names[2], "integration-head-changed", "maintainer"),
+                ],
+            }),
+            message,
+        );
+    }
+}
+
+#[test]
+fn workflow_status_ignores_unverified_routeless_steps() {
+    use serde_json::json;
+    let mut steps = vec![
+        routeless_step("unknown", "unknown", "builder"),
+        routeless_step("claim-build", "claim-build", "builder"),
+        routeless_step("enroll", "expire-working-role", "builder"),
+        routeless_step("enroll", "enroll", "technical-reviewer"),
+        routeless_step("enroll", "unknown", "builder"),
+    ];
+    for (key, value) in [
+        ("unavailable", json!("permission_denied")),
+        ("unavailable", json!("enrollment_evidence_required")),
+        ("authorized", json!(false)),
+        ("signed", json!(false)),
+        ("automatic", json!(true)),
+        ("role", json!(null)),
+        ("route", json!("https://external.invalid/workflow/events")),
+    ] {
+        let mut step = routeless_step("enroll", "enroll", "builder");
+        step[key] = value;
+        steps.push(step);
+    }
+    check_workflow_status(
+        json!({"id":"ticket", "workflow":{"digest":STABLE_WORKFLOW_DIGEST}, "steps":steps}),
+        "",
+    );
+    check_workflow_status(
+        json!({"id":"ticket", "workflow":{"digest":"bad"}, "steps":[routeless_step("enroll", "enroll", "builder")]}),
+        "",
+    );
+}
+
+#[test]
+fn workflow_status_reports_a_missing_service_adapter() {
+    use serde_json::json;
+    let mut step = routeless_step("integrate", "integrate", "integrator");
+    step["unavailable"] = json!("missing_adapter");
+    check_workflow_status(
+        json!({
+            "id":"ticket",
+            "workflow":{"digest":"3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79"},
+            "steps":[step],
+        }),
+        "The workflow service cannot run workflow transition \"https://tixology.dev/workflows/reviewed-build#integrate-transition\" because an adapter is missing.\n",
+    );
+}
+
+#[test]
+fn workflow_status_explains_unavailable_adapters_in_readback_order() {
+    use serde_json::json;
+    let missing = json!({
+        "transition": "urn:workflow:host-missing",
+        "event": "urn:workflow:manual",
+        "unavailable": "missing_adapter",
+    });
+    let hold = offered_step(
+        "integrating-hold-request",
+        "/tasks/ticket/workflow/working-integration-hold/request",
+    );
+    let unsupported = offered_step("submit", "/tasks/ticket/workflow/attempts/1/events");
+    let mut escaped = offered_step("unused", "/tasks/ticket/workflow/unmapped/opaque-suffix");
+    escaped["transition"] = json!(format!("bad\n\x1b\u{202e}\"{}", "x".repeat(256)));
+    escaped["grant_id"] = json!("private-grant");
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": HELD_SUCCESSOR_DIGEST},
+            "steps": [missing, hold, unsupported, hold, escaped],
+        }),
+        &format!(
+            concat!(
+                "The workflow service cannot run workflow transition \"urn:workflow:host-missing\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"{}integrating-hold-request-transition\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"{}submit-transition\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"bad\\n\\u{{1b}}\\u{{202e}}\\\"{}...\" because an adapter is missing.\n",
+            ),
+            REVIEWED_BUILD,
+            REVIEWED_BUILD,
+            "x".repeat(121)
+        ),
+    );
+}
+
+#[test]
+fn workflow_status_checks_the_adapter_in_this_build() {
+    use serde_json::json;
+    let start = offered_step("start-build", "/tasks/ticket/workflow/attempts/1/start");
+    let status = |digest| json!({"id": "ticket", "workflow": {"digest": digest}, "steps": [start]});
+    let warning = format!(
+        "This CLI build cannot run workflow transition \"{REVIEWED_BUILD}start-build-transition\" because an adapter is missing.\n"
+    );
+    check_workflow_status(
+        status(BUILD_DISPATCH_DIGEST),
+        if cfg!(feature = "workflow-role-preview") {
+            ""
+        } else {
+            &warning
+        },
+    );
+    check_workflow_status(status(HELD_SUCCESSOR_DIGEST), &warning);
+}
+
+#[test]
+fn workflow_status_ignores_denials_automatic_steps_and_invalid_hints() {
+    use serde_json::json;
+    let mut steps = vec![
+        offered_step("approve-ontology", "/tasks/ticket/workflow/events"),
+        offered_step(
+            "unknown",
+            "https://external.invalid/tasks/ticket/workflow/unknown",
+        ),
+        offered_step(
+            "unknown",
+            "//external.invalid/tasks/ticket/workflow/unknown",
+        ),
+        offered_step("unknown", "/tasks/other/workflow/unknown"),
+        offered_step("unknown", "/projects/sample/tasks/ticket/workflow/unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow//unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/../unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/unknown?token=private"),
+        offered_step("unknown", "/tasks/ticket/workflow/unknown#fragment"),
+        offered_step("unknown", "/tasks/ticket/workflow/%75nknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/attempts/01/start"),
+        json!({"transition":"urn:workflow:no-hint", "event":"urn:workflow:manual"}),
+        json!({"transition":"urn:workflow:unsigned", "unavailable":"missing_adapter"}),
+    ];
+    for (key, value) in [
+        ("unavailable", json!("not_independent")),
+        (
+            "unavailable",
+            json!("exact_explicit_integration_hold_authority_and_evidence_required"),
+        ),
+        ("unavailable", json!("prerequisite_or_revision_blocked")),
+        ("unavailable", json!(false)),
+        ("automatic", json!(true)),
+        ("automatic", json!("false")),
+        ("signed", json!(false)),
+        ("method", json!("GET")),
+        ("method", json!("post")),
+        ("transition", json!([])),
+    ] {
+        let mut step = offered_step("unknown", "/tasks/ticket/workflow/unknown");
+        step[key] = value;
+        steps.push(step);
+    }
+    steps.push(json!({
+        "transition":"urn:workflow:automatic", "event":"urn:workflow:timer",
+        "automatic":true, "unavailable":"missing_adapter",
+    }));
+    steps.push(offered_step(
+        "expire-working-role",
+        "/tasks/ticket/workflow/working-role-expiry",
+    ));
+    check_workflow_status(json!({"id":"ticket", "steps":steps}), "");
+}
+
+#[test]
+fn workflow_status_preserves_opaque_success_and_http_failure() {
+    let output = workflow_status_response("200 OK", "unparsed body");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"unparsed body\n");
+    assert!(output.stderr.is_empty());
+
+    let body = "{\"error\":\"permission denied\"}";
+    let output = workflow_status_response("403 Forbidden", body);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        format!("tixology: HTTP 403 Forbidden\n{body}\n").as_bytes()
+    );
+
+    let output = workflow_status_exchange(
+        &["workflow", "status", "ticket"],
+        "HTTP/1.1 abc Broken\r\n\r\n",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "tixology: request outcome unknown: protocol: http parse fail: invalid response status\n"
+    );
+}
+
+#[test]
+fn workflow_status_keeps_generic_project_get_output_unchanged() {
+    let body = concat!(
+        r#"{"steps":[{"transition":"urn:workflow:host-missing","event":"urn:workflow:manual","#,
+        r#""unavailable":"missing_adapter"}]}"#,
+        "\n",
+    );
+    let output = workflow_read_response(
+        &["request", "GET", "/tasks/ticket/workflow"],
+        "200 OK",
+        body,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, body.as_bytes());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
 
 fn external_reference_cli(directory: &tempfile::TempDir) -> Command {
     let mut command = cli();

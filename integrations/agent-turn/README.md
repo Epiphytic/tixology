@@ -51,6 +51,8 @@ If a hook reports a missing file after an update, check the result of the interr
 
 ## Give a scoped role its next Tix commands
 
+For a pinned task, use `tix workflow status TASK` for the authorized next step and its required evidence. See the [workflow qualification guide](../../docs/workflow/w2a-qualification.md) for package authoring, validation and replay.
+
 When launching a reviewer, approval reviewer, coordinator, integrator, or
 ontology reviewer, include the command card in the agent's prompt. Generate
 it from identifiers already verified by that role's signed Tix session. The
