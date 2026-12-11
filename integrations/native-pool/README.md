@@ -556,6 +556,13 @@ reservations and the original evidence during that check.
 Run the installer with `--rollback` to remove the recovery code before
 activation. Rollback requires a stopped guardian and no launch reservations.
 
+To update an installed copy, keep the guardian stopped and resolve all launch
+reservations. Use the installer to roll back the previous installation. Run
+the installer from the reviewed checkout to install the update. Compare the
+installed `expired_reassignment.py` with the file in this directory before
+you restart the guardian. If the installer reports different source bytes,
+stop the update and inspect the installed files and the rollback snapshot.
+
 Run the fixture below with a disposable server and CLI. Repeat it with
 `DETACHED_RECOVERY_TEST_HOST=workerd` for the local Worker. Set
 `DETACHED_RECOVERY_TEST_WORKER_CONFIG` if you use a prebuilt Worker bundle.

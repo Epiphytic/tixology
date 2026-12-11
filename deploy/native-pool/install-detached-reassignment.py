@@ -33,6 +33,8 @@ RESERVED_LOCK = LOCK + """    if number not in ordinary and os.path.lexists(slot
         raise ValueError('detached launch already published a supervisor')
 """
 ACTIVITY = "def activity_settled(git_dir, environment):"
+# Prefix of the expiry module before acknowledged archive support was added.
+LEGACY_EXPIRY_PREFIX_SHA256 = "df18ba18db485f76d5be7412a9b178fd37dd7eb5b1123fe342e88588fe39942f"
 RUNTIME_RETURN = "    return binary,env\n"
 RUNTIME_ADMISSION = """    if identity.get('detached_launch_token'):
         env['TIXOLOGY_DETACHED_LAUNCH_TOKEN']=identity['detached_launch_token']
@@ -75,10 +77,11 @@ def candidate(before):
         raise ValueError("missing guardian or activity helper")
     current = guardian[0].decode()
     current_expiry = expiry[0].decode()
-    candidate_activity = (SOURCE / FILES[1]).read_text()
-    # Only replace the exact activity helper from the original reassignment runtime.
+    expiry_source = (SOURCE / FILES[1]).read_bytes()
+    candidate_activity = expiry_source.decode()
+    # Accept the original activity helper and its detached runtime replacement.
     database_signature = "def activity_database(git_dir, environment):"
-    _, _, candidate_tail = candidate_activity.partition(database_signature)
+    candidate_prefix, _, candidate_tail = candidate_activity.partition(database_signature)
     database_body, _, settled_body = candidate_tail.partition("\n\ndef activity_settled")
     read_queue = "    with closing(sqlite3.connect(database.as_uri()"
     _, _, queue_body = settled_body.partition(read_queue)
@@ -93,7 +96,10 @@ def candidate(before):
             break
     else:
         raise ValueError("unexpected activity helper")
-    updated_activity = current_expiry.removesuffix(known) + installed_activity
+    current_prefix = current_expiry.removesuffix(known)
+    if (current_prefix != candidate_prefix
+            and sha256(current_prefix.encode()).hexdigest() != LEGACY_EXPIRY_PREFIX_SHA256):
+        raise ValueError("unexpected expiry source")
     if current.count(GUARDED) == 1:
         updated = current
     elif FENCE not in current and current.count(TICK) == 1:
@@ -117,7 +123,7 @@ def candidate(before):
     source = (SOURCE / MODULE).read_bytes()
     if module is None or module[0] != source:
         module = (source, 0o600)
-    return module, (updated_activity.encode(), expiry[1]), (updated.encode(), guardian[1]), launcher
+    return module, (expiry_source, expiry[1]), (updated.encode(), guardian[1]), launcher
 
 
 def save_snapshot(path, phase, before, after):

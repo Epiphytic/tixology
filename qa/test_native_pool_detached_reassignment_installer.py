@@ -1,5 +1,7 @@
 """Exercise detached reassignment source installation in disposable runtimes."""
 import fcntl
+from hashlib import sha256
+import json
 from pathlib import Path
 import shutil
 import stat
@@ -11,8 +13,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "deploy/native-pool/install-detached-reassignment.py"
 EXPIRY = ROOT / "integrations/native-pool/expired_reassignment.py"
+LEGACY_SETTLED = ROOT / "qa/fixtures/expired_reassignment_settled_legacy.py.txt"
 MODULE = "detached_reassignment.py"
 RESERVATION = "detached-reassignment-reservation.json"
+SNAPSHOT = ".detached-reassignment-rollback"
 
 CRASH_AFTER_REPLACE = """
 import os
@@ -57,6 +61,48 @@ class InstallerRollback(unittest.TestCase):
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stderr)
         return result.stderr
+
+    def legacy_expiry(self):
+        current = EXPIRY.read_text()
+        return (current[:current.index("def settled(")] + LEGACY_SETTLED.read_text() + "\n\n"
+                + current[current.index("def checkpoint_path("):]).encode()
+
+    def test_install_replaces_reviewed_legacy_archive_helper_and_rolls_back(self):
+        legacy = self.legacy_expiry()
+        self.assertEqual(sha256(legacy).hexdigest(),
+                         "e8241c336242d38270e3fc416aef629123e6a0cd9a909d02c1da0d0a46b61e3a")
+        self.expiry.write_bytes(legacy)
+        before = self.sources()
+        self.install()
+        self.assertEqual(self.expiry.read_bytes(), EXPIRY.read_bytes())
+        self.install()
+        self.install("--rollback")
+        self.assertEqual(self.sources(), before)
+
+    def test_upgrade_from_installed_legacy_snapshot_runs_rollback_then_install(self):
+        self.install()
+        legacy = self.legacy_expiry()
+        legacy_entry = [legacy.hex(), stat.S_IMODE(self.expiry.stat().st_mode)]
+        snapshot = self.runtime / SNAPSHOT
+        _, _, payload = snapshot.read_bytes().partition(b"\n")
+        phase, before, after = json.loads(payload)
+        before[1] = after[1] = legacy_entry
+        payload = json.dumps([phase, before, after]).encode()
+        snapshot.write_bytes(sha256(payload).hexdigest().encode() + b"\n" + payload)
+        self.expiry.write_bytes(legacy)
+        self.install("--rollback")
+        restored = self.sources()
+        self.install()
+        self.assertEqual(self.expiry.read_bytes(), EXPIRY.read_bytes())
+        self.install("--rollback")
+        self.assertEqual(self.sources(), restored)
+
+    def test_install_refuses_unknown_expiry_prefix_before_writing(self):
+        self.expiry.write_bytes(b"# unknown change\n" + self.expiry.read_bytes())
+        before = self.sources()
+        self.assertIn("unexpected expiry source", self.install(status=1))
+        self.assertEqual(self.sources(), before)
+        self.assertFalse((self.runtime / SNAPSHOT).exists())
 
     def test_first_install_rollback_restores_bytes_modes_and_missing_files(self):
         before = self.sources()
