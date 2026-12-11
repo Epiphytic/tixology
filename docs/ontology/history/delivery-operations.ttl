@@ -2483,7 +2483,9 @@ tx:history tx:includes tx:cliWorkflowAdapterReadbackChange .
 
 tx:cliWorkflowAdapterReadbackChange a tx:PullRequest ;
     tx:number 270 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:905e3cfa28f07a1a47e980b9185e859eda258a0f ;
+    tx:mergedAt "2026-12-11T22:56:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/270> ;
     rdfs:label "Explain unavailable managed workflow adapters" ;
     rdfs:comment "Distinguish missing service and local adapters during scoped workflow status. Keep the signed request and output contract, and give operators a local package authoring and readback guide. This change updates both repository ontology graphs and reconciles PR 268." ;
