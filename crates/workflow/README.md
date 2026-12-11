@@ -567,3 +567,20 @@ entering that path. Integration-ready records completion of review only.
 Run `python3 qa/workflow_artifact_recovery.py` from the repository root to
 verify retrieval and review replay across abrupt host restarts on SQLite
 and local workerd. Add `--patch-bytes 32768` to exercise the patch size limit.
+
+The CLI upgrade fixture compares the original and successor pins before and
+after a host restart. Build the two CLIs with different `TIX_RELEASE_VERSION`
+values. Use a native binary and a prebuilt local Wrangler config with
+`workflow-role-preview` enabled. The fixture project is
+`workflow-cli-pin-upgrade`. For a managed Worker, leave this disposable
+project outside the managed activation policy.
+
+```sh
+python3 -B qa/workflow_cli_pin_upgrade.py \
+  --old-cli /path/to/old/tixology --new-cli /path/to/new/tixology \
+  --native-bin /path/to/tixology-native --worker-config /path/to/wrangler.toml \
+  --profile-launches 25
+```
+
+Either host can be exercised on its own. The optional profile times `pubkey`
+with a 32-entry catalog before and after consent.
