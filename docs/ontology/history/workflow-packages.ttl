@@ -3641,7 +3641,9 @@ tx:history tx:includes tx:workflowLifecycleApprovalEnabledFixtureChange .
 
 tx:workflowLifecycleApprovalEnabledFixtureChange a tx:PullRequest ;
     tx:number 250 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae ;
+    tx:mergedAt "2026-12-11T06:04:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/250> ;
     rdfs:label "test(workflow): exercise the unqualified approval-enabled package" ;
     rdfs:comment "Add a separately versioned approval-enabled Turtle fixture, selector tests and signed refusal tests. Keep the qualified working preview source, runtime policy and schema 74. This change also records updates to both repository ontology graphs." ;
@@ -3649,10 +3651,10 @@ tx:workflowLifecycleApprovalEnabledFixtureChange a tx:PullRequest ;
         tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowLifecyclePreviewPackages ;
     tx:evidence commit:3bc04e09cdbfb78359e65b4bead4082a6ef6ab28,
-        commit:a2933735b2be6e3277a734cf2384535922a17aa2,
-        <https://github.com/Epiphytic/tixology/blob/a2933735b2be6e3277a734cf2384535922a17aa2/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/a2933735b2be6e3277a734cf2384535922a17aa2/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/a2933735b2be6e3277a734cf2384535922a17aa2/qa/test_lifecycle_approval_enabled_refusal.py> ;
+        commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
+        <https://github.com/Epiphytic/tixology/blob/4d3a8444f6f62a34eba4522c50468a4da83a08ae/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/4d3a8444f6f62a34eba4522c50468a4da83a08ae/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4d3a8444f6f62a34eba4522c50468a4da83a08ae/qa/test_lifecycle_approval_enabled_refusal.py> ;
     tx:follows tx:workflowStagedDisabledApprovalFenceChange ;
     tx:verification "The preview selector tests against the existing working package reproduced four failures. The failures showed selection of the ungated technical approval edge, a route to ready-to-push that bypassed waiting-for-approval, a caller fact that changed the selection, and refusal of a signed approval request under the disabled fact.",
         "The clean source tests passed 45 Rust tests with default features and 79 with workflow-role-preview.",
@@ -3669,3 +3671,22 @@ tx:keepRequiredTaskApprovalInASeparateFixture a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_approval_enabled_refusal.py> ;
     tx:recordedIn tx:workflowLifecycleApprovalEnabledFixtureChange .
+
+tx:history tx:includes tx:workflowLifecycleSignedApprovalSplitFixtureChange .
+
+tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:Change ;
+    rdfs:label "test(workflow): add a signed technical approval split qualification fixture" ;
+    rdfs:comment "Compare two approval profiles using signed requests through the technical review boundary. Reuse the staged working-role fixture for admission, enrollment, build, artifact dispatch and independent reviews. Give each host and case a fresh disposable project. This change also reconciles PR 250 and records the corresponding updates to both repository ontology graphs." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowStagedDisabledApprovalFence ;
+    tx:evidence commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_working_roles.py> ;
+    tx:follows tx:workflowLifecycleApprovalEnabledFixtureChange ;
+    tx:verification "The strict fixture passed the ungated control on SQLite and local workerd. In each enabled case the signed stage request expected HTTP 200 and returned HTTP 400 with unrecognized staged lifecycle package source. The enabled path did not reach enrollment or technical review. The local transcript has SHA-256 0a0f6b79c38f810c681e0ffb4b605c8ea4933e5939f32bd1db3f10f417d9eedb.",
+        "The schema 74 baseline invocation with --expect-unqualified passed on both hosts. It checks HTTP 400 for staged admission, HTTP 400 for explicit acceptance with an unknown digest and HTTP 404 for the admission receipt. The signed activation and task views and compared workflow storage stay byte-identical. The local transcript has SHA-256 5356871b68fc761f49c68c6f8c339d4a6bfe7b10ef64fe9686b465b518e238c4." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py> ;
+    tx:workItem "workflow-handoffs-2a" .

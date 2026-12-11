@@ -419,14 +419,17 @@ tx:workflowLifecycleApprovalEnabledFixture a tx:Capability ;
     rdfs:label "Test a separate workflow package that requires task approval" ;
     rdfs:comment "The test fixture uses version 0.5.0-approval-enabled-preview and its own package and contract digests. The selector directs technical approval to approval-request-ready. Every path to ready-to-push passes through waiting-for-approval. A caller-supplied approval fact has no effect on transition selection.",
         "The phase reviewer supplies the signed task authorization request and its evidence. An approver supplies the signed decision. Approval requires decision and approved authorization evidence. Rejection requires decision evidence and available rework.",
-        "The fixture stays outside the bundled and qualified package inventories. The default grammar refuses the fixture. Signed admission and pinning tests require refusal on default hosts and on preview hosts with and without build binding. The tests compare signed readback and stored schema 74 records to confirm that the refusal leaves the existing activation and pins intact." ;
+        "The fixture stays outside the bundled and qualified package inventories. The default grammar refuses the fixture. Signed admission and pinning tests require refusal on default hosts and on preview hosts with and without build binding. The tests compare signed readback and stored schema 74 records to confirm that the refusal leaves the existing activation and pins intact.",
+        "A signed local qualification fixture compares technical approval at work revision 1 and sequence 10 with an active technical lease. The qualified ungated profile reaches ready-to-push, records one review, one role event and one notification, retires the exact lease and replays the same receipt bytes. The corresponding enabled qualification assertion requires approval-request-ready and offers the phase reviewer an approval request. The enabled path currently stops at staged admission on SQLite and local workerd." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixtureChange,
+        tx:workflowLifecycleSignedApprovalSplitFixtureChange,
         tx:workflowLifecycleStagedAdmission,
         tx:workflowStagedDisabledApprovalFence ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl> ;
     tx:partOf tx:workflowLifecyclePreviewPackages ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_approval_enabled_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_approval_enabled_refusal.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_approval_enabled_refusal.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py> .
 
 tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:label "Workflow lifecycle transition qualification" ;
