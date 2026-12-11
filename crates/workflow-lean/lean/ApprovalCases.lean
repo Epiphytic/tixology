@@ -64,10 +64,11 @@ private structure Witness where
   request : Request := request
   recorded : Option Decision := none
 
-private def follow (state : Witness) (transition : String) : Option Witness := do
+private def follow (enforceCurrent : Bool) (state : Witness) (transition : String) : Option Witness := do
   let edge ← fixture.transitions.find? (fun candidate => candidate.id == build transition)
   if edge.fromState != state.stage then none
-  else if usesApproval edge && !usableApproval state.work state.request state.recorded then none
+  else if enforceCurrent && usesApproval edge &&
+      !usableApproval state.work state.request state.recorded then none
   else
     let effect ← classify edge
     let recorded ← match effect with
@@ -80,8 +81,9 @@ private def follow (state : Witness) (transition : String) : Option Witness := d
         if approvalMatches state.work state.request next then some (some next) else none
     some { state with stage := edge.nextState, recorded }
 
-private def followAll (state : Witness) (transitions : List String) : Option Witness :=
-  transitions.foldlM follow state
+private def followAll (state : Witness) (transitions : List String)
+    (enforceCurrent : Bool := true) : Option Witness :=
+  transitions.foldlM (follow enforceCurrent) state
 
 private def toDecision : List String :=
   ["accept-phase-transition", "enroll-transition", "claim-build-transition",
@@ -98,10 +100,10 @@ private def finishAfterHold : List String :=
   ["integrating-hold-resume-confirmed-transition", "claim-integration-transition",
     "integrate-transition", "closeout-transition"]
 
-private def doneAfterHold (changeHead : Bool) : Option String := do
+private def doneAfterHold (changeHead : Bool) (enforceCurrent : Bool := true) : Option String := do
   let held ← followAll {} (toDecision ++ ["approve-task-transition"] ++ throughHold)
   let observed := if changeHead then {held with work := {held.work with head := "new-head"}} else held
-  let finished ← followAll observed finishAfterHold
+  let finished ← followAll observed finishAfterHold enforceCurrent
   return finished.stage
 
 #guard doneAfterHold false == some (build "done")
@@ -117,3 +119,6 @@ private def doneAfterRework : Option String := do
   return finished.stage
 
 #guard doneAfterRework == some (build "done")
+
+-- Without the modeled current-work check, the same stale trace reaches done.
+#guard doneAfterHold true false == some (build "done")
