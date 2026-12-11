@@ -15,7 +15,9 @@ from run import native, worker
 from workflow_lifecycle_first_event import BRANCH, BUILD, PROJECT, request
 from workflow_hold_preview import CONTROLLER
 from workflow_rework_profile import BUILDER, ONTOLOGY, TECHNICAL
-from workflow_staged_working_roles import DIGEST, builder_to_independent_dispatch
+from workflow_staged_working_roles import (
+    HELD_SUCCESSOR_PACKAGE, WORKING_ROLE_PACKAGE, builder_to_independent_dispatch,
+)
 from workflow_technical_hold_resume import (
     durable as durable_working, exercise as recover_automatic_review, grant_controller, held_resume_request,
     prepare_after_ontology_resume, worker_config,
@@ -83,17 +85,18 @@ def assert_technical_storage_fences(state, task, opened, resume_key):
     assert durable(state, task) == before
 
 
-def active_review(send, stage, outcome):
+def active_review(send, stage, outcome, package=WORKING_ROLE_PACKAGE):
     return builder_to_independent_dispatch(
-        send, reviews=True, pause_ontology=stage == "ontology", pause_technical=stage == "technical",
+        send, package=package, reviews=True, pause_ontology=stage == "ontology", pause_technical=stage == "technical",
         ontology_lease_seconds=12 if outcome == "expire" else 60,
         technical_lease_seconds=12 if outcome == "expire" else 60,
     )
 
 
 def exercise(send, state, stage, outcome, expect_missing, *, prior_review=None, previous_checkpoint=None,
-             stop_after_request=False):
-    endpoint, review = prior_review or active_review(send, stage, outcome)
+             stop_after_request=False, package=WORKING_ROLE_PACKAGE):
+    endpoint, review = prior_review or active_review(send, stage, outcome, package)
+    digest = review["workflow_digest"]
     repeat = outcome == "repeat"
     if repeat:
         outcome = "ack"
@@ -113,7 +116,7 @@ def exercise(send, state, stage, outcome, expect_missing, *, prior_review=None, 
     generation = review["lease_generation"]
     body = {key: review[key] for key in ("expected_state", "expected_revision", "expected_sequence",
                                          "lease_generation", "lease_event_id")}
-    body.update(workflow_digest=DIGEST, artifact_event_id=review["review"]["artifact_event_id"],
+    body.update(workflow_digest=digest, artifact_event_id=review["review"]["artifact_event_id"],
                 grant_id="explicit-hold-controller", reason="Pause review", idempotency_key=f"explicit-review-request-{generation}")
     if stage == "technical":
         body["ontology_event_id"] = review["review"]["ontology_event_id"]
@@ -237,7 +240,7 @@ def exercise(send, state, stage, outcome, expect_missing, *, prior_review=None, 
     assert json.loads(resumed_raw).get("checkpoint_event_id") == checkpoint_event
     claim_route = workflow + "/review-leases"
     claim = {
-        "workflow_digest": DIGEST, "expected_revision": body["expected_revision"], "expected_state": ready,
+        "workflow_digest": digest, "expected_revision": body["expected_revision"], "expected_state": ready,
         "expected_sequence": ordinal + 3, "attempt": 1, "role": review["role"],
         "review_grant_id": review["review_grant_id"], "artifact_event_id": body["artifact_event_id"],
         "enrollment_event_id": review["enrollment_event_id"], "expected_generation": body["lease_generation"],
@@ -341,6 +344,8 @@ def main():
     parser.add_argument("--native-bin", type=Path, required=True)
     parser.add_argument("--worker-config", type=worker_config, required=True)
     parser.add_argument("--signer", type=Path, required=True)
+    parser.add_argument("--held-successor", action="store_true",
+                        help="use the exact predetermined held successor on qualified hosts")
     parser.add_argument("--stage", action="append", choices=("ontology", "technical"))
     parser.add_argument("--expect-missing", action="store_true")
     parser.add_argument("--outcome", action="append", choices=("ack", "expire", "force", "repeat"))
@@ -352,6 +357,9 @@ def main():
         parser.error("supply both predecessor hosts")
     if args.upgrade_only and (not args.predecessor_native_bin or args.expect_missing):
         parser.error("--upgrade-only requires both predecessor hosts and excludes --expect-missing")
+    if args.held_successor and (args.predecessor_native_bin or args.expect_missing):
+        parser.error("--held-successor selects positive fresh cases on qualified hosts")
+    package = HELD_SUCCESSOR_PACKAGE if args.held_successor else WORKING_ROLE_PACKAGE
     signer = args.signer.resolve(strict=True)
     failed = []
     hosts = (
@@ -392,7 +400,7 @@ def main():
                         else:
                             with host(state, **options) as origin:
                                 send = request(origin, signer)
-                                result, replays = exercise(send, state, stage, outcome, args.expect_missing)
+                                result, replays = exercise(send, state, stage, outcome, args.expect_missing, package=package)
                         if replays:
                             task = replays[0][0].split("/tasks/", 1)[1].split("/", 1)[0]
                             before = durable(state, task)

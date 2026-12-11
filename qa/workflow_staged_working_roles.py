@@ -48,6 +48,13 @@ WORKING_ROLE_PACKAGE = WorkingRolePackage(
     DIGEST, PACKAGE, "0.5.0-preview", BUILD + "approve-technical-transition",
 )
 
+HELD_SUCCESSOR_PACKAGE = WorkingRolePackage(
+    "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805",
+    ROOT / "crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl",
+    "0.6.0-working-preview",
+    WORKING_ROLE_PACKAGE.technical_transition,
+)
+
 
 def stage_working_package(send, *, allow_pin=False, previous_pin=None, package=WORKING_ROLE_PACKAGE):
     earlier = retain_previous_pin(send) if previous_pin is None else previous_pin
@@ -203,7 +210,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                                     ontology_lease_seconds=None):
     # Only the common path through the technical lease is shared by the
     # separate approval-enabled qualification fixture.
-    if package != WORKING_ROLE_PACKAGE and not (reviews and pause_technical):
+    if package.technical_transition != WORKING_ROLE_PACKAGE.technical_transition and not (reviews and pause_technical):
         raise ValueError("Alternate working packages require a technical review pause")
     stage_working_package(send, allow_pin=True, previous_pin=previous_pin, package=package)
     digest = package.digest

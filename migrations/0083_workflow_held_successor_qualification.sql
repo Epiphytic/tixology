@@ -1,5 +1,6 @@
--- PRIVATE LOCAL QUALIFICATION ONLY. Apply after exact migrations 0081 and
--- 0082 in one transaction in this private qualification build.
+-- Register the exact held successor as an inert sealed candidate after 0082.
+-- Staging and execution also require the exact opt-in build binding and a
+-- signed staged admission for this immutable package.
 CREATE TABLE working_held_successor_qualification_assertion (
     accepted INTEGER NOT NULL CHECK (accepted = 1)
 );
