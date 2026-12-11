@@ -84,6 +84,9 @@ const STAGED_PHASE: &str = "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc825236
 const STAGED_CLAIM: &str = "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
 const STAGED_WORKING: &str = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
 const HELD_SUCCESSOR: &str = "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805";
+const SUGGESTION_SUCCESSOR: &str =
+    "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73";
+const GATED_SUCCESSOR: &str = "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71";
 
 // Immutable server pins in role-lease-preview version order, starting with .1.
 // Both builds recognize these server declarations. The route registry below
@@ -111,7 +114,11 @@ fn supports_routeless(digest: &str, transition: &str, event: &str, role: &str) -
     let event = event.strip_prefix(WORKFLOW)?;
     let role = role.strip_prefix(WORKFLOW)?;
     let stable = matches!(digest, STABLE_PHASE | STABLE_SUGGESTION);
-    let working = matches!(digest, STAGED_WORKING | HELD_SUCCESSOR);
+    let ungated_working = matches!(
+        digest,
+        STAGED_WORKING | HELD_SUCCESSOR | SUGGESTION_SUCCESSOR
+    );
+    let working = ungated_working || digest == GATED_SUCCESSOR;
     let staged = working || matches!(digest, STAGED_PHASE | STAGED_CLAIM);
     let preview = ROLE_LEASE_PREVIEWS
         .iter()
@@ -120,12 +127,14 @@ fn supports_routeless(digest: &str, transition: &str, event: &str, role: &str) -
 
     let route: &[&str] = match (name, event, role) {
         ("accept-phase", "accept-phase", "phase-reviewer")
-            if digest == STABLE_PHASE || staged || preview > 0 =>
+            if digest == STABLE_PHASE
+                || (staged && digest != SUGGESTION_SUCCESSOR)
+                || preview > 0 =>
         {
             return Some(false);
         }
         ("accept-suggestion", "accept-suggestion", "tix-reviewer")
-            if digest == STABLE_SUGGESTION =>
+            if matches!(digest, STABLE_SUGGESTION | SUGGESTION_SUCCESSOR) =>
         {
             return Some(false);
         }
@@ -144,8 +153,12 @@ fn supports_routeless(digest: &str, transition: &str, event: &str, role: &str) -
             &["events"]
         }
         ("approve-ontology", "approve-ontology", "ontology-reviewer")
-        | ("approve-technical", "approve-technical", "technical-reviewer")
             if working || preview >= 2 =>
+        {
+            &["attempts", "1", "reviews"]
+        }
+        ("approve-technical", "approve-technical", "technical-reviewer")
+            if ungated_working || preview >= 2 =>
         {
             &["attempts", "1", "reviews"]
         }

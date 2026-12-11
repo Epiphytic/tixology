@@ -218,6 +218,10 @@ const BUILD_DISPATCH_DIGEST: &str =
     "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
 const HELD_SUCCESSOR_DIGEST: &str =
     "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805";
+const SUGGESTION_SUCCESSOR_DIGEST: &str =
+    "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73";
+const GATED_SUCCESSOR_DIGEST: &str =
+    "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71";
 
 fn offered_step(name: &str, route: &str) -> serde_json::Value {
     serde_json::json!({
@@ -260,6 +264,93 @@ fn workflow_status_reports_known_offers_without_routes() {
         }))
     });
     assert_eq!(actual, cases.map(|(_, name, _)| cli_adapter_warning(name)));
+}
+
+#[test]
+fn workflow_status_reports_offers_from_sealed_working_successors() {
+    use serde_json::json;
+    use tixology_workflow::{ArchivedPackage, WORKFLOW_VOCABULARY};
+
+    let cases = [
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl"
+            ),
+            SUGGESTION_SUCCESSOR_DIGEST,
+            "accept-suggestion",
+        ),
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
+            ),
+            GATED_SUCCESSOR_DIGEST,
+            "accept-phase",
+        ),
+    ];
+    let actual = cases.map(|(source, digest, intake)| {
+        let archive = ArchivedPackage::parse_turtle(source).unwrap();
+        assert_eq!(hex::encode(archive.digest), digest);
+        [intake, "enroll"].map(|name| {
+            let id = format!("{REVIEWED_BUILD}{name}-transition");
+            let step = archive.steps.iter().find(|step| step.id == id).unwrap();
+            workflow_status_stderr(json!({
+                "id": "ticket",
+                "workflow": {"digest": digest, "state": step.from},
+                "steps": [{
+                    "transition": step.id,
+                    "event": step.event,
+                    "role": step.role,
+                    "operation": step.operation.as_deref().and_then(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)),
+                    "required_evidence": step.evidence.iter().map(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY).unwrap()).collect::<Vec<_>>(),
+                    "unavailable": null,
+                }],
+            }))
+        })
+    });
+    assert_eq!(
+        actual,
+        cases.map(|(_, _, intake)| [intake, "enroll"].map(cli_adapter_warning))
+    );
+}
+
+#[test]
+fn workflow_status_keeps_sealed_successor_offers_scoped() {
+    use serde_json::json;
+    let suggestion = routeless_step("accept-suggestion", "accept-suggestion", "tix-reviewer");
+    let phase = routeless_step("accept-phase", "accept-phase", "phase-reviewer");
+    for (digest, wrong_intake) in [
+        (SUGGESTION_SUCCESSOR_DIGEST, &phase),
+        (GATED_SUCCESSOR_DIGEST, &suggestion),
+        (BUILD_DISPATCH_DIGEST, &suggestion),
+        (
+            "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4",
+            &suggestion,
+        ),
+    ] {
+        let mut denied = routeless_step("enroll", "enroll", "builder");
+        denied["unavailable"] = json!("permission_denied");
+        let mut unsigned = routeless_step("enroll", "enroll", "builder");
+        unsigned["signed"] = json!(false);
+        check_workflow_status(
+            json!({
+                "id":"ticket",
+                "workflow":{"digest":digest},
+                "steps":[wrong_intake, denied, unsigned, routeless_step("unknown", "unknown", "builder")],
+            }),
+            "",
+        );
+    }
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": GATED_SUCCESSOR_DIGEST},
+            "steps": [
+                routeless_step("approve-technical", "approve-technical", "technical-reviewer"),
+                routeless_step("request-approval", "request-approval", "phase-reviewer"),
+            ],
+        }),
+        "",
+    );
 }
 
 #[test]
