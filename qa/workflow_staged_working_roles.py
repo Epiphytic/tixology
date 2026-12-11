@@ -8,6 +8,7 @@ Supply default builds with --default-native-bin and --default-worker-config to c
 
 import argparse
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 import json
 import os
 import sqlite3
@@ -35,22 +36,35 @@ PREDECESSOR_SCHEMA = 63  # d58f004c (PR203)
 RESUME_SCHEMA = 64
 
 
-def stage_working_package(send, *, allow_pin=False, previous_pin=None):
+@dataclass(frozen=True)
+class WorkingRolePackage:
+    digest: str
+    source: Path
+    version: str
+    technical_transition: str
+
+
+WORKING_ROLE_PACKAGE = WorkingRolePackage(
+    DIGEST, PACKAGE, "0.5.0-preview", BUILD + "approve-technical-transition",
+)
+
+
+def stage_working_package(send, *, allow_pin=False, previous_pin=None, package=WORKING_ROLE_PACKAGE):
     earlier = retain_previous_pin(send) if previous_pin is None else previous_pin
     assert send("GET", WORKFLOW) == earlier
     name = "working-role-admission-candidate"
     candidate(send, name)
-    body = {"digest": DIGEST, "turtle": PACKAGE.read_text(), "staged_qualification": QUALIFICATION}
+    body = {"digest": package.digest, "turtle": package.source.read_text(), "staged_qualification": QUALIFICATION}
     staged = send("POST", PACKAGES_ROUTE, body)
     assert staged["status"] == "staged"
-    assert staged["digest"] == DIGEST
-    assert staged["version"] == "0.5.0-preview"
+    assert staged["digest"] == package.digest
+    assert staged["version"] == package.version
     assert send("POST", PACKAGES_ROUTE, body) == staged
     assert send("POST", PACKAGES_ROUTE, {
         **body, "turtle": body["turtle"] + "\n# graph-equivalent unqualified source\n",
     }, status=400) == {"error": "unrecognized staged lifecycle package source"}
     if not allow_pin:
-        refused_pin(send, f"{PROJECT}/tasks/{name}", digest=DIGEST)
+        refused_pin(send, f"{PROJECT}/tasks/{name}", digest=package.digest)
     assert send("GET", WORKFLOW) == earlier
     return staged["status"], staged["digest"], staged["version"], earlier["workflow"]["state"]
 
@@ -184,26 +198,31 @@ def replace_rejected_round(send, context):
 def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew=False,
                                     expire=False, hints=False, keys=False, rollback_state=None,
                                     prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False, pause_builder=False, builder_lease_seconds=None,
-                                    pause_technical=False):
-    stage_working_package(send, allow_pin=True, previous_pin=previous_pin)
+                                    pause_technical=False, package=WORKING_ROLE_PACKAGE):
+    # Only the common path through the technical lease is shared by the
+    # separate approval-enabled qualification fixture.
+    if package != WORKING_ROLE_PACKAGE and not (reviews and pause_technical):
+        raise ValueError("Alternate working packages require a technical review pause")
+    stage_working_package(send, allow_pin=True, previous_pin=previous_pin, package=package)
+    digest = package.digest
     if prepare is not None:
         prepare()
     name = "working-role-admission-candidate"
     node = f"{PROJECT}/tasks/{name}"
     workflow = node + "/workflow"
     attempt = workflow + "/attempts/1"
-    send("POST", node + "/accept", {"workflow_digest": DIGEST, "enrollment_issuer": ISSUER})
+    send("POST", node + "/accept", {"workflow_digest": digest, "enrollment_issuer": ISSUER})
     revision = send("GET", workflow)["work_revision"]
     send("POST", workflow + "/events", {
-        "idempotency_key": "phase", "workflow_digest": DIGEST,
+        "idempotency_key": "phase", "workflow_digest": digest,
         "transition": BUILD + "accept-phase-transition", "expected_state": BUILD + "design-scoped",
         "expected_revision": revision, "expected_sequence": 1,
     }, actor=2)
-    grants = send("POST", PROJECT + "/tasks/provision", grant_request(name, revision, digest=DIGEST),
+    grants = send("POST", PROJECT + "/tasks/provision", grant_request(name, revision, digest=digest),
                   actor=6, status=201)
     grant = grants["grants"][0]["id"]
     enrollment = send("POST", workflow + "/events", {
-        "idempotency_key": "enrollment", "workflow_digest": DIGEST,
+        "idempotency_key": "enrollment", "workflow_digest": digest,
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2, "enrollment_grant_id": grant,
     }, actor=3)
@@ -220,7 +239,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         phase_steps = send("GET", workflow, actor=2)["steps"]
         assert all("route" not in step for step in phase_steps)
     claim = {
-        "idempotency_key": "builder-claim", "workflow_digest": DIGEST, "attempt": 1,
+        "idempotency_key": "builder-claim", "workflow_digest": digest, "attempt": 1,
         "role": BUILD + "builder", "expected_state": BUILD + "ready", "expected_revision": revision,
         "expected_sequence": 3, "expected_generation": 0, "lease_seconds": builder_lease_seconds or (3 if reclaim or expire else 60), "enrollment_grant_id": grant,
     }
@@ -234,7 +253,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
             expiry = next(step for step in steps if step["transition"] == BUILD + "expire-builder-claim-transition")
             assert expiry["automatic"] is True and expiry["unavailable"] == "lease_active"
         sleep(max(0, (lease["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.01)
-        send("POST", attempt + "/start", {**start_body(DIGEST, revision, grant, lease, "expired-start"),
+        send("POST", attempt + "/start", {**start_body(digest, revision, grant, lease, "expired-start"),
              "expected_state": BUILD + "claimed", "expected_sequence": 4}, actor=3, status=409)
         if hints:
             expiry = check_route("expire-builder-claim", 3, workflow + "/leases", 4)
@@ -248,7 +267,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     if hints:
         start_step = check_route("start-build", 3, attempt + "/start", start_sequence)
         assert start_step["lease_event_id"] == lease["event_id"] and start_step["lease_generation"] == lease["generation"]
-    start = {**start_body(DIGEST, revision, grant, lease, "start"),
+    start = {**start_body(digest, revision, grant, lease, "start"),
              "expected_state": BUILD + "claimed", "expected_sequence": start_sequence}
     start_raw = send("POST", attempt + "/start", start, actor=3, raw=True)
     started = json.loads(start_raw)
@@ -258,7 +277,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     if expire:
         route = workflow + "/working-role-expiry"
         expiry = {
-            "workflow_digest": DIGEST, "expected_revision": revision, "expected_sequence": start_sequence + 1,
+            "workflow_digest": digest, "expected_revision": revision, "expected_sequence": start_sequence + 1,
             "expected_state": BUILD + "in-progress", "lease_event_id": lease["event_id"],
             "lease_generation": lease["generation"],
         }
@@ -280,7 +299,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     if renew:
         renewal_route = workflow + "/lease-renewals"
         renewal = {
-            "idempotency_key": "builder-renew", "workflow_digest": DIGEST,
+            "idempotency_key": "builder-renew", "workflow_digest": digest,
             "expected_revision": revision, "expected_state": BUILD + "in-progress",
             "role": BUILD + "builder", "grant_id": grant, "lease_generation": lease["generation"],
             "lease_event_id": lease["event_id"], "expected_expires_at": lease["expires_at"], "lease_seconds": 180,
@@ -297,7 +316,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
         submit_step = check_route("submit", 3, attempt + "/events", start_sequence + 1)
         assert submit_step["start_event_id"] == started["event_id"]
     patch = artifact(1)
-    submit = {**commit_body(DIGEST, revision, grant, lease, patch, "commit"),
+    submit = {**commit_body(digest, revision, grant, lease, patch, "commit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
               "lease_event_id": lease["event_id"], "start_event_id": started["event_id"]}
     send("POST", attempt + "/events", {**submit, "start_event_id": "another-start"}, actor=3, status=409)
@@ -317,7 +336,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     if hints:
         step = check_route("dispatch-artifact", 2, attempt + "/dispatch", start_sequence + 2)
         assert step["artifact_event_id"] == committed["event_id"] and step["artifact_sha256"] == patch["sha256"]
-    dispatch = {**dispatch_body(DIGEST, revision, committed, patch, "dispatch"),
+    dispatch = {**dispatch_body(digest, revision, committed, patch, "dispatch"),
                 "expected_state": BUILD + "committed", "expected_sequence": start_sequence + 2}
     dispatcher = 2
     if resume_hold:
@@ -350,7 +369,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
             ("ontology", 4, "ontology-ready", "ontology-in-review", start_sequence + 3),
             ("technical", 5, "technical-review-ready", "technical-in-review", start_sequence + 5),
         ]:
-            common = {"workflow_digest": DIGEST, "expected_revision": revision,
+            common = {"workflow_digest": digest, "expected_revision": revision,
                       "role": BUILD + f"{stage}-reviewer", "review_grant_id": f"{stage}-review",
                       "enrollment_event_id": enrollment["event_id"]}
             claim = {**common, "expected_state": BUILD + ready, "expected_sequence": sequence,
@@ -369,14 +388,17 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                     assert claim_hint["ontology_event_id"] == previous["event_id"]
                 assert all("route" not in step for step in send("GET", workflow, actor=2)["steps"])
             review_lease = send("POST", workflow + "/review-leases", claim, actor=actor)
+            approve_transition = (BUILD + "approve-ontology-transition"
+                                  if stage == "ontology" else package.technical_transition)
+            approve_edge = approve_transition.removeprefix(BUILD).removesuffix("-transition")
             if hints:
-                review_hint = check_route(f"approve-{stage}", actor, attempt + "/reviews", sequence + 1)
+                review_hint = check_route(approve_edge, actor, attempt + "/reviews", sequence + 1)
                 assert review_hint["lease_event_id"] == review_lease["event_id"]
                 assert review_hint["lease_generation"] == review_lease["generation"]
                 assert review_hint["lease_expires_at"] == review_lease["expires_at"]
             if renew:
                 renewal = {
-                    "idempotency_key": f"renew-{stage}", "workflow_digest": DIGEST,
+                    "idempotency_key": f"renew-{stage}", "workflow_digest": digest,
                     "expected_revision": revision, "expected_state": BUILD + active,
                     "role": common["role"], "grant_id": common["review_grant_id"],
                     "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
@@ -385,10 +407,10 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                 renewed = send("POST", workflow + "/lease-renewals", renewal, actor=actor)
                 assert renewed["generation"] == review_lease["generation"]
                 if hints:
-                    review_hint = check_route(f"approve-{stage}", actor, attempt + "/reviews", sequence + 1)
+                    review_hint = check_route(approve_edge, actor, attempt + "/reviews", sequence + 1)
                     assert review_hint["lease_expires_at"] == renewed["expires_at"]
 
-            review = {**common, "transition": BUILD + f"approve-{stage}-transition",
+            review = {**common, "transition": approve_transition,
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
                       "review": proof, "idempotency_key": f"approve-{stage}"}
