@@ -6,6 +6,7 @@ publish = false
 
 [features]
 workflow-role-preview = []
+workflow-transition-inventory = ["tixology-workflow/workflow-role-preview", "tixology-workflow/lean-model"]
 
 [[test]]
 name = "workflow_runtime"
@@ -23,3 +24,7 @@ base64 = "0.22"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 sha2 = "0.10"
 tixology-workflow = { path = "../crates/workflow" }
+
+[[test]]
+name = "workflow_transition_coverage"
+required-features = ["workflow-transition-inventory"]
