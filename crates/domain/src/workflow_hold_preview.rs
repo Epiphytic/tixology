@@ -293,6 +293,7 @@ impl Operation<'_> {
         validate_id(&input.grant)?;
         self.reject_authorization_designated_grant(&input.grant)?;
         self.reject_coverage_designated_grant(&input.grant)?;
+        self.reject_working_task_approval_designated_grant(&input.grant)?;
         let grant = self.live_grant(&input.grant)?.ok_or_else(not_found)?;
         if !exact_leaf(&grant, &node) {
             return Err(Failure::bad_request(

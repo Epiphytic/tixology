@@ -230,20 +230,26 @@ def request_event(db, **changes):
     event(db, REQUEST_ID, "requester", 11, "approval-request-ready", "request-approval", "waiting-for-approval", **changes)
 
 
-def request(db, **changes):
+def request(db, *, authenticated=True, **changes):
     fields = dict(task_id=TASK, digest=ENABLED, work_revision=1, round=0, enrollment_event_id="enroll",
                   artifact_event_id="artifact", technical_event_id="technical-review", head=HEAD, sequence=11,
                   actor="requester", grant_id="requester", authority_lineage=lineage("requester"),
                   event_id=REQUEST_ID, request_id=REQUEST_ID, request_digest=REQUEST_DIGEST, recorded_at=5_000_000)
-    insert(db, REQUESTS, fields | changes)
+    values = fields | changes
+    if authenticated:
+        db.execute("INSERT OR IGNORE INTO consumed_events VALUES (?, 60)", (values["event_id"],))
+    insert(db, REQUESTS, values)
 
 
-def decision(db, **changes):
+def decision(db, *, authenticated=True, **changes):
     fields = dict(task_id=TASK, request_event_id=REQUEST_ID, request_digest=REQUEST_DIGEST,
                   sequence=12, outcome="approve", reason=None, actor="approver", grant_id="approver",
                   authority_lineage=lineage("approver"), event_id="decision", decision_id="decision",
                   decision_digest=DECISION_DIGEST, recorded_at=5_000_000)
-    insert(db, DECISIONS, fields | changes)
+    values = fields | changes
+    if authenticated:
+        db.execute("INSERT OR IGNORE INTO consumed_events VALUES (?, 60)", (values["event_id"],))
+    insert(db, DECISIONS, values)
 
 
 def designate(db, *, authenticated=True):
@@ -291,6 +297,53 @@ class WorkingTaskApprovalStorage(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.IntegrityError, "live approver"), self.db:
             self.open_request()
         self.assertEqual(self.db.execute(f"SELECT COUNT(*) FROM {REQUESTS}").fetchone(), (0,))
+
+    def test_task_approval_and_hold_designations_are_disjoint(self):
+        seed_gated_prerequisites(self.db)
+
+        def hold_designation():
+            self.db.execute("INSERT INTO workflow_hold_authority VALUES (?, ?, 'root-holder', 'hold', 1000000)",
+                            ("approver", TASK))
+
+        self.db.execute("SAVEPOINT hold_first")
+        hold_designation()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exact approver designation"):
+            designate(self.db)
+        self.db.execute("ROLLBACK TO hold_first")
+        self.db.execute("RELEASE hold_first")
+        with self.db:
+            designate(self.db)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "cannot designate hold authority"), self.db:
+            hold_designation()
+
+    def test_approval_edge_requires_consumed_signature(self):
+        seed_gated_prerequisites(self.db)
+        with self.db:
+            designate(self.db)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exact current work and requester"), self.db:
+            request(self.db, authenticated=False)
+        self.open_request()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "exact active request and approver"), self.db:
+            decision(self.db, authenticated=False)
+
+    def test_approval_context_cannot_reuse_a_start_older_than_the_exact_enrollment(self):
+        seed_gated_prerequisites(self.db)
+        with self.db, seed_only(self.db):
+            self.db.execute("INSERT INTO workflow_enrollment_grants VALUES ('builder', ?, ?, 1, '{}')", (TASK, ENABLED))
+            self.db.execute(
+                "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response) VALUES ('issuer', 'new', ?, '{}')",
+                (REQUEST_DIGEST,),
+            )
+            insert(self.db, "workflow_working_rework_bindings",
+                   dict(task_id=TASK, round=1, generation=1, rejection_event_id="technical-review",
+                        artifact_event_id="artifact", origin_role=BUILD + "approver", digest=ENABLED,
+                        work_revision=1, issuer="issuer", builder="builder", grant_id="builder",
+                        provision_key="new", provision_event_id="new-provision", recorded_at=5_000_001))
+            self.db.execute("INSERT INTO workflow_working_rework_enrollments VALUES (?, 1, 1, ?, 1, 'builder', 'builder', 'new-enroll', 5000002)",
+                            (TASK, ENABLED))
+            event(self.db, "new-enroll", "builder", 11, "rework-enrollment", "enroll-rework", "ready",
+                  artifact_event_id=None, recorded_at=5_000_002)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM workflow_working_task_approval_context").fetchone(), (0,))
 
     def test_exact_approval_projects_pin_and_is_append_only(self):
         seed_gated_prerequisites(self.db)

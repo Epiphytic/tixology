@@ -260,7 +260,8 @@ impl Operation<'_> {
                 "SELECT 1 FROM workflow_phase_authority WHERE grant_id = ?1
              UNION ALL SELECT 1 FROM workflow_task_authorization_authority WHERE grant_id = ?1
              UNION ALL SELECT 1 FROM workflow_phase_coverage_authority WHERE grant_id = ?1
-             UNION ALL SELECT 1 FROM workflow_working_integration_authority WHERE grant_id = ?1",
+             UNION ALL SELECT 1 FROM workflow_working_integration_authority WHERE grant_id = ?1
+             UNION ALL SELECT 1 FROM workflow_hold_authority WHERE grant_id = ?1",
                 &[json!(grant)],
             )?
             .is_empty()
@@ -319,6 +320,12 @@ impl Operation<'_> {
         actor: &str,
         requester: Option<PriorActor<'_>>,
     ) -> Result<(), Failure> {
+        if !self.query(
+            "SELECT 1 FROM workflow_working_role_leases WHERE task_id = ?1 AND holder = ?2 AND role = ?3 LIMIT 1",
+            &[scope["task_id"].clone(), json!(actor), json!(super::super::BUILDER)],
+        )?.is_empty() {
+            return Err(Failure::forbidden());
+        }
         let builder = self.claim_lineage(text(scope, "builder_grant")?)?;
         let ontology = super::super::integration::decode(scope, "ontology_lineage")?;
         let technical = super::super::integration::decode(scope, "technical_lineage")?;

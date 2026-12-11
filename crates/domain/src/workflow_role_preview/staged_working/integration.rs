@@ -235,13 +235,9 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let context = self.working_authorized_context(node, binding, authorization)?;
         self.check_live_authorization(node, authorization)?;
-        self.require_task_approval_for_provider(node, binding, authorization, None)?;
-        self.require_independent_working_integrator(
-            node,
-            &self.claim_lineage(grant)?,
-            &context,
-            Some(authorization),
-        )?;
+        let lineage = self.claim_lineage(grant)?;
+        self.verify_task_approval(node, binding, authorization, None, Some(&lineage))?;
+        self.require_independent_working_integrator(node, &lineage, &context, Some(authorization))?;
         Ok(context)
     }
 
@@ -470,7 +466,7 @@ impl Operation<'_> {
             input.provider_observation.as_ref(),
         ) {
             (true, Some(observation)) => {
-                Some(self.working_claim_provider_head(&authorization, observation)?)
+                Some(self.working_claim_provider_head(&binding, &authorization, observation)?)
             }
             (false, None) => None,
             (true, None) => return Err(stale()),
@@ -568,6 +564,7 @@ impl Operation<'_> {
 
     fn working_claim_provider_head<'a>(
         &self,
+        binding: &EnrollmentBinding,
         authorization: &Value,
         input: &'a ClaimObservation,
     ) -> Result<&'a str, Failure> {
@@ -575,10 +572,28 @@ impl Operation<'_> {
             integration_hold::{fresh_observation, open_kind},
             integrator_recovery::ProviderObservation,
         };
-        let authorized_at = authorization["recorded_at"]
-            .as_i64()
+        let earliest = self
+            .query(
+                "SELECT MAX(?4, COALESCE(MAX(recorded_at), ?4)) AS observed_after
+             FROM workflow_working_role_events
+             WHERE task_id = ?1 AND work_revision = ?2 AND artifact_event_id = ?3
+               AND transition IN (?5, ?6) AND digest = ?7",
+                &[
+                    json!(binding.task),
+                    json!(binding.revision),
+                    authorization["artifact_event_id"].clone(),
+                    authorization["recorded_at"].clone(),
+                    json!(format!("{NS}integrating-hold-resume-confirmed-transition")),
+                    json!(format!(
+                        "{NS}integrating-hold-resume-unconfirmed-transition"
+                    )),
+                    json!(binding.digest),
+                ],
+            )?
+            .pop()
+            .and_then(|row| row["observed_after"].as_i64())
             .ok_or_else(Failure::internal)?;
-        if !fresh_observation(authorized_at, input.observed_at, self.now_micros) {
+        if !fresh_observation(earliest, input.observed_at, self.now_micros) {
             return Err(stale());
         }
         let receipt = decode(authorization, "receipt")?;

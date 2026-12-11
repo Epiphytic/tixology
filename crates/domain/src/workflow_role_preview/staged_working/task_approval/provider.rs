@@ -33,6 +33,17 @@ impl Operation<'_> {
         authorization: &Value,
         observed_head: Option<&str>,
     ) -> Result<bool, Failure> {
+        self.verify_task_approval(node, binding, authorization, observed_head, None)
+    }
+
+    pub(in crate::workflow_role_preview::staged_working) fn verify_task_approval(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        authorization: &Value,
+        observed_head: Option<&str>,
+        integrator: Option<&Value>,
+    ) -> Result<bool, Failure> {
         if !self.task_approval_required(&binding.digest)? {
             return approval_for_use(ApprovalGate::Disabled, empty_epoch(binding), None)
                 .map(|()| true);
@@ -123,8 +134,11 @@ impl Operation<'_> {
                     now_micros,
                 }),
             }),
-        )
-        .map(|()| true)
+        )?;
+        if let Some(lineage) = integrator {
+            super::independent_integrator(&self.req.principal, lineage, request, decision)?;
+        }
+        Ok(true)
     }
 }
 

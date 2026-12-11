@@ -572,3 +572,17 @@ fn approval_participant_sets_exclude_reviewers_requester_issuer_and_dispatcher()
             .is_ok()
     );
 }
+
+#[test]
+fn integration_requires_an_independent_actor_after_task_approval() {
+    let separate = json!([{"id":"integration","parent_id":"root","recipient":"integrator","issuer":"root-holder"},
+                         {"id":"root","parent_id":null,"recipient":"root-holder","issuer":"root-holder"}]);
+    assert!(independent_integrator("integrator", &separate, ACTIVE_REQUEST, APPROVED).is_ok());
+    for (actor, raw) in [
+        (ACTIVE_REQUEST.actor, REQUEST_LINEAGE),
+        (APPROVED.actor, APPROVER_LINEAGE),
+    ] {
+        let lineage = serde_json::from_str(raw).unwrap();
+        assert!(independent_integrator(actor, &lineage, ACTIVE_REQUEST, APPROVED).is_err());
+    }
+}

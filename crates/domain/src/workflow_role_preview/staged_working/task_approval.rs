@@ -203,6 +203,22 @@ pub(super) fn approval_for_use(
     Ok(())
 }
 
+fn independent_integrator(
+    actor: &str,
+    lineage: &Value,
+    request: ApprovalRequest<'_>,
+    decision: ApprovalDecision<'_>,
+) -> Result<(), Failure> {
+    for (previous, grant, raw) in [
+        (request.actor, request.grant_id, request.lineage),
+        (decision.actor, decision.grant_id, decision.lineage),
+    ] {
+        let prior = approval_lineage(raw, previous, grant)?;
+        independent_authority(actor, lineage, previous, Some(&prior))?;
+    }
+    Ok(())
+}
+
 fn approval_lineage(raw: &str, actor: &str, grant: &str) -> Result<Value, Failure> {
     let lineage: Value = serde_json::from_str(raw).map_err(|_| Failure::internal())?;
     if lineage[0]["id"] != grant || lineage[0]["recipient"] != actor {

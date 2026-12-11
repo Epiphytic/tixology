@@ -31,13 +31,15 @@ from test_lifecycle_staged_admission import ACTIVATIONS
 from workflow_disabled_approval_fence import TASK, WORKFLOW, approve, signed_snapshot
 from workflow_hold_preview import CONTROLLER, DELEGATOR
 from workflow_build_dispatch_preview import artifact, commit_body, dispatch_body, start_body
+from workflow_integrating_holds import ACTIVE, CONTROLLER_ACTOR, CONTROLLER_GRANT, PENDING, READY, WORKFLOW_SCOPE, provider_request
 from workflow_integration_preview import INTEGRATOR, TARGET
 from workflow_lifecycle_first_event import (
     BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW as RETAINED_WORKFLOW, candidate, request,
 )
 from workflow_rework_profile import ISSUER, grant_request
 from workflow_staged_builder_claim import retain_previous_pin
-from workflow_staged_integration import step
+from workflow_staged_integration import designate, step
+from workflow_staged_integrator_recovery import CLOSER, CONTROLLER as INTEGRATION_CONTROLLER, hold_designation
 from workflow_squash_integration_preview import VERIFICATION
 from workflow_staged_working_roles import (
     WORKING_ROLE_PACKAGE, WorkingRolePackage, builder_to_independent_dispatch,
@@ -57,6 +59,7 @@ SUCCESSOR_SHA256 = "89abb80caaab5aeed81d8ce21dfb8762d2bf3684d555d9c84635a52127c1
 ADMISSION_ERROR = "unrecognized staged lifecycle package source"
 ACCEPT = f"{PROJECT}/tasks/{TASK}/accept"
 DESIGNATE_TASK_APPROVER = "/workflow/working-task-approval-authority"
+RESUMING_INTEGRATOR = "gated-post-hold-integrator"
 
 
 def readonly_project(state):
@@ -222,7 +225,8 @@ def enabled_technical_approval(send, state, package=ENABLED_PACKAGE, *, follow=N
 
 
 
-def signed_approval_decision(send, state, package, technical, review, *, outcome, designate_route, provider=False):
+def signed_approval_decision(send, state, package, technical, review, *, outcome, designate_route,
+                             provider=False, provider_hold=False):
     """Signed positive and boundary failures once the candidate routes are wired."""
     requester, approver = 7, 9
     requester_grant, approver_grant = "working-approval-requester", "working-approval-approver"
@@ -348,11 +352,11 @@ def signed_approval_decision(send, state, package, technical, review, *, outcome
             assert fresh_approved["to_state"] == BUILD + "ready-to-push"
             verify_provider_approval(send, state, package, fresh_technical, fresh_review, approver_grant, fresh_approved)
     elif provider:
-        verify_provider_approval(send, state, package, technical, review, approver_grant, decided)
+        verify_provider_approval(send, state, package, technical, review, approver_grant, decided, through_hold=provider_hold)
     return f"independent requester and approver recorded {outcome}; exact scope denials and replay preserved"
 
 
-def verify_provider_approval(send, state, package, technical, review, approver_grant, decision):
+def verify_provider_approval(send, state, package, technical, review, approver_grant, decision, *, through_hold=False):
     maintainer, integrator = 10, 8
     deployer = "a0434d9e47f3c86235477c7b1ae6ae5d3442d49b1943c2b752a68e2a47e247c7"
     for grant, role, public_key in (
@@ -364,6 +368,10 @@ def verify_provider_approval(send, state, package, technical, review, approver_g
             "branch": BRANCH + TASK + "/", "actions": ["read", "approve"], "delegable": False,
         }, status=201)
         send("POST", PROJECT + "/workflow/integration-authority", {"task": TASK, "grant": grant, "kind": role})
+    if through_hold:
+        hold_designation(send, TASK, CONTROLLER_GRANT, INTEGRATION_CONTROLLER)
+        designate(send, TASK, "integrator", "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+                  RESUMING_INTEGRATOR)
     artifact = review["review"]
     pull = {
         "id": "9007199254740995", "number": "7", "state": "open",
@@ -410,6 +418,12 @@ def verify_provider_approval(send, state, package, technical, review, approver_g
     claimed = send("POST", claim_route, exact_claim, actor=integrator, raw=True)
     assert send("POST", claim_route, exact_claim, actor=integrator, raw=True) == claimed
     lease = json.loads(claimed)
+    if through_hold:
+        integrator, lease, exact_claim = continue_after_confirmation(
+            send, state, {"approval": (route, exact, maintainer, raw), "maintainer": "provider-maintainer",
+                          "claim": (claim_route, exact_claim, integrator, claimed)},
+            claim_route, exact_claim, lease, provider,
+        )
 
     merged_at = approved["recorded_at"] // 1_000_000 + 1
     sleep(max(0, merged_at - time() + .03))
@@ -423,7 +437,7 @@ def verify_provider_approval(send, state, package, technical, review, approver_g
     }
     record_route = WORKFLOW + "/attempts/1/integrations"
     record = {
-        **scope, "grant_id": "provider-integrator", "idempotency_key": "gated-provider-record",
+        **scope, "grant_id": exact_claim["grant_id"], "idempotency_key": "gated-provider-record",
         "expected_sequence": lease["sequence"] + 1,
         "authorization_event_id": approved["event_id"], "approval_digest": approved["approval_digest"],
         "lease_generation": lease["generation"], "lease_event_id": lease["event_id"], "proof": proof,
@@ -435,10 +449,10 @@ def verify_provider_approval(send, state, package, technical, review, approver_g
     assert json.loads(recorded)["to_state"] == BUILD + "closeout-ready"
     assert send("POST", record_route, record, actor=integrator, raw=True) == recorded
 
-    closer, grant = 11, "gated-provider-closer"
+    closer, grant = 12, "gated-provider-closer"
     send("POST", PROJECT + "/grants", {
         "id": grant, "parent_id": "root-task", "actions": ["read", "approve"], "delegable": False,
-        "branch": BRANCH + TASK + "/", "recipient": "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+        "branch": BRANCH + TASK + "/", "recipient": CLOSER,
     }, status=201)
     send("POST", PROJECT + "/workflow/integration-authority", {"task": TASK, "grant": grant, "kind": "integrator"})
     hint = step(send, WORKFLOW, "closeout", closer)
@@ -456,6 +470,60 @@ def verify_provider_approval(send, state, package, technical, review, approver_g
     closed = send("POST", closeout_route, closeout, actor=closer, raw=True)
     assert json.loads(closed)["to_state"] == BUILD + "done"
     assert send("POST", closeout_route, closeout, actor=closer, raw=True) == closed
+
+
+def continue_after_confirmation(send, state, integration, claim_route, claim, lease, provider):
+    successor = 13
+    scope = {
+        **{key: claim[key] for key in WORKFLOW_SCOPE if key in claim},
+        "lease_event_id": lease["event_id"], "lease_generation": lease["generation"],
+        "expected_sequence": lease["sequence"] + 1,
+    }
+    evidence = {key: provider[key] for key in ("artifact_event_id", "technical_event_id")}
+    route = WORKFLOW + "/working-integration-hold"
+    held = send("POST", route + "/request", {
+        **scope, **evidence, "expected_state": ACTIVE, "grant_id": CONTROLLER_GRANT,
+        "reason": "Pause verified integration", "idempotency_key": "gated-hold",
+    }, actor=CONTROLLER_ACTOR)
+    scope.update(hold_event_id=held["event_id"], expected_sequence=held["sequence"] + 1)
+    note = "Reviewed GitHub head was verified before pausing."
+    ack = send("POST", route + "/ack", {
+        **scope, **evidence, "expected_state": PENDING, "grant_id": claim["grant_id"],
+        "checkpoint": {"notes": note, "sha256": sha256(note.encode()).hexdigest()}, "idempotency_key": "gated-hold-ack",
+    }, actor=8)
+    confirmed = BUILD + "integrating-hold-confirmed"
+    assert ack["to_state"] == confirmed
+    scope.update(expected_sequence=ack["sequence"] + 1)
+    observed = provider_request(integration, scope, kind="open")
+    observed["resolution_event_id"] = ack["event_id"]
+    before = project_snapshot(state)
+    send("POST", route + "/observation", {
+        **observed, "scope": {**scope, "approval_digest": "0" * 64},
+    }, actor=10, status=409)
+    assert project_snapshot(state) == before
+    receipt = send("POST", route + "/observation", observed, actor=10)
+    resume = {
+        **scope, **evidence, "expected_state": confirmed, "grant_id": CONTROLLER_GRANT,
+        "resolution_event_id": ack["event_id"], "observation_event_id": receipt["event_id"],
+        "idempotency_key": "gated-hold-resume",
+    }
+    before = project_snapshot(state)
+    send("POST", route + "/resume", {**resume, "observation_event_id": "0" * 64}, actor=CONTROLLER_ACTOR, status=409)
+    assert project_snapshot(state) == before
+    resumed = send("POST", route + "/resume", resume, actor=CONTROLLER_ACTOR)
+    assert resumed["to_state"] == READY
+    continuation = {
+        **claim, "grant_id": RESUMING_INTEGRATOR, "idempotency_key": "gated-held-claim",
+        "expected_generation": lease["generation"], "expected_sequence": resumed["sequence"] + 1,
+    }
+    before = project_snapshot(state)
+    assert continuation["provider_observation"]["observed_at"] < resumed["recorded_at"]
+    send("POST", claim_route, continuation, actor=successor, status=409)
+    assert project_snapshot(state) == before
+    continuation["provider_observation"] = {"observed_at": time_ns() // 1000, "observation": observed["observation"]}
+    continued = send("POST", claim_route, continuation, actor=successor)
+    assert continued["generation"] == lease["generation"] + 1
+    return successor, continued, continuation
 
 
 def replacement_work(send, package, rejected):
@@ -535,6 +603,8 @@ def run_case(host, options, state, signer, case, restart=False):
                 "/reviews", DESIGNATE_TASK_APPROVER, "/working-task-approval/request",
                 "/working-task-approval/decision", "/integration-authorizations",
                 "/integration-leases", "/integrations", "/closeout",
+                "/working-integration-hold/request", "/working-integration-hold/ack",
+                "/working-integration-hold/observation", "/working-integration-hold/resume",
             )):
                 key = (target, actor, json.dumps(body, separators=(",", ":")))
                 assert receipts.setdefault(key, reply) == reply
@@ -568,6 +638,8 @@ def main():
                         help="check scoped signed route denials against an ungated project")
     parser.add_argument("--provider-approval", action="store_true",
                         help="qualify the separate maintained provider authorization and current head")
+    parser.add_argument("--provider-hold", action="store_true",
+                        help="qualify gated provider use after a signed explicit hold and resume")
     parser.add_argument("--schema", type=int, choices=range(74, latest_schema_version() + 1), default=74,
                         help="expected schema for the unqualified probes")
     args = parser.parse_args()
@@ -604,6 +676,7 @@ def main():
                         send, state, package, technical, review, outcome=outcome,
                         designate_route=args.approval_designation_route,
                         provider=args.provider_approval,
+                        provider_hold=args.provider_hold,
                     )
                 return enabled_technical_approval(send, state, package, follow=follow)
             return run

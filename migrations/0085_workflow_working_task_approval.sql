@@ -83,6 +83,7 @@ OR EXISTS (SELECT 1 FROM workflow_phase_authority WHERE grant_id = NEW.grant_id)
 OR EXISTS (SELECT 1 FROM workflow_task_authorization_authority WHERE grant_id = NEW.grant_id)
 OR EXISTS (SELECT 1 FROM workflow_phase_coverage_authority WHERE grant_id = NEW.grant_id)
 OR EXISTS (SELECT 1 FROM workflow_working_integration_authority WHERE grant_id = NEW.grant_id)
+OR EXISTS (SELECT 1 FROM workflow_hold_authority WHERE grant_id = NEW.grant_id)
 OR NOT EXISTS (
     SELECT 1 FROM task_workflow_pins pin
     JOIN workflow_working_profiles profile ON profile.digest = pin.digest AND profile.approval_gate = 1
@@ -115,6 +116,10 @@ BEGIN SELECT RAISE(ABORT, 'task approver cannot designate phase coverage'); END;
 CREATE TRIGGER workflow_integration_working_task_approval_guard BEFORE INSERT ON workflow_working_integration_authority
 WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
 BEGIN SELECT RAISE(ABORT, 'task approver cannot designate working integration authority'); END;
+
+CREATE TRIGGER workflow_hold_working_task_approval_guard BEFORE INSERT ON workflow_hold_authority
+WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_authority WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'task approver cannot designate hold authority'); END;
 
 -- Rebuild the work epoch from signed evidence and the current pin. A prior
 -- artifact can never stand in for the enrollment that actually built this one.
@@ -169,13 +174,18 @@ JOIN workflow_working_role_events dispatch ON dispatch.task_id = artifact.task_i
     AND dispatch.work_revision = work.effective_revision AND dispatch.sequence < ontology.sequence
     AND dispatch.transition = 'https://tixology.dev/workflows/reviewed-build#dispatch-artifact-transition'
 WHERE (rework.event_id IS NOT NULL OR (enrolled.authority_grant = start.grant_id AND enrolled.builder = artifact.actor))
+AND (rework.event_id IS NULL OR start.sequence > (
+    SELECT sequence FROM workflow_working_role_events WHERE task_id = rework.task_id AND event_id = rework.event_id
+))
 AND COALESCE(rework.round, 0) = COALESCE((
     SELECT MAX(round) FROM workflow_working_rework_enrollments
     WHERE task_id = pin.task_id AND digest = pin.digest AND work_revision = work.effective_revision
 ), 0);
 
 CREATE TRIGGER workflow_working_task_approval_request_guard BEFORE INSERT ON workflow_working_task_approval_requests
-WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_requests prior
+WHEN NOT EXISTS (SELECT 1 FROM consumed_events signed
+    WHERE signed.id = NEW.event_id AND signed.valid_until >= NEW.recorded_at / 1000000)
+OR EXISTS (SELECT 1 FROM workflow_working_task_approval_requests prior
     WHERE prior.event_id = NEW.event_id OR (prior.task_id = NEW.task_id AND
       ((prior.digest = NEW.digest AND prior.work_revision = NEW.work_revision AND prior.round = NEW.round)
        OR (prior.actor = NEW.actor AND prior.request_id = NEW.request_id))))
@@ -193,6 +203,10 @@ OR NOT EXISTS (
       AND scope.technical_sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = NEW.task_id)
       AND scope.state = 'https://tixology.dev/workflows/reviewed-build#approval-request-ready'
       AND NEW.actor NOT IN (scope.builder, scope.ontology_actor, scope.technical_actor, scope.dispatcher)
+      AND NOT EXISTS (
+          SELECT 1 FROM workflow_working_role_leases built WHERE built.task_id = NEW.task_id AND built.holder = NEW.actor
+            AND built.role = 'https://tixology.dev/workflows/reviewed-build#builder'
+      )
       AND grant.tree = 'task' AND grant.actions IN (32, 33) AND grant.delegable = 0 AND grant.parent_id IS NOT NULL
       AND substr(scope.path, 1, length(grant.branch)) = grant.branch
       AND grant.revoked_at IS NULL AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
@@ -221,12 +235,18 @@ WHEN NOT EXISTS (
           NEW.actor, scope.enrollment_issuer, scope.acceptance_actor, scope.builder, scope.ontology_actor,
           scope.technical_actor, scope.dispatcher
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM workflow_working_role_leases built WHERE built.task_id = NEW.task_id AND built.holder = grant.recipient
+            AND built.role = 'https://tixology.dev/workflows/reviewed-build#builder'
+      )
       AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = grant.recipient)
 )
 BEGIN SELECT RAISE(ABORT, 'task approval request requires a live approver'); END;
 
 CREATE TRIGGER workflow_working_task_approval_decision_guard BEFORE INSERT ON workflow_working_task_approval_decisions
-WHEN EXISTS (SELECT 1 FROM workflow_working_task_approval_decisions prior
+WHEN NOT EXISTS (SELECT 1 FROM consumed_events signed
+    WHERE signed.id = NEW.event_id AND signed.valid_until >= NEW.recorded_at / 1000000)
+OR EXISTS (SELECT 1 FROM workflow_working_task_approval_decisions prior
     WHERE prior.event_id = NEW.event_id OR prior.request_event_id = NEW.request_event_id
        OR (prior.task_id = NEW.task_id AND prior.actor = NEW.actor AND prior.decision_id = NEW.decision_id))
 OR EXISTS (SELECT 1 FROM workflow_working_role_events WHERE event_id = NEW.event_id)
@@ -249,6 +269,10 @@ OR NOT EXISTS (
       AND scope.state = 'https://tixology.dev/workflows/reviewed-build#waiting-for-approval'
       AND NEW.actor NOT IN (request.actor, scope.enrollment_issuer, scope.acceptance_actor,
                             scope.builder, scope.ontology_actor, scope.technical_actor, scope.dispatcher)
+      AND NOT EXISTS (
+          SELECT 1 FROM workflow_working_role_leases built WHERE built.task_id = NEW.task_id AND built.holder = NEW.actor
+            AND built.role = 'https://tixology.dev/workflows/reviewed-build#builder'
+      )
       AND grant.tree = 'task' AND grant.actions IN (32, 33) AND grant.delegable = 0 AND grant.parent_id IS NOT NULL
       AND grant.revoked_at IS NULL AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
       AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = NEW.actor)
@@ -486,7 +510,17 @@ AND NOT EXISTS (
       AND task_approval.decision_digest = json_extract(authorization.receipt, '$.task_approval_digest')
     WHERE observation.event_id = NEW.event_id AND observation.task_id = NEW.task_id
       AND observation.actor = NEW.holder AND observation.recorded_at = NEW.recorded_at
+      AND NEW.holder NOT IN (task_approval.requester, task_approval.approver)
       AND observation.observed_at >= authorization.recorded_at
+      AND observation.observed_at >= COALESCE((
+          SELECT MAX(resume.recorded_at) FROM workflow_working_role_events resume
+          WHERE resume.task_id = NEW.task_id AND resume.digest = NEW.digest
+            AND resume.work_revision = NEW.work_revision AND resume.artifact_event_id = authorization.artifact_event_id
+            AND resume.transition IN (
+                'https://tixology.dev/workflows/reviewed-build#integrating-hold-resume-confirmed-transition',
+                'https://tixology.dev/workflows/reviewed-build#integrating-hold-resume-unconfirmed-transition'
+            )
+      ), authorization.recorded_at)
       AND EXISTS (SELECT 1 FROM consumed_events signed WHERE signed.id = NEW.event_id
           AND signed.valid_until >= NEW.recorded_at / 1000000)
       AND CASE json_extract(observation.evidence, '$.kind')
@@ -1098,13 +1132,16 @@ WHERE NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = maintainer.recipi
       NOT EXISTS (SELECT 1 FROM task_workflow_pins pin JOIN workflow_working_profiles profile ON profile.digest = pin.digest
                   WHERE pin.task_id = authorization.task_id AND profile.approval_gate = 1)
       OR EXISTS (
-          SELECT 1 FROM workflow_working_task_approval_integration_basis approved
-          WHERE approved.task_id = authorization.task_id AND approved.work_revision = authorization.work_revision
-            AND approved.artifact_event_id = authorization.artifact_event_id
-            AND approved.technical_event_id = authorization.technical_event_id
-            AND approved.event_id = json_extract(authorization.receipt, '$.task_approval_event_id')
-            AND approved.decision_digest = json_extract(authorization.receipt, '$.task_approval_digest')
-            AND approved.head = json_extract(authorization.receipt, '$.pull_request.head')
-            AND authorization.actor NOT IN (approved.requester, approved.approver)
+          SELECT 1 FROM workflow_working_task_approval_requests request
+          JOIN workflow_working_task_approval_decisions decision ON decision.task_id = request.task_id
+              AND decision.request_event_id = request.event_id AND decision.outcome = 'approve'
+          JOIN task_workflow_pins pin ON pin.task_id = request.task_id AND pin.digest = request.digest
+          WHERE request.task_id = authorization.task_id AND request.work_revision = authorization.work_revision
+            AND request.artifact_event_id = authorization.artifact_event_id
+            AND request.technical_event_id = authorization.technical_event_id
+            AND decision.event_id = json_extract(authorization.receipt, '$.task_approval_event_id')
+            AND decision.decision_digest = json_extract(authorization.receipt, '$.task_approval_digest')
+            AND request.head = json_extract(authorization.receipt, '$.pull_request.head')
+            AND authorization.actor NOT IN (request.actor, decision.actor)
       )
   );
