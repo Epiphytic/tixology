@@ -4143,7 +4143,9 @@ tx:history tx:includes tx:workflowStagedWorkingProfileIntakeStorageChange .
 
 tx:workflowStagedWorkingProfileIntakeStorageChange a tx:PullRequest ;
     tx:number 265 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:af4729e2a95038c3e54b86d46ab288dcec30a382 ;
+    tx:mergedAt "2026-12-11T20:46:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/265> ;
     rdfs:label "Seal the existing working profile intake binding in schema 80" ;
     rdfs:comment "Store the initial state, intake transition and ordinal for the existing working profile in a sealed table with a foreign key to the profile registry. Compare the exact SQL and Rust declarations without changing the host dispatch or qualification rules. This change updates both ontology graphs and reconciles PR 264." ;
@@ -4155,6 +4157,7 @@ tx:workflowStagedWorkingProfileIntakeStorageChange a tx:PullRequest ;
     tx:evidence commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead,
         commit:4ce159bbe14ad7e50ef4924993e503d631bad7e6,
         commit:dad830d65d6303bdaf31be797c968d583133cba6,
+        commit:af4729e2a95038c3e54b86d46ab288dcec30a382,
         <https://github.com/Epiphytic/tixology/pull/265/files>,
         <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql> ;
     tx:follows tx:workflowStagedProfileDispatchChange,
@@ -4174,3 +4177,42 @@ tx:sealExistingWorkflowWorkingIntakeDeclaration a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql>,
         <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/workflow_registry_tests.rs> ;
     tx:recordedIn tx:workflowStagedWorkingProfileIntakeStorageChange .
+
+tx:history tx:includes tx:workflowStagedWorkingProfileGuardsChange .
+
+tx:workflowStagedWorkingProfileGuardsChange a tx:PullRequest ;
+    tx:number 266 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/266> ;
+    rdfs:label "Bind SQL working-role guards to the sealed profile intake" ;
+    rdfs:comment "Resolve working pin state and intake authority from the sealed profile declaration in the affected migration 0081 views and triggers. Preserve the earlier approval fence, legacy preview paths and existing durable storage. This change updates both ontology graphs and reconciles PR 265." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedWorkingProfileGuards,
+        tx:workflowStagedWorkingProfileIntakeStorage,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:dad830d65d6303bdaf31be797c968d583133cba6,
+        commit:af4729e2a95038c3e54b86d46ab288dcec30a382,
+        commit:caa2db179e818d16da6c68243234f059a4e9cddb,
+        commit:524606960246ec3dbed5e4e2023c2bdfa1918fa1,
+        <https://github.com/Epiphytic/tixology/pull/266/files>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/migrations/0081_workflow_working_profile_guards.sql> ;
+    tx:follows tx:workflowStagedDisabledApprovalFenceChange,
+        tx:workflowStagedWorkingProfileIntakeStorageChange ;
+    tx:verification "At exact revision 52460696, native SQLite and local workerd upgraded persisted schema 80 projects and initialized fresh schema 81 projects. Ten SQL definitions changed. The object set, trigger order, literal schema 74 approval fence and 97 rows across 85 existing workflow tables were preserved. A late missing-trigger fault made the signed read return HTTP 500 and rolled back to the prefault schema and rows. The event and lease guards retained task-primary-key pin lookups. The native upgrade transcript SHA-256 is 782fcd6ae25599b00ec88a986324f46fe60f7aae106273989fdd4c243896335c and the workerd upgrade transcript SHA-256 is 1cf7ce18cdca84cc006762d2a8519f459447690b3ee49201e05de4b449391166.",
+        "Each host preserved 17 signed receipts and three projections in the core replay and also preserved active integration, terminal closeout, expired-integrator, legacy managed closeout, legacy preview hold and reviewed ordinary rebind evidence. The cold successor fixtures kept stage 400, receipt 404 and pin 400 for both ungated held successors and the earlier suggestion profile. The cold transcript SHA-256 is a96303c9a4f87663e7886f87e5f86669e4ada8348417c5c91786fa87e5364e1b.",
+        "The locked domain library passed 36 default tests and 50 preview tests. The exact Rust and SQL registry comparison passed on both applied host databases. Eight signed legacy closeouts per host used a 32,249-byte patch against the 32 KiB fixture limit. Local p95 measured 410.946 ms on SQLite and 214.847 ms on workerd during concurrent harness runs. The verification report SHA-256 is 3d0af149327cd02c9ed49b4fa88da3ef32357f38e043bb646d678e9886339692." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guards.py>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guard_upgrade.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:useTheSealedWorkingIntakeForActiveSqlGuards a tx:Decision ;
+    rdfs:label "Look up working guard predicates through the exact pin" ;
+    rdfs:comment "Use the sealed working profile declared for the exact pin digest and ordinal to resolve the initial state and intake witness. Preserve the existing trigger order and unaffected definitions when recreating trigger suffixes. Keep ordinary preview closeout and hold membership checks and the separate disabled approval fence." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedWorkingProfileGuards,
+        tx:workflowStagedWorkingProfileIntakeStorage ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/migrations/0081_workflow_working_profile_guards.sql>,
+        <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guard_upgrade.py> ;
+    tx:recordedIn tx:workflowStagedWorkingProfileGuardsChange .
