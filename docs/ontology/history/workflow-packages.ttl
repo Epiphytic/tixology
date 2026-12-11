@@ -3738,3 +3738,39 @@ tx:restoreStagedWorkingLeaseIdentitiesWhenAddingProfiles a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
     tx:recordedIn tx:workflowStagedWorkingProfileStorageChange .
+
+tx:history tx:includes tx:workflowStagedTechnicalHoldResumeChange .
+
+tx:workflowStagedTechnicalHoldResumeChange a tx:Change ;
+    rdfs:label "Recover expired technical review holds on the qualified staged profile" ;
+    rdfs:comment "Schema 76 adds the technical-review resume adapter and storage guard for a qualified ungated working-role pin. It reconstructs the exact expired technical lease and prior ontology approval. An independent controller can move the same artifact and work revision back to technical-review-ready for a new lease. The CLI adds resume-technical and shares request construction with ontology resume. This change records both ontology updates and reconciles PR 253." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowStagedTechnicalHoldResume,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:fa9bba2367a5d57e7984c72374ff79a84b41d94a,
+        commit:9d69e777b9e2ee3bbdfee258f81673b17aa8e746,
+        commit:aafdcbb57db41e0372efab826862aee40485048e,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
+    tx:follows tx:workflowStagedOntologyHoldResumeChange,
+        tx:workflowStagedWorkingProfileStorageChange ;
+    tx:verification "Signed schema 75 runs reproduced an expired technical hold with no resume action on SQLite and local workerd. The local transcript has SHA-256 53bcb13fa0121e98ad945ed772f5020ef1f3ab2901d551320897df7df01dd8cc.",
+        "The exact signed fixture passed fresh, cross-stage and persisted schema 75-to-76 cases on SQLite and local workerd. Every case resumed work revision 1, approved through technical lease generation 2 and returned four byte-identical signed replays after restart. Revoking the controller denied replay. A cross-stage use of the same key returned HTTP 409. The transcript for fixture revision 5f013b4ddda840f40c449cb3f95a09fca7c3b85e has SHA-256 0a71bcf33f46dfa922278592274f4cca3e603ee366d242540fa3f47411ca0728.",
+        "A missing migration guard suppressed the action and returned HTTP 409 without workflow writes on both hosts. The storage fence refused gated technical approval on fresh schema 76 and after a persisted schema 75 upgrade. The SQL suites passed 22 tests. The five focused CLI tests checked exact stage and signed request construction." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindTechnicalResumeToExpiredReviewAndOntologyApproval a tx:Decision ;
+    rdfs:label "Bind technical-review resume to the original review evidence" ;
+    rdfs:comment "Use the exact stage and recorded expiry to reconstruct the expired claim, artifact and preceding ontology approval. Verify the independently designated controller and issue a receipt that fences the expired generation. Require a new stage-specific reviewer claim. Scope request replay to the original transition and current controller authority." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedTechnicalHoldResume,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/resume.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
+    tx:recordedIn tx:workflowStagedTechnicalHoldResumeChange .

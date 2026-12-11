@@ -1301,6 +1301,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "Schema 72 permits an independent integrator to claim the same approval at the same work revision after ordinary lease expiry. The host uses the expired claim in the ledger for this transition and keeps the original package digest. Explicit expiry can win the same sequence and move the pin to integrating-hold-unconfirmed.",
         "Schema 73 can resume an explicit integration expiry hold after the approving maintainer signs fresh provider evidence and an independent hold controller records consent. A successor keeps the original review and approval and must use a new lease.",
         "At schema 74 the working-role ledger enforces the disabled approval policy at insert. The qualified pin still uses the same package digest, technical review transition to ready-to-push and receipt replay.",
+        "Schema 76 lets an eligible hold controller recover an expired technical review for the same qualified pin. The resume preserves the artifact and its prior ontology approval and opens technical-review-ready for a new lease generation.",
         "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
@@ -1315,6 +1316,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedOntologyHoldResume,
+        tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
@@ -1458,6 +1460,26 @@ tx:workflowStagedOntologyHoldResume a tx:Capability ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/qa/workflow_staged_builder_hold.py> .
+
+tx:workflowStagedTechnicalHoldResume a tx:Capability ;
+    rdfs:label "Resume an unconfirmed staged technical review" ;
+    rdfs:comment "The qualified predetermined-tree 0.5.0-preview working-role pin supports technical-review hold resume at schema 76. An administrator designates a live nondelegable approval grant for the exact tix. The hold controller must be independent of the expired technical reviewer, approving ontology reviewer, artifact author, acceptor, enrollment issuer, dispatcher and intake reviewer. The host checks applicable grant lineages.",
+        "Signed GET /tasks/{id}/workflow gives eligible controllers the working-role-resume route, next sequence, grant, hold event, expired lease generation, resume role, artifact event and ontology approval event. An ineligible reader cannot obtain the actionable witness. The host omits the technical resume action when its schema guard is unavailable.",
+        "The controller signs POST /tasks/{id}/workflow/working-role-resume or uses tix workflow hold resume-technical --task. The request names the workflow digest, expected state, revision and sequence, hold and artifact events, expired lease generation, live hold grant and idempotency key. The host reconstructs the exact expiry, lease and preceding ontology approval from the ledger. A new resume requires the current work revision, ready phase prerequisites and latest applicable witnesses.",
+        "A valid resume moves technical-in-review-hold-unconfirmed to technical-review-ready. The receipt records the hold event, resume role, fenced generation and prior ontology approval event. An eligible technical reviewer claims a fresh lease generation for the same artifact and revision. The expired lease cannot approve that artifact. Technical approval in this qualified profile follows the ungated transition to ready-to-push.",
+        "An exact retry returns its original receipt after restart and later role events under current authorization. The route denies a revoked controller and refuses stale or cross-stage request reuse. Without the schema guard the route returns HTTP 409. Signed SQLite and local workerd fixtures check fresh schema 76, cross-stage replay, and persistent technical holds created at schema 75." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedOntologyHoldResume,
+        tx:workflowStagedTechnicalHoldResumeChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/resume.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> .
 
 tx:workflowStagedWorkingRework a tx:Capability ;
     rdfs:label "Request changes and enroll a replacement builder for staged working roles" ;
