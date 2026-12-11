@@ -1,0 +1,469 @@
+//! The selector and SQLite ledger are inspected independently.
+//! A matched shape and a named route are static evidence. Signed runtime
+//! behavior still requires the host fixtures listed in the inventory.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    process::Command,
+};
+use tixology_workflow::{EventKind, Package};
+
+const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const WORKING: &str =
+    include_str!("../../crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl");
+const ENABLED: &str = include_str!(
+    "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl"
+);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inventory {
+    qualified_working_digest: String,
+    unqualified_enabled_digest: String,
+    signed_evidence: Vec<String>,
+    rows: BTreeMap<String, Row>,
+    legacy_extra_ledger_rows: Vec<LedgerRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    // from, to, actor role, event, event kind, positive guards, negative
+    // guards, evidence, operation; compact order shared with the JSON.
+    selector: Value,
+    storage: Storage,
+    ledger: Option<(Option<String>, String, String)>,
+    transport: Option<Transport>,
+    signed_evidence: Option<SignedEdgeEvidence>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+enum Storage {
+    LedgerShape,
+    Fenced,
+    Missing,
+    CompatibilityReceipt,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Transport {
+    kind: String,
+    path: String,
+    actor: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedEdgeEvidence {
+    commit: String,
+    fixture: String,
+    profile: String,
+}
+
+type LedgerRow = (String, String, String, Option<String>, String, String);
+type SelectorRows = BTreeMap<String, Value>;
+
+#[derive(Deserialize)]
+struct Schema {
+    ledger: Vec<LedgerRow>,
+    profiles: Vec<(String, u64)>,
+    event_guard: String,
+    approval_fence: String,
+    technical_resume_guard: String,
+    compatibility_receipts: bool,
+}
+
+impl Inventory {
+    fn read() -> Self {
+        serde_json::from_str(include_str!(
+            "../fixtures/workflow-transition-coverage.json"
+        ))
+        .unwrap()
+    }
+
+    fn expected_selectors(&self, enabled: bool) -> SelectorRows {
+        self.rows
+            .iter()
+            .filter(|(name, _)| !enabled || name.as_str() != "approve-technical")
+            .map(|(name, row)| {
+                let mut expected = row.selector.clone();
+                if !enabled
+                    && matches!(
+                        name.as_str(),
+                        "approve-technical-with-gate"
+                            | "request-approval"
+                            | "approve-task"
+                            | "reject-task"
+                    )
+                {
+                    let guards = expected[5].as_array_mut().unwrap();
+                    guards.push(json!("approvalGateEnabled"));
+                    guards.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+                }
+                (name.clone(), expected)
+            })
+            .collect()
+    }
+
+    fn expected_ledger(&self) -> Vec<LedgerRow> {
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|(name, row)| {
+                let (lease_role, lease_rule, artifact_rule) = row.ledger.as_ref()?;
+                Some((
+                    name.clone(),
+                    row.selector[0].as_str().unwrap().to_owned(),
+                    row.selector[1].as_str().unwrap().to_owned(),
+                    lease_role.clone(),
+                    lease_rule.clone(),
+                    artifact_rule.clone(),
+                ))
+            })
+            .collect();
+        rows.extend(self.legacy_extra_ledger_rows.iter().cloned());
+        rows.sort();
+        rows
+    }
+}
+
+fn local(iri: &str) -> &str {
+    iri.strip_prefix(BUILD).expect("reviewed-build IRI")
+}
+
+fn selector_rows(package: &Package) -> SelectorRows {
+    let mut rows = BTreeMap::new();
+    for (from, actor_role, event, edge) in package.transition_rows() {
+        let id = local(edge.id()).strip_suffix("-transition").unwrap();
+        let true_guards: BTreeSet<_> = edge
+            .required_true()
+            .unwrap()
+            .into_iter()
+            .map(|guard| guard.name())
+            .collect();
+        let false_guards: BTreeSet<_> = edge
+            .required_false()
+            .unwrap()
+            .into_iter()
+            .map(|guard| guard.name())
+            .collect();
+        let evidence: BTreeSet<_> = edge.evidence().iter().map(|item| item.name()).collect();
+        let kind = match edge.event_kind() {
+            EventKind::Signed => "signed",
+            EventKind::Automatic => "automatic",
+        };
+        let row = json!([
+            local(from),
+            local(edge.next_state()),
+            local(actor_role),
+            local(event),
+            kind,
+            true_guards,
+            false_guards,
+            evidence,
+            edge.operation().map(|operation| operation.name())
+        ]);
+        assert!(
+            rows.insert(id.to_owned(), row).is_none(),
+            "duplicate transition {id}"
+        );
+    }
+    rows
+}
+
+fn migrated_schema() -> Schema {
+    // Use the local Python SQLite already required by the host conformance
+    // harness. Apply the registered migrations in their actual runtime order.
+    let script = r#"
+import json, re, sqlite3
+from pathlib import Path
+
+root = Path.cwd()
+manifest = (root / 'crates/domain/src/lib.rs').read_text()
+numbered = re.findall(r'include_str!\("\.\./\.\./\.\./(migrations/[0-9]{4}_[^"]+\.sql)"\)', manifest)
+# Registration uses constants for V1 through V16. V4 combines two files.
+early = {}
+for path in sorted((root / 'migrations').glob('[0-9][0-9][0-9][0-9]_*.sql')):
+    version = int(path.name[:4])
+    if 1 <= version <= 16:
+        early.setdefault(version, []).append(path.read_text())
+assert list(early) == list(range(1, 17))
+assert all(len(early[version]) == (2 if version == 4 else 1) for version in early)
+db = sqlite3.connect(':memory:')
+db.execute('PRAGMA foreign_keys = ON')
+later = [root / filename for filename in numbered if int(Path(filename).name[:4]) > 16]
+assert [int(path.name[:4]) for path in later] == list(range(17, 17 + len(later)))
+for sql in ['\n'.join(files) for files in early.values()] + [path.read_text() for path in later]:
+    db.executescript('BEGIN IMMEDIATE;\n' + sql + '\nCOMMIT;')
+
+def trigger(name):
+    return db.execute("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?", (name,)).fetchone()[0]
+
+prefix = 'https://tixology.dev/workflows/reviewed-build#'
+rows = db.execute('SELECT transition, from_state, to_state, role, lease_rule, artifact_rule FROM workflow_working_role_transitions')
+def local(iri):
+    assert iri is None or iri.startswith(prefix), iri
+    return None if iri is None else iri[len(prefix):]
+
+print(json.dumps({
+    'ledger': [(local(t).removesuffix('-transition'), local(f), local(s), local(r), l, a) for t, f, s, r, l, a in rows],
+    'profiles': db.execute('SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest').fetchall(),
+    'event_guard': trigger('workflow_working_event_guard'),
+    'approval_fence': trigger('workflow_working_disabled_approval_guard'),
+    'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
+    'compatibility_receipts': db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_transition_receipts'").fetchone() is not None,
+}))
+"#;
+    let output = Command::new("python3")
+        .args(["-c", script])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "in-memory migration inspection: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+}
+
+fn compare_selectors(expected: &SelectorRows, actual: &SelectorRows) -> Result<(), String> {
+    for (name, expected) in expected {
+        let observed = actual.get(name);
+        if observed != Some(expected) {
+            return Err(format!(
+                "{name}: expected selector {expected}, observed {observed:?}"
+            ));
+        }
+    }
+    if let Some(name) = actual.keys().find(|name| !expected.contains_key(*name)) {
+        return Err(format!("unreviewed selector transition {name}"));
+    }
+    Ok(())
+}
+
+fn compare_ledger(mut expected: Vec<LedgerRow>, mut actual: Vec<LedgerRow>) -> Result<(), String> {
+    expected.sort();
+    actual.sort();
+    if expected == actual {
+        return Ok(());
+    }
+    // The vectors keep row multiplicity, so a duplicate shape also fails.
+    let first_difference = expected
+        .iter()
+        .zip(&actual)
+        .position(|(left, right)| left != right)
+        .unwrap_or(expected.len().min(actual.len()));
+    Err(format!(
+        "ledger mismatch at row {first_difference}: expected {:?}, observed {:?}",
+        expected.get(first_difference),
+        actual.get(first_difference),
+    ))
+}
+
+fn compact(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+fn assert_transport(row: &Row, source: &str, guard: &str) {
+    let expects_transport = matches!(
+        row.storage,
+        Storage::LedgerShape | Storage::CompatibilityReceipt
+    );
+    assert_eq!(row.transport.is_some(), expects_transport);
+    assert_eq!(
+        row.ledger.is_some(),
+        matches!(row.storage, Storage::LedgerShape | Storage::Fenced)
+    );
+    let Some(transport) = &row.transport else {
+        return;
+    };
+    let route: Vec<_> = transport
+        .path
+        .split('/')
+        .map(|part| match part {
+            "{attempt}" => "attempt".to_owned(),
+            part => format!(r#""{part}""#),
+        })
+        .collect();
+    let router_pattern = if route[0] == r#""working-builder-hold""# {
+        assert!(
+            source.contains(&format!("{}|", route[1]))
+                || source.contains(&format!("{}),", route[1]))
+        );
+        r#""tasks",id,"workflow","working-builder-hold",action@("#.to_owned()
+    } else {
+        format!(r#"["tasks",id,"workflow",{}"#, route.join(","))
+    };
+    assert!(
+        source.contains(&router_pattern),
+        "transport route missing: {}",
+        transport.path
+    );
+    match transport.kind.as_str() {
+        "signed-workflow-request" => {
+            assert_eq!(row.selector[4], "signed");
+            assert_eq!(transport.actor, "authenticated-principal");
+        }
+        "signed-project-admin-request" | "signed-replacement-builder-claim" => {
+            let (path, actor) = if transport.kind == "signed-project-admin-request" {
+                ("working-role-expiry", "system:staged-working-role-expiry")
+            } else {
+                ("leases", "system:staged-builder-expiry")
+            };
+            assert_eq!(row.selector[4], "automatic");
+            assert_eq!(transport.path, path);
+            assert_eq!(transport.actor, actor);
+            assert!(guard.contains(&format!("NEW.actor='{actor}'")));
+        }
+        other => panic!("unknown transport {other}"),
+    }
+}
+
+#[test]
+fn reviewed_working_transition_inventory() {
+    let inventory = Inventory::read();
+    let schema = migrated_schema();
+    for (name, source, digest, enabled) in [
+        (
+            "working",
+            WORKING,
+            &inventory.qualified_working_digest,
+            false,
+        ),
+        (
+            "approval-enabled",
+            ENABLED,
+            &inventory.unqualified_enabled_digest,
+            true,
+        ),
+    ] {
+        let package = Package::parse_turtle(source).unwrap();
+        let actual_digest: String = package
+            .digest()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(&actual_digest, digest, "{name} package identity");
+        let expected = inventory.expected_selectors(enabled);
+        compare_selectors(&expected, &selector_rows(&package)).unwrap();
+        let mut classifications = BTreeMap::new();
+        for id in expected.keys() {
+            *classifications
+                .entry(inventory.rows[id].storage)
+                .or_insert(0) += 1;
+        }
+        println!("{name} selector: {classifications:?}, digest {digest}");
+    }
+
+    compare_ledger(inventory.expected_ledger(), schema.ledger).unwrap();
+    assert_eq!(
+        schema.profiles,
+        [(inventory.qualified_working_digest.clone(), 0)]
+    );
+    assert!(schema.compatibility_receipts);
+    let guard = compact(&schema.event_guard);
+    assert!(guard.contains(&format!(
+        "ANDNEW.digest='{}'",
+        inventory.qualified_working_digest
+    )));
+    assert!(guard.contains("edge.roleISNEW.lease_role"));
+    assert!(guard.contains("pin.digest=NEW.digest"));
+
+    let fence = compact(&schema.approval_fence);
+    let router = compact(&fs::read_to_string(root().join("crates/domain/src/lib.rs")).unwrap());
+    for (id, row) in &inventory.rows {
+        assert_transport(row, &router, &guard);
+        if row.storage == Storage::Fenced {
+            assert!(fence.contains(&format!("WHENNEW.transition='{BUILD}{id}-transition'")));
+            assert!(fence.contains("RAISE(ABORT,"));
+        }
+    }
+    let technical_resume = &inventory.rows["technical-in-review-hold-resume-unconfirmed"];
+    let signed = technical_resume.signed_evidence.as_ref().unwrap();
+    assert_eq!(signed.commit, "bb046b06633969baedf38e8501c71309cab14376");
+    assert_eq!(signed.profile, "qualified-working");
+    assert!(root().join(&signed.fixture).is_file());
+    let resume_guard = compact(&schema.technical_resume_guard);
+    for required in [
+        "workflow_working_technical_expiries",
+        "expiry.sequence=NEW.sequence-1",
+        "expiry.artifact_event_id=NEW.artifact_event_id",
+        "controller.recipient=NEW.actor",
+        "controller.revoked_atISNULL",
+        "NEW.actorNOTIN(expiry.holder,expiry.ontology_actor,expiry.artifact_actor)",
+        "expiry.lease_generation=(SELECTMAX(generation)",
+        "expiry.ontology_sequence=(SELECTMAX(sequence)",
+    ] {
+        assert!(
+            resume_guard.contains(required),
+            "technical resume guard missing {required}"
+        );
+    }
+    let expiry = compact(
+        &fs::read_to_string(
+            root().join("crates/domain/src/workflow_role_preview/staged_working/expiry.rs"),
+        )
+        .unwrap(),
+    );
+    assert!(
+        expiry
+            .contains("self.require_preview_signed_body()?;self.require_project_administrator()?;")
+    );
+    for evidence in &inventory.signed_evidence {
+        assert!(
+            root().join(evidence).is_file(),
+            "signed evidence fixture absent: {evidence}"
+        );
+    }
+}
+
+#[test]
+fn cold_inventory_rejects_missing_selector_evidence() {
+    let inventory = Inventory::read();
+    let expected = inventory.expected_selectors(true);
+    let mutated = ENABLED.replacen("    w:requireEvidence w:phaseReview ;\n", "", 1);
+    assert_ne!(mutated, ENABLED);
+    let actual = selector_rows(&Package::parse_turtle(&mutated).unwrap());
+    let error = compare_selectors(&expected, &actual).unwrap_err();
+    assert!(error.contains("accept-phase"), "{error}");
+}
+
+#[test]
+fn cold_inventory_rejects_wrong_lease_role() {
+    let inventory = Inventory::read();
+    let mut actual = migrated_schema().ledger;
+    actual
+        .iter_mut()
+        .find(|row| row.0 == "claim-technical-review")
+        .unwrap()
+        .3 = Some("hold-controller".into());
+    let error = compare_ledger(inventory.expected_ledger(), actual).unwrap_err();
+    assert!(error.contains("claim-technical-review"), "{error}");
+}
+
+#[test]
+fn cold_inventory_rejects_extra_sql_rows() {
+    let inventory = Inventory::read();
+    let mut actual = migrated_schema().ledger;
+    actual.push((
+        "unreviewed-hop".into(),
+        "ready".into(),
+        "done".into(),
+        None,
+        "authority".into(),
+        "none".into(),
+    ));
+    let error = compare_ledger(inventory.expected_ledger(), actual).unwrap_err();
+    assert!(error.contains("unreviewed-hop"), "{error}");
+}

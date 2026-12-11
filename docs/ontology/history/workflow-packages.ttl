@@ -3743,7 +3743,9 @@ tx:history tx:includes tx:workflowStagedTechnicalHoldResumeChange .
 
 tx:workflowStagedTechnicalHoldResumeChange a tx:PullRequest ;
     tx:number 255 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:bb046b06633969baedf38e8501c71309cab14376 ;
+    tx:mergedAt "2026-12-11T19:14:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/255> ;
     rdfs:label "Recover expired technical review holds on the qualified staged profile" ;
     rdfs:comment "Schema 76 adds the technical-review resume adapter and storage guard for a qualified ungated working-role pin. It reconstructs the exact expired technical lease and prior ontology approval. An independent controller can move the same artifact and work revision back to technical-review-ready for a new lease. The CLI adds resume-technical and shares request construction with ontology resume. This change records both ontology updates and reconciles PR 253." ;
@@ -3753,11 +3755,10 @@ tx:workflowStagedTechnicalHoldResumeChange a tx:PullRequest ;
         tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:fa9bba2367a5d57e7984c72374ff79a84b41d94a,
-        commit:9d69e777b9e2ee3bbdfee258f81673b17aa8e746,
-        commit:aafdcbb57db41e0372efab826862aee40485048e,
+        commit:bb046b06633969baedf38e8501c71309cab14376,
         <https://github.com/Epiphytic/tixology/pull/255/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
+        <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/migrations/0076_workflow_working_technical_resume.sql>,
+        <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/qa/workflow_technical_hold_resume.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
         tx:workflowStagedWorkingProfileStorageChange ;
     tx:verification "Signed schema 75 runs reproduced an expired technical hold with no resume action on SQLite and local workerd. The local transcript has SHA-256 53bcb13fa0121e98ad945ed772f5020ef1f3ab2901d551320897df7df01dd8cc.",
@@ -3778,3 +3779,39 @@ tx:bindTechnicalResumeToExpiredReviewAndOntologyApproval a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0076_workflow_working_technical_resume.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> ;
     tx:recordedIn tx:workflowStagedTechnicalHoldResumeChange .
+
+tx:history tx:includes tx:workflowW2aColdTransitionCoverageChange .
+
+tx:workflowW2aColdTransitionCoverageChange a tx:PullRequest ;
+    tx:number 256 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/256> ;
+    rdfs:label "Check cold staged workflow transition coverage" ;
+    rdfs:comment "Add a deterministic inventory of package selectors, migrated SQL shapes, route declarations and signed fixture references for the staged working-role workflow. Keep an explicit distinction between these evidence sources. Record technical-review resume under the qualified profile and the exact schema 76 merge. This change updates both ontology graphs and reconciles PR 255." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLifecycleQualification,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:bb046b06633969baedf38e8501c71309cab14376,
+        commit:e4e6e96cd6098473a5ad7a34b0015eeb5789cb0e,
+        commit:f1b9ff1add8af41356780cfff1d7130e7939fc08,
+        <https://github.com/Epiphytic/tixology/pull/256/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/qa/workflow_technical_hold_resume.py> ;
+    tx:follows tx:workflowLifecycleSignedApprovalSplitFixtureChange,
+        tx:workflowStagedTechnicalHoldResumeChange ;
+    tx:verification "The four cold inventory tests passed. Three mutation tests detect removed required package evidence, an incorrect SQL lease role and an extra SQL row. The existing workflow inventory test passed.",
+        "At schema 76, the disabled package inventory counts 50 declarations, including 29 ledger shapes, one fenced transition, 18 absent SQL shapes and two compatibility receipt transitions. The unqualified enabled fixture counts 49 declarations, including 28 ledger shapes, one fenced transition, 18 absent SQL shapes and two compatibility receipt transitions. Signed technical resume evidence applies to the qualified profile only." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/qa/workflow_technical_hold_resume.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:keepWorkflowShapeAndSignedExecutionEvidenceSeparate a tx:Decision ;
+    rdfs:label "Preserve host execution evidence alongside workflow shape coverage" ;
+    rdfs:comment "Compare package selectors to a fixed manifest and SQL ledger shapes independently. Preserve the known distinctions between fenced edges, missing shapes and compatibility receipts. Record observed signed execution with the exact fixture, profile and revision. Static coverage supports drift detection and the signed host fixtures verify runtime behavior." ;
+    tx:affects tx:workflowLifecycleQualification,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs> ;
+    tx:recordedIn tx:workflowW2aColdTransitionCoverageChange .

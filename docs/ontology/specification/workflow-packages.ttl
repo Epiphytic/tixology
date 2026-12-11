@@ -442,7 +442,8 @@ tx:workflowLifecycleQualification a tx:Capability ;
         "The typed evaluator compares the event revision with the current revision. A lease becomes active at its issue time and becomes inactive at its expiration time. For an active lease, the event must supply the same nonempty lease generation. An event must omit the lease generation when there is no active lease. A generation mismatch prevents transition selection.",
         "The versioned Turtle qualification fixture starts at design-scoped and ends at done. It has separate states for builder claim, start, and commit. It keeps ontology review and technical review as separate signed steps. The integration path uses ready-to-push, integrating and closeout-ready. The fixture has zero tix approval gates.",
         "The workflow-role-preview feature adds the freshEvent guard. A transition can require this guard to be true. The validator rejects a requirement for this guard to be false even if no requirement for it to be true is present. The evaluator that accepts only Boolean facts cannot set this guard.",
-        "The signed schema 67 fixtures qualify staged terminal closeout after phase intake on local SQLite and workerd. The signed schema 71 fixtures check staged approval independence on fresh hosts and after upgrade from schema 70. Schema 71 denies a successor claim after ordinary integration lease expiry. Signed SQLite and local workerd tests check the schema 72 successor on fresh hosts and after upgrade from schema 71. The local tests also check the race with explicit expiry. Signed schema 73 tests exercise recovery of the resulting explicit hold on fresh hosts and after upgrade from schema 72. Full W2a acceptance still requires complete signed runs for both intake paths and crash and retry tests at every role boundary." ;
+        "The signed schema 67 fixtures qualify staged terminal closeout after phase intake on local SQLite and workerd. The signed schema 71 fixtures check staged approval independence on fresh hosts and after upgrade from schema 70. Schema 71 denies a successor claim after ordinary integration lease expiry. Signed SQLite and local workerd tests check the schema 72 successor on fresh hosts and after upgrade from schema 71. The local tests also check the race with explicit expiry. Signed schema 73 tests exercise recovery of the resulting explicit hold on fresh hosts and after upgrade from schema 72. Full W2a acceptance still requires complete signed runs for both intake paths and crash and retry tests at every role boundary.",
+        "The cold working-transition inventory compares declared package semantics and SQLite migration shapes with an explicit reviewed manifest. It links signed route evidence from the corresponding host fixtures." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowBoundaryFixtureDeclarations,
         tx:workflowLifecycleClaimPreviewConformanceChange,
@@ -457,6 +458,7 @@ tx:workflowLifecycleQualification a tx:Capability ;
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
+        tx:workflowW2aColdTransitionCoverage,
         tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
@@ -467,6 +469,21 @@ tx:workflowLifecycleQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_conformance.rs> .
+
+tx:workflowW2aColdTransitionCoverage a tx:Capability ;
+    rdfs:label "Inventory staged working transitions from both package profiles and schema 76" ;
+    rdfs:comment "The offline QA test compares the validated Turtle packages against a deterministic manifest keyed by transition. It checks package digests and each transition's states, role, event kind, guard sets, evidence and adapter operation. It applies the registered migration sequence to an in-memory SQLite database and compares ordered working-role ledger rows, including the historical integrating-to-integrating successor row.",
+        "At schema 76, the qualified disabled-approval package declares 50 transitions. The test identifies 29 working-role ledger shapes, one fenced edge, 18 without a working-role SQL shape and two compatibility receipt transitions. The separate unqualified approval-enabled fixture declares 49 transitions with 28 corresponding ledger shapes, one fenced edge, 18 absent shapes and two compatibility receipt transitions. The schema checks the single admitted working storage profile with task approval disabled.",
+        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The enabled package requires separate signed qualification." ;
+    rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowStagedTechnicalHoldResume,
+        tx:workflowStagedWorkingProfileStorage,
+        tx:workflowW2aColdTransitionCoverageChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json> ;
+    tx:partOf tx:workflowLifecycleQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> .
 
 tx:workflowPhaseIntake a tx:Capability ;
     rdfs:label "Preproduction signed phase dependency review" ;
