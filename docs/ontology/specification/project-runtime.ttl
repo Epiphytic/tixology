@@ -60,6 +60,7 @@ tx:migrations a tx:Capability ;
         "Version 74 adds an insert guard for the disabled staged working-role technical approval gate. The upgrade preserves the transition and lease views and previously stored events and receipts.",
         "Version 75 binds working-role lease digests to a sealed profile table and to staged admission. It transactionally restores every existing lease row and its original rowid before recreating the original lease triggers.",
         "Version 76 registers the staged technical-review resume transition. Its expiry view binds the technical claim to the original artifact and preceding ontology approval. A storage guard checks the current expiry, artifact, ontology approval and scoped hold controller.",
+        "Version 77 records immutable explicit ontology-review hold witnesses and projects lease retirement through the review-hold events. Older ontology and technical expiry receipts retain their signed representation.",
         "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. Initial delivery storage requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. In a fixture build, rdf_mirror_retry_fixture.sql adds retry storage when the database has delivery storage. It also applies to an existing M2 fixture database and preserves its checkpoints and queue. Both fixture SQL files leave the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
@@ -84,6 +85,7 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedApprovalAttemptStorageChange,
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedIntegrationReconciliation,

@@ -504,9 +504,10 @@ tx:workflowLifecycleQualification a tx:Capability ;
 tx:workflowW2aColdTransitionCoverage a tx:Capability ;
     rdfs:label "Inventory staged working transitions from both package profiles and schema 76" ;
     rdfs:comment "The offline QA test compares the validated Turtle packages against a deterministic manifest keyed by transition. It checks package digests and each transition's states, role, event kind, guard sets, evidence and adapter operation. It applies the registered migration sequence to an in-memory SQLite database and compares ordered working-role ledger rows, including the historical integrating-to-integrating successor row.",
-        "At schema 76, the qualified disabled-approval package declares 50 transitions. The test identifies 29 working-role ledger shapes, one fenced edge, 18 without a working-role SQL shape and two compatibility receipt transitions. The separate unqualified approval-enabled fixture declares 49 transitions with 28 corresponding ledger shapes, one fenced edge, 18 absent shapes and two compatibility receipt transitions. The schema checks the single admitted working storage profile with task approval disabled.",
-        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The enabled package requires separate signed qualification." ;
+        "At schema 76, the qualified disabled-approval package declares 50 transitions. The test identifies 29 working-role ledger shapes, one fenced edge, 18 without a working-role SQL shape and two compatibility receipt transitions. The separate unqualified approval-enabled fixture declares 49 transitions with 28 corresponding ledger shapes, one fenced edge, 18 absent shapes and two compatibility receipt transitions. Schema 77 adds five explicit ontology-review hold ledger shapes. The disabled inventory then has 34 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. The unqualified enabled inventory has 33 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. The schema checks the single registered working storage profile with task approval disabled.",
+        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The explicit ontology hold rows link the signed schema 77 fixture. The enabled package requires separate signed qualification." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedWorkingProfileStorage,
         tx:workflowW2aColdTransitionCoverageChange ;
@@ -514,6 +515,7 @@ tx:workflowW2aColdTransitionCoverage a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json> ;
     tx:partOf tx:workflowLifecycleQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> .
 
 tx:workflowPhaseIntake a tx:Capability ;
@@ -1350,6 +1352,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "Schema 73 can resume an explicit integration expiry hold after the approving maintainer signs fresh provider evidence and an independent hold controller records consent. A successor keeps the original review and approval and must use a new lease.",
         "At schema 74 the working-role ledger enforces the disabled approval policy at insert. The qualified pin still uses the same package digest, technical review transition to ready-to-push and receipt replay.",
         "Schema 76 lets an eligible hold controller recover an expired technical review for the same qualified pin. The resume preserves the artifact and its prior ontology approval and opens technical-review-ready for a new lease generation.",
+        "Schema 77 adds explicit ontology-review hold, acknowledgement, force, expiry and resume for the same qualified pin. The hold controller and current reviewer use stage-specific signed actions. A new ontology review requires a fresh lease for the same artifact.",
         "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
@@ -1363,6 +1366,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTechnicalHoldResume,
         tx:workflowStagedTerminalCloseout,
@@ -1508,6 +1512,25 @@ tx:workflowStagedOntologyHoldResume a tx:Capability ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0fd742b5763bff59db65cd42de5d3c2db4dc4a04/qa/workflow_staged_working_roles.py>,
         <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/qa/workflow_staged_builder_hold.py> .
+
+tx:workflowStagedExplicitOntologyHold a tx:Capability ;
+    rdfs:label "Request, settle and resume an explicit staged ontology-review hold" ;
+    rdfs:comment "The qualified 0.5.0-preview working-role pin supports an explicit ontology-review hold at schema 77. Signed workflow status exposes eligible actions at POST /tasks/{id}/workflow/working-review-hold/ontology/{action}, with the exact expected sequence, grant, lease generation, lease event and artifact event. Hold, resolution and checkpoint events are included when applicable. A designated independent controller can request, expire, force or resume a hold. Acknowledgement requires the scoped grant of the current ontology reviewer.",
+        "Request moves the pin to ontology-in-review-hold-requested and leaves the exact review lease active until settlement or expiration. Acknowledgement validates bounded checkpoint notes and their SHA-256, fences the active generation and confirms the hold. The controller may force an active lease with bounded reason evidence or settle its expiry once the lease is inactive. Force and expiry select the unconfirmed hold state. Those settlements carry the last verified checkpoint for the same artifact and work revision when one exists.",
+        "Resume binds the exact hold and resolution and returns the same artifact to ontology-ready. The next eligible reviewer claim uses a fresh generation and request key. A review using the retired generation returns HTTP 409. Exact authorized retries recover their byte-identical receipts after restart. A changed request under the same key returns HTTP 409. A revoked grant prevents replay.",
+        "Signed SQLite and local workerd fixtures cover acknowledgement, expiry, force, a second hold that carries the original checkpoint, and schema 76 to 77 migration. The upgrade preserves historical automatic ontology and technical recovery receipts. Signed explicit technical hold requests still return HTTP 404." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedExplicitOntologyHoldChange,
+        tx:workflowStagedOntologyHoldResume,
+        tx:workflowStagedTechnicalHoldResume,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/review_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> .
 
 tx:workflowStagedTechnicalHoldResume a tx:Capability ;
     rdfs:label "Resume an unconfirmed staged technical review" ;

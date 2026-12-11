@@ -3890,3 +3890,41 @@ tx:allowModeledReworkFromHeldIntegrationAfterAChangedHead a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_held_head_successor.rs> ;
     tx:recordedIn tx:workflowHeldHeadSuccessorFixtureChange .
+
+tx:history tx:includes tx:workflowStagedExplicitOntologyHoldChange .
+
+tx:workflowStagedExplicitOntologyHoldChange a tx:Change ;
+    rdfs:label "Support explicit staged ontology-review holds" ;
+    rdfs:comment "Schema 77 adds the explicit ontology-review hold routes and immutable hold evidence for the qualified ungated working profile. The ledger retires the exact review generation and preserves the last verified checkpoint across repeated holds. New review follows a freshly claimed generation. This change also updates the cold inventory, updates both ontology graphs and reconciles PR 257." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedExplicitOntologyHold,
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:559f4ebfa260614fd120017580d0024f6ad21d03,
+        commit:1e609332eacd41263dff991976d6e0162173301b,
+        commit:8412a861cf7ec3254c895d5c17f2d7b4c70095dd,
+        commit:3fc763a1420b04d210a46f2bb2f67afc9be104e1,
+        commit:5d44caa509d52e38865c7a2aa04e062b47406211,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+    tx:follows tx:workflowStagedOntologyHoldResumeChange,
+        tx:workflowStagedTechnicalHoldResumeChange,
+        tx:workflowW2aColdTransitionCoverageChange ;
+    tx:verification "The signed local SQLite and workerd matrix passed ten cases: acknowledgement, expiry, force, repeat checkpoint and a persisted 76-to-77 upgrade on each host. Single holds replayed five original signed replies and the repeat case replayed nine on each host. Revoked replay was refused after restart. Each upgrade preserved five pre-upgrade automatic review receipts byte for byte. The transcript has SHA-256 a5a9428ad6f320f13960fc50eefe58c328ca80d2fa5c0b71cf3fc2969ab9fd67.",
+        "Both local hosts returned HTTP 404 for a signed explicit technical hold request with unchanged durable rows. The transcript has SHA-256 cb172ddcffb67460f1d29912553310f666d8459a94ec8cbe5854b86c47b7f018.",
+        "The 22 SQL tests and four cold inventory tests passed. The migration adds five previously absent ontology-review hold ledger shapes and links explicit hold actions to their qualified-profile signed fixture." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindExplicitOntologyHoldToReviewLeaseAndCheckpoint a tx:Decision ;
+    rdfs:label "Bind an explicit ontology hold to its reviewer lease and checkpoint" ;
+    rdfs:comment "Keep the live review lease during the request stage. Authorize settlement using its exact reviewer or an independently designated controller. Derive retirement from the accepted hold event and preserve the last verified checkpoint by artifact and work revision. Require a separate new reviewer claim after resume and retain the original replay records." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedExplicitOntologyHold ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/review_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+    tx:recordedIn tx:workflowStagedExplicitOntologyHoldChange .
