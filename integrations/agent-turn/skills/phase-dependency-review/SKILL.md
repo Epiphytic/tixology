@@ -15,6 +15,12 @@ For the current CLI, export the readable graph with `printf '%s' '{"mode":"fores
 
 While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tix by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported tix and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
 
+## Read a pinned workflow
+
+Use `tix workflow status TASK` from the enrolled worktree to read the task’s pinned digest, current state, and `steps` with their role, evidence, and availability. An unavailable step or a missing-adapter message is a reason to give the coordinator the status and transition before taking another action.
+
+The reviewed predetermined-tree and suggestion-pool sources in `crates/workflow/packages` provide examples for authors. Give a changed contract a new version and run `tix workflow validate FILE` on the local Turtle source. Record the returned digest with the review evidence. Validation uses the local file. Project admission and authority require their own signed operations.
+
 ## Enroll phased builders
 
 Use a shared project pool by default for ordinary build tix. From the configured repository operator checkout, run the installed plugin's `scripts/phased-worker.sh OPERATION IDENTITY_FILE` for each slot. Use a unique stable operation per slot and a separate absolute pointer path in private state. Retry the same operation and path after an interrupted setup. The worker gets read, claim and suggest on the project's task tree and read and suggest on its specification tree. The five grants are non-delegable. Select the pointer with `TIXOLOGY_IDENTITY_FILE` in the slot launcher and run the signed preflight. Use a fresh host session per claimed tix. Keep existing claims on their current signer until closeout.
