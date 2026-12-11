@@ -109,7 +109,8 @@ class SignedStagedFollowUpApproval(unittest.TestCase):
                                 continue
                             self.assert_legacy_control(send, state)
                             self.assert_competing_reviews(send)
-                            rollback = self.prepare(send, "managed", "rollback")
+                            self.assert_split_grants_and_occupied_child(send, state)
+                            rollback = [self.prepare(send, parent, "rollback") for parent in ("managed", "standalone")]
                         self.assert_storage_fences(state)
                         self.assert_restart_and_rollback(open_host, client, state, replays, rollback)
                         if host == "native":
@@ -173,7 +174,8 @@ class SignedStagedFollowUpApproval(unittest.TestCase):
             ("follow-up-proposer", PROPOSER, ["read", "suggest"]),
             (REVIEWER_GRANT, REVIEWER, ["read", "approve"]),
             ("follow-up-alternative", REVIEWER, ["read", "approve"]),
-            ("follow-up-competing", TECHNICAL, ["read", "approve"]),
+            ("follow-up-competing-read", TECHNICAL, ["read"]),
+            ("follow-up-competing", TECHNICAL, ["write"]),
         ):
             send("POST", PROJECT + "/grants", {
                 "id": grant, "parent_id": "root-task", "recipient": recipient,
@@ -316,6 +318,25 @@ class SignedStagedFollowUpApproval(unittest.TestCase):
         self.assertEqual(winner["proposal_id"], proposal["id"])
         self.assertEqual(send("GET", proposal_route)["reviewer"], winner["reviewer"])
 
+    def assert_split_grants_and_occupied_child(self, send, state):
+        _, _, _, route, body = self.prepare(send, "managed", "split-grants")
+        receipt = send("POST", route, {**body, "review_grant_id": "follow-up-competing"}, actor=5)
+        self.assertEqual(receipt["reviewer"], TECHNICAL)
+        self.assertEqual(receipt["grant_id"], "follow-up-competing")
+        self.assertEqual(receipt["authority_lineage"][0], {
+            "id": "follow-up-competing", "parent_id": "root-task",
+            "issuer": OPERATOR, "recipient": TECHNICAL,
+        })
+
+        task_id, pending, proposal_route, route, body = self.prepare(send, "managed", "occupied")
+        send("POST", PROJECT + "/nodes", {
+            "id": task_id, "title": "Existing child", "path": f"/task/managed/{task_id}/",
+        }, expected=201)
+        before = project_snapshot(state)
+        send("POST", route, body, actor=2, expected=409)
+        self.assertEqual(send("GET", proposal_route, actor=2), pending)
+        self.assertEqual(project_snapshot(state), before)
+
     def assert_storage_fences(self, state):
         with closing(sqlite3.connect(project_db(state))) as db:
             db.execute("PRAGMA foreign_keys=ON")
@@ -332,7 +353,6 @@ class SignedStagedFollowUpApproval(unittest.TestCase):
             db.rollback()
 
     def assert_restart_and_rollback(self, open_host, client, state, replays, rollback):
-        _, proposal, proposal_route, route, body = rollback
         with closing(sqlite3.connect(project_db(state))) as db:
             db.execute(f"""CREATE TRIGGER qa_rollback_staged_follow_up
                 BEFORE INSERT ON {RECEIPTS} BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END""")
@@ -341,22 +361,25 @@ class SignedStagedFollowUpApproval(unittest.TestCase):
             send = client(origin)
             for previous_route, previous_body, receipt in replays:
                 self.assertEqual(send("POST", previous_route, previous_body, actor=2, raw=True), receipt)
-            before = project_snapshot(state)
-            send("POST", route, body, actor=2, expected=500)
-            self.assertEqual(send("GET", proposal_route, actor=2), proposal)
-            self.assertEqual(project_snapshot(state), before)
+            for _, proposal, proposal_route, route, body in rollback:
+                before = project_snapshot(state)
+                send("POST", route, body, actor=2, expected=500)
+                self.assertEqual(send("GET", proposal_route, actor=2), proposal)
+                self.assertEqual(project_snapshot(state), before)
         with closing(sqlite3.connect(project_db(state))) as db:
             db.execute("DROP TRIGGER qa_rollback_staged_follow_up")
             db.commit()
         with open_host() as origin:
             send = client(origin)
-            receipt = send("POST", route, body, actor=2, raw=True)
-            self.assertEqual(send("POST", route, body, actor=2, raw=True), receipt)
+            for _, _, _, route, body in rollback:
+                receipt = send("POST", route, body, actor=2, raw=True)
+                self.assertEqual(send("POST", route, body, actor=2, raw=True), receipt)
             send("POST", PROJECT + f"/grants/{REVIEWER_GRANT}/revoke", {})
-            before = project_snapshot(state)
-            send("POST", route, body, actor=2, expected=403)
-            self.assertEqual(project_snapshot(state), before)
-            self.assertEqual(send("GET", proposal_route, actor=2)["outcome"], "approved")
+            for _, _, proposal_route, route, body in rollback:
+                before = project_snapshot(state)
+                send("POST", route, body, actor=2, expected=403)
+                self.assertEqual(project_snapshot(state), before)
+                self.assertEqual(send("GET", proposal_route, actor=2)["outcome"], "approved")
 
 
 if __name__ == "__main__":
