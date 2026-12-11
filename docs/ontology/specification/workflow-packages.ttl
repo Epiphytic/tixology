@@ -1710,7 +1710,8 @@ tx:workflowStagedWorkingProfileStorage a tx:Capability ;
         "The signed local fixture opens schema 74 projects through the normal schema 75 migration entry points and checks lease identities, dependent rows, signed views and byte-exact receipt replay. The signed refusal and disabled-approval fixtures verify the gated action's refusal on fresh and upgraded projects." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowStagedDisabledApprovalFence,
-        tx:workflowStagedWorkingProfileStorageChange ;
+        tx:workflowStagedWorkingProfileStorageChange,
+        tx:workflowStagedWorkingProfileIntakeStorage ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
@@ -1725,7 +1726,8 @@ tx:workflowStagedProfileDispatch a tx:Capability ;
         "Earlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The registry has no staged adapter for the newer suggestion and approval fixtures. The sealed SQL working registry and its existing migration rules continue to enforce the disabled approval policy and the exact pin." ;
     rdfs:seeAlso tx:workflowStagedProfileDispatchChange,
         tx:workflowStagedWorkingProfileStorage,
-        tx:workflowStagedWorkingRolesPreview ;
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowStagedWorkingProfileIntakeStorage ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_events.rs>,
@@ -1735,3 +1737,16 @@ tx:workflowStagedProfileDispatch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/qa/test_staged_profile_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_replay.py>,
         <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_schema.py> .
+
+tx:workflowStagedWorkingProfileIntakeStorage a tx:Capability ;
+    rdfs:label "Store the sealed intake of the existing working profile" ;
+    rdfs:comment "Schema 80 adds one working-profile intake row. It binds digest e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91 to initial state design-scoped, transition accept-phase-transition and ordinal 1. The state and transition are the exact reviewed-build IRIs. The row references the existing sealed working profile, and storage triggers deny inserts, updates and deletes.",
+        "Fresh and upgraded hosts have the same declaration. The SQL intake descriptor supports consistency checks against Rust. Existing admission, dispatch and qualification continue to use their established predicates. Applying the additive migration preserves the existing schema definitions, workflow evidence and signed receipt replay." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingProfileIntakeStorageChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql> ;
+    tx:partOf tx:workflowStagedWorkingProfileStorage ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/qa/workflow_working_profile_intakes.py> .
