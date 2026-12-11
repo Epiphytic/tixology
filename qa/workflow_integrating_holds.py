@@ -79,8 +79,8 @@ def durable_digest(state, task):
     return sha256(repr(rows).encode()).hexdigest()
 
 
-def active_integration(send, state, *, lease_seconds=60, package=None):
-    case = prepare(send, package=package)
+def active_integration(send, state, *, lease_seconds=60, package=None, intake_setup=None):
+    case = prepare(send, package=package, intake_setup=intake_setup)
     task, workflow, *_ = case
     hold_designation(send, task, CONTROLLER_GRANT, CONTROLLER)
     if package:
@@ -171,10 +171,11 @@ def provider_request(integration, scope, *, kind, grant=None):
     }
 
 
-def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, check_applied, package=None):
+def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, check_applied,
+                    package=None, intake_setup=None):
     with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
-        task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False, package=package)
+        task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False, package=package, intake_setup=intake_setup)
         with closing(sqlite3.connect(project_db(state))) as db:
             recorded_schema = schema_version(db)
         scope = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
@@ -270,11 +271,12 @@ def close_recovered_integration(send, state, task, workflow, digest, merged, res
     return route, closeout, raw, durable_digest(state, task)
 
 
-def explicit_case(host, options, state, signer, package, *, outcome, kind, schema=None, through_rework=False):
+def explicit_case(host, options, state, signer, package, *, outcome, kind, schema=None, through_rework=False,
+                  intake_setup=None):
     with host(state, **options) as origin:
         send = request(origin, signer)
         task, workflow, integration, body = active_integration(
-            send, state, lease_seconds=12 if outcome == "expire" else 60, package=package,
+            send, state, lease_seconds=12 if outcome == "expire" else 60, package=package, intake_setup=intake_setup,
         )
         assert body["workflow_digest"] == package.digest
         if schema is not None:

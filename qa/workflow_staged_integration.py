@@ -54,20 +54,26 @@ def step(send, workflow, transition, actor):
                 if row["transition"] == BUILD + transition + "-transition")
 
 
-def prepare(send, *, package=None):
-    if package is None:
+def prepare(send, *, package=None, intake_setup=None):
+    if package is None and intake_setup is None:
         state, _ = builder_to_independent_dispatch(send, reviews=True)
         assert state == BUILD + "ready-to-push"
+        task = "working-role-admission-candidate"
+        workflow = PROJECT + "/tasks/" + task + "/workflow"
     else:
-        route, review = builder_to_independent_dispatch(send, reviews=True, pause_technical=True, package=package)
+        options = {"package": package} if package is not None else {}
+        route, review = builder_to_independent_dispatch(
+            send, reviews=True, pause_technical=True, intake_setup=intake_setup, **options,
+        )
         reviewed = send("POST", route, review, actor=5)
         assert reviewed["to_state"] == BUILD + "ready-to-push"
-    task = "working-role-admission-candidate"
-    workflow = PROJECT + "/tasks/" + task + "/workflow"
+        workflow = route.removesuffix("/attempts/1/reviews")
+        task = workflow.split("/")[-2]
     view = send("GET", workflow)
     assert view["workflow"]["state"] == BUILD + "ready-to-push"
     events = {row["transition"]: row["event_id"] for row in view["receipts"]}
-    return task, workflow, view, events, send("GET", WORKFLOW)
+    legacy = send("GET", WORKFLOW) if intake_setup is None else None
+    return task, workflow, view, events, legacy
 
 
 def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=DIGEST):
