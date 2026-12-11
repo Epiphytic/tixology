@@ -70,6 +70,7 @@ class StagedSuggestionIntake(unittest.TestCase):
                 environment.update({
                     key: qualification[field] for field, key in BINDING_ENV.items()
                 })
+                environment["TIXOLOGY_LIFECYCLE_WORKING_ROLES"] = "1"
             with patch.dict(os.environ, environment, clear=True):
                 signer = build_signer()
                 for host in ("native", "worker"):
@@ -134,8 +135,10 @@ class StagedSuggestionIntake(unittest.TestCase):
 
         def refuse(method, route, body, status, message=None):
             result = send(method, route, body, expected=status)
-            if message is not None:
+            if message == "unknown field `staged_qualification`":
                 self.assertIn(message, result["error"])
+            elif message is not None:
+                self.assertEqual(result, {"error": message})
             self.assertEqual(readback(), before)
             self.assertEqual(project_snapshot(state), durable)
 
@@ -164,7 +167,10 @@ class StagedSuggestionIntake(unittest.TestCase):
             refuse("POST", TASK + "/accept", {
                 "workflow_digest": digest, "enrollment_issuer": OPERATOR,
             }, 400, UNKNOWN_DIGEST)
-        refuse("POST", TASK + "/claim", {"lease_seconds": 30}, 409)
+        refuse(
+            "POST", TASK + "/claim", {"lease_seconds": 30}, 409,
+            "task is not available to claim",
+        )
 
         if preview:
             send("POST", TASK + "/accept", {"workflow_digest": SUGGESTION})
