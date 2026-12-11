@@ -3698,3 +3698,42 @@ tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py> ;
     tx:workItem "workflow-handoffs-2a" .
+
+tx:history tx:includes tx:workflowStagedWorkingProfileStorageChange .
+
+tx:workflowStagedWorkingProfileStorageChange a tx:PullRequest ;
+    tx:number 254 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/254> ;
+    rdfs:label "Bind working-role leases to a sealed profile without changing the staged policy" ;
+    rdfs:comment "Schema 75 uses a profile foreign key for working-role leases and retains the staged-admission key. Seed only the qualified ungated digest and seal the profile registry. Rebuild the lease table transactionally, preserve rowids and dependent references, and restore the six existing lease triggers in order. This change also updates both repository ontology graphs." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedWorkingProfileStorage,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:8a4a21f143ea2649f66a4dd71727ac4c2fab08bd,
+        commit:f80626976597c88d3f775c1863b58e8ece2cd299,
+        commit:eefda8a447254af17fb978e07fdb0263b13b2dce,
+        <https://github.com/Epiphytic/tixology/pull/254/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
+    tx:follows tx:workflowLifecycleSignedApprovalSplitFixtureChange,
+        tx:workflowStagedDisabledApprovalFenceChange ;
+    tx:verification "The final SQL suites passed 22 tests. The signed migration fixture exercised fresh schema 75 and six persisted schema 74 cases through each host's normal migration path. SQLite and local workerd each preserved 16 lease rowids, all seven dependent row types, signed ledger status and 13 original receipt bodies.",
+        "Both hosts rejected an omitted lease and a shifted rowid during restore. A deliberately late failure through each production migration entry point preserved schema 74 and its active evidence. Removing the fixture fault allowed migration to succeed. The checks compared original lease trigger SQL and order, database integrity and foreign keys.",
+        "Both hosts passed fresh and persisted disabled gate checks. The signed admission control refused the enabled candidate and preserved its absent pin and receipt. The exact ungated profile kept signed technical approval, lease retirement and byte-identical replay." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_profiles_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:restoreStagedWorkingLeaseIdentitiesWhenAddingProfiles a tx:Decision ;
+    rdfs:label "Restore original lease rows before recreating the lease triggers" ;
+    rdfs:comment "Keep the original lease table name to preserve the dependent foreign keys. Defer foreign-key checks inside the migration transaction and explicitly restore rowids and columns to avoid the bulk-copy path. Compare both row sets before discarding the migration copy. Recreate the lease triggers after the restore so migration cannot emit new integration claim witnesses for existing rows." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedWorkingProfileStorage,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
+    tx:recordedIn tx:workflowStagedWorkingProfileStorageChange .

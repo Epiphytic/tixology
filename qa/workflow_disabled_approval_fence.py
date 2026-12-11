@@ -225,24 +225,24 @@ def fresh(open_host, probe, state, signer, version):
     return observation
 
 
-def upgrade(open_base, open_current, probe, state, signer, *, completed):
+def upgrade(open_base, open_current, probe, state, signer, *, completed, base_version, current_version):
     with open_base(state) as origin:
         send = request(origin, signer)
         route, body = builder_to_independent_dispatch(send, reviews=True, pause_technical=True)
-        receipt = approve(send, state, 73, route, body) if completed else None
+        receipt = approve(send, state, base_version, route, body) if completed else None
         signed_before = signed_snapshot(send)
-        stored = snapshot(state, 73)
+        stored = snapshot(state, base_version)
     with open_current(state) as origin:
         send = request(origin, signer)
         assert signed_snapshot(send) == signed_before
-        assert snapshot(state, 74) == stored
+        assert snapshot(state, current_version) == stored
         if completed:
             assert send("POST", route, body, actor=5, raw=True) == receipt
             assert signed_snapshot(send) == signed_before
-            assert snapshot(state, 74) == stored
+            assert snapshot(state, current_version) == stored
             return "unchanged receipt and rows"
-        observation = test_fence(send, probe, state, origin, 74, route, body)
-        approve(send, state, 74, route, body)
+        observation = test_fence(send, probe, state, origin, current_version, route, body)
+        approve(send, state, current_version, route, body)
         return observation
 
 
@@ -252,12 +252,12 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--predecessor-native-bin", type=Path)
     parser.add_argument("--predecessor-worker-config", type=Path)
-    parser.add_argument("--schema", type=int, choices=(73, 74), default=74)
+    parser.add_argument("--schema", type=int, choices=(73, 74, 75), default=74)
     args = parser.parse_args()
     if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
         parser.error("supply both predecessor builds")
-    if args.predecessor_native_bin and args.schema != 74:
-        parser.error("upgrade requires schema 74 builds")
+    if args.predecessor_native_bin and args.schema == 73:
+        parser.error("upgrade requires schema 74 or 75 builds")
     observations = {}
     with TemporaryDirectory(prefix="disabled-approval-fence-") as temp:
         root = Path(temp)
@@ -287,12 +287,13 @@ def main():
                 def open_base(state):
                     return host(state, **{key: predecessor.resolve()})
 
-                name = f"{label} persisted 73 -> 74"
+                base_version = args.schema - 1
+                name = f"{label} persisted {base_version} -> {args.schema}"
                 start = monotonic()
                 observations[name] = upgrade(open_base, open_current, probe, root / f"{label}-held",
-                                             args.signer, completed=False)
+                                             args.signer, completed=False, base_version=base_version, current_version=args.schema)
                 replay = upgrade(open_base, open_current, probe, root / f"{label}-approved",
-                                 args.signer, completed=True)
+                                 args.signer, completed=True, base_version=base_version, current_version=args.schema)
                 print(f"{name}: storage {observations[name]}; {replay} "
                       f"({monotonic() - start:.2f}s)", flush=True)
     failures = {name: result for name, result in observations.items()

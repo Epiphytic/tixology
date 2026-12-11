@@ -1310,6 +1310,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedBuilderRoleLedger,
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedIntegratorHoldRecovery,
@@ -1545,3 +1546,19 @@ tx:workflowStagedDisabledApprovalFence a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py> .
+
+tx:workflowStagedWorkingProfileStorage a tx:Capability ;
+    rdfs:label "Bind staged working-role leases to a sealed storage profile" ;
+    rdfs:comment "Schema 75 seeds the working profile table with the already-qualified predetermined-tree 0.5.0-preview digest and disabled task approval. Working-role lease inserts require both the profile foreign key and the existing staged-admission foreign key. Storage triggers reject inserts, replacements, updates and deletes on the profile registry. The separate approval-enabled fixture requires its own signed admission and runtime qualification.",
+        "Both hosts rebuild the working-role lease table inside the schema migration transaction and retain its original name. The copy uses explicit columns and preserves rowids and field values. A bidirectional comparison and row count check run before the staging copy is discarded. The migration recreates the six lease triggers in their original order. A failed migration restores the previous schema and evidence.",
+        "The signed local fixture opens schema 74 projects through the normal schema 75 migration entry points and checks lease identities, dependent rows, signed views and byte-exact receipt replay. The signed refusal and disabled-approval fixtures verify the gated action's refusal on fresh and upgraded projects." ;
+    rdfs:seeAlso tx:migrations,
+        tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedWorkingProfileStorageChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_profiles_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> .
