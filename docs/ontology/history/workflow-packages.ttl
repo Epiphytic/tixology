@@ -4100,7 +4100,9 @@ tx:history tx:includes tx:workflowStagedProfileDispatchChange .
 
 tx:workflowStagedProfileDispatchChange a tx:PullRequest ;
     tx:number 264 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4ce159bbe14ad7e50ef4924993e503d631bad7e6 ;
+    tx:mergedAt "2026-12-11T20:35:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/264> ;
     rdfs:label "Centralize dispatch for the existing staged workflow profiles" ;
     rdfs:comment "Use the closed phase, builder-claim and working profile identities for admission checks, task pin handling, signed dispatch and readback. Bind working authority lookup to the exact profile intake and preserve the existing scope, qualification and SQL fences. Record the paired graph update and the merge of PR 263." ;
@@ -4109,6 +4111,7 @@ tx:workflowStagedProfileDispatchChange a tx:PullRequest ;
         tx:workflowStagedProfileDispatch,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:080dcbc9126cd169d037fad4b01d7f05628c55de,
+        commit:4ce159bbe14ad7e50ef4924993e503d631bad7e6,
         commit:340c04e69fcb0b68a48e2a73efe0817dc3c2a429,
         commit:ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b,
         <https://github.com/Epiphytic/tixology/pull/264/files>,
@@ -4135,3 +4138,39 @@ tx:bindDispatchToClosedStagedWorkflowProfiles a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_schema.py> ;
     tx:recordedIn tx:workflowStagedProfileDispatchChange .
+
+tx:history tx:includes tx:workflowStagedWorkingProfileIntakeStorageChange .
+
+tx:workflowStagedWorkingProfileIntakeStorageChange a tx:PullRequest ;
+    tx:number 265 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/265> ;
+    rdfs:label "Seal the existing working profile intake binding in schema 80" ;
+    rdfs:comment "Store the initial state, intake transition and ordinal for the existing working profile in a sealed table with a foreign key to the profile registry. Compare the exact SQL and Rust declarations without changing the host dispatch or qualification rules. This change updates both ontology graphs and reconciles PR 264." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingProfileIntakeStorage,
+        tx:workflowStagedWorkingProfileStorage ;
+    tx:evidence commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead,
+        commit:4ce159bbe14ad7e50ef4924993e503d631bad7e6,
+        commit:dad830d65d6303bdaf31be797c968d583133cba6,
+        <https://github.com/Epiphytic/tixology/pull/265/files>,
+        <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql> ;
+    tx:follows tx:workflowStagedProfileDispatchChange,
+        tx:workflowStagedWorkingProfileStorageChange ;
+    tx:verification "At exact public revision dad830d6, SQLite and local workerd each upgraded a signed schema 79 fixture to schema 80. Existing SQL definitions and 96 rows across 84 tables remained identical. Fresh and upgraded SQL matched, and the original 17 signed receipts and three projections replayed byte for byte on each host. The Rust profile and intake registries matched the applied SQL on both hosts. SQL mutation probes exercised the insert, update and delete seals and the foreign key separately. The native transcript SHA-256 is 1ab856a8ba6e233880b48f4cb65cdc1bba3e97240b70961cde56a2031800685c and the workerd transcript SHA-256 is 2c722baf310e93717fbdeb68604bce8efcb079c585a411be64ffbeeed32a65ac.",
+        "The same public revision passed retained active integration, terminal closeout and expired integrator cases on each host. These preserved the recorded projections, respectively 83, 97 and 101 rows, and seven original signed receipts per host across the three cases. The native trace SHA-256 is 4584b74708456cda642859e1d65d3e369e1df86b3111d4dd1d707a0f264796ed and the workerd trace SHA-256 is d9b21598a59609231a038c3df66eb1f46b5ebb68355b7c732492eacdcf41aa88." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/qa/workflow_working_profile_intakes.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:sealExistingWorkflowWorkingIntakeDeclaration a tx:Decision ;
+    rdfs:label "Store only the existing working profile intake declaration" ;
+    rdfs:comment "Keep the intake descriptor separate from the working lease and event ledgers so schema 80 adds a table and seals without rebuilding existing storage. Derive the Rust comparison from the existing dispatch registry. Admission and signed transitions retain their existing predicates." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingProfileIntakeStorage ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql>,
+        <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/workflow_registry_tests.rs> ;
+    tx:recordedIn tx:workflowStagedWorkingProfileIntakeStorageChange .
