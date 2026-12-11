@@ -206,6 +206,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0075_workflow_working_profiles.sql"),
     include_str!("../../../migrations/0076_workflow_working_technical_resume.sql"),
     include_str!("../../../migrations/0077_workflow_staged_review_hold.sql"),
+    include_str!("../../../migrations/0078_workflow_staged_follow_up_approvals.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -969,6 +970,8 @@ fn dispatch_with_context(
         }
         ("POST", ["tasks", "handoff" | "provision"] | ["proposals"]) => true,
         ("POST", ["tasks", "provision", _, "revoke"]) => false,
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["proposals", _, "staged", "approve"]) => false,
         ("POST", ["proposals", _, "approve" | "reject"]) => false,
         (
             "POST",
@@ -1001,6 +1004,8 @@ fn dispatch_with_context(
     let body = match parts.as_slice() {
         ["proposals"] => operation.propose(),
         ["secrets", action] => operation.manage_secrets(action),
+        #[cfg(feature = "workflow-role-preview")]
+        ["proposals", id, "staged", "approve"] => operation.approve_staged_follow_up(id),
         ["proposals", id, action] => operation.review_proposal(id, *action == "approve"),
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),

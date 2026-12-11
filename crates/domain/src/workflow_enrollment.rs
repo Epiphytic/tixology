@@ -30,7 +30,7 @@ fn lineage_entries(lineage: &Value) -> Result<&[Value], Failure> {
         .ok_or_else(Failure::internal)
 }
 
-fn lineage_includes(lineage: &[Value], principal: &str) -> bool {
+pub(super) fn lineage_includes(lineage: &[Value], principal: &str) -> bool {
     lineage.iter().any(|entry| {
         entry["recipient"] == principal
             || (!entry["parent_id"].is_null() && entry["issuer"] == principal)
