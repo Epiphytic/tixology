@@ -4318,3 +4318,49 @@ tx:separateSuggestionSelectionFromProposalApproval a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/crates/domain/src/workflow_registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/bd3a01917ea36bbf21dd1c607dd9752d0d6b153d/migrations/0084_workflow_staged_suggestion_selections.sql> ;
     tx:recordedIn tx:workflowStagedSuggestionSelectionChange .
+
+tx:history tx:includes tx:workflowStagedWorkingTaskApprovalChange .
+
+tx:workflowStagedWorkingTaskApprovalChange a tx:PullRequest ;
+    tx:number 269 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/269> ;
+    rdfs:label "Qualify signed task approval and provider integration" ;
+    rdfs:comment "Register the exact approval-enabled working successor behind separate build and staged admission checks. Store and check signed approver designation, request and decision evidence. Bind provider authorization to the current approved round and head before integration. Keep ungated routes and receipts compatible. This change updates both repository ontology graphs and reconciles PR 268." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowHeldHeadSuccessorFixture,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedExplicitIntegrationHold,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowStagedWorkingTaskApproval,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:98b7ace230fca9f0b2f88ea7325fd1008619dfab,
+        commit:686719f3c9b60f558574786e7dba4db334796c88,
+        <https://github.com/Epiphytic/tixology/pull/269/files>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/migrations/0085_workflow_working_task_approval.sql>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/crates/domain/src/workflow_role_preview/staged_working/task_approval/provider.rs> ;
+    tx:follows tx:workflowHeldHeadSuccessorQualificationChange,
+        tx:workflowLifecycleSignedApprovalSplitFixtureChange,
+        tx:workflowStagedExplicitIntegrationHoldChange,
+        tx:workflowStagedSuggestionSelectionChange ;
+    tx:verification "SQLite and local workerd accepted scoped signed approval then used separate current provider authorization, claimed, reconciled and closed out. A signed rejection led to fresh reviews and decision in a new round at the same work revision before provider authorization and closeout. Each host replayed nine exact approve-path write responses and thirteen reject-path write responses after restart, with six signed projections per path. The native and workerd transcript SHA-256 hashes are a31594ed6c3897250f7dd59a4a41e8ea92a6b9018aa2eafcfc0dec2ca13a10fe and ca84a14736d95163659e0adc8c7f3a29d0e72688840a874005eab6774042c002.",
+        "The same schema 85 builds retained ungated technical approval, retired its matching lease once and refused the optional scoped routes without writes. Both hosts upgraded actual retained schema 84 projects and preserved the earlier signed ungated receipt and workflow rows. The upgrade transcript SHA-256 is a2a2ccb6e003fc0c2c64bcf1434a31ce4cd06be02b0d9d37ef9978449ea73de4.",
+        "The locally tested 2a2e4599 and public 686719f3 product sources and migration statements are identical. Dedicated marker refusal fixtures ran on both hosts. Six locked transition inventory tests passed. Explicit held gated recovery requires a separate signed continuation check." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/crates/domain/src/workflow_role_preview/staged_working/task_approval/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/qa/test_working_task_approval_storage.py>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/qa/tests/workflow_transition_coverage.rs> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindProviderAuthorizationToCurrentTaskApproval a tx:Decision ;
+    rdfs:label "Keep working task approval and provider authorization independent" ;
+    rdfs:comment "Choose the gate only from the exact qualified pin and its sealed profile. A task approval proves a decision for one current artifact and review round. Separate maintainer authorization binds the accepted decision digest to the exact reviewed head. Reject stale proof across rework, including a new round at the same work revision. Preserve ungated behavior without reading optional approval evidence." ;
+    tx:affects tx:workflowStagedDisabledApprovalFence,
+        tx:workflowStagedWorkingTaskApproval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/crates/domain/src/workflow_role_preview/staged_working/task_approval.rs>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/crates/domain/src/workflow_role_preview/staged_working/task_approval/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/686719f3c9b60f558574786e7dba4db334796c88/migrations/0085_workflow_working_task_approval.sql> ;
+    tx:recordedIn tx:workflowStagedWorkingTaskApprovalChange .
