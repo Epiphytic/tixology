@@ -75,6 +75,7 @@ type SelectorRows = BTreeMap<String, Value>;
 struct Schema {
     ledger: Vec<LedgerRow>,
     profiles: Vec<(String, u64)>,
+    active_digests: Vec<String>,
     event_guard: String,
     approval_fence: String,
     technical_resume_guard: String,
@@ -218,6 +219,7 @@ def local(iri):
 
 print(json.dumps({
     'ledger': [(local(t).removesuffix('-transition'), local(f), local(s), local(r), l, a) for t, f, s, r, l, a in rows],
+    'active_digests': [row[0] for row in db.execute('SELECT digest FROM workflow_activations WHERE digest IS NOT NULL')],
     'profiles': db.execute('SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest').fetchall(),
     'event_guard': trigger('workflow_working_event_guard'),
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
@@ -581,4 +583,100 @@ fn cold_inventory_rejects_extra_sql_rows() {
     ));
     let error = compare_ledger(inventory.expected_ledger(), actual).unwrap_err();
     assert!(error.contains("unreviewed-hop"), "{error}");
+}
+
+const HELD_SUCCESSOR: &str = include_str!(
+    "../../crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
+);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeldSuccessorInventory {
+    package_digest: String,
+    contract_digest: String,
+    added_rows: BTreeMap<String, Row>,
+}
+
+impl HeldSuccessorInventory {
+    fn read() -> Self {
+        serde_json::from_str(include_str!(
+            "../fixtures/workflow-held-successor-coverage.json"
+        ))
+        .unwrap()
+    }
+
+    fn expected_selectors(&self) -> SelectorRows {
+        let inventory = Inventory::read();
+        assert_eq!(inventory.expected_selectors(false).len(), 50);
+        let mut original = inventory.expected_selectors(true);
+        assert_eq!(original.len(), 49);
+        for (name, row) in &self.added_rows {
+            assert!(
+                original
+                    .insert(name.to_owned(), row.selector.clone())
+                    .is_none()
+            );
+        }
+        original
+    }
+}
+
+#[test]
+fn cold_inventory_covers_exact_held_successor() {
+    let expected = HeldSuccessorInventory::read();
+    let package = Package::parse_turtle(HELD_SUCCESSOR).unwrap();
+    let hex =
+        |bytes: &[u8; 32]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+    assert_eq!(hex(package.digest()), expected.package_digest);
+    assert_eq!(hex(package.contract_digest()), expected.contract_digest);
+    let rows = expected.expected_selectors();
+    compare_selectors(&rows, &selector_rows(&package)).unwrap();
+    assert_eq!(rows.len(), 51);
+
+    let schema = migrated_schema();
+    assert_eq!(
+        schema.profiles,
+        [(Inventory::read().qualified_working_digest, 0)]
+    );
+    assert!(!schema.active_digests.contains(&expected.package_digest));
+    let router = compact(include_str!("../../crates/domain/src/lib.rs"));
+    let invalidation = compact(include_str!(
+        "../../crates/domain/src/workflow_role_preview/staged_working/invalidation.rs"
+    ));
+    let admission = include_str!("../../crates/domain/src/workflow_lifecycle_admission.rs");
+    let registry = include_str!("../../crates/domain/src/workflow_registry.rs");
+    assert!(!admission.contains(&expected.package_digest));
+    assert!(!registry.contains(&expected.package_digest));
+
+    // The existing invalidation route uses an active lease and cannot serve
+    // either held-state edge. No independent signed route or SQL edge exists.
+    assert!(invalidation.contains("context[\"state\"]!=ACTIVE"));
+    assert!(invalidation.contains("?6<lease.active_until"));
+    for (name, row) in &expected.added_rows {
+        assert_eq!(row.storage, Storage::Missing);
+        assert!(row.explicit_transport.is_none());
+        assert!(row.signed_evidence.is_none());
+        assert_transport(row, &router, &schema.event_guard);
+        assert!(schema.ledger.iter().all(|entry| entry.0 != *name));
+        assert!(!router.contains(name));
+        assert!(!invalidation.contains(name));
+    }
+}
+
+#[test]
+fn cold_inventory_rejects_a_held_successor_requiring_integration_approval() {
+    let expected = HeldSuccessorInventory::read().expected_selectors();
+    let edge = "invalidate-unconfirmed-integration-hold-head";
+    let marker = format!("build:{edge}-transition a w:Transition");
+    let (prefix, edge_source) = HELD_SUCCESSOR.split_once(&marker).unwrap();
+    let mutated = edge_source.replacen(
+        "w:reworkAvailable, w:freshEvent",
+        "w:reworkAvailable, w:freshEvent, w:integrationAuthorized",
+        1,
+    );
+    assert_ne!(mutated, edge_source);
+    let actual =
+        selector_rows(&Package::parse_turtle(&format!("{prefix}{marker}{mutated}")).unwrap());
+    let error = compare_selectors(&expected, &actual).unwrap_err();
+    assert!(error.starts_with(edge), "{error}");
 }
