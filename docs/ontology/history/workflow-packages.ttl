@@ -3782,7 +3782,10 @@ tx:bindTechnicalResumeToExpiredReviewAndOntologyApproval a tx:Decision ;
 
 tx:history tx:includes tx:workflowW2aColdTransitionCoverageChange .
 
-tx:workflowW2aColdTransitionCoverageChange a tx:Change ;
+tx:workflowW2aColdTransitionCoverageChange a tx:PullRequest ;
+    tx:number 256 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/256> ;
     rdfs:label "Check cold staged workflow transition coverage" ;
     rdfs:comment "Add a deterministic inventory of package selectors, migrated SQL shapes, route declarations and signed fixture references for the staged working-role workflow. Keep an explicit distinction between these evidence sources. Record technical-review resume under the qualified profile and the exact schema 76 merge. This change updates both ontology graphs and reconciles PR 255." ;
     tx:affects tx:repositoryOntologies,
@@ -3791,6 +3794,7 @@ tx:workflowW2aColdTransitionCoverageChange a tx:Change ;
     tx:evidence commit:bb046b06633969baedf38e8501c71309cab14376,
         commit:e4e6e96cd6098473a5ad7a34b0015eeb5789cb0e,
         commit:f1b9ff1add8af41356780cfff1d7130e7939fc08,
+        <https://github.com/Epiphytic/tixology/pull/256/files>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
         <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/qa/workflow_technical_hold_resume.py> ;
