@@ -52,6 +52,7 @@ SUCCESSOR = WorkingRolePackage(
 SUCCESSOR_SHA256 = "89abb80caaab5aeed81d8ce21dfb8762d2bf3684d555d9c84635a52127c1381b"
 ADMISSION_ERROR = "unrecognized staged lifecycle package source"
 ACCEPT = f"{PROJECT}/tasks/{TASK}/accept"
+DESIGNATE_TASK_APPROVER = "/workflow/working-task-approval-authority"
 
 
 def readonly_project(state):
@@ -118,6 +119,41 @@ def disabled_control(send, state):
         schema = schema_version(db)
     approve(send, state, schema, route, body)
     return "ungated technical approval reached ready-to-push; one effect, retired lease and byte-identical replay"
+
+
+def disabled_approval_routes(send, state):
+    route, review, _, _ = active_technical_review(send, WORKING_ROLE_PACKAGE)
+    with readonly_project(state) as db:
+        schema = schema_version(db)
+    technical = json.loads(approve(send, state, schema, route, review))
+    send("POST", PROJECT + "/grants", {
+        "id": "gate-off-approver", "parent_id": "root-task", "recipient": DELEGATOR,
+        "branch": BRANCH + TASK + "/", "actions": ["read", "approve"], "delegable": False,
+    }, status=201)
+    rows = project_snapshot(state)
+    failures = []
+    scoped = {
+        "workflow_digest": WORKING_ROLE_PACKAGE.digest, "expected_state": technical["to_state"],
+        "expected_revision": 1, "expected_sequence": technical["sequence"] + 1, "round": 0,
+        "enrollment_event_id": review["enrollment_event_id"],
+        "artifact_event_id": review["review"]["artifact_event_id"], "technical_event_id": technical["event_id"],
+        "head": review["review"]["head"], "grant_id": "gate-off-approver", "idempotency_key": "gate-off",
+    }
+    for target, body, actor in (
+        (PROJECT + DESIGNATE_TASK_APPROVER, {"task": TASK, "grant": "gate-off-approver"}, 1),
+        (WORKFLOW + "/working-task-approval/request", scoped, 2),
+        (WORKFLOW + "/working-task-approval/decision", {
+            **scoped, "request_event_id": technical["event_id"], "decision": "approve",
+        }, 9),
+    ):
+        try:
+            reply = send("POST", target, body, actor=actor, status=409)
+            assert reply == {"error": "working task approval requires a gated workflow"}, reply
+        except AssertionError as error:
+            failures.append(error.args)
+        assert project_snapshot(state) == rows
+    assert not failures, failures
+    return "signed gate-off designation, request and decision refused without writing"
 
 
 def enabled_technical_approval(send, state, package=ENABLED_PACKAGE, *, follow=None):
@@ -268,6 +304,8 @@ def main():
                         help="run the prospective signed working task decision after gated technical approval")
     parser.add_argument("--approval-designation-route",
                         help="project-relative working approver designation route in the qualified test build")
+    parser.add_argument("--check-gate-off-routes", action="store_true",
+                        help="check scoped signed route denials against an ungated project")
     parser.add_argument("--schema", type=int, choices=range(74, latest_schema_version() + 1), default=74,
                         help="expected schema for the unqualified probes")
     args = parser.parse_args()
@@ -286,7 +324,9 @@ def main():
         ("sqlite", native, {"executable": args.native_bin.resolve(strict=True)}),
         ("workerd", worker, {"config": config}),
     )
-    if args.expect_unqualified:
+    if args.check_gate_off_routes:
+        cases = (("disabled-approval-routes", disabled_approval_routes),)
+    elif args.expect_unqualified:
         def unqualified(send, state):
             return exact_unqualified_refusals(send, state, expected_schema=args.schema, package=package)
 
