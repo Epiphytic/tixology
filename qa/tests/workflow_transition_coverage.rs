@@ -427,7 +427,7 @@ fn reviewed_working_transition_inventory() {
             .as_ref()
             .expect("missing signed ontology hold evidence");
         assert_eq!(
-            signed.commit, "22dd7411f0782c40899414b14bd43ffeea0d0add",
+            signed.commit, "10e0357e8b9b3f30f2c9864ec034d5e7369fa704",
             "{name}"
         );
         assert_eq!(signed.profile, "qualified-working", "{name}");

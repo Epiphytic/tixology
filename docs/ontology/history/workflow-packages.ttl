@@ -3913,17 +3913,17 @@ tx:workflowStagedExplicitOntologyHoldChange a tx:PullRequest ;
         commit:10e0357e8b9b3f30f2c9864ec034d5e7369fa704,
         commit:605ed39cf1e7f59834cb9ac2287ed3c666fe409a,
         <https://github.com/Epiphytic/tixology/pull/259/files>,
-        <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/migrations/0077_workflow_staged_review_hold.sql>,
-        <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/qa/workflow_review_holds.py> ;
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/migrations/0077_workflow_staged_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
         tx:workflowStagedTechnicalHoldResumeChange,
         tx:workflowW2aColdTransitionCoverageChange ;
-    tx:verification "The signed local SQLite and workerd matrix passed ten cases: acknowledgement, expiry, force, repeat checkpoint and a persisted 76-to-77 upgrade on each host. Single holds replayed five original signed replies and the repeat case replayed nine on each host. Revoked replay was refused after restart. Each upgrade preserved five pre-upgrade automatic review receipts byte for byte. The transcript has SHA-256 a5a9428ad6f320f13960fc50eefe58c328ca80d2fa5c0b71cf3fc2969ab9fd67.",
-        "Both local hosts returned HTTP 404 for a signed explicit technical hold request with unchanged durable rows. The transcript has SHA-256 cb172ddcffb67460f1d29912553310f666d8459a94ec8cbe5854b86c47b7f018.",
+    tx:verification "The signed local SQLite and workerd matrix at product revision 10e0357e8b9b3f30f2c9864ec034d5e7369fa704 passed ten cases: acknowledgement, expiry, force, repeat checkpoint and a persisted 76-to-77 upgrade on each host. Single holds replayed five original signed replies and the repeat case replayed nine on each host. Revoked replay was refused after restart. Each upgrade preserved five pre-upgrade automatic review receipts byte for byte. The transcript has SHA-256 c533a52c17da0d10fee8e2f7ddc1d3a9930a788d53692585d5536d8759f1f97c.",
+        "In the same run, both local hosts returned HTTP 404 for a signed explicit technical hold request with unchanged durable rows.",
         "The 22 SQL tests and four cold inventory tests passed. The migration adds five previously absent ontology-review hold ledger shapes and links explicit hold actions to their qualified-profile signed fixture." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> ;
     tx:workItem "workflow-handoffs-2a" .
 
 tx:bindExplicitOntologyHoldToReviewLeaseAndCheckpoint a tx:Decision ;
@@ -3933,5 +3933,5 @@ tx:bindExplicitOntologyHoldToReviewLeaseAndCheckpoint a tx:Decision ;
         tx:workflowStagedExplicitOntologyHold ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/review_hold.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> ;
     tx:recordedIn tx:workflowStagedExplicitOntologyHoldChange .

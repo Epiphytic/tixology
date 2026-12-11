@@ -505,7 +505,7 @@ tx:workflowW2aColdTransitionCoverage a tx:Capability ;
     rdfs:label "Inventory staged working transitions from both package profiles and schema 76" ;
     rdfs:comment "The offline QA test compares the validated Turtle packages against a deterministic manifest keyed by transition. It checks package digests and each transition's states, role, event kind, guard sets, evidence and adapter operation. It applies the registered migration sequence to an in-memory SQLite database and compares ordered working-role ledger rows, including the historical integrating-to-integrating successor row.",
         "At schema 76, the qualified disabled-approval package declares 50 transitions. The test identifies 29 working-role ledger shapes, one fenced edge, 18 without a working-role SQL shape and two compatibility receipt transitions. The separate unqualified approval-enabled fixture declares 49 transitions with 28 corresponding ledger shapes, one fenced edge, 18 absent shapes and two compatibility receipt transitions. Schema 77 adds five explicit ontology-review hold ledger shapes. The disabled inventory then has 34 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. The unqualified enabled inventory has 33 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. The schema checks the single registered working storage profile with task approval disabled.",
-        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The explicit ontology hold rows link the signed schema 77 fixture. The enabled package requires separate signed qualification." ;
+        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The explicit ontology hold rows link the signed schema 77 fixture at 10e0357e8b9b3f30f2c9864ec034d5e7369fa704. The enabled package requires separate signed qualification." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedTechnicalHoldResume,
@@ -515,7 +515,7 @@ tx:workflowW2aColdTransitionCoverage a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json> ;
     tx:partOf tx:workflowLifecycleQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py>,
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_technical_hold_resume.py> .
 
 tx:workflowPhaseIntake a tx:Capability ;
@@ -1530,7 +1530,7 @@ tx:workflowStagedExplicitOntologyHold a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> .
+        <https://github.com/Epiphytic/tixology/blob/10e0357e8b9b3f30f2c9864ec034d5e7369fa704/qa/workflow_review_holds.py> .
 
 tx:workflowStagedTechnicalHoldResume a tx:Capability ;
     rdfs:label "Resume an unconfirmed staged technical review" ;
