@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn registered_profiles_require_a_separate_explicit_hold_capability() {
+    for profile in [
+        StagedProfile::Phase,
+        StagedProfile::BuilderClaim,
+        StagedProfile::Working,
+    ] {
+        assert!(!profile.supports_explicit_integration_hold());
+    }
+}
+
+#[test]
 fn hold_availability_requires_both_exact_held_rework_exits() {
     let legacy = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

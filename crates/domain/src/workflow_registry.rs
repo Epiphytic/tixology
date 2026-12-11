@@ -119,6 +119,13 @@ impl StagedProfile {
         self.working_approval_gate().is_some()
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_explicit_integration_hold(self) -> bool {
+        match self {
+            Self::Phase | Self::BuilderClaim | Self::Working => false,
+        }
+    }
+
     #[cfg(any(feature = "workflow-role-preview", test))]
     pub(super) fn intake_transition(self) -> &'static str {
         self.intake().0

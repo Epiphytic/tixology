@@ -9,6 +9,7 @@ use crate::{
     forest::StoredNode,
     workflow_enrollment::EnrollmentBinding,
     workflow_integration_preview::{Kind, github_commit_id, independent_of},
+    workflow_registry::StagedProfile,
 };
 
 use super::{
@@ -307,13 +308,21 @@ impl Operation<'_> {
     }
 
     fn explicit_integration_hold_enabled(&self, digest: &str) -> Result<bool, Failure> {
-        if !self.explicit_integration_hold_schema()?
-            || digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST
+        if !StagedProfile::working(digest)
+            .is_some_and(StagedProfile::supports_explicit_integration_hold)
+            || !self.explicit_integration_hold_schema()?
             || !self.working_integration_enabled(digest)?
         {
             return Ok(false);
         }
-        Ok(supports_held_rework(&self.pinned_workflow_package(digest)?))
+        // The working binding above verifies the exact source and build. The
+        // sealed capability row is a separate prerequisite from graph shape.
+        let capability = self.query(
+            "SELECT 1 FROM workflow_working_profile_capabilities
+             WHERE digest = ?1 AND capability = 'explicit-integration-hold'",
+            &[json!(digest)],
+        )?;
+        Ok(!capability.is_empty() && supports_held_rework(&self.pinned_workflow_package(digest)?))
     }
 
     fn explicit_hold_node(&self, id: &str) -> Result<(StoredNode, String), Failure> {

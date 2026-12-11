@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from rdf_revision_index import project_db
 from run import native, worker
+from test_workflow_integration_hold_schema import check_sealed_capabilities, check_signed_intake_scope
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
 from workflow_staged_changed_head import observation as changed_head
@@ -89,13 +90,21 @@ def active_integration(send, state, *, lease_seconds=60, package=None):
     return task, workflow, integration, body
 
 
-def predecessor_request(host, options, state, signer, *, expect_red, schema):
+def predecessor_request(host, options, state, signer, *, expect_red, schema, check_applied):
     failure = None
     with host(state, **options) as origin:
         send = request(origin, signer)
         task, workflow, integration, body = active_integration(send, state)
         check_schema(state, schema)
         assert body["workflow_digest"] == DIGEST
+        if check_applied:
+            source = project_db(state).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(source, uri=True)) as persisted, closing(sqlite3.connect(":memory:")) as db:
+                persisted.backup(db)
+                db.execute("PRAGMA foreign_keys = ON")
+                check_sealed_capabilities(db)
+                check_signed_intake_scope(db, task, body["authorization_event_id"], body["lease_event_id"])
+            print(f"{host.__name__}: applied capability table sealed and signed intake tuple exact", flush=True)
         before = send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True)
         view = json.loads(before)
         assert view["workflow"]["state"] == ACTIVE
@@ -152,7 +161,7 @@ def provider_request(integration, scope, *, kind, grant=None):
     }
 
 
-def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor):
+def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor, check_applied):
     with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
         task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False)
@@ -190,6 +199,16 @@ def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor):
         send = request(origin, signer)
         assert send("GET", workflow)["workflow"]["state"] == BUILD + "ready-to-push"
         check_schema(state, schema)
+        if check_applied:
+            source = project_db(state).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(source, uri=True)) as db:
+                pinned = db.execute(
+                    "SELECT proof FROM workflow_working_pinned_integration_merges "
+                    "WHERE task_id = ? AND authorization_event_id = ?",
+                    (task, scope["authorization_event_id"]),
+                ).fetchall()
+            expected = [json.loads(observation_raw)["observation"]["proof"]] if kind == "merged" else []
+            assert [json.loads(proof) for (proof,) in pinned] == expected
         assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
         for route, body, actor, raw in replays:
             assert send("POST", route, body, actor=actor, raw=True) == raw
@@ -355,6 +374,8 @@ def main():
     parser.add_argument("--worker-config", type=worker_config, required=True)
     parser.add_argument("--signer", type=Path, required=True)
     parser.add_argument("--schema", type=int, default=78, help="expected schema of the selected cold hosts")
+    parser.add_argument("--check-applied-hold-schema", action="store_true",
+                        help="probe capability and intake guards against copies of the selected hosts")
     parser.add_argument("--predecessor-native-bin", type=Path, help="legacy receipt source for an actual upgrade")
     parser.add_argument("--predecessor-worker-config", type=worker_config)
     mode = parser.add_mutually_exclusive_group()
@@ -367,6 +388,8 @@ def main():
         parser.error("supply both legacy receipt source hosts")
     if args.predecessor_native_bin and (args.successor_package or args.expect_red):
         parser.error("legacy receipt upgrade checks use cold mode")
+    if args.check_applied_hold_schema and (args.successor_package or args.expect_red):
+        parser.error("applied hold schema probes use cold mode")
     if bool(args.successor_package) != bool(args.successor_digest):
         parser.error("supply both the successor package and its canonical digest")
     package = None
@@ -405,11 +428,13 @@ def main():
                                           outcome=outcome, kind=kind)
                     else:
                         predecessor_request(host, options, root / "project", signer,
-                                            expect_red=args.expect_red, schema=args.schema)
+                                            expect_red=args.expect_red, schema=args.schema,
+                                            check_applied=args.check_applied_hold_schema)
                         if not args.expect_red:
                             for kind in ("open", "merged"):
                                 legacy_receipts(host, options, root / kind, signer, kind=kind,
-                                                schema=args.schema, predecessor=predecessor)
+                                                schema=args.schema, predecessor=predecessor,
+                                                check_applied=args.check_applied_hold_schema)
                 except AssertionError as error:
                     print(f"{host.__name__}: FAIL {error!r}", flush=True)
                     print_exc()

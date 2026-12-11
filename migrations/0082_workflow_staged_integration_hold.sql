@@ -1,5 +1,24 @@
 -- Explicit integration holds have a separate ledger from automatic expiry.
 -- No working profile is enrolled by this migration.
+
+CREATE TABLE workflow_working_profile_capabilities (
+    digest TEXT NOT NULL REFERENCES workflow_working_profiles(digest),
+    capability TEXT NOT NULL CHECK (capability = 'explicit-integration-hold'),
+    PRIMARY KEY (digest, capability)
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER workflow_working_profile_capability_no_insert
+BEFORE INSERT ON workflow_working_profile_capabilities
+BEGIN SELECT RAISE(ABORT, 'working workflow profile capabilities are sealed'); END;
+
+CREATE TRIGGER workflow_working_profile_capability_no_update
+BEFORE UPDATE ON workflow_working_profile_capabilities
+BEGIN SELECT RAISE(ABORT, 'working workflow profile capabilities are sealed'); END;
+
+CREATE TRIGGER workflow_working_profile_capability_no_delete
+BEFORE DELETE ON workflow_working_profile_capabilities
+BEGIN SELECT RAISE(ABORT, 'working workflow profile capabilities are sealed'); END;
+
 CREATE TABLE workflow_working_integration_hold_observations (
     task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
     event_id TEXT NOT NULL UNIQUE,
@@ -79,12 +98,12 @@ BEGIN SELECT RAISE(ABORT, 'explicit integration hold observation is immutable');
 
 CREATE TRIGGER workflow_working_integration_hold_proof_scope
 BEFORE INSERT ON workflow_working_integration_hold_proofs
-WHEN NEW.digest = 'e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91'
-OR EXISTS (SELECT 1 FROM workflow_working_role_events WHERE event_id = NEW.event_id)
+WHEN EXISTS (SELECT 1 FROM workflow_working_role_events WHERE event_id = NEW.event_id)
 OR EXISTS (SELECT 1 FROM workflow_working_integration_hold_proofs WHERE event_id = NEW.event_id)
 OR NOT EXISTS (
     SELECT 1 FROM task_workflow_pins pin
-    JOIN workflow_working_profiles profile ON profile.digest = pin.digest
+    JOIN workflow_working_profile_capabilities capability ON capability.digest = pin.digest
+        AND capability.capability = 'explicit-integration-hold'
     JOIN task_work_state work ON work.task_id = pin.task_id AND work.pending_revision IS NULL
     JOIN workflow_working_lease_fences lease ON lease.task_id = pin.task_id AND lease.digest = pin.digest
         AND lease.work_revision = work.effective_revision
@@ -139,6 +158,8 @@ OR EXISTS (SELECT 1 FROM workflow_working_integration_hold_observations
 OR NOT EXISTS (
     SELECT 1 FROM workflow_working_integration_hold_resolutions held
     JOIN task_workflow_pins pin ON pin.task_id = held.task_id AND pin.digest = held.digest AND pin.state = held.to_state
+    JOIN workflow_working_profile_capabilities capability ON capability.digest = pin.digest
+        AND capability.capability = 'explicit-integration-hold'
     JOIN task_work_state work ON work.task_id = held.task_id AND work.effective_revision = held.work_revision
         AND work.pending_revision IS NULL
     JOIN nodes node ON node.id = held.task_id AND node.task_open = 1
@@ -209,17 +230,25 @@ OR NOT EXISTS (
 BEGIN SELECT RAISE(ABORT, 'explicit integration observation requires exact held scope and provider evidence'); END;
 
 CREATE VIEW workflow_working_explicit_pinned_merges AS
-SELECT held.authorization_event_id, json_extract(observed.evidence, '$.proof') AS proof
+SELECT held.task_id, held.authorization_event_id, json_extract(observed.evidence, '$.proof') AS proof
 FROM workflow_working_integration_hold_observations observed
 JOIN workflow_working_integration_hold_resolutions held ON held.event_id = observed.resolution_event_id
 WHERE observed.kind = 'merged';
 
+-- Both observation ledgers can pin a merge for the same authorization.
+CREATE VIEW workflow_working_pinned_integration_merges AS
+SELECT task_id, authorization_event_id, proof FROM workflow_working_explicit_pinned_merges
+UNION ALL
+SELECT task_id, authorization_event_id, json_extract(evidence, '$.proof')
+FROM workflow_working_integrator_observations WHERE json_extract(evidence, '$.kind') = 'merged';
+
 CREATE TRIGGER workflow_working_explicit_pinned_merge_observation_guard
 BEFORE INSERT ON workflow_working_integration_hold_observations
 WHEN EXISTS (
-    SELECT 1 FROM workflow_working_explicit_pinned_merges pinned
-    JOIN workflow_working_integration_hold_resolutions held ON held.authorization_event_id = pinned.authorization_event_id
-    WHERE held.event_id = NEW.resolution_event_id
+    SELECT 1 FROM workflow_working_integration_hold_resolutions held
+    JOIN workflow_working_pinned_integration_merges pinned ON pinned.task_id = held.task_id
+        AND pinned.authorization_event_id = held.authorization_event_id
+    WHERE held.task_id = NEW.task_id AND held.event_id = NEW.resolution_event_id
         AND (NEW.kind <> 'merged' OR pinned.proof IS NOT json_extract(NEW.evidence, '$.proof'))
 )
 BEGIN SELECT RAISE(ABORT, 'explicit integration observation conflicts with pinned merge'); END;
@@ -236,6 +265,14 @@ WHEN EXISTS (SELECT 1 FROM workflow_working_explicit_pinned_merges
              WHERE authorization_event_id = NEW.authorization_event_id)
 BEGIN SELECT RAISE(ABORT, 'explicit hold cannot invalidate an observed merge'); END;
 
+CREATE TRIGGER workflow_working_explicit_held_pinned_merge_invalidation_guard
+BEFORE INSERT ON workflow_working_integration_hold_proofs
+WHEN NEW.action = 'invalidate' AND EXISTS (
+    SELECT 1 FROM workflow_working_pinned_integration_merges
+    WHERE task_id = NEW.task_id AND authorization_event_id = NEW.authorization_event_id
+)
+BEGIN SELECT RAISE(ABORT, 'explicit hold cannot invalidate an observed merge'); END;
+
 CREATE TRIGGER workflow_working_integration_hold_event_guard
 BEFORE INSERT ON workflow_working_role_events
 BEGIN
@@ -245,6 +282,10 @@ BEGIN
            OR EXISTS (SELECT 1 FROM workflow_working_integration_hold_proofs WHERE event_id = NEW.event_id))
       AND NOT EXISTS (
         SELECT 1 FROM workflow_working_integration_hold_proofs proof
+        JOIN task_workflow_pins pin ON pin.task_id = proof.task_id AND pin.digest = proof.digest
+            AND pin.state = NEW.from_state
+        JOIN workflow_working_profile_capabilities capability ON capability.digest = pin.digest
+            AND capability.capability = 'explicit-integration-hold'
         JOIN workflow_working_integration_hold_edges edge ON edge.action = proof.action
              AND edge.transition = NEW.transition AND edge.from_state = NEW.from_state AND edge.to_state = NEW.to_state
              AND edge.role IS NEW.lease_role
@@ -303,8 +344,9 @@ BEGIN
                            AND observation.actor <> NEW.actor
                        ELSE observation.kind = 'changed' AND observation.actor = NEW.actor AND observation.grant_id = NEW.grant_id
                            AND (SELECT COUNT(*) FROM workflow_working_rework_rounds WHERE task_id = NEW.task_id) < 7
-                           AND NOT EXISTS (SELECT 1 FROM workflow_working_explicit_pinned_merges
-                                           WHERE authorization_event_id = proof.authorization_event_id)
+                           AND NOT EXISTS (SELECT 1 FROM workflow_working_pinned_integration_merges pinned
+                                           WHERE pinned.task_id = proof.task_id
+                                               AND pinned.authorization_event_id = proof.authorization_event_id)
                        END
                 END
             AND proof.checkpoint_event_id IS (CASE proof.action
@@ -623,6 +665,8 @@ OR EXISTS (SELECT 1 FROM workflow_transition_receipts WHERE task_id = NEW.task_i
 OR NOT EXISTS (
     SELECT 1
     FROM task_workflow_pins pin
+    JOIN workflow_working_profiles profile ON profile.digest = pin.digest AND profile.approval_gate = 0
+    JOIN workflow_working_profile_intakes contract ON contract.digest = profile.digest AND contract.ordinal = 1
     JOIN nodes node ON node.id = pin.task_id AND node.task_open = 1
     JOIN task_work_state work ON work.task_id = pin.task_id
         AND work.effective_revision = NEW.work_revision AND work.pending_revision IS NULL
@@ -630,7 +674,7 @@ OR NOT EXISTS (
         AND artifact.event_id = NEW.artifact_event_id AND artifact.work_revision = NEW.work_revision
     JOIN workflow_transition_receipts intake ON intake.task_id = pin.task_id
         AND intake.digest = pin.digest AND intake.work_revision = NEW.work_revision
-        AND intake.transition = 'https://tixology.dev/workflows/reviewed-build#accept-phase-transition'
+        AND intake.from_state = contract.initial_state AND intake.transition = contract.intake_transition
     JOIN workflow_working_role_events dispatch ON dispatch.task_id = pin.task_id
         AND dispatch.artifact_event_id = artifact.event_id
         AND dispatch.transition = 'https://tixology.dev/workflows/reviewed-build#dispatch-artifact-transition'
@@ -650,7 +694,6 @@ OR NOT EXISTS (
         AND grant.tree = 'task' AND grant.branch = node.path AND grant.actions IN (32,33)
         AND grant.delegable = 0 AND grant.parent_id IS NOT NULL AND grant.revoked_at IS NULL AND (grant.expires_at IS NULL OR NEW.recorded_at / 1000000 < grant.expires_at)
     WHERE pin.task_id = NEW.task_id
-      AND pin.digest = 'e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91'
       AND pin.state = 'https://tixology.dev/workflows/reviewed-build#ready-to-push'
       AND NEW.actor NOT IN (artifact.actor, ontology.actor, technical.actor, pin.enrollment_issuer,
                             node.accepted_by, intake.actor, dispatch.actor)
