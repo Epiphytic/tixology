@@ -204,3 +204,38 @@ tx:retainedReviewClaimsEvidenceChange a tx:PullRequest ;
     tx:verification "Read the cited signed status and turns. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
         "The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence." ;
     tx:workItem "pool-capacity-retained-review-claims" .
+
+tx:history tx:includes tx:workflowLeanSelectorModelChange .
+
+tx:workflowLeanSelectorModelChange a tx:Change ;
+    rdfs:label "Derive a deterministic Lean selector model from executable workflow Turtle" ;
+    rdfs:comment "Reuse the validated Rust workflow Package and typed guard registry to generate the offline Lean selector model and digest manifest. Use the same package for Rust and Lean traces. This change records the model and its verification boundary in both repository ontology graphs." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLeanSelectorModel,
+        tx:workflowPackageEvaluation,
+        tx:workflowPluginQualification ;
+    tx:evidence commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
+        commit:694a0fbf6494fbc6d6dc80330035a556bb100635,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Workflow.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/lean-toolchain> ;
+    tx:follows tx:reviewedWorkflowQueueRecoveryChange,
+        tx:workflowLifecycleApprovalEnabledFixtureChange ;
+    tx:verification "The locked model suite passes six tests with pinned Lean 4.36.0. Equivalent Turtle serializations produce identical generated Lean and manifest bytes. A guard change changes the contract and model digests. An unsupported guard is refused before output creation. The tests compile the ungated and approval-enabled preview models and compare Rust and Lean for fourteen typed selection boundary cases and four approval profile branch cases.",
+        "The workflow crate passes 46 default tests and 80 tests with the preview and model features. The offline model crate passes Clippy with warnings denied." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> ;
+    tx:workItem "workflow-w2a-lean-ontology-model" .
+
+tx:generateLeanFromValidatedWorkflowPackage a tx:Decision ;
+    rdfs:label "Use the validated executable package as the Lean model input" ;
+    rdfs:comment "Generate from the Rust Package and its typed guard registry. Bind the generated selector, language toolchain and input contract to the manifest. Supply trusted host facts explicitly and compare Lean and Rust on the same transition traces. Keep the proof layer offline. Host tests continue to verify signed authorization, persistence and artifact evidence." ;
+    tx:affects tx:workflowLeanSelectorModel,
+        tx:workflowPackageEvaluation,
+        tx:workflowPluginQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Workflow.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> ;
+    tx:follows tx:boundLeanWorkflowProofs ;
+    tx:recordedIn tx:workflowLeanSelectorModelChange .

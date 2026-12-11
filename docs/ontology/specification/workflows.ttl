@@ -97,6 +97,7 @@ tx:workflowPluginQualification a tx:Capability ;
         "The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.",
         "The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.",
         "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. W2c plans complete qualification of durable per-tix state, lease-generation checks for package transitions and replay with server receipts on both hosts. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.",
+        "The offline workflow model tooling supplies the package-derived Lean selector and manifest. The selector comparison uses the same validated package representation as Rust and gives the proof pilot a reproducible starting point.",
         "The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.",
         "The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.",
         "The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.",
@@ -116,6 +117,7 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowBuilderReadyPreview,
         tx:workflowHandoffConformanceChange,
         tx:workflowHandoffNotifications,
+        tx:workflowLeanSelectorModel,
         tx:workflowLifecycleQualification,
         tx:workflowPackageEvaluation,
         tx:workflowReworkRoleLeasePreview,
@@ -139,6 +141,23 @@ tx:workflowPluginQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_rework_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_task_authorization_preview.py> .
+
+tx:workflowLeanSelectorModel a tx:Capability ;
+    rdfs:label "Generate a deterministic Lean selector model from a validated workflow package" ;
+    rdfs:comment "The offline workflow-lean command reads executable, versioned workflow Turtle through Rust package validation. It generates Generated.lean and manifest.json in a new output directory. The validated package supplies declarations and ordered transition rows including event kind, typed guards, evidence, adapter operation and boundary fixtures. Unknown guards fail before an output directory is created.",
+        "Equivalent Turtle graphs produce byte-identical outputs. The manifest binds the workflow package and contract digests, the SHA-256 digests of the canonical model, generated Lean and Lean selector semantics, the workflow engine, guard registry and generator versions, and the pinned Lean toolchain. A semantic guard change changes the contract and model digests.",
+        "The Lean selector models event kind, evidence and typed guards. It derives the current-revision, active-lease and freshness guards from explicit revisions, logical time, lease generation, sequence and request identity. The comparison checks the selected transition or denial on both approval package variants. Signed authorization, authenticated evidence, durable state, receipt replay and remote artifact validity remain host responsibilities." ;
+    rdfs:seeAlso tx:boundLeanWorkflowProofs,
+        tx:workflowLeanSelectorModelChange,
+        tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowPackageEvaluation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Workflow.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/lean-toolchain> ;
+    tx:partOf tx:workflowPluginQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> .
 
 tx:phasedCoordinatorGuidance a tx:Capability ;
     rdfs:label "Operating guidance for phased coordination" ;
