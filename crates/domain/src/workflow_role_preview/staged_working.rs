@@ -25,6 +25,9 @@ mod resume;
 mod review_hold;
 mod reviews;
 mod rework;
+#[cfg(test)]
+mod task_approval;
+
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
 
 const NS: &str = "https://tixology.dev/workflows/reviewed-build#";
