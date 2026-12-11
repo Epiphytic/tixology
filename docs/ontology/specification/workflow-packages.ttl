@@ -438,6 +438,7 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
         tx:workflowLifecycleDefaultAdmission,
         tx:workflowLifecyclePreviewPackagesChange,
         tx:workflowLifecycleStagedAdmission,
+        tx:workflowUngatedHeldHeadSuccessorFixtures,
         tx:workflowStagedDisabledApprovalFence,
         tx:workflowRuntimePinning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
@@ -476,10 +477,26 @@ tx:workflowHeldHeadSuccessorFixture a tx:Capability ;
     rdfs:seeAlso tx:workflowHeldHeadSuccessorFixtureChange,
         tx:workflowLeanApprovalQualification,
         tx:workflowStagedChangedHeadRecovery,
-        tx:workflowStagedIntegratorHoldRecovery ;
+        tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowUngatedHeldHeadSuccessorFixtures ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl> ;
     tx:partOf tx:workflowLifecycleApprovalEnabledFixture ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_held_head_successor.rs> .
+
+tx:workflowUngatedHeldHeadSuccessorFixtures a tx:Capability ;
+    rdfs:label "Validate ungated held-head rework selectors for both intake paths" ;
+    rdfs:comment "The predetermined-tree 0.6.0-working-preview fixture has package digest 7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805, contract digest 0e15bd0ef63e2c9d9ac4816798711aabe16f3738413363e5d5060028ed51ca78 and Turtle SHA-256 cfbb0fcad82f1d2e20bbf39e8a786b49dac42452492dc31c5c5442071f464490. The suggestion-pool 0.5.0-working-preview fixture has package digest 36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73, contract digest b1dedc07a5e03f2296957d761433f01b1f0f7f9befa4360276bf66294ab3e230 and Turtle SHA-256 381fee69fa83e3a53850efe72f8869cd79e29f17f3f9588763d9fca66d52b2f1.",
+        "Each successor adds the same two declared transitions to its predecessor. An independent maintainer with signed changed-head evidence can select rework-enrollment from either confirmed or unconfirmed integration hold. The selector requires a current revision, fresh event, available rework and an inactive lease. Rework enrollment precedes the next claim. The predecessor digests and their original hold transitions are immutable.",
+        "The default grammar rejects both working successors. Preview builds with a matching binding reject signed staged admission and explicit pinning on schema 79. The fixture confirms HTTP 400 for stage and pin and HTTP 404 for the admission receipt, with unchanged signed readback and project rows. On restart the qualified legacy integrator-expiry request returns its exact receipt. The successor packages require separate runtime registration, admission and adapter qualification." ;
+    rdfs:seeAlso tx:workflowHeldHeadSuccessorFixture,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedSuggestionSuccessorFixture,
+        tx:workflowUngatedHeldHeadSuccessorFixturesChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl> ;
+    tx:partOf tx:workflowLifecyclePreviewPackages ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_ungated_held_head_successors.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68dde5f52f2ffe4cf6a6732661f2b7f954d352d7/qa/workflow_ungated_held_head_successors.py> .
 
 tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:label "Workflow lifecycle transition qualification" ;
