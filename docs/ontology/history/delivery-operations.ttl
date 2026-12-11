@@ -2478,3 +2478,39 @@ with tempfile.TemporaryDirectory() as root:
     print(len(bounded), 'preferences stored in', len(before), 'bytes, new row rejected unchanged')
 PYTHON
 """ .
+
+tx:history tx:includes tx:cliWorkflowAdapterReadbackChange .
+
+tx:cliWorkflowAdapterReadbackChange a tx:PullRequest ;
+    tx:number 270 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/270> ;
+    rdfs:label "Explain unavailable managed workflow adapters" ;
+    rdfs:comment "Distinguish missing service and local adapters during scoped workflow status. Keep the signed request and output contract, and give operators a local package authoring and readback guide. This change updates both repository ontology graphs and reconciles PR 268." ;
+    tx:affects tx:cliWorkflowStatus,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleQualification ;
+    tx:evidence commit:98b7ace230fca9f0b2f88ea7325fd1008619dfab,
+        commit:ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0,
+        commit:d4083abcd9833e2b9e82f252d1f30afba13f39ee,
+        <https://github.com/Epiphytic/tixology/pull/270/files>,
+        <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/src/workflow_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d4083abcd9833e2b9e82f252d1f30afba13f39ee/docs/workflow/w2a-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/d4083abcd9833e2b9e82f252d1f30afba13f39ee/integrations/agent-turn/README.md> ;
+    tx:follows tx:workflowRuntimePinningChange,
+        tx:workflowStagedSuggestionSelectionChange,
+        tx:workflowW2aQualificationMatrixChange ;
+    tx:verification "The default CLI and workflow-role-preview CLI each passed twelve focused HTTP checks after the missing-warning regressions failed on the prior implementation. The tests cover the signed scoped GET, raw output and HTTP errors, unchanged generic GET, independent service and CLI diagnostics, ordered and bounded labels, known sealed pins with route-less offered steps, and silence for automatic, denied or unverified steps. The tested CLI source at 3f62c471 is identical to the public product tree at ae4e8fe4.",
+        "A read-only scenario tested the agent guidance before and after the update. The new guidance returned local validation plus scoped workflow status and the report-only action when an adapter is missing. The earlier guidance left both tasks blocked. The scenario output SHA-256 hashes are b69c0e24c0174cf406153f37f0282e7b175b035f2691fd2c20f26f6d827d5748 and a8198ef382d584b8035f949220e8d5a2870e8e775c840a7f16560fc40beebdc2." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d4083abcd9833e2b9e82f252d1f30afba13f39ee/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:explainWorkflowAdapterGapsWithoutChangingReadback a tx:Decision ;
+    rdfs:label "Keep workflow adapter diagnostics outside the scoped response" ;
+    rdfs:comment "Use the original signed workflow status request and preserve its output for callers. Emit distinct service and CLI availability messages on standard error. Limit local diagnosis to canonical scoped offers or exact pinned workflow declarations. This check neither grants authority nor attempts the transition." ;
+    tx:affects tx:cliWorkflowStatus ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/src/workflow_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> ;
+    tx:recordedIn tx:cliWorkflowAdapterReadbackChange .
