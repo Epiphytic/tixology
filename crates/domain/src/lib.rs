@@ -205,6 +205,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0074_workflow_disabled_approval_fence.sql"),
     include_str!("../../../migrations/0075_workflow_working_profiles.sql"),
     include_str!("../../../migrations/0076_workflow_working_technical_resume.sql"),
+    include_str!("../../../migrations/0077_workflow_staged_review_hold.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -564,6 +565,14 @@ fn dispatch_with_context(
                 _,
                 "workflow",
                 "working-builder-hold",
+                "request" | "ack" | "expire" | "force" | "resume",
+            ]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "working-review-hold",
+                "ontology",
                 "request" | "ack" | "expire" | "force" | "resume",
             ]
             | [
@@ -1064,6 +1073,15 @@ fn dispatch_with_context(
             "working-builder-hold",
             action @ ("request" | "ack" | "expire" | "force" | "resume"),
         ] => operation.apply_working_builder_hold(id, action),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "working-review-hold",
+            "ontology",
+            action @ ("request" | "ack" | "expire" | "force" | "resume"),
+        ] => operation.apply_working_ontology_hold(id, action),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)

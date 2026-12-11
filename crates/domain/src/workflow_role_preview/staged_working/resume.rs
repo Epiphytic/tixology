@@ -118,7 +118,7 @@ impl Operation<'_> {
             .pop())
     }
 
-    fn working_resume_lineage(
+    pub(super) fn working_resume_lineage(
         &self,
         stage: ReviewHold,
         binding: &EnrollmentBinding,

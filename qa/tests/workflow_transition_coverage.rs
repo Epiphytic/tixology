@@ -38,6 +38,7 @@ struct Row {
     storage: Storage,
     ledger: Option<(Option<String>, String, String)>,
     transport: Option<Transport>,
+    explicit_transport: Option<Transport>,
     signed_evidence: Option<SignedEdgeEvidence>,
 }
 
@@ -76,6 +77,8 @@ struct Schema {
     event_guard: String,
     approval_fence: String,
     technical_resume_guard: String,
+    explicit_review_hold_guard: String,
+    ontology_resume_guard: String,
     compatibility_receipts: bool,
 }
 
@@ -217,6 +220,8 @@ print(json.dumps({
     'event_guard': trigger('workflow_working_event_guard'),
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
     'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
+    'explicit_review_hold_guard': trigger('workflow_working_review_hold_guard'),
+    'ontology_resume_guard': trigger('workflow_working_ontology_resume_guard'),
     'compatibility_receipts': db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_transition_receipts'").fetchone() is not None,
 }))
 "#;
@@ -285,10 +290,13 @@ fn assert_transport(row: &Row, source: &str, guard: &str) {
         row.ledger.is_some(),
         matches!(row.storage, Storage::LedgerShape | Storage::Fenced)
     );
-    let Some(transport) = &row.transport else {
-        return;
-    };
-    let route: Vec<_> = transport
+    for transport in row.transport.iter().chain(&row.explicit_transport) {
+        assert_named_transport(row, transport, source, guard);
+    }
+}
+
+fn assert_named_transport(row: &Row, transport: &Transport, source: &str, guard: &str) {
+    let mut route: Vec<_> = transport
         .path
         .split('/')
         .map(|part| match part {
@@ -296,12 +304,21 @@ fn assert_transport(row: &Row, source: &str, guard: &str) {
             part => format!(r#""{part}""#),
         })
         .collect();
-    let router_pattern = if route[0] == r#""working-builder-hold""# {
+    let action_route = matches!(
+        route[0].as_str(),
+        r#""working-builder-hold""# | r#""working-review-hold""#
+    );
+    let router_pattern = if action_route {
+        let action = route.pop().unwrap();
+        let prefix = format!(r#""tasks",id,"workflow",{},action@("#, route.join(","));
+        let (_, actions) = source.split_once(&prefix).expect("hold route missing");
+        let (actions, _) = actions.split_once("),").expect("hold actions missing");
         assert!(
-            source.contains(&format!("{}|", route[1]))
-                || source.contains(&format!("{}),", route[1]))
+            actions.split('|').any(|candidate| candidate == action),
+            "hold action missing: {}",
+            transport.path
         );
-        r#""tasks",id,"workflow","working-builder-hold",action@("#.to_owned()
+        prefix
     } else {
         format!(r#"["tasks",id,"workflow",{}"#, route.join(","))
     };
@@ -389,6 +406,54 @@ fn reviewed_working_transition_inventory() {
             assert!(fence.contains("RAISE(ABORT,"));
         }
     }
+    // An open hold uses its own proof, while an automatic ontology expiry
+    // can still resume through the historical expiry receipt.
+    let implicit = &inventory.rows["ontology-in-review-hold-resume-unconfirmed"];
+    assert_eq!(
+        implicit.transport.as_ref().unwrap().path,
+        "working-role-resume"
+    );
+    assert_eq!(
+        implicit.explicit_transport.as_ref().unwrap().path,
+        "working-review-hold/ontology/resume"
+    );
+    for (name, row) in inventory
+        .rows
+        .iter()
+        .filter(|(name, _)| name.starts_with("ontology-in-review-hold-"))
+    {
+        let signed = row
+            .signed_evidence
+            .as_ref()
+            .expect("missing signed ontology hold evidence");
+        assert_eq!(
+            signed.commit, "10e0357e8b9b3f30f2c9864ec034d5e7369fa704",
+            "{name}"
+        );
+        assert_eq!(signed.profile, "qualified-working", "{name}");
+        assert_eq!(signed.fixture, "qa/workflow_review_holds.py", "{name}");
+        assert!(root().join(&signed.fixture).is_file());
+    }
+    let explicit_guard = compact(&schema.explicit_review_hold_guard);
+    for required in [
+        "workflow_working_review_hold_proofs",
+        "lease.role=proof.target_role",
+        "proof.artifact_event_id=NEW.artifact_event_id",
+        "NEW.actor=lease.holder",
+        "NEW.actor<>lease.holder",
+        "settled.event_id=proof.resolution_event_id",
+        "resolved.sequence=NEW.sequence-1",
+        "pending.sequence=NEW.sequence-1",
+    ] {
+        assert!(
+            explicit_guard.contains(required),
+            "explicit hold guard missing {required}"
+        );
+    }
+    let ontology_guard = compact(&schema.ontology_resume_guard);
+    assert!(ontology_guard.contains("workflow_working_ontology_expiries"));
+    assert!(ontology_guard.contains("proof.action='resume'"));
+
     let technical_resume = &inventory.rows["technical-in-review-hold-resume-unconfirmed"];
     let signed = technical_resume.signed_evidence.as_ref().unwrap();
     assert_eq!(signed.commit, "bb046b06633969baedf38e8501c71309cab14376");

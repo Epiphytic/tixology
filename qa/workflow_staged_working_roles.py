@@ -199,7 +199,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                                     expire=False, hints=False, keys=False, rollback_state=None,
                                     prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False, pause_builder=False, builder_lease_seconds=None,
                                     pause_technical=False, package=WORKING_ROLE_PACKAGE,
-                                    technical_lease_seconds=None):
+                                    technical_lease_seconds=None, pause_ontology=False,
+                                    ontology_lease_seconds=None):
     # Only the common path through the technical lease is shared by the
     # separate approval-enabled qualification fixture.
     if package != WORKING_ROLE_PACKAGE and not (reviews and pause_technical):
@@ -377,8 +378,9 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                      "attempt": 1, "artifact_event_id": committed["event_id"],
                      "expected_generation": 0, "lease_seconds": 3 if resume_hold else 300 if rework_stage or pause_technical else 60,
                      "idempotency_key": f"claim-{stage}"}
-            if stage == "technical" and technical_lease_seconds is not None:
-                claim["lease_seconds"] = technical_lease_seconds
+            lease_seconds = ontology_lease_seconds if stage == "ontology" else technical_lease_seconds
+            if lease_seconds is not None:
+                claim["lease_seconds"] = lease_seconds
             proof = {field: patch[field] for field in ("base", "head", "sha256")}
             proof.update(artifact_event_id=committed["event_id"], verification="localGitDiff", findings="Review fixture")
             if previous is not None:
@@ -417,7 +419,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                       "expected_state": BUILD + active, "expected_sequence": sequence + 1,
                       "lease_generation": review_lease["generation"], "lease_event_id": review_lease["event_id"],
                       "review": proof, "idempotency_key": f"approve-{stage}"}
-            if stage == "technical" and pause_technical:
+            if (stage == "technical" and pause_technical) or (stage == "ontology" and pause_ontology):
                 return attempt + "/reviews", review
             if resume_hold:
                 return record_ontology_expiry(
