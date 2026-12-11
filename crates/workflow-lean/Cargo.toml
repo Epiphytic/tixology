@@ -11,3 +11,7 @@ path = "src/main.rs"
 [dependencies]
 tixology-workflow = { path = "../workflow", features = ["workflow-role-preview", "lean-model"] }
 sha2 = "0.10"
+
+# Qualification hashes the complete Lean distribution lib tree.
+[profile.dev.package.sha2]
+opt-level = 3

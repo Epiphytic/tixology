@@ -1,4 +1,5 @@
 mod model;
+mod qualification;
 
 use std::{
     env,
@@ -12,8 +13,20 @@ use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
 
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
-    let [input, output] = arguments.as_slice() else {
-        return Err(io::Error::other("usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR").into());
+    let (input, output, qualification) = match arguments.as_slice() {
+        [input, output] => (input, output, None),
+        [mode, input, output, option, lean]
+            if (mode == "qualify" || mode == "verify-qualification") && option == "--lean" =>
+        {
+            (input, output, Some((lean, mode == "verify-qualification")))
+        }
+        _ => {
+            return Err(io::Error::other(
+                "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
+                 workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN",
+            )
+            .into());
+        }
     };
     let mut source = String::new();
     File::open(input)?
@@ -26,18 +39,29 @@ fn run() -> Result<(), Box<dyn Error>> {
     let package = Package::parse_turtle(&source)?;
     let bundle = model::render(&package)?;
     let output = Path::new(output);
+    if let Some((lean, replay)) = qualification {
+        qualification::run(&bundle, output, Path::new(lean), replay)?;
+    } else {
+        write_bundle(&bundle, output, None)?;
+    }
+    Ok(())
+}
+
+fn write_bundle(bundle: &model::Bundle, output: &Path, receipt: Option<&str>) -> io::Result<()> {
     fs::create_dir(output)?;
     let generated = output.join("Generated.lean");
     let manifest = output.join("manifest.json");
-    let result =
-        fs::write(&generated, bundle.lean).and_then(|()| fs::write(&manifest, bundle.manifest));
+    let qualification = output.join("qualification.json");
+    let result = fs::write(&generated, &bundle.lean)
+        .and_then(|()| fs::write(&manifest, &bundle.manifest))
+        .and_then(|()| receipt.map_or(Ok(()), |receipt| fs::write(&qualification, receipt)));
     if result.is_err() {
         let _ = fs::remove_file(generated);
         let _ = fs::remove_file(manifest);
+        let _ = fs::remove_file(qualification);
         let _ = fs::remove_dir(output);
     }
-    result?;
-    Ok(())
+    result
 }
 
 fn main() -> ExitCode {

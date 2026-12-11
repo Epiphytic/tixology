@@ -73,3 +73,62 @@ It scopes the accepted request IDs to the actor.
 It also decides how to report a specific guard denial.
 The model consumes these inputs and performs pure selection.
 Signed SQLite and workerd tests cover host authorization, storage, and receipt replay.
+
+## Qualify an approval-enabled package
+
+Use the compiler from the pinned [Lean release archive](https://github.com/leanprover/lean4/releases/tag/v4.36.0).
+Verify the archive SHA-256 before extraction.
+
+| Platform | Archive | SHA-256 |
+| --- | --- | --- |
+| macOS arm64 | `lean-4.36.0-darwin_aarch64.tar.zst` | `49acada8749ad1343eff1224a3d2510ac61ed53363d37b5e738e8c587e7deabd` |
+| macOS x86-64 | `lean-4.36.0-darwin.tar.zst` | `476f9dcf7bee6a070e39a6b15cab7ada48b0086bd91d6e61aa1a454d3da409ce` |
+| Linux arm64 | `lean-4.36.0-linux_aarch64.tar.zst` | `35471998152191ef809418ce5bf61f8fc5f209e5e3be05b48bdc4949fdb3e726` |
+| Linux x86-64 | `lean-4.36.0-linux.tar.zst` | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
+
+Point `--lean` to the absolute path of its `bin/lean` executable.
+Keep the compiler, the bundled `leanchecker` and the release libraries together.
+The command checks the compiler version and source commit.
+The verified official release archive is the trust root. An installed compiler's version and commit strings alone do not verify its provenance.
+The command hashes the installed `lib` tree as well as both executable files before and after every proof.
+The tree includes the kernel's native shared libraries and all compiled Lean imports.
+It rejects links that point outside this tree.
+The operating system's libraries remain part of the trusted host.
+It gives the tools a private build directory and a controlled environment.
+
+Run the local package qualification.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
+  qualify crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl \
+  /path/to/new-qualification --lean /path/to/lean-4.36.0/bin/lean
+```
+
+The command compiles the generated workflow, the approval model, and the package-specific proof with the pinned Lean kernel.
+It checks the axiom reports for the four qualification theorems.
+It then runs a fresh kernel replay with `leanchecker`.
+A failed compiler check, proof or replay prevents publication of the output directory.
+The successful result adds `qualification.json` to the two generator files.
+It records SHA-256 values for the manifest, generated Lean, both models, proof, qualification harness, the Lean and leanchecker executables, and the installed Lean `lib` tree.
+The manifest binds those results to the exact canonical package digest and its contract digest.
+Equivalent Turtle serializations give the same result with the same executables.
+Regenerate the result to use a different platform's release binaries.
+A version change requires qualification again even when the contract digest is the same.
+
+Use `verify-qualification` in place of `qualify` to verify an existing result against the package.
+Supply the existing qualification directory and the same compiler path.
+The command refuses absent or changed files and reruns the proof and kernel replay before success.
+Use this command as the local proof check when preparing a package for install or update.
+
+The proof checks the reviewed-build workflow profile using the complete generated transition list.
+It includes conditional and automatic edges in the bypass analysis.
+It checks that routes to ready-to-push carry a recorded decision.
+Integration also requires that the recorded decision matches the current work and request.
+A host can observe a head change while integrations are on hold.
+A carried decision can then be stale, and the current-work check rejects its use.
+The work identity binds the integration head, artifact, revision and epoch.
+The approval model compares the approver with the requester, issuer, builder and reviewers.
+It requires valid task-scoped authority at decision time.
+The host supplies authenticated actor identities, active authority, durable state and head changes.
+Checking that real integration operations enforce the modeled binding remains a separate host requirement.
+This local command produces proof evidence for an operator and grants no admission, activation or project authority.

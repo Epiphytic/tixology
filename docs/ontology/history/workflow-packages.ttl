@@ -3703,7 +3703,9 @@ tx:history tx:includes tx:workflowStagedWorkingProfileStorageChange .
 
 tx:workflowStagedWorkingProfileStorageChange a tx:PullRequest ;
     tx:number 254 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:8f621803b07c069e142046e85a720a466d2080e2 ;
+    tx:mergedAt "2026-12-11T19:01:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/254> ;
     rdfs:label "Bind working-role leases to a sealed profile without changing the staged policy" ;
     rdfs:comment "Schema 75 uses a profile foreign key for working-role leases and retains the staged-admission key. Seed only the qualified ungated digest and seal the profile registry. Rebuild the lease table transactionally, preserve rowids and dependent references, and restore the six existing lease triggers in order. This change also updates both repository ontology graphs." ;
@@ -3712,11 +3714,10 @@ tx:workflowStagedWorkingProfileStorageChange a tx:PullRequest ;
         tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedWorkingRolesPreview ;
     tx:evidence commit:8a4a21f143ea2649f66a4dd71727ac4c2fab08bd,
-        commit:f80626976597c88d3f775c1863b58e8ece2cd299,
-        commit:eefda8a447254af17fb978e07fdb0263b13b2dce,
+        commit:8f621803b07c069e142046e85a720a466d2080e2,
         <https://github.com/Epiphytic/tixology/pull/254/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> ;
+        <https://github.com/Epiphytic/tixology/blob/8f621803b07c069e142046e85a720a466d2080e2/migrations/0075_workflow_working_profiles.sql>,
+        <https://github.com/Epiphytic/tixology/blob/8f621803b07c069e142046e85a720a466d2080e2/qa/workflow_working_profiles_upgrade.py> ;
     tx:follows tx:workflowLifecycleSignedApprovalSplitFixtureChange,
         tx:workflowStagedDisabledApprovalFenceChange ;
     tx:verification "The final SQL suites passed 22 tests. The signed migration fixture exercised fresh schema 75 and six persisted schema 74 cases through each host's normal migration path. SQLite and local workerd each preserved 16 lease rowids, all seven dependent row types, signed ledger status and 13 original receipt bodies.",
