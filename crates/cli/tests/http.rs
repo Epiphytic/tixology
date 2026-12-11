@@ -196,14 +196,24 @@ fn workflow_status_exchange(args: &[&str], response: &str) -> Output {
 }
 
 fn check_workflow_status(status: serde_json::Value, expected_stderr: &str) {
+    assert_eq!(workflow_status_stderr(status), expected_stderr);
+}
+
+fn workflow_status_stderr(status: serde_json::Value) -> String {
     let body = format!(" {}\n", serde_json::to_string_pretty(&status).unwrap());
     let output = workflow_status_response("200 OK", &body);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, body.as_bytes());
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), expected_stderr);
+    String::from_utf8(output.stderr).unwrap()
 }
 
 const REVIEWED_BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const STABLE_WORKFLOW_DIGEST: &str =
+    "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const WORKING_WORKFLOW_DIGEST: &str =
+    "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
+const BUILDER_CLAIM_DIGEST: &str =
+    "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
 const BUILD_DISPATCH_DIGEST: &str =
     "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
 const HELD_SUCCESSOR_DIGEST: &str =
@@ -216,6 +226,134 @@ fn offered_step(name: &str, route: &str) -> serde_json::Value {
         "route": route,
         "unavailable": null,
     })
+}
+
+fn routeless_step(transition: &str, event: &str, role: &str) -> serde_json::Value {
+    serde_json::json!({
+        "transition": format!("{REVIEWED_BUILD}{transition}-transition"),
+        "event": format!("{REVIEWED_BUILD}{event}"),
+        "role": format!("{REVIEWED_BUILD}{role}"),
+        "unavailable": null,
+    })
+}
+
+fn cli_adapter_warning(transition: &str) -> String {
+    format!(
+        "This CLI build cannot run workflow transition \"{REVIEWED_BUILD}{transition}-transition\" because an adapter is missing.\n"
+    )
+}
+
+#[test]
+fn workflow_status_reports_known_offers_without_routes() {
+    use serde_json::json;
+    let cases = [
+        (WORKING_WORKFLOW_DIGEST, "enroll", "builder"),
+        (HELD_SUCCESSOR_DIGEST, "accept-phase", "phase-reviewer"),
+        (BUILDER_CLAIM_DIGEST, "claim-build", "builder"),
+        (BUILD_DISPATCH_DIGEST, "submit", "builder"),
+    ];
+    let actual = cases.map(|(digest, name, role)| {
+        workflow_status_stderr(json!({
+            "id": "ticket",
+            "workflow": {"digest": digest},
+            "steps": [routeless_step(name, name, role)],
+        }))
+    });
+    assert_eq!(actual, cases.map(|(_, name, _)| cli_adapter_warning(name)));
+}
+
+#[test]
+fn workflow_status_uses_exact_pins_for_routeless_commands() {
+    use serde_json::json;
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": STABLE_WORKFLOW_DIGEST},
+            "steps": [
+                routeless_step("approve-ontology", "approve-ontology", "ontology-reviewer"),
+                routeless_step("approve-tix", "approve-tix", "tix-reviewer"),
+            ],
+        }),
+        "",
+    );
+    let names = [
+        "ontology-in-review-hold-resume-unconfirmed",
+        "technical-in-review-hold-resume-unconfirmed",
+        "invalidate-integration-head",
+    ];
+    let expected = names.map(cli_adapter_warning).concat();
+    for (digest, message) in [
+        (
+            WORKING_WORKFLOW_DIGEST,
+            if cfg!(feature = "workflow-role-preview") {
+                ""
+            } else {
+                &expected
+            },
+        ),
+        (HELD_SUCCESSOR_DIGEST, &expected),
+    ] {
+        check_workflow_status(
+            json!({
+                "id": "ticket",
+                "workflow": {"digest": digest},
+                "steps": [
+                    routeless_step(names[0], "resume-role-hold", "hold-controller"),
+                    routeless_step(names[1], "resume-role-hold", "hold-controller"),
+                    routeless_step(names[2], "integration-head-changed", "maintainer"),
+                ],
+            }),
+            message,
+        );
+    }
+}
+
+#[test]
+fn workflow_status_ignores_unverified_routeless_steps() {
+    use serde_json::json;
+    let mut steps = vec![
+        routeless_step("unknown", "unknown", "builder"),
+        routeless_step("claim-build", "claim-build", "builder"),
+        routeless_step("enroll", "expire-working-role", "builder"),
+        routeless_step("enroll", "enroll", "technical-reviewer"),
+        routeless_step("enroll", "unknown", "builder"),
+    ];
+    for (key, value) in [
+        ("unavailable", json!("permission_denied")),
+        ("unavailable", json!("enrollment_evidence_required")),
+        ("authorized", json!(false)),
+        ("signed", json!(false)),
+        ("automatic", json!(true)),
+        ("role", json!(null)),
+        ("route", json!("https://external.invalid/workflow/events")),
+    ] {
+        let mut step = routeless_step("enroll", "enroll", "builder");
+        step[key] = value;
+        steps.push(step);
+    }
+    check_workflow_status(
+        json!({"id":"ticket", "workflow":{"digest":STABLE_WORKFLOW_DIGEST}, "steps":steps}),
+        "",
+    );
+    check_workflow_status(
+        json!({"id":"ticket", "workflow":{"digest":"bad"}, "steps":[routeless_step("enroll", "enroll", "builder")]}),
+        "",
+    );
+}
+
+#[test]
+fn workflow_status_reports_a_missing_service_adapter() {
+    use serde_json::json;
+    let mut step = routeless_step("integrate", "integrate", "integrator");
+    step["unavailable"] = json!("missing_adapter");
+    check_workflow_status(
+        json!({
+            "id":"ticket",
+            "workflow":{"digest":"3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79"},
+            "steps":[step],
+        }),
+        "The workflow service cannot run workflow transition \"https://tixology.dev/workflows/reviewed-build#integrate-transition\" because an adapter is missing.\n",
+    );
 }
 
 #[test]
@@ -242,7 +380,7 @@ fn workflow_status_explains_unavailable_adapters_in_readback_order() {
         }),
         &format!(
             concat!(
-                "This CLI build cannot run workflow transition \"urn:workflow:host-missing\" because an adapter is missing.\n",
+                "The workflow service cannot run workflow transition \"urn:workflow:host-missing\" because an adapter is missing.\n",
                 "This CLI build cannot run workflow transition \"{}integrating-hold-request-transition\" because an adapter is missing.\n",
                 "This CLI build cannot run workflow transition \"{}submit-transition\" because an adapter is missing.\n",
                 "This CLI build cannot run workflow transition \"bad\\n\\u{{1b}}\\u{{202e}}\\\"{}...\" because an adapter is missing.\n",
