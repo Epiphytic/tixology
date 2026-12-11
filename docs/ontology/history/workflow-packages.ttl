@@ -3784,7 +3784,9 @@ tx:history tx:includes tx:workflowW2aColdTransitionCoverageChange .
 
 tx:workflowW2aColdTransitionCoverageChange a tx:PullRequest ;
     tx:number 256 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:208c608cbd6dfb2dc5d1cdc034eb09237a8f4c85 ;
+    tx:mergedAt "2026-12-11T19:21:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/256> ;
     rdfs:label "Check cold staged workflow transition coverage" ;
     rdfs:comment "Add a deterministic inventory of package selectors, migrated SQL shapes, route declarations and signed fixture references for the staged working-role workflow. Keep an explicit distinction between these evidence sources. Record technical-review resume under the qualified profile and the exact schema 76 merge. This change updates both ontology graphs and reconciles PR 255." ;
@@ -3792,11 +3794,10 @@ tx:workflowW2aColdTransitionCoverageChange a tx:PullRequest ;
         tx:workflowLifecycleQualification,
         tx:workflowW2aColdTransitionCoverage ;
     tx:evidence commit:bb046b06633969baedf38e8501c71309cab14376,
-        commit:e4e6e96cd6098473a5ad7a34b0015eeb5789cb0e,
-        commit:f1b9ff1add8af41356780cfff1d7130e7939fc08,
+        commit:208c608cbd6dfb2dc5d1cdc034eb09237a8f4c85,
         <https://github.com/Epiphytic/tixology/pull/256/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-transition-coverage.json>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/208c608cbd6dfb2dc5d1cdc034eb09237a8f4c85/qa/fixtures/workflow-transition-coverage.json>,
+        <https://github.com/Epiphytic/tixology/blob/208c608cbd6dfb2dc5d1cdc034eb09237a8f4c85/qa/tests/workflow_transition_coverage.rs>,
         <https://github.com/Epiphytic/tixology/blob/bb046b06633969baedf38e8501c71309cab14376/qa/workflow_technical_hold_resume.py> ;
     tx:follows tx:workflowLifecycleSignedApprovalSplitFixtureChange,
         tx:workflowStagedTechnicalHoldResumeChange ;
@@ -3823,18 +3824,19 @@ tx:workflowStagedSuggestionSuccessorFixtureChange a tx:PullRequest ;
     tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/257> ;
     rdfs:label "Verify the unqualified staged suggestion successor" ;
-    rdfs:comment "Add a versioned test-only suggestion successor, prove its selector contract against canonical Turtle, and exercise signed admission refusals and legacy intake. The candidate follows the staged working lifecycle after independent proposal intake and uses a versioned ungated contract. This change records both ontology updates and the PR 255 merge." ;
+    rdfs:comment "Add a versioned test-only suggestion successor, prove its selector contract against canonical Turtle, and exercise signed admission refusals and legacy intake. The candidate follows the staged working lifecycle after independent proposal intake and uses a versioned ungated contract. This change records both ontology updates and reconciles the PR 256 merge." ;
     tx:affects tx:repositoryOntologies,
         tx:workflowLifecycleStagedAdmission,
         tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowSuggestionIntake ;
     tx:evidence commit:bb046b06633969baedf38e8501c71309cab14376,
-        commit:87629b66c4ddacd1a49a4ced739e5e7aeb663b2c,
-        commit:ce9e68dce6009eb10d48df18bc6a5ac347228ef9,
+        commit:208c608cbd6dfb2dc5d1cdc034eb09237a8f4c85,
+        commit:6ec65edb0243845deee7d31c9d74ef1dc585f4f4,
+        commit:e4a2d05ec5c650b6fb038eeeee0ff4102000efeb,
         <https://github.com/Epiphytic/tixology/pull/257/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-preview.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_suggestion_working_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_suggestion_intake.py> ;
+        <https://github.com/Epiphytic/tixology/blob/e4a2d05ec5c650b6fb038eeeee0ff4102000efeb/crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/e4a2d05ec5c650b6fb038eeeee0ff4102000efeb/crates/workflow/tests/lifecycle_suggestion_working_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e4a2d05ec5c650b6fb038eeeee0ff4102000efeb/qa/workflow_staged_suggestion_intake.py> ;
     tx:follows tx:workflowLifecycleStagedAdmissionChange,
         tx:workflowStagedTechnicalHoldResumeChange,
         tx:workflowSuggestionPoolReplayQualificationChange ;
