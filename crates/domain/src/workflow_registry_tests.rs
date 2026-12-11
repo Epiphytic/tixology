@@ -375,27 +375,44 @@ fn suggestion_successor_requires_its_own_exact_build_qualification() {
 }
 
 #[test]
-fn approval_enabled_sources_have_no_staged_identity() {
-    for (source, digest) in [
-        (
-            include_str!(
-                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl"
-            ),
-            "03353a92c47e6507251edd4fc3a47919b7951cf00cab5382a1df188a998e077b",
-        ),
-        (
-            include_str!(
-                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
-            ),
-            "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71",
-        ),
-    ] {
-        let archive = tixology_workflow::ArchivedPackage::parse_turtle(source).unwrap();
-        assert_eq!(hex_digest(&archive.digest), digest);
-        assert!(StagedProfile::recognize(digest).is_none());
-        assert!(!exact_staged_source(digest, source));
-        assert!(family_for_digest(digest).is_none());
-    }
+fn task_approval_successor_requires_its_own_exact_build_qualification() {
+    let profile = StagedProfile::WorkingGatedSuccessor;
+    let source = profile.source();
+    let archive = tixology_workflow::ArchivedPackage::parse_turtle(source.source).unwrap();
+    assert_eq!(hex_digest(&archive.digest), TASK_APPROVAL_SUCCESSOR_DIGEST);
+    assert!(exact_staged_source(
+        TASK_APPROVAL_SUCCESSOR_DIGEST,
+        source.source
+    ));
+    assert!(!exact_staged_source(
+        TASK_APPROVAL_SUCCESSOR_DIGEST,
+        &format!("# semantic-equivalent alternate source\n{}", source.source),
+    ));
+    assert_eq!(
+        profile.qualified_on_build(),
+        cfg!(feature = "workflow-role-preview")
+            && option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")
+            && option_env!("TIXOLOGY_LIFECYCLE_TASK_APPROVAL_SUCCESSOR")
+                == Some(TASK_APPROVAL_SUCCESSOR_DIGEST),
+    );
+    assert_eq!(profile.working_approval_gate(), Some(true));
+    assert!(matches!(
+        profile.step(PHASE_INTAKE),
+        Some((WorkflowAdapter::Phase, 1))
+    ));
+
+    let old = include_str!(
+        "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl"
+    );
+    let archive = tixology_workflow::ArchivedPackage::parse_turtle(old).unwrap();
+    let digest = hex_digest(&archive.digest);
+    assert_eq!(
+        digest,
+        "03353a92c47e6507251edd4fc3a47919b7951cf00cab5382a1df188a998e077b"
+    );
+    assert!(StagedProfile::recognize(&digest).is_none());
+    assert!(!exact_staged_source(&digest, old));
+    assert!(family_for_digest(&digest).is_none());
 }
 
 fn assert_staged_working_sql(db: &rusqlite::Connection) {

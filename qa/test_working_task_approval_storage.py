@@ -14,6 +14,9 @@ from urllib.request import urlopen
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 ENABLED = "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71"
 DISABLED = "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91"
+HELD = "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805"
+SUGGESTION = "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73"
+PROFILES = sorted([(DISABLED, 0), (HELD, 0), (SUGGESTION, 0), (ENABLED, 1)])
 BUILD = "https://tixology.dev/workflows/reviewed-build#"
 HEAD = "c" * 40
 TASK = "task"
@@ -29,16 +32,17 @@ NOTICES = "workflow_handoff_notifications"
 
 
 def migrations():
-    return [path.read_text() for path in sorted(MIGRATIONS.glob("[0-9]*.sql")) if int(path.name[:4]) <= 80]
+    return [path.read_text() for path in sorted(MIGRATIONS.glob("[0-9]*.sql"))
+            if int(path.name[:4]) < 85]
 
 
 def approval_migration():
-    return MIGRATIONS / "draft_workflow_working_task_approval.sql"
+    return MIGRATIONS / "0085_workflow_working_task_approval.sql"
 
 
 @unittest.skipUnless(os.environ.get("TIXOLOGY_TEST_WORKERD_APPROVAL_STORAGE") == "1", "requires local workerd")
 class WorkingTaskApprovalWorkerd(unittest.TestCase):
-    def test_cold_migration_keeps_approval_profile_unregistered(self):
+    def test_migration_seals_the_profile_without_enrolling_a_package(self):
         from run import worker
 
         sqls = json.dumps([*migrations(), approval_migration().read_text()])
@@ -54,7 +58,8 @@ export class Database {
                 this.storage.transactionSync(() => { sql.exec(migration); });
             return Response.json({
                 count: [...sql.exec("SELECT COUNT(*) AS rows FROM workflow_working_task_approval_requests")][0].rows,
-                profiles: [...sql.exec("SELECT digest, approval_gate FROM workflow_working_profiles")],
+                profiles: [...sql.exec("SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest")],
+                admissions: [...sql.exec("SELECT COUNT(*) AS rows FROM workflow_lifecycle_staged_admissions")][0].rows,
                 foreignKeys: [...sql.exec("PRAGMA foreign_key_check")],
             });
         } catch (error) {
@@ -82,13 +87,15 @@ export default {
             with patch.dict(os.environ, environment, clear=True), worker(root / "state", config=config) as origin:
                 with urlopen(origin + "/probe", timeout=20) as response:
                     self.assertEqual(json.load(response), {
-                        "count": 0, "profiles": [{"digest": DISABLED, "approval_gate": 0}], "foreignKeys": [],
+                        "count": 0, "admissions": 0, "foreignKeys": [],
+                        "profiles": [{"digest": digest, "approval_gate": gate} for digest, gate in PROFILES],
                     })
 
 
-@unittest.skipUnless(os.environ.get("TIXOLOGY_APPROVAL_SQL_BASE"), "requires prebuilt signed qualification hosts")
+@unittest.skipUnless(os.environ.get("TIXOLOGY_APPROVAL_SQL_BASE") and os.environ.get("TIXOLOGY_APPROVAL_SQL_CANDIDATE"),
+                     "requires schema 84 and 85 signed qualification hosts")
 class WorkingTaskApprovalLegacyReceipts(unittest.TestCase):
-    def test_signed_ungated_receipts_survive_cold_storage_addition(self):
+    def test_signed_ungated_receipts_survive_actual_upgrade(self):
         from rdf_revision_index import project_db, schema_version
         from run import native, worker
         from workflow_approval_enabled_lifecycle import active_technical_review
@@ -97,10 +104,11 @@ class WorkingTaskApprovalLegacyReceipts(unittest.TestCase):
         from workflow_staged_working_roles import WORKING_ROLE_PACKAGE
 
         base = Path(os.environ["TIXOLOGY_APPROVAL_SQL_BASE"]).resolve(strict=True)
+        candidate = Path(os.environ["TIXOLOGY_APPROVAL_SQL_CANDIDATE"]).resolve(strict=True)
         signer = Path(os.environ["TIXOLOGY_APPROVAL_SQL_SIGNER"]).resolve(strict=True)
-        for name, open_host, options in (
-            ("SQLite", native, {"executable": base / "native"}),
-            ("workerd", worker, {"config": base / "wrangler.toml"}),
+        for name, open_host, setting, asset in (
+            ("SQLite", native, "executable", "native"),
+            ("workerd", worker, "config", "wrangler.toml"),
         ):
             with self.subTest(host=name), TemporaryDirectory(prefix="working-approval-legacy-") as directory:
                 root = Path(directory)
@@ -109,25 +117,24 @@ class WorkingTaskApprovalLegacyReceipts(unittest.TestCase):
                 environment.update(XDG_CONFIG_HOME=directory, XDG_STATE_HOME=directory,
                                    CLOUDFLARE_CF_FETCH_ENABLED="false", CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"))
                 with patch.dict(os.environ, environment, clear=True):
-                    with open_host(state, **options) as origin:
+                    with open_host(state, **{setting: base / asset}) as origin:
                         send = signed_request(origin, signer)
                         route, body, _, _ = active_technical_review(send, WORKING_ROLE_PACKAGE)
                         with closing(sqlite3.connect(project_db(state))) as db:
                             version = schema_version(db)
+                        self.assertEqual(version, 84)
                         receipt = approve(send, state, version, route, body)
                         readback = signed_snapshot(send)
                         rows = snapshot(state, version)
-                    project = project_db(state)
-                    with closing(sqlite3.connect(f"{project.as_uri()}?mode=rw", uri=True)) as db:
-                        db.execute("PRAGMA foreign_keys = ON")
-                        db.executescript("BEGIN IMMEDIATE;\n" + approval_migration().read_text() + "\nCOMMIT;")
-                        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
-                    with open_host(state, **options) as origin:
+                    with open_host(state, **{setting: candidate / asset}) as origin:
                         send = signed_request(origin, signer)
                         self.assertEqual(send("POST", route, body, actor=5, raw=True), receipt)
                         self.assertEqual(signed_snapshot(send), readback)
-                        self.assertEqual(snapshot(state, version), rows)
-                    print(f"{name} schema {version}: raw ungated reply and retained rows identical after cold draft", flush=True)
+                        self.assertEqual(snapshot(state, 85), rows)
+                    with closing(sqlite3.connect(project_db(state))) as db:
+                        self.assertEqual(schema_version(db), 85)
+                        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                    print(f"{name} schema {version}->85: raw ungated reply and retained rows identical", flush=True)
 
 def insert(db, table, fields):
     names = ", ".join(fields)
@@ -177,7 +184,6 @@ def seed_gated_prerequisites(db):
         for digest, version in ((DISABLED, '0.5'), (ENABLED, '0.6')):
             db.execute("INSERT INTO workflow_packages VALUES (?, 'reviewed-build', ?, '')", (digest, version))
             db.execute("INSERT INTO workflow_lifecycle_staged_admissions VALUES (?, '', '', '', '', '', '', 0)", (digest,))
-        db.execute("INSERT INTO workflow_working_profiles VALUES (?, 1)", (ENABLED,))
         db.execute("INSERT INTO nodes (id, path, title) VALUES (?, '/task/release/task/', 'Task')", (TASK,))
         db.execute("INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?, ?, ?, 'issuer')",
                    (TASK, ENABLED, BUILD + "approval-request-ready"))
@@ -260,9 +266,11 @@ class WorkingTaskApprovalStorage(unittest.TestCase):
         if draft.exists():
             self.db.executescript("BEGIN IMMEDIATE;\n" + draft.read_text() + "\nCOMMIT;")
 
-    def test_migration_keeps_profile_cold_and_storage_empty(self):
-        self.assertEqual(self.db.execute("SELECT digest, approval_gate FROM workflow_working_profiles").fetchall(),
-                         [(DISABLED, 0)])
+    def test_migration_seals_the_profile_and_keeps_storage_empty(self):
+        self.assertEqual(self.db.execute(
+            "SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest",
+        ).fetchall(), PROFILES)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM workflow_lifecycle_staged_admissions").fetchone(), (0,))
         for table in (AUTHORITY, REQUESTS, DECISIONS):
             self.assertEqual(self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone(), (0,))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])

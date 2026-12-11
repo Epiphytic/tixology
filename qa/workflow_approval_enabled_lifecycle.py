@@ -520,6 +520,39 @@ def replacement_work(send, package, rejected):
     return receipt, review
 
 
+def run_case(host, options, state, signer, case, restart=False):
+    if not restart:
+        with host(state, **options) as origin:
+            return case(request(origin, signer), state)
+
+    receipts = {}
+    with host(state, **options) as origin:
+        api = request(origin, signer)
+
+        def retain(method, target, body=None, *, actor=1, status=200, raw=False):
+            reply = api(method, target, body, actor=actor, status=status, raw=True)
+            if method == "POST" and status == 200 and target.endswith((
+                "/reviews", DESIGNATE_TASK_APPROVER, "/working-task-approval/request",
+                "/working-task-approval/decision", "/integration-authorizations",
+                "/integration-leases", "/integrations", "/closeout",
+            )):
+                key = (target, actor, json.dumps(body, separators=(",", ":")))
+                assert receipts.setdefault(key, reply) == reply
+            return reply if raw else json.loads(reply)
+
+        result = case(retain, state)
+        views = {actor: api("GET", WORKFLOW, actor=actor, raw=True) for actor in (1, 2, 5, 7, 9, 10)}
+        rows = project_snapshot(state)
+    with host(state, **options) as origin:
+        api = request(origin, signer)
+        for (target, actor, payload), reply in receipts.items():
+            assert api("POST", target, json.loads(payload), actor=actor, raw=True) == reply, target
+        for actor, view in views.items():
+            assert api("GET", WORKFLOW, actor=actor, raw=True) == view
+        assert project_snapshot(state) == rows
+    return f"{result}; {len(receipts)} exact receipts and {len(views)} projections after restart"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("native-bin", "worker-config", "signer"):
@@ -597,8 +630,9 @@ def main():
                     npm_config_offline="true",
                 )
                 try:
-                    with patch.dict(os.environ, env, clear=True), host(state, **options) as origin:
-                        result = case(request(origin, signer), state)
+                    with patch.dict(os.environ, env, clear=True):
+                        result = run_case(host, options, state, signer, case,
+                                          restart=args.provider_approval and case_name.startswith("enabled-"))
                 except AssertionError as error:
                     print(f"{label}: FAIL {error!r}", flush=True)
                     failures.append(label)
