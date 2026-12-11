@@ -287,7 +287,8 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
         tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowPluginQualification,
-        tx:workflowProjectActivation ;
+        tx:workflowProjectActivation,
+        tx:workflowStagedProfileDispatch ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
@@ -1413,7 +1414,8 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedTerminalCloseout,
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
-        tx:workflowW2aQualificationMatrixChange ;
+        tx:workflowW2aQualificationMatrixChange,
+        tx:workflowStagedProfileDispatch ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/migrations/0071_workflow_staged_approval_independence.sql>,
@@ -1716,3 +1718,20 @@ tx:workflowStagedWorkingProfileStorage a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_working_profiles_upgrade.py> .
+
+tx:workflowStagedProfileDispatch a tx:Capability ;
+    rdfs:label "Dispatch exact staged workflow profiles" ;
+    rdfs:comment "A closed registry identifies the staged predetermined-tree phase, builder-claim and working packages by canonical digest and exact reviewed Turtle bytes. The same profile determines the required build qualification, initial state, intake adapter and checkpoint sequence. Working role operations use the pinned profile digest and the profile intake transition when finding the original authority.",
+        "Earlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The registry has no staged adapter for the newer suggestion and approval fixtures. The sealed SQL working registry and its existing migration rules continue to enforce the disabled approval policy and the exact pin." ;
+    rdfs:seeAlso tx:workflowStagedProfileDispatchChange,
+        tx:workflowStagedWorkingProfileStorage,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_lifecycle_admission.rs>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_role_preview/staged_working.rs> ;
+    tx:partOf tx:workflowLifecycleStagedAdmission ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/qa/test_staged_profile_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_schema.py> .
