@@ -47,6 +47,9 @@ pub(super) struct ApprovalRequest<'a> {
     pub(super) body_digest: &'a str,
     pub(super) sequence: u64,
     pub(super) actor: &'a str,
+    pub(super) grant_id: &'a str,
+    pub(super) lineage: &'a str,
+    pub(super) recorded_at: u64,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -64,6 +67,9 @@ pub(super) struct ApprovalDecision<'a> {
     pub(super) digest: &'a str,
     pub(super) sequence: u64,
     pub(super) actor: &'a str,
+    pub(super) grant_id: &'a str,
+    pub(super) lineage: &'a str,
+    pub(super) recorded_at: u64,
     pub(super) outcome: Outcome,
 }
 
@@ -75,6 +81,20 @@ pub(super) struct MaintainerApproval<'a> {
     pub(super) decision_digest: &'a str,
     pub(super) expected_head: &'a str,
     pub(super) actor: &'a str,
+    pub(super) grant_id: &'a str,
+    pub(super) lineage: &'a str,
+    pub(super) recorded_at: u64,
+}
+
+/// Issued by the provider authorization loader after resolving the recorded
+/// maintainer grant and its current designation and recursive grant lineage.
+#[derive(Clone, Copy)]
+pub(super) struct LiveProviderAuthority<'a> {
+    pub(super) grant: &'a Grant,
+    pub(super) lineage: &'a Value,
+    pub(super) task_path: &'a str,
+    pub(super) designated: bool,
+    pub(super) now_micros: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +103,7 @@ pub(super) struct ApprovalUse<'a> {
     pub(super) decision: ApprovalDecision<'a>,
     pub(super) maintainer: MaintainerApproval<'a>,
     pub(super) observed_head: &'a str,
+    pub(super) provider_authority: Option<LiveProviderAuthority<'a>>,
 }
 
 impl ApprovalRequest<'_> {
@@ -123,6 +144,7 @@ pub(super) fn approval_for_use(
         decision,
         maintainer,
         observed_head,
+        provider_authority,
     } = proof.ok_or_else(stale)?;
     if !decision.matches_request(current, request)
         || decision.outcome != Outcome::Approve
@@ -137,7 +159,49 @@ pub(super) fn approval_for_use(
     {
         return Err(stale());
     }
+    let live = provider_authority.ok_or_else(stale)?;
+    if live.grant.id != maintainer.grant_id
+        || request.recorded_at > decision.recorded_at
+        || decision.recorded_at > maintainer.recorded_at
+        || maintainer.recorded_at > live.now_micros
+    {
+        return Err(stale());
+    }
+    require_designated_authority(
+        AuthorityRole::Approver,
+        live.grant,
+        live.designated,
+        maintainer.actor,
+        live.task_path,
+        i64::try_from(live.now_micros / 1_000_000).map_err(|_| Failure::internal())?,
+    )?;
+    let requester = approval_lineage(request.lineage, request.actor, request.grant_id)?;
+    let approver = approval_lineage(decision.lineage, decision.actor, decision.grant_id)?;
+    let saved = approval_lineage(maintainer.lineage, maintainer.actor, maintainer.grant_id)?;
+    if live.lineage != &saved {
+        return Err(stale());
+    }
+    independent_authority(
+        maintainer.actor,
+        live.lineage,
+        request.actor,
+        Some(&requester),
+    )?;
+    independent_authority(
+        maintainer.actor,
+        live.lineage,
+        decision.actor,
+        Some(&approver),
+    )?;
     Ok(())
+}
+
+fn approval_lineage(raw: &str, actor: &str, grant: &str) -> Result<Value, Failure> {
+    let lineage: Value = serde_json::from_str(raw).map_err(|_| Failure::internal())?;
+    if lineage[0]["id"] != grant || lineage[0]["recipient"] != actor {
+        return Err(Failure::internal());
+    }
+    Ok(lineage)
 }
 
 pub(super) fn independent_authority(

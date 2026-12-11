@@ -13,12 +13,46 @@ const EPOCH: ApprovalEpoch<'static> = ApprovalEpoch {
     technical_review_sequence: 13,
     verified_head: "abcdef",
 };
+const REQUEST_LINEAGE: &str = r#"[{"id":"phase-grant","parent_id":"root","issuer":"root-holder","recipient":"phase-reviewer"},{"id":"root","parent_id":null,"issuer":"root-holder","recipient":"root-holder"}]"#;
+const APPROVER_LINEAGE: &str = r#"[{"id":"approve-grant","parent_id":"root","issuer":"root-holder","recipient":"approver"},{"id":"root","parent_id":null,"issuer":"root-holder","recipient":"root-holder"}]"#;
+const MAINTAINER_LINEAGE: &str = r#"[{"id":"maintainer-grant","parent_id":"root","issuer":"root-holder","recipient":"maintainer"},{"id":"root","parent_id":null,"issuer":"root-holder","recipient":"root-holder"}]"#;
+
+fn maintainer_grant() -> Grant {
+    Grant {
+        id: "maintainer-grant".into(),
+        parent_id: Some("root".into()),
+        issuer: "root-holder".into(),
+        recipient: "maintainer".into(),
+        tree: "task".into(),
+        branch: "/task/t/".into(),
+        actions: APPROVE | READ,
+        expires_at: Some(21),
+        delegable: 0,
+        depth: 2,
+        deployment_depth: None,
+        revoked_at: None,
+    }
+}
+
+fn provider_authority<'a>(grant: &'a Grant, lineage: &'a Value) -> LiveProviderAuthority<'a> {
+    LiveProviderAuthority {
+        grant,
+        lineage,
+        task_path: "/task/t/",
+        designated: true,
+        now_micros: 20_000_000,
+    }
+}
+
 const ACTIVE_REQUEST: ApprovalRequest<'static> = ApprovalRequest {
     epoch: EPOCH,
     event: "request",
     body_digest: "canonical-request-digest",
     sequence: 14,
     actor: "phase-reviewer",
+    grant_id: "phase-grant",
+    lineage: REQUEST_LINEAGE,
+    recorded_at: 17_000_000,
 };
 const APPROVED: ApprovalDecision<'static> = ApprovalDecision {
     epoch: EPOCH,
@@ -28,6 +62,9 @@ const APPROVED: ApprovalDecision<'static> = ApprovalDecision {
     digest: "canonical-decision-digest",
     sequence: 15,
     actor: "approver",
+    grant_id: "approve-grant",
+    lineage: APPROVER_LINEAGE,
+    recorded_at: 18_000_000,
     outcome: Outcome::Approve,
 };
 const MAINTAINER: MaintainerApproval<'static> = MaintainerApproval {
@@ -37,6 +74,9 @@ const MAINTAINER: MaintainerApproval<'static> = MaintainerApproval {
     decision_digest: APPROVED.digest,
     expected_head: EPOCH.verified_head,
     actor: "maintainer",
+    grant_id: "maintainer-grant",
+    lineage: MAINTAINER_LINEAGE,
+    recorded_at: 19_000_000,
 };
 
 #[test]
@@ -46,14 +86,73 @@ fn gate_off_does_not_require_an_approval_or_provider_witness() {
 
 #[test]
 fn gate_on_requires_independent_decision_and_maintainer_for_current_verified_head() {
+    let grant = maintainer_grant();
+    let lineage = serde_json::from_str(MAINTAINER_LINEAGE).unwrap();
+    let current_authority = provider_authority(&grant, &lineage);
     let evidence = ApprovalUse {
         request: ACTIVE_REQUEST,
         decision: APPROVED,
         maintainer: MAINTAINER,
         observed_head: EPOCH.verified_head,
+        provider_authority: Some(current_authority),
     };
     assert!(approval_for_use(ApprovalGate::Required, EPOCH, Some(evidence)).is_ok());
     assert_stale(approval_for_use(ApprovalGate::Required, EPOCH, None));
+    let expired = Grant {
+        expires_at: Some(20),
+        ..maintainer_grant()
+    };
+    let revoked = Grant {
+        revoked_at: Some(19),
+        ..maintainer_grant()
+    };
+    for authority in [
+        None,
+        Some(provider_authority(&expired, &lineage)),
+        Some(provider_authority(&revoked, &lineage)),
+        Some(LiveProviderAuthority {
+            designated: false,
+            ..current_authority
+        }),
+        Some(LiveProviderAuthority {
+            task_path: "/task/elsewhere/",
+            ..current_authority
+        }),
+    ] {
+        assert!(
+            approval_for_use(
+                ApprovalGate::Required,
+                EPOCH,
+                Some(ApprovalUse {
+                    provider_authority: authority,
+                    ..evidence
+                })
+            )
+            .is_err()
+        );
+    }
+    let alias_lineage = r#"[{"id":"maintainer-grant","parent_id":"phase-grant","issuer":"phase-reviewer","recipient":"maintainer"},{"id":"phase-grant","parent_id":"root","issuer":"root-holder","recipient":"phase-reviewer"},{"id":"root","parent_id":null,"issuer":"root-holder","recipient":"root-holder"}]"#;
+    let alias = serde_json::from_str(alias_lineage).unwrap();
+    let delegated = Grant {
+        parent_id: Some("phase-grant".to_owned()),
+        issuer: "phase-reviewer".to_owned(),
+        ..maintainer_grant()
+    };
+    assert!(
+        approval_for_use(
+            ApprovalGate::Required,
+            EPOCH,
+            Some(ApprovalUse {
+                maintainer: MaintainerApproval {
+                    lineage: alias_lineage,
+                    ..MAINTAINER
+                },
+                provider_authority: Some(provider_authority(&delegated, &alias)),
+                ..evidence
+            })
+        )
+        .is_err()
+    );
     for bad in [
         ApprovalUse {
             observed_head: "moved-head",
@@ -166,11 +265,15 @@ fn a_rejected_round_requires_new_enrollment_artifact_and_decision_even_in_same_r
     ] {
         assert!(!stale.follows_rejection(EPOCH));
     }
+    let grant = maintainer_grant();
+    let lineage = serde_json::from_str(MAINTAINER_LINEAGE).unwrap();
+    let current_authority = provider_authority(&grant, &lineage);
     let old = ApprovalUse {
         request: ACTIVE_REQUEST,
         decision: APPROVED,
         maintainer: MAINTAINER,
         observed_head: replacement.verified_head,
+        provider_authority: Some(current_authority),
     };
     assert_stale(approval_for_use(
         ApprovalGate::Required,
