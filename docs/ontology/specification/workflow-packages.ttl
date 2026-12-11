@@ -272,6 +272,7 @@ tx:workflowLifecycleEnrollment a tx:Capability ;
 tx:workflowLifecycleStagedAdmission a tx:Capability ;
     rdfs:label "Staged admission for reviewed lifecycle preview packages" ;
     rdfs:comment "An explicitly qualified host can stage the exact predetermined-tree 0.5.0-preview package. Pinning this package also requires the host build setting TIXOLOGY_LIFECYCLE_WORKING_ROLES=1. The default build and general managed activation leave working roles disabled.",
+        "Schema 83 adds a separate staged admission for the exact predetermined-tree working successor. The admission and pin require its sealed profile, intake and hold capability and its own exact build qualifier.",
         "A project administrator can read the receipt with a signed GET to /projects/{project}/workflow/packages/{digest}/staged-admission. A missing receipt returns HTTP 404. A default build refuses the staged admission request and does not have the receipt route.",
         "Migration 0054 adds an append-only receipt table. The server stores the package and the staged admission receipt in one transaction. The receipt gives status staged, the workflow IRI, version, digest, actor, event_id, recorded_at and staged_qualification. A repeat with the same binding returns the first receipt.",
         "Staged admission leaves general activation unavailable. For the predetermined-tree 0.3.0-preview and 0.4.0-preview packages, a matching build qualification, exact staged source and authorized explicit task acceptance allow a scoped preview pin. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.",
@@ -284,6 +285,7 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
         tx:workflowLifecycleFirstPhaseEvent,
         tx:workflowLifecycleStagedAdmissionChange,
         tx:workflowStagedBuilderRoleLedger,
+        tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowPluginQualification,
@@ -489,9 +491,10 @@ tx:workflowUngatedHeldHeadSuccessorFixtures a tx:Capability ;
     rdfs:label "Validate ungated held-head rework selectors for both intake paths" ;
     rdfs:comment "The predetermined-tree 0.6.0-working-preview fixture has package digest 7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805, contract digest 0e15bd0ef63e2c9d9ac4816798711aabe16f3738413363e5d5060028ed51ca78 and Turtle SHA-256 cfbb0fcad82f1d2e20bbf39e8a786b49dac42452492dc31c5c5442071f464490. The suggestion-pool 0.5.0-working-preview fixture has package digest 36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73, contract digest b1dedc07a5e03f2296957d761433f01b1f0f7f9befa4360276bf66294ab3e230 and Turtle SHA-256 381fee69fa83e3a53850efe72f8869cd79e29f17f3f9588763d9fca66d52b2f1.",
         "Each successor adds the same two declared transitions to its predecessor. An independent maintainer with signed changed-head evidence can select rework-enrollment from either confirmed or unconfirmed integration hold. The selector requires a current revision, fresh event, available rework and an inactive lease. Rework enrollment precedes the next claim. The predecessor digests and their original hold transitions are immutable.",
-        "The default grammar rejects both working successors. Preview builds with a matching binding reject signed staged admission and explicit pinning on schema 79. The fixture confirms HTTP 400 for stage and pin and HTTP 404 for the admission receipt, with unchanged signed readback and project rows. On restart the qualified legacy integrator-expiry request returns its exact receipt. The successor packages require separate runtime registration, admission and adapter qualification." ;
+        "The default grammar rejects both working successors. Preview builds with a matching binding reject signed staged admission and explicit pinning on schema 79. The fixture confirms HTTP 400 for stage and pin and HTTP 404 for the admission receipt, with unchanged signed readback and project rows. On restart the qualified legacy integrator-expiry request returns its exact receipt. Schema 83 qualifies the predetermined-tree successor for local signed execution with its exact build and sealed bindings. The suggestion-pool successor still requires separate runtime registration, admission and adapter qualification." ;
     rdfs:seeAlso tx:workflowHeldHeadSuccessorFixture,
         tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowUngatedHeldHeadSuccessorFixturesChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-working-hold-rework-preview.ttl>,
@@ -543,9 +546,11 @@ tx:workflowW2aColdTransitionCoverage a tx:Capability ;
     rdfs:label "Inventory staged working transitions from both package profiles and schema 76" ;
     rdfs:comment "The offline QA test compares the validated Turtle packages against a deterministic manifest keyed by transition. It checks package digests and each transition's states, role, event kind, guard sets, evidence and adapter operation. It applies the registered migration sequence to an in-memory SQLite database and compares ordered working-role ledger rows, including the historical integrating-to-integrating successor row.",
         "At schema 76, the qualified disabled-approval package declares 50 transitions. The test identifies 29 working-role ledger shapes, one fenced edge, 18 without a working-role SQL shape and two compatibility receipt transitions. The separate unqualified approval-enabled fixture declares 49 transitions with 28 corresponding ledger shapes, one fenced edge, 18 absent shapes and two compatibility receipt transitions. Schema 77 adds five explicit ontology-review hold ledger shapes. The disabled inventory then has 34 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. The unqualified enabled inventory has 33 shapes, one fenced edge, 13 absent shapes and two compatibility receipts. Schema 79 adds five technical-review hold ledger shapes. The disabled inventory then has 39 shapes and the unqualified enabled inventory has 38, with eight absent shapes, one fenced edge and two compatibility receipts in each. The schema checks the single registered working storage profile with task approval disabled.",
-        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The explicit ontology hold rows link the signed schema 77 fixture at 10e0357e8b9b3f30f2c9864ec034d5e7369fa704. The explicit technical hold rows link the signed schema 79 fixture. The existing 50-transition disabled and 49-transition enabled profiles retain their inventories. The 51-transition held-head enabled successor has a per-digest overlay. Both added edges lack corresponding SQL ledger entries and signed host adapters. The enabled packages require separate signed qualification." ;
+        "The matrix distinguishes declarations, ledger representations, static route registration and observed signed execution. It records automatic expiry transport and its persisted system actor. The signed evidence for technical-review resume points to the qualified working profile at the schema 76 merge, with the local SQLite and workerd fixture. The explicit ontology hold rows link the signed schema 77 fixture at 10e0357e8b9b3f30f2c9864ec034d5e7369fa704. The explicit technical hold rows link the signed schema 79 fixture. The existing 50-transition disabled and 49-transition enabled profiles retain their inventories. The 51-transition held-head enabled successor has a per-digest overlay. Both added edges lack corresponding SQL ledger entries and signed host adapters. The enabled packages require separate signed qualification.",
+        "At schema 83, the opted-in predetermined-tree successor has 52 declared transitions. The inventory treats eight explicit integration hold shapes as conditional on its sealed capability and distinguishes them from inherited automatic expiry recovery. The approval-enabled held successor remains outside the registered working profile set." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowHeldHeadSuccessorQualification,
+        tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedExplicitTechnicalHold,
         tx:workflowStagedTechnicalHoldResume,
@@ -1394,7 +1399,8 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         "Schema 76 lets an eligible hold controller recover an expired technical review for the same qualified pin. The resume preserves the artifact and its prior ontology approval and opens technical-review-ready for a new lease generation.",
         "Schema 77 adds explicit ontology-review hold, acknowledgement, force, expiry and resume for the same qualified pin. The hold controller and current reviewer use stage-specific signed actions. A new ontology review requires a fresh lease for the same artifact.",
         "Schema 79 adds the corresponding explicit technical-review hold routes to the qualified disabled-approval pin. The technical witness binds the prior signed ontology approval, and resume requires a fresh technical lease for the same artifact and revision.",
-        "W2a remains open. Qualify the remaining queued and non-builder hold and resume paths and both task authorization gate settings. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
+        "Schema 83 qualifies the exact ungated predetermined-tree successor on opted-in local hosts. Signed integration holds can recover the same reviewed head or exact merge proof through a fresh lease, or send verified changed-head work to rework.",
+        "W2a remains open. Qualify the remaining queued hold paths, suggestion intake lifecycle and the enabled task authorization gate. Signed local fixtures check changed-head recovery and the expired integrator successor on SQLite and local workerd. Deployment and signed live qualification are pending. CLI collection of staged merge evidence also requires further work. Qualification of historical grant ancestry across deployment projection changes is pending. Run both intake paths through the complete signed lifecycle on SQLite and local workerd with crash and retry tests at every role boundary. Measure wake delay and queue recovery. Managed activation requires separate qualification." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/126caf09dbadccc98c6079893f6e35bb10fef1f7/docs/workflow/w2a-qualification.md>,
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedApprovalAttemptStorageChange,
@@ -1407,6 +1413,7 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliation,
         tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedExplicitTechnicalHold,
         tx:workflowStagedOntologyHoldResume,
@@ -1724,8 +1731,10 @@ tx:workflowStagedWorkingProfileStorage a tx:Capability ;
 tx:workflowStagedProfileDispatch a tx:Capability ;
     rdfs:label "Dispatch exact staged workflow profiles" ;
     rdfs:comment "A closed registry identifies the staged predetermined-tree phase, builder-claim and working packages by canonical digest and exact reviewed Turtle bytes. The same profile determines the required build qualification, initial state, intake adapter and checkpoint sequence. Working role operations use the pinned profile digest and the profile intake transition when finding the original authority.",
-        "Earlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The registry has no staged adapter for the newer suggestion and approval fixtures. The sealed SQL working registry and its existing migration rules continue to enforce the disabled approval policy and the exact pin." ;
-    rdfs:seeAlso tx:workflowStagedProfileDispatchChange,
+        "Earlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The registry has no staged adapter for the newer suggestion and approval fixtures. The sealed SQL working registry and its existing migration rules continue to enforce the disabled approval policy and the exact pin.",
+        "Schema 83 recognizes one additional predetermined-tree successor for the explicit integration hold adapter. The exact staged source, build and sealed capability determine access to that adapter." ;
+    rdfs:seeAlso tx:workflowStagedExplicitIntegrationHold,
+        tx:workflowStagedProfileDispatchChange,
         tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowStagedWorkingProfileIntakeStorage ;
@@ -1767,3 +1776,28 @@ tx:workflowStagedWorkingProfileGuards a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/crates/domain/src/workflow_registry_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guards.py>,
         <https://github.com/Epiphytic/tixology/blob/524606960246ec3dbed5e4e2023c2bdfa1918fa1/qa/workflow_working_profile_guard_upgrade.py> .
+
+tx:workflowStagedExplicitIntegrationHold a tx:Capability ;
+    rdfs:label "Recover explicit integration holds for the qualified predetermined-tree successor" ;
+    rdfs:comment "Schema 82 adds explicit integration hold storage and schema 83 binds the sole initial capability to the predetermined-tree 0.6.0-working-preview digest 7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805. The preview host requires TIXOLOGY_LIFECYCLE_WORKING_ROLES=1 and TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR set to the exact digest at build time. Execution requires the exact signed staged admission and the sealed profile, ordinal-1 phase intake and hold capability. Registration alone grants no authority. The old working digest retains its original automatic expiry and recovery routes. The new suggestion and approval-enabled held successor digests remain unavailable.",
+        "An independent controller can request a hold on the current live integration lease. The current integrator can confirm it with a checked checkpoint. An independent controller can force a pending hold while the lease is live or record an unconfirmed hold after its effective deadline. The request itself does not retire the lease. Hold effects bind the exact revision, sequence, lease generation, artifact, review and authorization. The transaction records proof, role event, lease retirement where applicable, and notification atomically. Identical authorized retries return the original receipts.",
+        "A scoped independent maintainer signs a fresh provider observation for the resolved hold. Matching open-head and exact-merge observations permit an independent controller to reopen integration through a fresh lease. For a recorded merge, the successor must reconcile that exact proof, and independent closeout completes the tix. A verified changed head permits an eligible observing maintainer to invalidate from either held state directly to rework enrollment. New integration then requires new work and authorization.",
+        "Local SQLite and workerd fixtures exercise signed recovery, refusal and exact replay for fresh projects and preserved schema 81 databases. Host deployment and task approval policy are unchanged." ;
+    rdfs:seeAlso tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedChangedHeadRecovery,
+        tx:workflowStagedExplicitIntegrationHoldChange,
+        tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedTerminalCloseout,
+        tx:workflowStagedWorkingProfileGuards,
+        tx:workflowUngatedHeldHeadSuccessorFixtures,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_lifecycle_admission.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_role_preview/staged_working/integration_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/crates/domain/src/workflow_role_preview/staged_working/integration_hold/readback.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0082_workflow_staged_integration_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/migrations/0083_workflow_held_successor_qualification.sql> ;
+    tx:partOf tx:workflowStagedWorkingRolesPreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_integrating_holds.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/workflow_ungated_held_head_successors.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/test_held_successor_sealed_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ac669b85b4b6bc19df12c67cd6de2a4cb212dec/qa/tests/workflow_transition_coverage.rs> .
