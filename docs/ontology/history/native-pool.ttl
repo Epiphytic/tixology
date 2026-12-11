@@ -7,7 +7,9 @@ tx:history tx:includes tx:nativePoolExpirySourceUpgradeChange .
 
 tx:nativePoolExpirySourceUpgradeChange a tx:PullRequest ;
     tx:number 249 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:f9639898a28f61f791095bc8320280d001d6c7f8 ;
+    tx:mergedAt "2026-12-11T06:01:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/249> ;
     rdfs:label "fix(pool): install the reviewed acknowledged archive recovery source" ;
     rdfs:comment "The installer previously replaced the recognized activity helper and kept the preceding source bytes. An older prefix could keep the expiry check that rejected acknowledged archives. The installer now checks the whole source against recognized components and installs the expiry module from the reviewed checkout. Use the existing rollback and install commands to update a runtime after its launch reservations have been resolved. This change also records updates to both repository ontology graphs." ;
