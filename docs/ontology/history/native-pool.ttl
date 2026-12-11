@@ -5,8 +5,11 @@
 
 tx:history tx:includes tx:nativePoolExpirySourceUpgradeChange .
 
-tx:nativePoolExpirySourceUpgradeChange a tx:Change ;
-    rdfs:label "Install the reviewed expiry module during detached recovery setup" ;
+tx:nativePoolExpirySourceUpgradeChange a tx:PullRequest ;
+    tx:number 249 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/249> ;
+    rdfs:label "fix(pool): install the reviewed acknowledged archive recovery source" ;
     rdfs:comment "The installer previously replaced the recognized activity helper and kept the preceding source bytes. An older prefix could keep the expiry check that rejected acknowledged archives. The installer now checks the whole source against recognized components and installs the expiry module from the reviewed checkout. Use the existing rollback and install commands to update a runtime after its launch reservations have been resolved. This change also records updates to both repository ontology graphs." ;
     tx:affects tx:recoverExpiredReassignedNativeCheckout,
         tx:repositoryOntologies,
@@ -16,7 +19,8 @@ tx:nativePoolExpirySourceUpgradeChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md> ;
     tx:follows tx:nativePoolAcknowledgedArchiveReassignmentChange,
         tx:nativePoolArchiveFixtureExpectedSignerChange ;
-    tx:verification "On the base, three new installer tests showed that fresh installation and rollback followed by installation kept the old prefix. They also showed that installation accepted an unrecognized prefix. The disposable installer suite passed all 12 tests after the change. It checked replacement with the exact tracked bytes, rollback, and refusal of unknown source bytes before any write." ;
+    tx:verification "On the base, three new installer tests showed that fresh installation and rollback followed by installation kept the old prefix. They also showed that installation accepted an unrecognized prefix. The disposable installer suite passed all 12 tests after the change. It checked replacement with the exact tracked bytes, rollback, and refusal of unknown source bytes before any write.",
+        "The combined local suites passed 30 tests and skipped 13 tests. The signed expiry and reassignment tests passed all 14 cases on SQLite and all 14 on local workerd after rollback and repeat installation on a disposable copy of the saved source state. The final rollback restored the source bytes, modes and file presence. Live installation is pending resolution of two preserved slot reservations." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment_installer.py> ;
     tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" .
 

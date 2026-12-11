@@ -77,7 +77,8 @@ def candidate(before):
         raise ValueError("missing guardian or activity helper")
     current = guardian[0].decode()
     current_expiry = expiry[0].decode()
-    candidate_activity = (SOURCE / FILES[1]).read_text()
+    expiry_source = (SOURCE / FILES[1]).read_bytes()
+    candidate_activity = expiry_source.decode()
     # Accept the original activity helper and its detached runtime replacement.
     database_signature = "def activity_database(git_dir, environment):"
     candidate_prefix, _, candidate_tail = candidate_activity.partition(database_signature)
@@ -122,7 +123,7 @@ def candidate(before):
     source = (SOURCE / MODULE).read_bytes()
     if module is None or module[0] != source:
         module = (source, 0o600)
-    return module, (candidate_activity.encode(), expiry[1]), (updated.encode(), guardian[1]), launcher
+    return module, (expiry_source, expiry[1]), (updated.encode(), guardian[1]), launcher
 
 
 def save_snapshot(path, phase, before, after):
