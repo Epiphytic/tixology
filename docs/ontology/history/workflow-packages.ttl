@@ -3674,7 +3674,10 @@ tx:keepRequiredTaskApprovalInASeparateFixture a tx:Decision ;
 
 tx:history tx:includes tx:workflowLifecycleSignedApprovalSplitFixtureChange .
 
-tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:Change ;
+tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:PullRequest ;
+    tx:number 251 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/251> ;
     rdfs:label "test(workflow): add a signed technical approval split qualification fixture" ;
     rdfs:comment "Compare two approval profiles using signed requests through the technical review boundary. Reuse the staged working-role fixture for admission, enrollment, build, artifact dispatch and independent reviews. Give each host and case a fresh disposable project. This change also reconciles PR 250 and records the corresponding updates to both repository ontology graphs." ;
     tx:affects tx:repositoryOntologies,
@@ -3682,6 +3685,8 @@ tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:Change ;
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedDisabledApprovalFence ;
     tx:evidence commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
+        commit:da5368e629fe9d3cc19b849c4e0c3682cece12d2,
+        <https://github.com/Epiphytic/tixology/pull/251/files>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_working_roles.py> ;
     tx:follows tx:workflowLifecycleApprovalEnabledFixtureChange ;
