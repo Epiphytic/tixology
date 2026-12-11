@@ -23,7 +23,7 @@ from time import monotonic
 import tomllib
 from unittest.mock import patch
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import native, worker
 from test_lifecycle_admission_rollback import project_snapshot
 from test_lifecycle_approval_enabled_refusal import DIGEST, SOURCE, SOURCE_SHA256, UNKNOWN_DIGEST, VERSION
@@ -178,7 +178,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expect-unqualified", action="store_true",
                         help="verify exact stage and accept refusals on the selected schema")
-    parser.add_argument("--schema", type=int, choices=(74, 75), default=74,
+    parser.add_argument("--schema", type=int, choices=range(74, latest_schema_version() + 1), default=74,
                         help="expected schema for the unqualified probes")
     args = parser.parse_args()
     signer = args.signer.resolve(strict=True)

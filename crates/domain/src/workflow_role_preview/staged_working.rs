@@ -285,7 +285,7 @@ impl Operation<'_> {
             "integration-head-changed"
         } else if matches!(
             event.name,
-            resume::RESUME_NAME | integrator_recovery::RESUME
+            resume::RESUME_NAME | resume::TECHNICAL_RESUME_NAME | integrator_recovery::RESUME
         ) {
             "resume-role-hold"
         } else {

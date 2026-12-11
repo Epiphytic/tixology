@@ -14,6 +14,8 @@ pub(super) const WORKING_DIGEST: &str =
     "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
 const ONTOLOGY_UNCONFIRMED: &str =
     "https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-unconfirmed";
+const TECHNICAL_UNCONFIRMED: &str =
+    "https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-unconfirmed";
 const MAX_CHECKPOINT_JSON_BYTES: u64 = 6 * 32 * 1024 + 4096;
 
 #[derive(Args)]
@@ -111,25 +113,48 @@ pub(super) enum Command {
         controller: Controller,
     },
     /// Resume an unconfirmed ontology review hold using the scoped workflow status fields
-    ResumeOntology {
-        #[arg(long)]
-        task: String,
-        #[command(flatten)]
-        controller: Controller,
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
-        expected_sequence: u64,
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
-        lease_generation: u64,
-        #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
-        hold_event: String,
-        #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
-        artifact_event: String,
-    },
+    ResumeOntology(ReviewResume),
+    /// Resume an unconfirmed technical review hold using the scoped workflow status fields
+    ResumeTechnical(ReviewResume),
     /// Read a stored checkpoint from the project
     Checkpoint {
         #[command(flatten)]
         hold: Hold,
     },
+}
+
+#[derive(Args)]
+pub(super) struct ReviewResume {
+    #[arg(long)]
+    task: String,
+    #[command(flatten)]
+    controller: Controller,
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+    expected_sequence: u64,
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+    lease_generation: u64,
+    #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
+    hold_event: String,
+    #[arg(long, value_parser = crate::execution_trace::hex_id::<64>)]
+    artifact_event: String,
+}
+
+impl ReviewResume {
+    fn request(self, state: &str) -> Result<Request> {
+        validate_id(&self.task)?;
+        let controller = self.controller;
+        let mut body = body(controller.mutation, "hold_grant_id", controller.hold_grant)?;
+        body["workflow_digest"] = json!(WORKING_DIGEST);
+        body["expected_state"] = json!(state);
+        body["expected_sequence"] = json!(self.expected_sequence);
+        body["lease_generation"] = json!(self.lease_generation);
+        body["hold_event_id"] = json!(self.hold_event);
+        body["artifact_event_id"] = json!(self.artifact_event);
+        post(
+            format!("/tasks/{}/workflow/working-role-resume", self.task),
+            body,
+        )
+    }
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -222,24 +247,8 @@ impl Command {
                 hold.route("resume")?,
                 body(controller.mutation, "hold_grant_id", controller.hold_grant)?,
             ),
-            Self::ResumeOntology {
-                task,
-                controller,
-                expected_sequence,
-                lease_generation,
-                hold_event,
-                artifact_event,
-            } => {
-                validate_id(&task)?;
-                let mut body = body(controller.mutation, "hold_grant_id", controller.hold_grant)?;
-                body["workflow_digest"] = json!(WORKING_DIGEST);
-                body["expected_state"] = json!(ONTOLOGY_UNCONFIRMED);
-                body["expected_sequence"] = json!(expected_sequence);
-                body["lease_generation"] = json!(lease_generation);
-                body["hold_event_id"] = json!(hold_event);
-                body["artifact_event_id"] = json!(artifact_event);
-                post(format!("/tasks/{task}/workflow/working-role-resume"), body)
-            }
+            Self::ResumeOntology(input) => input.request(ONTOLOGY_UNCONFIRMED),
+            Self::ResumeTechnical(input) => input.request(TECHNICAL_UNCONFIRMED),
             Self::Checkpoint { hold } => {
                 Ok(Request::new(Method::GET, hold.route("checkpoint")?, None))
             }
@@ -290,6 +299,57 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(error.kind(), expected);
+        }
+    }
+
+    #[test]
+    fn review_resume_uses_the_exact_stage_and_signed_witness() {
+        let hold_event = "1".repeat(64);
+        let artifact_event = "2".repeat(64);
+        for (command, state) in [
+            (
+                "resume-ontology",
+                "https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-unconfirmed",
+            ),
+            (
+                "resume-technical",
+                "https://tixology.dev/workflows/reviewed-build#technical-in-review-hold-unconfirmed",
+            ),
+        ] {
+            let cli = Cli::try_parse_from([
+                "hold",
+                command,
+                "--task",
+                "ticket",
+                "--work-revision",
+                "9",
+                "--key",
+                "resume-exact",
+                "--hold-grant",
+                "scope",
+                "--expected-sequence",
+                "11",
+                "--lease-generation",
+                "3",
+                "--hold-event",
+                &hold_event,
+                "--artifact-event",
+                &artifact_event,
+            ])
+            .unwrap();
+            let request = cli.command.request().unwrap();
+            assert_eq!(request.method, Method::POST);
+            assert_eq!(request.route, "/tasks/ticket/workflow/working-role-resume");
+            assert_eq!(
+                request.body.unwrap().as_slice(),
+                serde_json::to_vec(&json!({
+                    "workflow_digest": WORKING_DIGEST, "expected_revision": 9,
+                    "expected_state": state, "expected_sequence": 11, "lease_generation": 3,
+                    "hold_event_id": hold_event, "artifact_event_id": artifact_event,
+                    "hold_grant_id": "scope", "idempotency_key": "resume-exact",
+                }))
+                .unwrap()
+            );
         }
     }
 

@@ -14,9 +14,57 @@ use super::{NS, WorkingEvent, stale};
 
 pub(super) const RESUME_NAME: &str = "ontology-in-review-hold-resume-unconfirmed";
 pub(super) const HELD_STAGE: &str = "ontology-in-review-hold-unconfirmed";
-const READY: &str = "https://tixology.dev/workflows/reviewed-build#ontology-ready";
+pub(super) const TECHNICAL_RESUME_NAME: &str = "technical-in-review-hold-resume-unconfirmed";
+pub(super) const TECHNICAL_HELD_STAGE: &str = "technical-in-review-hold-unconfirmed";
 const MAX_SAFE_SEQUENCE: u64 = (1 << 53) - 1;
 const CONTROLLER: &str = "https://tixology.dev/workflows/reviewed-build#hold-controller";
+
+#[derive(Clone, Copy)]
+pub(super) enum ReviewHold {
+    Ontology,
+    Technical,
+}
+
+impl ReviewHold {
+    fn from_state(state: &str) -> Option<Self> {
+        match state.strip_prefix(NS)? {
+            HELD_STAGE => Some(Self::Ontology),
+            TECHNICAL_HELD_STAGE => Some(Self::Technical),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_transition(name: &str) -> Option<Self> {
+        match name {
+            RESUME_NAME => Some(Self::Ontology),
+            TECHNICAL_RESUME_NAME => Some(Self::Technical),
+            _ => None,
+        }
+    }
+
+    fn transition(self) -> &'static str {
+        match self {
+            Self::Ontology => RESUME_NAME,
+            Self::Technical => TECHNICAL_RESUME_NAME,
+        }
+    }
+
+    fn ready(self) -> &'static str {
+        match self {
+            Self::Ontology => "https://tixology.dev/workflows/reviewed-build#ontology-ready",
+            Self::Technical => {
+                "https://tixology.dev/workflows/reviewed-build#technical-review-ready"
+            }
+        }
+    }
+
+    fn expiry_view(self) -> &'static str {
+        match self {
+            Self::Ontology => "workflow_working_ontology_expiries",
+            Self::Technical => "workflow_working_technical_expiries",
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,15 +88,26 @@ impl Operation<'_> {
         )?.is_empty())
     }
 
-    fn ontology_expiry(
+    pub(super) fn working_technical_resume_schema(&self) -> Result<bool, Failure> {
+        Ok(!self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'workflow_working_technical_resume_guard'",
+            &[],
+        )?.is_empty())
+    }
+
+    fn review_expiry(
         &self,
+        stage: ReviewHold,
         binding: &EnrollmentBinding,
         sequence: u64,
     ) -> Result<Option<Value>, Failure> {
         Ok(self
             .query(
-                "SELECT * FROM workflow_working_ontology_expiries
+                &format!(
+                    "SELECT * FROM {}
              WHERE task_id = ?1 AND digest = ?2 AND work_revision = ?3 AND sequence = ?4",
+                    stage.expiry_view()
+                ),
                 &[
                     json!(binding.task),
                     json!(binding.digest),
@@ -61,6 +120,7 @@ impl Operation<'_> {
 
     fn working_resume_lineage(
         &self,
+        stage: ReviewHold,
         binding: &EnrollmentBinding,
         expiry: &Value,
         grant_id: &str,
@@ -103,6 +163,14 @@ impl Operation<'_> {
             field("holder")?,
             Some(self.claim_lineage(field("review_grant_id")?)?),
         )?;
+        if matches!(stage, ReviewHold::Technical) {
+            independent_of(
+                actor,
+                &lineage,
+                field("ontology_actor")?,
+                Some(stored_lineage(expiry, "ontology_lineage")?),
+            )?;
+        }
         for (prior, field, snapshot) in [
             (&artifact, "actor", Some("authority_lineage")),
             (&artifact, "acceptance_actor", None),
@@ -120,26 +188,32 @@ impl Operation<'_> {
         Ok(lineage)
     }
 
-    fn working_resume_receipt(mut receipt: Value, expiry: &Value) -> Value {
+    fn working_resume_receipt(stage: ReviewHold, mut receipt: Value, expiry: &Value) -> Value {
         receipt["hold_event_id"] = expiry["hold_event_id"].clone();
         receipt["resume_role"] = expiry["resume_role"].clone();
         receipt["fenced_generation"] = expiry["lease_generation"].clone();
+        if matches!(stage, ReviewHold::Technical) {
+            receipt["ontology_event_id"] = expiry["ontology_event_id"].clone();
+        }
         receipt
     }
 
-    pub(crate) fn resume_working_ontology(&self, id: &str) -> Result<Value, Failure> {
+    pub(crate) fn resume_working_review(&self, id: &str) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
-        if !self.working_ontology_resume_schema()? {
+        let node = self.preview_read_node(id)?;
+        let input: Resume = self.parse()?;
+        let stage = ReviewHold::from_state(&input.expected_state).ok_or_else(stale)?;
+        let supported = match stage {
+            ReviewHold::Ontology => self.working_ontology_resume_schema()?,
+            ReviewHold::Technical => self.working_technical_resume_schema()?,
+        };
+        if !supported {
             return Err(Failure::new(
                 409,
                 "working hold resume requires its schema migration",
             ));
         }
-        let node = self.preview_read_node(id)?;
-        let input: Resume = self.parse()?;
-        if input.expected_state != format!("{NS}{HELD_STAGE}")
-            || !(1..=MAX_SAFE_SEQUENCE).contains(&input.expected_sequence)
-        {
+        if !(1..=MAX_SAFE_SEQUENCE).contains(&input.expected_sequence) {
             return Err(stale());
         }
         validate_id(&input.hold_grant_id)?;
@@ -150,10 +224,10 @@ impl Operation<'_> {
             &input.idempotency_key,
         )?;
         self.hold_controller(&node, &input.hold_grant_id)?;
-        let prior = self.working_receipt(id, &input.idempotency_key, false, RESUME_NAME)?;
+        let prior = self.working_receipt(id, &input.idempotency_key, false, stage.transition())?;
         let sequence = input.expected_sequence - 1;
         let expiry = self
-            .ontology_expiry(&binding, sequence)?
+            .review_expiry(stage, &binding, sequence)?
             .filter(|row| {
                 row["hold_event_id"] == input.hold_event_id
                     && row["lease_generation"] == input.lease_generation
@@ -161,7 +235,7 @@ impl Operation<'_> {
             })
             .ok_or_else(stale)?;
         if let Some(prior) = prior {
-            return Ok(Self::working_resume_receipt(prior, &expiry));
+            return Ok(Self::working_resume_receipt(stage, prior, &expiry));
         }
         let lease = self
             .working_lease(
@@ -175,11 +249,12 @@ impl Operation<'_> {
                     && expiry["lease_event_id"] == lease.event_id
             })
             .ok_or_else(stale)?;
-        let lineage = self.working_resume_lineage(&binding, &expiry, &input.hold_grant_id)?;
+        let lineage =
+            self.working_resume_lineage(stage, &binding, &expiry, &input.hold_grant_id)?;
         let event = WorkingEvent {
-            name: RESUME_NAME,
+            name: stage.transition(),
             from: &input.expected_state,
-            to: READY,
+            to: stage.ready(),
             role: CONTROLLER,
             lease_generation: None,
             artifact_event_id: Some(&input.artifact_event_id),
@@ -199,16 +274,17 @@ impl Operation<'_> {
             },
         )?;
         let receipt = self.record_working(&binding, &event, false)?;
-        Ok(Self::working_resume_receipt(receipt, &expiry))
+        Ok(Self::working_resume_receipt(stage, receipt, &expiry))
     }
 
     pub(super) fn working_resume_step_witness(
         &self,
         node: &StoredNode,
+        stage: ReviewHold,
         binding: &EnrollmentBinding,
         sequence: u64,
     ) -> Result<Option<serde_json::Map<String, Value>>, Failure> {
-        let Some(expiry) = self.ontology_expiry(binding, sequence - 1)? else {
+        let Some(expiry) = self.review_expiry(stage, binding, sequence - 1)? else {
             return Ok(None);
         };
         for grant in self.query(
@@ -220,7 +296,7 @@ impl Operation<'_> {
             let grant_id = grant["id"].as_str().ok_or_else(Failure::internal)?;
             match self
                 .hold_controller(node, grant_id)
-                .and_then(|_| self.working_resume_lineage(binding, &expiry, grant_id))
+                .and_then(|_| self.working_resume_lineage(stage, binding, &expiry, grant_id))
             {
                 Ok(_) => {
                     let mut witness = serde_json::Map::new();
@@ -232,6 +308,12 @@ impl Operation<'_> {
                         "artifact_event_id",
                     ] {
                         witness.insert(field.into(), expiry[field].clone());
+                    }
+                    if matches!(stage, ReviewHold::Technical) {
+                        witness.insert(
+                            "ontology_event_id".into(),
+                            expiry["ontology_event_id"].clone(),
+                        );
                     }
                     return Ok(Some(witness));
                 }

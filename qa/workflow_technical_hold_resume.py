@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from rdf_revision_index import project_db, schema_version
 from run import native, worker
-from workflow_hold_preview import CONTROLLER, DELEGATOR
+from workflow_hold_preview import CONTROLLER, DELEGATOR, cli_hold
 from workflow_lifecycle_first_event import BRANCH, BUILD, PROJECT, request
 from workflow_rework_profile import ONTOLOGY, TECHNICAL
 from workflow_staged_working_roles import DIGEST, builder_to_independent_dispatch, resume_ontology_hold
@@ -138,16 +138,16 @@ def record_expiry(send, state, review_route, review):
 
 
 def held_resume_request(review, receipt):
-    return {
+    return dict(sorted({
         "workflow_digest": DIGEST, "expected_revision": review["expected_revision"],
         "expected_state": HELD, "expected_sequence": receipt["sequence"] + 1,
         "hold_grant_id": CONTROLLER_GRANT, "hold_event_id": receipt["event_id"],
         "lease_generation": review["lease_generation"], "artifact_event_id": review["review"]["artifact_event_id"],
         "idempotency_key": "resume-exact-technical-hold",
-    }
+    }.items()))
 
 
-def exercise(send, state, context, *, expect_stranded, ontology_resume=None):
+def exercise(send, state, context, *, expect_stranded, ontology_resume=None, run_cli=None):
     workflow, review_route, review, expiry, expiry_replay, (artifact_route, artifact) = context
     task = workflow.split("/")[-2]
     route = workflow + "/working-role-resume"
@@ -204,8 +204,17 @@ def exercise(send, state, context, *, expect_stranded, ontology_resume=None):
         assert send("POST", previous_route, previous_body, actor=actor, raw=True) == previous_raw
         assert durable(state, task) == before_store
 
+    if run_cli:
+        cli_receipt = run_cli(
+            7, "hold", "resume-technical", "--task", task, "--key", body["idempotency_key"],
+            "--work-revision", str(body["expected_revision"]), "--expected-sequence", str(sequence),
+            "--hold-grant", body["hold_grant_id"], "--hold-event", body["hold_event_id"],
+            "--lease-generation", str(body["lease_generation"]), "--artifact-event", body["artifact_event_id"],
+        )
     raw = send("POST", route, body, actor=7, raw=True)
     resume = json.loads(raw)
+    if run_cli:
+        assert resume == cli_receipt
     assert (resume["transition"], resume["to_state"], resume["sequence"], resume["actor"]) == (
         RESUME, READY, sequence, CONTROLLER,
     )
@@ -243,6 +252,8 @@ def exercise(send, state, context, *, expect_stranded, ontology_resume=None):
     next_review = {**review, "expected_sequence": sequence + 2}
     send("POST", review_route, next_review, actor=5, status=409)
     next_review.update(lease_generation=2, lease_event_id=fresh["event_id"])
+    send("POST", review_route, {**next_review, "transition": BUILD + "approve-technical-with-gate-transition"},
+         actor=5, status=409)
     approved_raw = send("POST", review_route, next_review, actor=5, raw=True)
     final = send("GET", workflow)
     assert final["workflow"]["state"] == BUILD + "ready-to-push" and final["work_revision"] == 1
@@ -261,7 +272,7 @@ def worker_config(raw):
     return path
 
 
-def run_case(host, options, state, signer, *, expect_stranded, predecessor=None, cross_stage=False):
+def run_case(host, options, state, signer, *, expect_stranded, predecessor=None, cross_stage=False, cli=None):
     ontology_resume = None
     with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
@@ -281,8 +292,12 @@ def run_case(host, options, state, signer, *, expect_stranded, predecessor=None,
             migrated = durable(state, task)
             assert migrated[0] == 76 and migrated[1] == prior[1]
     with host(state, **options) as origin:
+        def run_cli(actor, *args):
+            return cli_hold(cli, origin, state.parent, actor, *args, project=PROJECT)
+
         summary, replays = exercise(request(origin, signer), state, context,
-                                    expect_stranded=expect_stranded, ontology_resume=ontology_resume)
+                                    expect_stranded=expect_stranded, ontology_resume=ontology_resume,
+                                    run_cli=run_cli if cli else None)
     if replays:
         before = durable(state, task)
         with host(state, **options) as origin:
@@ -305,12 +320,14 @@ def main():
     parser.add_argument("--expect-stranded", action="store_true")
     parser.add_argument("--predecessor-native-bin", type=Path)
     parser.add_argument("--predecessor-worker-config", type=worker_config)
+    parser.add_argument("--cli-bin", type=Path, help="use the preview CLI for the signed resume")
     args = parser.parse_args()
     if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
         parser.error("supply both predecessor builds")
     if args.expect_stranded and args.predecessor_native_bin:
         parser.error("--expect-stranded runs only against the supplied baseline")
     signer = args.signer.resolve(strict=True)
+    cli = args.cli_bin.resolve(strict=True) if args.cli_bin else None
     hosts = (
         ("sqlite", native, "executable", args.native_bin.resolve(strict=True), args.predecessor_native_bin),
         ("workerd", worker, "config", args.worker_config, args.predecessor_worker_config),
@@ -336,7 +353,7 @@ def main():
                         result = run_case(
                             host, {key: current}, state, signer, expect_stranded=args.expect_stranded,
                             predecessor={key: predecessor.resolve(strict=True)} if case == "persisted 75" else None,
-                            cross_stage=case == "cross-stage",
+                            cross_stage=case == "cross-stage", cli=cli,
                         )
                 except AssertionError as error:
                     print(f"{label}: FAIL {error!r}", flush=True)

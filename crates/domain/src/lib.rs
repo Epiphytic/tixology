@@ -204,6 +204,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0073_workflow_staged_integrator_recovery.sql"),
     include_str!("../../../migrations/0074_workflow_disabled_approval_fence.sql"),
     include_str!("../../../migrations/0075_workflow_working_profiles.sql"),
+    include_str!("../../../migrations/0076_workflow_working_technical_resume.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1046,7 +1047,7 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "working-role-expiry"] => operation.expire_working_role_lease(id),
         #[cfg(feature = "workflow-role-preview")]
-        ["tasks", id, "workflow", "working-role-resume"] => operation.resume_working_ontology(id),
+        ["tasks", id, "workflow", "working-role-resume"] => operation.resume_working_review(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "working-integrator-observation"] => {
             operation.observe_working_integrator_expiry(id)
