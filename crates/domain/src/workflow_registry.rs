@@ -13,6 +13,9 @@ pub(super) const PHASE_INTAKE: &str =
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 
+pub(super) const SUGGESTION_WORKING_DIGEST: &str =
+    "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73";
+
 /// Exact identities of the staged packages that can control an existing pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StagedProfile {
@@ -20,6 +23,7 @@ pub(super) enum StagedProfile {
     BuilderClaim,
     Working,
     WorkingHeldSuccessor,
+    SuggestionWorking,
 }
 
 #[cfg(any(feature = "workflow-role-preview", test))]
@@ -47,11 +51,12 @@ const RECORDED_SUGGESTION: StagedSource = StagedSource {
 };
 
 impl StagedProfile {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Phase,
         Self::BuilderClaim,
         Self::Working,
         Self::WorkingHeldSuccessor,
+        Self::SuggestionWorking,
     ];
 
     pub(super) fn recognize(digest: &str) -> Option<Self> {
@@ -66,6 +71,7 @@ impl StagedProfile {
             Self::BuilderClaim => {
                 "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
             }
+            Self::SuggestionWorking => SUGGESTION_WORKING_DIGEST,
             Self::Working => "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91",
             Self::WorkingHeldSuccessor => {
                 "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805"
@@ -85,6 +91,12 @@ impl StagedProfile {
                     "../../workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl"
                 ),
                 "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641",
+            ),
+            Self::SuggestionWorking => (
+                include_str!(
+                    "../../workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl"
+                ),
+                "381fee69fa83e3a53850efe72f8869cd79e29f17f3f9588763d9fca66d52b2f1",
             ),
             Self::Working => (
                 include_str!(
@@ -116,20 +128,27 @@ impl StagedProfile {
         cfg!(feature = "workflow-role-preview")
             && (!self.supports_working_roles()
                 || option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1"))
-            && (!self.supports_explicit_integration_hold()
-                || option_env!("TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR") == Some(self.digest()))
+            && match self {
+                Self::WorkingHeldSuccessor => {
+                    option_env!("TIXOLOGY_LIFECYCLE_HELD_SUCCESSOR") == Some(self.digest())
+                }
+                Self::SuggestionWorking => {
+                    option_env!("TIXOLOGY_LIFECYCLE_SUGGESTION_SUCCESSOR") == Some(self.digest())
+                }
+                _ => true,
+            }
     }
 
     fn working_approval_gate(self) -> Option<bool> {
         match self {
             Self::Phase | Self::BuilderClaim => None,
-            Self::Working | Self::WorkingHeldSuccessor => Some(false),
+            Self::Working | Self::WorkingHeldSuccessor | Self::SuggestionWorking => Some(false),
         }
     }
 
     #[cfg(any(feature = "workflow-role-preview", test))]
     pub(super) fn supports_explicit_integration_hold(self) -> bool {
-        matches!(self, Self::WorkingHeldSuccessor)
+        matches!(self, Self::WorkingHeldSuccessor | Self::SuggestionWorking)
     }
 
     #[cfg(feature = "workflow-role-preview")]
@@ -148,6 +167,7 @@ impl StagedProfile {
 
     fn intake(self) -> (&'static str, WorkflowAdapter) {
         match self {
+            Self::SuggestionWorking => (SUGGESTION_INTAKE, WorkflowAdapter::Suggestion),
             Self::Phase | Self::BuilderClaim | Self::Working | Self::WorkingHeldSuccessor => {
                 (PHASE_INTAKE, WorkflowAdapter::Phase)
             }
@@ -157,6 +177,9 @@ impl StagedProfile {
     #[cfg(any(feature = "workflow-role-preview", test))]
     pub(super) fn initial_state(self) -> &'static str {
         match self {
+            Self::SuggestionWorking => {
+                "https://tixology.dev/workflows/reviewed-build#suggestion-review"
+            }
             Self::Phase | Self::BuilderClaim | Self::Working | Self::WorkingHeldSuccessor => {
                 "https://tixology.dev/workflows/reviewed-build#design-scoped"
             }

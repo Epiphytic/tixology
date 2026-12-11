@@ -212,6 +212,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0081_workflow_working_profile_guards.sql"),
     include_str!("../../../migrations/0082_workflow_staged_integration_hold.sql"),
     include_str!("../../../migrations/0083_workflow_held_successor_qualification.sql"),
+    include_str!("../../../migrations/0084_workflow_staged_suggestion_selections.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -996,6 +997,12 @@ fn dispatch_with_context(
         ("POST", ["imports"] | ["search", "rebuild"] | ["nodes", _, "external-references"]) => {
             false
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["tasks", _, "workflow", "staged-suggestion-selection"])
+            if crate::workflow_registry::StagedProfile::SuggestionWorking.qualified_on_build() =>
+        {
+            false
+        }
         ("POST", ["tasks", "handoff" | "provision"] | ["proposals"]) => true,
         ("POST", ["tasks", "provision", _, "revoke"]) => false,
         #[cfg(feature = "workflow-role-preview")]
@@ -1081,6 +1088,10 @@ fn dispatch_with_context(
             operation.override_phase_prerequisite(id, producer)
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "staged-suggestion-selection"] => {
+            operation.select_staged_suggestion(id)
+        }
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "leases"] => operation.claim_preview_lease(id),

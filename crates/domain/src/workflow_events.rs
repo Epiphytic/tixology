@@ -309,6 +309,19 @@ impl Operation<'_> {
         } else {
             Vec::new()
         };
+        let selected_suggestion: Option<(String, Value, Value)> = None;
+        #[cfg(feature = "workflow-role-preview")]
+        let selected_suggestion = if profile == Some(StagedProfile::SuggestionWorking)
+            && matches!(adapter, WorkflowAdapter::Suggestion)
+        {
+            Some(self.selected_suggestion_authority(
+                &node,
+                step.proposal_id.as_deref(),
+                step.expected_revision,
+            )?)
+        } else {
+            selected_suggestion
+        };
         let artifact_review = if let Some(review) = &step.review {
             let artifact =
                 self.review_artifact(id, &step.workflow_digest, step.expected_revision)?;
@@ -443,6 +456,10 @@ impl Operation<'_> {
             )
         } else if let Some(grant) = enrollment {
             let (binding, _) = builder_scope.as_ref().ok_or_else(Failure::internal)?;
+            #[cfg(feature = "workflow-role-preview")]
+            if profile == Some(StagedProfile::SuggestionWorking) {
+                self.check_selected_suggestion_enrollment(id, &grant)?;
+            }
             let enrollment = self.enrollment_evidence(binding, &node, grant)?;
             #[cfg(feature = "workflow-role-preview")]
             if let Some(profile) = profile {
@@ -466,6 +483,29 @@ impl Operation<'_> {
                 enrollment.evidence,
                 Some(self.req.principal.clone()),
             )
+        } else if let Some((grant, lineage, evidence)) = selected_suggestion {
+            if !self.workflow_phase_ready(id)? {
+                return Err(Failure::new(
+                    409,
+                    "workflow phase or task prerequisite is blocked",
+                ));
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if let Some(profile) = profile {
+                lifecycle_next = Some(self.evaluate_lifecycle_event(
+                    id,
+                    profile,
+                    &package,
+                    &step,
+                    &pin,
+                    revision,
+                    &intake,
+                    WorkflowAdapter::Suggestion,
+                    true,
+                    true,
+                )?);
+            }
+            (grant, lineage, evidence, None)
         } else if let Some(artifact_review) = artifact_review {
             if !self.workflow_phase_ready(id)? {
                 return Err(Failure::new(
@@ -537,7 +577,8 @@ impl Operation<'_> {
             }
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
-        let receipt_applies_transition = task_authorization.is_some();
+        let receipt_applies_transition =
+            task_authorization.is_some() || profile == Some(StagedProfile::SuggestionWorking);
         #[cfg(not(feature = "workflow-role-preview"))]
         let lifecycle_next = None;
         let next = match lifecycle_next {
@@ -870,6 +911,7 @@ impl Operation<'_> {
         }
         let evidence = match adapter {
             WorkflowAdapter::Phase => Evidence::PhaseReview,
+            WorkflowAdapter::Suggestion => Evidence::TixReview,
             WorkflowAdapter::Enrollment => Evidence::WorktreeEnrollment,
             _ => return Err(Failure::internal()),
         };
