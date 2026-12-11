@@ -150,18 +150,19 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
-        if response.is_empty()
-            && matches!(
-                request_line,
-                ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
-            )
+        if request_line == WORKFLOW_STATUS_GET
+            || response.is_empty()
+                && matches!(
+                    request_line,
+                    ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
+                )
         {
             assert!(
                 matches!(
                     listener.accept(),
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
                 ),
-                "CLI sent another request after the lost reply"
+                "CLI sent an unexpected additional request"
             );
         }
         output
@@ -169,6 +170,207 @@ fn exchange_with_auth(
 }
 
 const OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+
+const WORKFLOW_STATUS_GET: &str = "GET /projects/sample/tasks/ticket/workflow HTTP/1.1";
+
+fn workflow_status_response(status: &str, body: &str) -> Output {
+    workflow_read_response(&["workflow", "status", "ticket"], status, body)
+}
+
+fn workflow_read_response(args: &[&str], status: &str, body: &str) -> Output {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    workflow_status_exchange(args, &response)
+}
+
+fn workflow_status_exchange(args: &[&str], response: &str) -> Output {
+    let mut command = cli();
+    command
+        .env_remove("TIXOLOGY_IDENTITY_FILE")
+        .env_remove("TIXOLOGY_PROFILE")
+        .env_remove("TIXOLOGY_SITE")
+        .env_remove("TIXOLOGY_RECOVERY_BUDGET_MS");
+    exchange_with(command, args, b"", WORKFLOW_STATUS_GET, b"", response)
+}
+
+fn check_workflow_status(status: serde_json::Value, expected_stderr: &str) {
+    let body = format!(" {}\n", serde_json::to_string_pretty(&status).unwrap());
+    let output = workflow_status_response("200 OK", &body);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, body.as_bytes());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), expected_stderr);
+}
+
+const REVIEWED_BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const BUILD_DISPATCH_DIGEST: &str =
+    "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
+const HELD_SUCCESSOR_DIGEST: &str =
+    "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805";
+
+fn offered_step(name: &str, route: &str) -> serde_json::Value {
+    serde_json::json!({
+        "transition": format!("{REVIEWED_BUILD}{name}-transition"),
+        "event": format!("{REVIEWED_BUILD}{name}"),
+        "route": route,
+        "unavailable": null,
+    })
+}
+
+#[test]
+fn workflow_status_explains_unavailable_adapters_in_readback_order() {
+    use serde_json::json;
+    let missing = json!({
+        "transition": "urn:workflow:host-missing",
+        "event": "urn:workflow:manual",
+        "unavailable": "missing_adapter",
+    });
+    let hold = offered_step(
+        "integrating-hold-request",
+        "/tasks/ticket/workflow/working-integration-hold/request",
+    );
+    let unsupported = offered_step("submit", "/tasks/ticket/workflow/attempts/1/events");
+    let mut escaped = offered_step("unused", "/tasks/ticket/workflow/unmapped/opaque-suffix");
+    escaped["transition"] = json!(format!("bad\n\x1b\u{202e}\"{}", "x".repeat(256)));
+    escaped["grant_id"] = json!("private-grant");
+    check_workflow_status(
+        json!({
+            "id": "ticket",
+            "workflow": {"digest": HELD_SUCCESSOR_DIGEST},
+            "steps": [missing, hold, unsupported, hold, escaped],
+        }),
+        &format!(
+            concat!(
+                "This CLI build cannot run workflow transition \"urn:workflow:host-missing\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"{}integrating-hold-request-transition\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"{}submit-transition\" because an adapter is missing.\n",
+                "This CLI build cannot run workflow transition \"bad\\n\\u{{1b}}\\u{{202e}}\\\"{}...\" because an adapter is missing.\n",
+            ),
+            REVIEWED_BUILD,
+            REVIEWED_BUILD,
+            "x".repeat(121)
+        ),
+    );
+}
+
+#[test]
+fn workflow_status_checks_the_adapter_in_this_build() {
+    use serde_json::json;
+    let start = offered_step("start-build", "/tasks/ticket/workflow/attempts/1/start");
+    let status = |digest| json!({"id": "ticket", "workflow": {"digest": digest}, "steps": [start]});
+    let warning = format!(
+        "This CLI build cannot run workflow transition \"{REVIEWED_BUILD}start-build-transition\" because an adapter is missing.\n"
+    );
+    check_workflow_status(
+        status(BUILD_DISPATCH_DIGEST),
+        if cfg!(feature = "workflow-role-preview") {
+            ""
+        } else {
+            &warning
+        },
+    );
+    check_workflow_status(status(HELD_SUCCESSOR_DIGEST), &warning);
+}
+
+#[test]
+fn workflow_status_ignores_denials_automatic_steps_and_invalid_hints() {
+    use serde_json::json;
+    let mut steps = vec![
+        offered_step("approve-ontology", "/tasks/ticket/workflow/events"),
+        offered_step(
+            "unknown",
+            "https://external.invalid/tasks/ticket/workflow/unknown",
+        ),
+        offered_step(
+            "unknown",
+            "//external.invalid/tasks/ticket/workflow/unknown",
+        ),
+        offered_step("unknown", "/tasks/other/workflow/unknown"),
+        offered_step("unknown", "/projects/sample/tasks/ticket/workflow/unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow//unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/../unknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/unknown?token=private"),
+        offered_step("unknown", "/tasks/ticket/workflow/unknown#fragment"),
+        offered_step("unknown", "/tasks/ticket/workflow/%75nknown"),
+        offered_step("unknown", "/tasks/ticket/workflow/attempts/01/start"),
+        json!({"transition":"urn:workflow:no-hint", "event":"urn:workflow:manual"}),
+        json!({"transition":"urn:workflow:unsigned", "unavailable":"missing_adapter"}),
+    ];
+    for (key, value) in [
+        ("unavailable", json!("not_independent")),
+        (
+            "unavailable",
+            json!("exact_explicit_integration_hold_authority_and_evidence_required"),
+        ),
+        ("unavailable", json!("prerequisite_or_revision_blocked")),
+        ("unavailable", json!(false)),
+        ("automatic", json!(true)),
+        ("automatic", json!("false")),
+        ("signed", json!(false)),
+        ("method", json!("GET")),
+        ("method", json!("post")),
+        ("transition", json!([])),
+    ] {
+        let mut step = offered_step("unknown", "/tasks/ticket/workflow/unknown");
+        step[key] = value;
+        steps.push(step);
+    }
+    steps.push(json!({
+        "transition":"urn:workflow:automatic", "event":"urn:workflow:timer",
+        "automatic":true, "unavailable":"missing_adapter",
+    }));
+    steps.push(offered_step(
+        "expire-working-role",
+        "/tasks/ticket/workflow/working-role-expiry",
+    ));
+    check_workflow_status(json!({"id":"ticket", "steps":steps}), "");
+}
+
+#[test]
+fn workflow_status_preserves_opaque_success_and_http_failure() {
+    let output = workflow_status_response("200 OK", "unparsed body");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"unparsed body\n");
+    assert!(output.stderr.is_empty());
+
+    let body = "{\"error\":\"permission denied\"}";
+    let output = workflow_status_response("403 Forbidden", body);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        format!("tixology: HTTP 403 Forbidden\n{body}\n").as_bytes()
+    );
+
+    let output = workflow_status_exchange(
+        &["workflow", "status", "ticket"],
+        "HTTP/1.1 abc Broken\r\n\r\n",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "tixology: request outcome unknown: protocol: http parse fail: invalid response status\n"
+    );
+}
+
+#[test]
+fn workflow_status_keeps_generic_project_get_output_unchanged() {
+    let body = concat!(
+        r#"{"steps":[{"transition":"urn:workflow:host-missing","event":"urn:workflow:manual","#,
+        r#""unavailable":"missing_adapter"}]}"#,
+        "\n",
+    );
+    let output = workflow_read_response(
+        &["request", "GET", "/tasks/ticket/workflow"],
+        "200 OK",
+        body,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, body.as_bytes());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
 
 fn external_reference_cli(directory: &tempfile::TempDir) -> Command {
     let mut command = cli();

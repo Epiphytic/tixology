@@ -13,7 +13,7 @@ use serde_json::Value;
 
 type Output<T> = std::result::Result<T, CliError>;
 
-fn supports_observation(digest: &str) -> bool {
+pub(crate) fn supports_observation(digest: &str) -> bool {
     matches!(
         digest,
         CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST | WORKING_DIGEST
