@@ -253,21 +253,22 @@ tx:workflowLeanApprovalQualificationChange a tx:PullRequest ;
     tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/253> ;
     rdfs:label "Qualify an approval-enabled workflow with the pinned Lean kernel" ;
-    rdfs:comment "Add offline qualification and verification to workflow-lean for the approval-enabled reviewed-build profile. Check that every modeled route to ready-to-push carries a recorded decision and that modeled integration checks its binding to the current work and request. Keep host authorization and durable effects in signed host tests. This change records the proof boundary and reconciles PR 252 in both repository ontology graphs." ;
+    rdfs:comment "Add offline qualification and verification to workflow-lean for the approval-enabled reviewed-build profile. Check that every modeled route to ready-to-push carries a recorded decision and that modeled integration checks its binding to the current work and request. Keep host authorization and durable effects in signed host tests. This change records the proof boundary in the repository ontology graphs and reconciles PRs 252 and 254 in the history graph." ;
     tx:affects tx:repositoryOntologies,
         tx:workflowLeanApprovalQualification,
         tx:workflowLeanSelectorModel,
         tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowPluginQualification ;
     tx:evidence commit:d0e8eae8c0a09216c8e6f6cde1542ff606b966d7,
-        commit:a4f60a0f1086074900d98452dd9f5ca6f171fa5d,
-        commit:e1ef38684d61da4c6f7e98fc2b90e00c809b9f7d,
-        commit:55e351c3c0d8c75a18296de9b0abe6bb2f18d057,
-        commit:075b33c6d2a7cdae7192388ed11863e755c7431a,
-        commit:e77ee3ac0eebead26404f4e179f99a3a78f0f8b7,
+        commit:8f621803b07c069e142046e85a720a466d2080e2,
+        commit:d84133552aec8a5901397107eef20bee94574ab4,
+        commit:7c0517fadc0e1cda8f5c82dd6cd78a8a695e6d67,
+        commit:08c2477fc957a903f93d32137631233471981b16,
+        commit:b825ac408ac1d16768e4a0c181b688ea2197d3e4,
+        commit:17ca8b2c5160aef9b7ff2d107d44ea14f470e58c,
         <https://github.com/Epiphytic/tixology/pull/253/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/17ca8b2c5160aef9b7ff2d107d44ea14f470e58c/crates/workflow-lean/lean/QualificationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/17ca8b2c5160aef9b7ff2d107d44ea14f470e58c/crates/workflow-lean/src/qualification.rs> ;
     tx:follows tx:workflowLeanSelectorModelChange,
         tx:workflowLifecycleSignedApprovalSplitFixtureChange ;
     tx:verification "The locked model and qualification suites passed 12 tests after adding the Lean runtime binding. The final Lean source passed the four theorem axiom checks and the approval cases. Isolated changes to head, revision, artifact or work epoch invalidate the prior decision. The hold and rework traces check freshness when attempting integration.",
