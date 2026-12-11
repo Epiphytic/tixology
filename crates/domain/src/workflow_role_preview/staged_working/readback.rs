@@ -34,9 +34,12 @@ impl Operation<'_> {
             Some("ontology-ready") => ("claim-ontology-review", "review-leases"),
             Some("technical-review-ready") => ("claim-technical-review", "review-leases"),
             Some("ontology-in-review") => ("approve-ontology", "attempts/1/reviews"),
-            Some("ontology-in-review-hold-requested" | "ontology-in-review-hold-confirmed") => {
-                ("", "")
-            }
+            Some(
+                "ontology-in-review-hold-requested"
+                | "ontology-in-review-hold-confirmed"
+                | "technical-in-review-hold-requested"
+                | "technical-in-review-hold-confirmed",
+            ) => ("", ""),
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
             Some("ready-to-push")
                 if self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)? =>
@@ -123,7 +126,7 @@ impl Operation<'_> {
             else {
                 continue;
             };
-            if self.add_explicit_ontology_hold_step(node, &binding, stage, sequence, &name, step)? {
+            if self.add_explicit_review_hold_step(node, &binding, stage, sequence, &name, step)? {
                 continue;
             }
             if self.add_builder_hold_step(node, &binding, stage, sequence, &name, step)? {
