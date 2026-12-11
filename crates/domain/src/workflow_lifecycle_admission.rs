@@ -74,10 +74,10 @@ impl Operation<'_> {
             "SELECT 1 FROM workflow_working_profiles profile
              JOIN workflow_working_profile_intakes intake ON intake.digest = profile.digest
              JOIN workflow_working_profile_capabilities capability ON capability.digest = profile.digest
-             WHERE profile.digest = ?1 AND profile.approval_gate = 0 AND intake.initial_state = ?2
+             WHERE profile.digest = ?1 AND profile.approval_gate = ?4 AND intake.initial_state = ?2
                AND intake.intake_transition = ?3 AND intake.ordinal = 1
                AND capability.capability = 'explicit-integration-hold'",
-            &[json!(digest), json!(profile.initial_state()), json!(profile.intake_transition())],
+            &[json!(digest), json!(profile.initial_state()), json!(profile.intake_transition()), json!(profile.working_approval_gate())],
         )?.is_empty())
     }
 

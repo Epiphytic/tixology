@@ -14,6 +14,7 @@ use super::{
     invalidation::NAME as INVALIDATION,
     resume::{HELD_STAGE, RESUME_NAME, ReviewHold, TECHNICAL_HELD_STAGE, TECHNICAL_RESUME_NAME},
     reviews::{ReviewWitness, Stage},
+    task_approval::GATED_TECHNICAL,
 };
 
 impl Operation<'_> {
@@ -25,6 +26,9 @@ impl Operation<'_> {
         stage: &str,
         steps: &mut Value,
     ) -> Result<(), Failure> {
+        if self.add_task_approval_steps(node, digest, revision, stage, steps)? {
+            return Ok(());
+        }
         let entry = match stage.strip_prefix(NS) {
             Some("ready") => ("claim-build", "leases"),
             Some("claimed") => ("expire-builder-claim", "leases"),
@@ -46,7 +50,10 @@ impl Operation<'_> {
                 | "technical-in-review-hold-requested"
                 | "technical-in-review-hold-confirmed",
             ) => ("", ""),
-            Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
+            Some("technical-in-review") => (
+                Stage::Technical.approval_edge(digest).0,
+                "attempts/1/reviews",
+            ),
             Some("ready-to-push") if self.working_integration_enabled(digest)? => {
                 ("claim-integration", "attempts/1/integration-leases")
             }
@@ -225,11 +232,10 @@ impl Operation<'_> {
                 }
             } else if matches!(
                 name.as_str(),
-                "claim-ontology-review"
-                    | "claim-technical-review"
-                    | "approve-ontology"
-                    | "approve-technical"
-            ) || rejection == Some(name.as_str())
+                "claim-ontology-review" | "claim-technical-review" | "approve-ontology"
+            ) || (name == entry.0
+                && matches!(name.as_str(), "approve-technical" | GATED_TECHNICAL))
+                || rejection == Some(name.as_str())
             {
                 if rejection == Some(name.as_str()) && !self.working_rework_available(&node.id)? {
                     step["unavailable"] = json!("rework_round_limit");

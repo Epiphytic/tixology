@@ -25,6 +25,8 @@ mod resume;
 mod review_hold;
 mod reviews;
 mod rework;
+mod task_approval;
+
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
 
 const NS: &str = "https://tixology.dev/workflows/reviewed-build#";
@@ -297,6 +299,8 @@ impl Operation<'_> {
         let automatic = working_expiry || event.name == "expire-builder-claim";
         let event_name = if working_expiry {
             "expire-working-role"
+        } else if event.name == task_approval::GATED_TECHNICAL {
+            "approve-technical"
         } else if event.name == invalidation::NAME {
             "integration-head-changed"
         } else if let Some(hold) = integration_hold::selector_event(event.name)

@@ -229,7 +229,7 @@ impl Operation<'_> {
         serde_json::from_value(row).map_err(|_| Failure::internal())
     }
 
-    fn workflow_root(&self) -> Result<Option<Grant>, Failure> {
+    pub(super) fn workflow_root(&self) -> Result<Option<Grant>, Failure> {
         Ok(self
             .effective_grants()?
             .into_iter()
@@ -354,6 +354,8 @@ impl Operation<'_> {
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
         self.reject_authorization_designated_grant(&grant)?;
         self.reject_coverage_designated_grant(&grant)?;
+        #[cfg(feature = "workflow-role-preview")]
+        self.reject_working_task_approval_designated_grant(&grant)?;
         if self.working_integration_authority_used(&grant)? {
             return Err(conflict(
                 "grant is already designated for a working integration role",

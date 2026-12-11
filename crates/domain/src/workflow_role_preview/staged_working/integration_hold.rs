@@ -257,7 +257,7 @@ struct Observation {
     observation: ProviderObservation,
 }
 
-fn open_kind(
+pub(super) fn open_kind(
     observed: &crate::workflow_integration_preview::OpenPullObservation,
     approved: &Value,
 ) -> Result<&'static str, Failure> {
@@ -288,7 +288,7 @@ fn open_kind(
     })
 }
 
-fn fresh_observation(held_at: i64, observed_at: i64, now: i64) -> bool {
+pub(super) fn fresh_observation(held_at: i64, observed_at: i64, now: i64) -> bool {
     (held_at..=now).contains(&observed_at) && observed_at > now.saturating_sub(FRESH_FOR)
 }
 
@@ -386,6 +386,7 @@ impl Operation<'_> {
         approval: &Value,
     ) -> Result<(), Failure> {
         self.check_live_authorization(node, approval)?;
+        self.require_task_approval_for_provider(node, binding, approval, None)?;
         if self
             .live_working_integration_approval(binding)?
             .is_none_or(|live| live["event_id"] != approval["event_id"])
@@ -764,6 +765,11 @@ impl Operation<'_> {
         };
         if kind != "changed" {
             self.explicit_hold_live_approval(&node, &binding, &approval)?;
+            let head = match &input.observation {
+                ProviderObservation::Open { pull_request } => &pull_request.head,
+                ProviderObservation::Merged { proof, .. } => &proof.head,
+            };
+            self.require_task_approval_for_provider(&node, &binding, &approval, Some(head))?;
         }
         if let Some(prior) = self
             .query(

@@ -4,7 +4,7 @@ from contextlib import closing
 from hashlib import sha256
 import sqlite3
 
-from rdf_revision_index import project_db
+from rdf_revision_index import project_db, schema_version
 from test_lifecycle_staged_admission import CLAIM_DIGEST, PACKAGES, WORKING_DIGEST
 
 
@@ -55,9 +55,17 @@ def check_schema(db):
         if not profile_driven or digest != WORKING_DIGEST
     }
     assert actual == expected, (actual, expected)
-    assert db.execute("SELECT digest, approval_gate FROM workflow_working_profiles").fetchall() == [
-        (WORKING_DIGEST, 0),
-    ]
+    expected_profiles = [(WORKING_DIGEST, 0)]
+    version = schema_version(db)
+    if version >= 83:
+        expected_profiles.append(("7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805", 0))
+    if version >= 84:
+        expected_profiles.append(("36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73", 0))
+    if version >= 85:
+        expected_profiles.append(("df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71", 1))
+    assert db.execute("SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest").fetchall() == (
+        sorted(expected_profiles)
+    )
     assert ("workflow_working_profiles", "digest", "digest") in {
         columns[2:5] for columns in db.execute("PRAGMA foreign_key_list(workflow_working_role_leases)")
     }

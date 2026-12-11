@@ -122,6 +122,12 @@ impl Operation<'_> {
             text(context, "approval_digest")?,
         )?;
         let approved = self.working_authorized_context(node, binding, &authorization)?;
+        self.require_task_approval_for_provider(
+            node,
+            binding,
+            &authorization,
+            Some(text(context, "reviewed_head")?),
+        )?;
         self.require_independent_working_integrator(
             node,
             &lineage,

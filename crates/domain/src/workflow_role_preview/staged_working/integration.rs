@@ -14,6 +14,7 @@ use crate::{
     },
     workflow_integration_target::{IntegrationTarget, decimal_id},
     workflow_registry::StagedProfile,
+    workflow_rework_preview::present,
 };
 
 pub(super) const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
@@ -33,6 +34,10 @@ struct Authorization {
     technical_event_id: String,
     integration_target: IntegrationTarget,
     pull_request: PullRequest,
+    #[serde(default, deserialize_with = "present")]
+    task_approval_event_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    task_approval_digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +52,15 @@ struct Claim {
     approval_digest: String,
     expected_generation: i64,
     lease_seconds: i64,
+    #[serde(default, deserialize_with = "present")]
+    provider_observation: Option<ClaimObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimObservation {
+    observed_at: i64,
+    observation: super::integrator_recovery::ProviderObservation,
 }
 
 #[derive(Deserialize)]
@@ -128,7 +142,7 @@ impl Operation<'_> {
              ORDER BY approved.sequence DESC LIMIT 1",
             &[json!(node.id), json!(binding.revision), artifact["event_id"].clone(),
               json!(super::working_intake_transition(binding)?), json!(format!("{NS}dispatch-artifact-transition")),
-              json!(format!("{NS}approve-technical-transition"))],
+              json!(format!("{NS}{}-transition", super::reviews::Stage::Technical.approval_edge(&binding.digest).0))],
         )?.pop().ok_or_else(stale)?;
         for (output, input) in [
             ("artifact_event_id", "event_id"),
@@ -221,12 +235,9 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let context = self.working_authorized_context(node, binding, authorization)?;
         self.check_live_authorization(node, authorization)?;
-        self.require_independent_working_integrator(
-            node,
-            &self.claim_lineage(grant)?,
-            &context,
-            Some(authorization),
-        )?;
+        let lineage = self.claim_lineage(grant)?;
+        self.verify_task_approval(node, binding, authorization, None, Some(&lineage))?;
+        self.require_independent_working_integrator(node, &lineage, &context, Some(authorization))?;
         Ok(context)
     }
 
@@ -268,6 +279,18 @@ impl Operation<'_> {
         )?;
         let grant =
             self.integration_grant(node, Kind::Maintainer, &input.grant_id, &self.req.principal)?;
+        let gated = self.task_approval_required(&binding.digest)?;
+        match (
+            &input.task_approval_event_id,
+            &input.task_approval_digest,
+            gated,
+        ) {
+            (Some(_), Some(_), true) | (None, None, false) => {}
+            (_, _, true) => return Err(stale()),
+            (_, _, false) => {
+                return Err(Failure::bad_request("unexpected task approval reference"));
+            }
+        }
         if let Some(prior) =
             self.working_integration_approval_by_request(&node.id, &input.idempotency_key)?
         {
@@ -322,6 +345,16 @@ impl Operation<'_> {
             "ontology_event_id": input.ontology_event_id, "technical_event_id": input.technical_event_id,
             "artifact_sha256": context["sha256"], "integration_target": target, "pull_request": pr,
         });
+        if gated {
+            receipt["task_approval_event_id"] = json!(input.task_approval_event_id);
+            receipt["task_approval_digest"] = json!(input.task_approval_digest);
+            let authority = json!({
+                "artifact_event_id": input.artifact_event_id, "technical_event_id": input.technical_event_id,
+                "receipt": receipt.to_string(), "event_id": self.req.event_id, "actor": self.req.principal,
+                "grant_id": grant.id, "authority_lineage": lineage.to_string(), "recorded_at": self.now_micros,
+            });
+            self.require_task_approval_for_provider(node, &binding, &authority, Some(&pr.head))?;
+        }
         let digest = digest_json(b"staged-working-integration-approval/v1\0", &receipt);
         receipt["approval_digest"] = json!(digest);
         self.query(
@@ -428,6 +461,23 @@ impl Operation<'_> {
             &input.approval_digest,
         )?;
         let context = self.working_integration_scope(node, &binding, &grant.id, &authorization)?;
+        let observed_head = match (
+            self.task_approval_required(&binding.digest)?,
+            input.provider_observation.as_ref(),
+        ) {
+            (true, Some(observation)) => {
+                Some(self.working_claim_provider_head(&binding, &authorization, observation)?)
+            }
+            (false, None) => None,
+            (true, None) => return Err(stale()),
+            (false, Some(_)) => {
+                return Err(Failure::bad_request(
+                    "unexpected task approval provider observation",
+                ));
+            }
+        };
+        let approval =
+            self.require_task_approval_for_provider(node, &binding, &authorization, observed_head)?;
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
         let previous = self.working_claim_lease(&node.id, ROLE)?;
         if previous.as_ref().map_or(0, |lease| lease.generation) != input.expected_generation
@@ -484,7 +534,23 @@ impl Operation<'_> {
         // The digest-pinned package defines the initial claim. The successor
         // keeps that approval and uses the expired predecessor ledger as its fence.
         if from == READY {
-            self.select_working(&binding, &event, Some(&lease), &[], integration_facts())?;
+            self.select_working(
+                &binding,
+                &event,
+                Some(&lease),
+                &[],
+                integration_facts(approval),
+            )?;
+        }
+        if let Some(observation) = input.provider_observation.as_ref() {
+            self.query(
+                "INSERT INTO workflow_working_task_approval_claim_observations
+                    (task_id, event_id, authorization_event_id, actor, observed_at, evidence, recorded_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                &[json!(node.id), json!(self.req.event_id), authorization["event_id"].clone(),
+                  json!(self.req.principal), json!(observation.observed_at),
+                  json!(json!(observation.observation).to_string()), json!(self.now_micros)],
+            )?;
         }
         self.query(
             "INSERT INTO workflow_working_role_leases
@@ -494,6 +560,63 @@ impl Operation<'_> {
               json!(self.req.principal), json!(grant.id), json!(self.req.event_id), json!(self.now_micros), json!(expiration)],
         )?;
         self.record_working(&binding, &event, true)
+    }
+
+    fn working_claim_provider_head<'a>(
+        &self,
+        binding: &EnrollmentBinding,
+        authorization: &Value,
+        input: &'a ClaimObservation,
+    ) -> Result<&'a str, Failure> {
+        use super::{
+            integration_hold::{fresh_observation, open_kind},
+            integrator_recovery::ProviderObservation,
+        };
+        let earliest = self
+            .query(
+                "SELECT MAX(?4, COALESCE(MAX(recorded_at), ?4)) AS observed_after
+             FROM workflow_working_role_events
+             WHERE task_id = ?1 AND work_revision = ?2 AND artifact_event_id = ?3
+               AND transition IN (?5, ?6) AND digest = ?7",
+                &[
+                    json!(binding.task),
+                    json!(binding.revision),
+                    authorization["artifact_event_id"].clone(),
+                    authorization["recorded_at"].clone(),
+                    json!(format!("{NS}integrating-hold-resume-confirmed-transition")),
+                    json!(format!(
+                        "{NS}integrating-hold-resume-unconfirmed-transition"
+                    )),
+                    json!(binding.digest),
+                ],
+            )?
+            .pop()
+            .and_then(|row| row["observed_after"].as_i64())
+            .ok_or_else(Failure::internal)?;
+        if !fresh_observation(earliest, input.observed_at, self.now_micros) {
+            return Err(stale());
+        }
+        let receipt = decode(authorization, "receipt")?;
+        let pull = &receipt["pull_request"];
+        let pinned = self.pinned_working_recovery_proof(authorization)?;
+        match &input.observation {
+            ProviderObservation::Open { pull_request }
+                if pinned.is_none() && open_kind(pull_request, pull)? == "open" =>
+            {
+                Ok(&pull_request.head)
+            }
+            ProviderObservation::Merged {
+                draft: false,
+                proof,
+            } if pinned
+                .as_ref()
+                .is_some_and(|pinned| *pinned == json!(proof)) =>
+            {
+                validate_proof(proof, pull, authorization, input.observed_at)?;
+                Ok(&proof.head)
+            }
+            _ => Err(stale()),
+        }
     }
 
     pub(super) fn working_live_integrator_lease(
@@ -551,6 +674,12 @@ impl Operation<'_> {
             &auth,
             self.now_micros,
         )?;
+        let approval = self.require_task_approval_for_provider(
+            node,
+            &binding,
+            &auth,
+            Some(&input.proof.head),
+        )?;
         if let Some(proof) = self.pinned_working_recovery_proof(&auth)?
             && proof != json!(input.proof)
         {
@@ -573,7 +702,7 @@ impl Operation<'_> {
             &event,
             Some(&lease),
             &[Evidence::VerifiedTaskSingleParentIntegration],
-            integration_facts(),
+            integration_facts(approval),
         )?;
         self.query(
             "INSERT INTO workflow_working_integration_proofs
@@ -787,13 +916,13 @@ impl Operation<'_> {
     }
 }
 
-fn integration_facts() -> Facts {
+fn integration_facts(authorized: bool) -> Facts {
     Facts {
         phase_ready: true,
         current_revision: true,
         active_role_lease: true,
         independent_integrator: true,
-        integration_authorized: true,
+        integration_authorized: authorized,
         ..Facts::default()
     }
 }

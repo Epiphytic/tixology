@@ -93,4 +93,20 @@ python3 qa/workflow_staged_suggestion_continuation.py \
   --candidate-native-bin "$NATIVE84" --candidate-worker-config "$WORKER84" --automatic
 ```
 
+### Optional task approval on schema 85
+
+Build the preview pair with `TIXOLOGY_LIFECYCLE_TASK_APPROVAL_SUCCESSOR=df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71`. Set `NATIVE85` and `WORKER85` to the resulting executable and local configuration. The optional profile requires independent task approval followed by separate provider authorization. Rejection starts a new review round even when the task revision stays the same. After a hold, the next integrator needs a fresh provider observation.
+
+```sh
+check_approval() {
+  python3 qa/workflow_approval_enabled_lifecycle.py --native-bin "$NATIVE85" \
+    --worker-config "$WORKER85" --signer "$SIGNER" --successor --schema 85 \
+    --approval-designation-route /workflow/working-task-approval-authority --provider-approval "$@"
+}
+check_approval --decision approve --decision reject
+check_approval --decision approve --provider-hold
+```
+
+Both hosts replayed 9 approval receipts, 13 rejection and rework receipts, and 14 hold and resume receipts byte for byte after restart. Each case also checked six signed projections. The [upgrade test](../../qa/test_working_task_approval_storage.py) uses the sealed schema 84 from [#268](https://github.com/Epiphytic/tixology/pull/268) (product revision `bd3a0191`). It preserves ungated replies and stored rows. The private draft `dad5ee61` lacks the sealed suggestion profile and is unsupported. Migration aborts for that incomplete schema.
+
 Hosted activation belongs to W2b. General handoff fault injection belongs to W2c. The representative hosted trial and its queue and wake latency measures belong to W5. See the [workflow handoffs plan](../superpowers/plans/2026-12-05-workflow-handoffs.md) and [queue recovery plan](../superpowers/plans/2026-12-06-queue-recovery.md).
