@@ -262,20 +262,24 @@ tx:workflowLeanApprovalQualificationChange a tx:PullRequest ;
     tx:evidence commit:d0e8eae8c0a09216c8e6f6cde1542ff606b966d7,
         commit:a4f60a0f1086074900d98452dd9f5ca6f171fa5d,
         commit:e1ef38684d61da4c6f7e98fc2b90e00c809b9f7d,
+        commit:55e351c3c0d8c75a18296de9b0abe6bb2f18d057,
+        commit:075b33c6d2a7cdae7192388ed11863e755c7431a,
+        commit:e77ee3ac0eebead26404f4e179f99a3a78f0f8b7,
         <https://github.com/Epiphytic/tixology/pull/253/files>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
     tx:follows tx:workflowLeanSelectorModelChange,
         tx:workflowLifecycleSignedApprovalSplitFixtureChange ;
-    tx:verification "The locked model and qualification suites passed 11 tests in 82.68 seconds with pinned Lean and leanchecker. The approval-enabled fixture passed the axiom and kernel checks. Lean cases check that changed head, stale revision and a new work epoch invalidate the prior decision.",
-        "Ten parser-valid package variants failed the formal qualification, including conditional and automatic routes around approval, removal of required decision evidence and early integration. Verification refuses a version change with the same contract digest, a changed guard-semantics digest, an altered receipt, a missing receipt and a missing compiler." ;
+    tx:verification "The locked model and qualification suites passed 12 tests after adding the Lean runtime binding. The final Lean source passed the four theorem axiom checks and the approval cases. Isolated changes to head, revision, artifact or work epoch invalidate the prior decision. The hold and rework traces check freshness when attempting integration.",
+        "Ten parser-valid package variants failed the formal qualification, including conditional and automatic routes around approval, removal of required decision evidence and early integration. Verification refuses a version change with the same contract digest, a changed guard-semantics digest, an altered receipt, a missing receipt and a missing compiler.",
+        "A local qualification bound the runtime library tree SHA-256 a3077f09b45361e86161f67824052d7186503fce3eac152c054976fa4e4cb5eb. A disposable copy with only Init.olean changed failed as stale before Lean invocation. The source includes a receipt test that keeps both executables unchanged when altering the library tree." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/ApprovalCases.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> ;
     tx:workItem "workflow-w2a-lean-qualification-check" .
 
 tx:bindLocalApprovalQualificationToPackageAndToolchain a tx:Decision ;
     rdfs:label "Bind approval qualification to executable package and proof digests" ;
-    rdfs:comment "Generate the package model from the shared validated representation and run both the pinned Lean compiler and a fresh kernel replay. Include the model, proof, harness and executable toolchain hashes in the receipt. Verify by recomputing the files and rerunning the proof. Require the current approval witness at the modeled integration boundary and keep its signed verification in the hosts." ;
+    rdfs:comment "Generate the package model from the shared validated representation and run both the pinned Lean compiler and a fresh kernel replay. Include the model, proof, harness, toolchain executable and library tree hashes in the receipt. Verify by recomputing the files and rerunning the proof. Require the current approval witness at the modeled integration boundary and keep its signed verification in the hosts." ;
     tx:affects tx:workflowLeanApprovalQualification,
         tx:workflowPluginQualification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
