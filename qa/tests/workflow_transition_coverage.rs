@@ -38,6 +38,7 @@ struct Row {
     storage: Storage,
     ledger: Option<(Option<String>, String, String)>,
     transport: Option<Transport>,
+    signed_evidence: Option<SignedEdgeEvidence>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -57,6 +58,14 @@ struct Transport {
     actor: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedEdgeEvidence {
+    commit: String,
+    fixture: String,
+    profile: String,
+}
+
 type LedgerRow = (String, String, String, Option<String>, String, String);
 type SelectorRows = BTreeMap<String, Value>;
 
@@ -66,6 +75,7 @@ struct Schema {
     profiles: Vec<(String, u64)>,
     event_guard: String,
     approval_fence: String,
+    technical_resume_guard: String,
     compatibility_receipts: bool,
 }
 
@@ -206,6 +216,7 @@ print(json.dumps({
     'profiles': db.execute('SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest').fetchall(),
     'event_guard': trigger('workflow_working_event_guard'),
     'approval_fence': trigger('workflow_working_disabled_approval_guard'),
+    'technical_resume_guard': trigger('workflow_working_technical_resume_guard'),
     'compatibility_receipts': db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_transition_receipts'").fetchone() is not None,
 }))
 "#;
@@ -377,6 +388,27 @@ fn reviewed_working_transition_inventory() {
             assert!(fence.contains(&format!("WHENNEW.transition='{BUILD}{id}-transition'")));
             assert!(fence.contains("RAISE(ABORT,"));
         }
+    }
+    let technical_resume = &inventory.rows["technical-in-review-hold-resume-unconfirmed"];
+    let signed = technical_resume.signed_evidence.as_ref().unwrap();
+    assert_eq!(signed.commit, "bb046b06633969baedf38e8501c71309cab14376");
+    assert_eq!(signed.profile, "qualified-working");
+    assert!(root().join(&signed.fixture).is_file());
+    let resume_guard = compact(&schema.technical_resume_guard);
+    for required in [
+        "workflow_working_technical_expiries",
+        "expiry.sequence=NEW.sequence-1",
+        "expiry.artifact_event_id=NEW.artifact_event_id",
+        "controller.recipient=NEW.actor",
+        "controller.revoked_atISNULL",
+        "NEW.actorNOTIN(expiry.holder,expiry.ontology_actor,expiry.artifact_actor)",
+        "expiry.lease_generation=(SELECTMAX(generation)",
+        "expiry.ontology_sequence=(SELECTMAX(sequence)",
+    ] {
+        assert!(
+            resume_guard.contains(required),
+            "technical resume guard missing {required}"
+        );
     }
     let expiry = compact(
         &fs::read_to_string(
