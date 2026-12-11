@@ -13,12 +13,13 @@ use crate::{
     tasks::parent_path,
     validate_id,
     workflow_enrollment::EnrollmentBinding,
+    workflow_registry::StagedProfile,
 };
 
 #[cfg(feature = "workflow-role-preview")]
 use crate::{
     workflow_events::digest_json,
-    workflow_registry::{LIFECYCLE_WORKING_DIGEST, rework_preview_digest},
+    workflow_registry::rework_preview_digest,
     workflow_rework_preview::{BUILDER_ROLE, ReworkBinding},
 };
 
@@ -78,7 +79,7 @@ fn provision_grant_id(issuer: &str, key: &str, index: usize) -> String {
 impl Provision {
     fn scoped_receipt(&self, op: &Operation<'_>, binding: &EnrollmentBinding) -> ScopedReceipt {
         let (namespace, domain): (&str, &[u8]) = if self.workflow_rework.is_some() {
-            if binding.digest == LIFECYCLE_WORKING_DIGEST {
+            if StagedProfile::working(&binding.digest).is_some() {
                 (
                     "workflow-working-rework",
                     b"workflow-working-rework-provision/v1\0",
@@ -151,14 +152,14 @@ impl Operation<'_> {
         if let Some(_binding) = input
             .workflow_enrollment
             .as_ref()
-            .filter(|binding| crate::workflow_registry::staged_lifecycle_digest(&binding.digest))
+            .filter(|binding| StagedProfile::recognize(&binding.digest).is_some())
         {
             #[cfg(not(feature = "workflow-role-preview"))]
             return Err(crate::workflow_packages::preview_host_required());
             #[cfg(feature = "workflow-role-preview")]
             {
                 self.require_preview_signed_body()?;
-                if !self.lifecycle_pin_digest(&_binding.digest)? {
+                if self.qualified_staged_profile(&_binding.digest)?.is_none() {
                     return Err(crate::workflow_packages::preview_host_required());
                 }
             }
@@ -196,7 +197,7 @@ impl Operation<'_> {
         #[cfg(feature = "workflow-role-preview")]
         let is_working_rework = rework_binding
             .as_ref()
-            .is_some_and(|binding| binding.digest == LIFECYCLE_WORKING_DIGEST);
+            .is_some_and(|binding| StagedProfile::working(&binding.digest).is_some());
         #[cfg(not(feature = "workflow-role-preview"))]
         let is_working_rework = false;
 

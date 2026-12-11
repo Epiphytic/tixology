@@ -10,30 +10,153 @@ pub(super) const SUBMIT_TRANSITION: &str =
     "https://tixology.dev/workflows/reviewed-build#submit-transition";
 pub(super) const PHASE_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
-pub(super) const LIFECYCLE_PHASE_DIGEST: &str =
-    "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13";
-pub(super) const LIFECYCLE_CLAIM_DIGEST: &str =
-    "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63";
-
-pub(super) const LIFECYCLE_WORKING_DIGEST: &str =
-    "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
-
-pub(super) fn staged_lifecycle_digest(digest: &str) -> bool {
-    matches!(
-        digest,
-        LIFECYCLE_PHASE_DIGEST | LIFECYCLE_CLAIM_DIGEST | LIFECYCLE_WORKING_DIGEST
-    )
-}
-
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 
-pub(super) fn lifecycle_step(transition: &str) -> Option<(WorkflowAdapter, u64)> {
-    match transition {
-        PHASE_INTAKE => Some((WorkflowAdapter::Phase, 1)),
-        ENROLL_TRANSITION => Some((WorkflowAdapter::Enrollment, 2)),
-        _ => None,
+/// Exact identities of the staged packages that can control an existing pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StagedProfile {
+    Phase,
+    BuilderClaim,
+    Working,
+}
+
+#[cfg(any(feature = "workflow-role-preview", test))]
+struct StagedSource {
+    digest: &'static str,
+    source: &'static str,
+    sha256: &'static str,
+}
+
+#[cfg(any(feature = "workflow-role-preview", test))]
+impl StagedSource {
+    fn matches(&self, source: &str) -> bool {
+        use sha2::{Digest, Sha256};
+
+        source == self.source && format!("{:x}", Sha256::digest(source.as_bytes())) == self.sha256
     }
+}
+
+// Registration of this source is supported. No staged pin or adapter is.
+#[cfg(any(feature = "workflow-role-preview", test))]
+const RECORDED_SUGGESTION: StagedSource = StagedSource {
+    digest: "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4",
+    source: include_str!("../../workflow/packages/suggestion-pool-lifecycle-preview.ttl"),
+    sha256: "040d8076639e248fc37fd98c52edc7819a27a3bcb9731e6b9387ee15dd6ac992",
+};
+
+impl StagedProfile {
+    const ALL: [Self; 3] = [Self::Phase, Self::BuilderClaim, Self::Working];
+
+    pub(super) fn recognize(digest: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|profile| profile.digest() == digest)
+    }
+
+    const fn digest(self) -> &'static str {
+        match self {
+            Self::Phase => "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13",
+            Self::BuilderClaim => {
+                "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
+            }
+            Self::Working => "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91",
+        }
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    fn source(self) -> StagedSource {
+        let (source, sha256) = match self {
+            Self::Phase => (
+                include_str!("../../workflow/packages/predetermined-tree-lifecycle-preview.ttl"),
+                "0f19db30b88a900fd8de808a762e6ef271a6287b996d0d54d338b3b14fd00db7",
+            ),
+            Self::BuilderClaim => (
+                include_str!(
+                    "../../workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl"
+                ),
+                "a5b4d15033d3b823bd7d4fbc347053d3cb7ca253543a753a619ad513afe28641",
+            ),
+            Self::Working => (
+                include_str!(
+                    "../../workflow/packages/predetermined-tree-lifecycle-working-preview.ttl"
+                ),
+                "16e1240f186c25346a048a4c3c0fa0858da0ec67e1df060d96ca4898873195c2",
+            ),
+        };
+        StagedSource {
+            digest: self.digest(),
+            source,
+            sha256,
+        }
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    pub(super) fn matches_source(self, source: &str) -> bool {
+        self.source().matches(source)
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    pub(super) fn qualified_on_build(self) -> bool {
+        cfg!(feature = "workflow-role-preview")
+            && (!self.supports_working_roles()
+                || option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1"))
+    }
+
+    fn working_approval_gate(self) -> Option<bool> {
+        match self {
+            Self::Phase | Self::BuilderClaim => None,
+            Self::Working => Some(false),
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn working(digest: &str) -> Option<Self> {
+        Self::recognize(digest).filter(|profile| profile.supports_working_roles())
+    }
+
+    pub(super) fn supports_working_roles(self) -> bool {
+        self.working_approval_gate().is_some()
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    pub(super) fn intake_transition(self) -> &'static str {
+        self.intake().0
+    }
+
+    fn intake(self) -> (&'static str, WorkflowAdapter) {
+        match self {
+            Self::Phase | Self::BuilderClaim | Self::Working => {
+                (PHASE_INTAKE, WorkflowAdapter::Phase)
+            }
+        }
+    }
+
+    #[cfg(any(feature = "workflow-role-preview", test))]
+    pub(super) fn initial_state(self) -> &'static str {
+        match self {
+            Self::Phase | Self::BuilderClaim | Self::Working => {
+                "https://tixology.dev/workflows/reviewed-build#design-scoped"
+            }
+        }
+    }
+
+    pub(super) fn step(self, transition: &str) -> Option<(WorkflowAdapter, u64)> {
+        let (intake, adapter) = self.intake();
+        match transition {
+            transition if transition == intake => Some((adapter, 1)),
+            ENROLL_TRANSITION => Some((WorkflowAdapter::Enrollment, 2)),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(any(feature = "workflow-role-preview", test))]
+pub(super) fn exact_staged_source(digest: &str, source: &str) -> bool {
+    if let Some(profile) = StagedProfile::recognize(digest) {
+        return profile.matches_source(source);
+    }
+    RECORDED_SUGGESTION.digest == digest && RECORDED_SUGGESTION.matches(source)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

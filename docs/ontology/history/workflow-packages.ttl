@@ -4059,7 +4059,9 @@ tx:history tx:includes tx:workflowHeldHeadSuccessorQualificationChange .
 
 tx:workflowHeldHeadSuccessorQualificationChange a tx:PullRequest ;
     tx:number 263 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:080dcbc9126cd169d037fad4b01d7f05628c55de ;
+    tx:mergedAt "2026-12-11T20:28:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/263> ;
     rdfs:label "Qualify the held-head approval successor locally" ;
     rdfs:comment "Extend the tested package-derived Lean qualification to the exact 51-transition approval-enabled held-head fixture. Compare the new package against a per-digest cold inventory and record the two missing SQL and runtime edges. This change updates both ontology graphs and reconciles PR 262." ;
@@ -4069,6 +4071,7 @@ tx:workflowHeldHeadSuccessorQualificationChange a tx:PullRequest ;
         tx:workflowLeanApprovalQualification,
         tx:workflowW2aColdTransitionCoverage ;
     tx:evidence commit:adff4b05b4ec3d7fc9ce3a7dd87e116b6c36eead,
+        commit:080dcbc9126cd169d037fad4b01d7f05628c55de,
         commit:3755e08b13da0c646ccc8b5bf21b631f68a21d5a,
         commit:d17774c375d7e430bc84f9fae0b936f0e294f8be,
         <https://github.com/Epiphytic/tixology/pull/263/files>,
@@ -4092,3 +4095,43 @@ tx:verifyHeldHeadProofAgainstSeparateColdInventory a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3755e08b13da0c646ccc8b5bf21b631f68a21d5a/crates/workflow-lean/tests/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/d17774c375d7e430bc84f9fae0b936f0e294f8be/qa/tests/workflow_transition_coverage.rs> ;
     tx:recordedIn tx:workflowHeldHeadSuccessorQualificationChange .
+
+tx:history tx:includes tx:workflowStagedProfileDispatchChange .
+
+tx:workflowStagedProfileDispatchChange a tx:PullRequest ;
+    tx:number 264 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/264> ;
+    rdfs:label "Centralize dispatch for the existing staged workflow profiles" ;
+    rdfs:comment "Use the closed phase, builder-claim and working profile identities for admission checks, task pin handling, signed dispatch and readback. Bind working authority lookup to the exact profile intake and preserve the existing scope, qualification and SQL fences. Record the paired graph update and the merge of PR 263." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence commit:080dcbc9126cd169d037fad4b01d7f05628c55de,
+        commit:340c04e69fcb0b68a48e2a73efe0817dc3c2a429,
+        commit:ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b,
+        <https://github.com/Epiphytic/tixology/pull/264/files>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry.rs> ;
+    tx:follows tx:workflowHeldHeadSuccessorQualificationChange,
+        tx:workflowStagedExplicitTechnicalHoldChange,
+        tx:workflowStagedWorkingProfileStorageChange ;
+    tx:verification "The tested runtime bytes and replay inputs match across both rebases. The full local workload exercised four builds per host, default and three preview configurations varying build binding and the working-role switch. On each of SQLite and local workerd, the candidate replayed 17 exact signed receipts and three frozen workflow projections for each of the retained schema 78-to-79 and schema 79 cases. Ten old ontology and technical review hold receipts per host replayed byte for byte with unchanged hold rows. A substituted working digest was refused by the sealed lease foreign key with atomic rollback. The event-only probe independently confirmed that the event digest must match the pin. The verification report SHA-256 is 3d96aaf9dafc6ad333b1586888c5e410ed3940c529825c5aabf9578c5e77e6e6.",
+        "The public ff23bf12 revision reran the schema 79 signed replay on both hosts, producing 17 identical receipts and three matching projections per host. The native transcript SHA-256 is 6e19a9c187393bca9bb7722f67a4ebc9e43dd9760b4e52413d6a54b7ecbff00b and the workerd transcript SHA-256 is 0cf20c6749865aa472639e713f3db490a6d8873b4769cc07765a8e05796a9c1a.",
+        "The public 340c04e6 revision passed three source guard tests and eight focused registry tests. The live-database registry test was skipped in that focused run and passed separately against both actual host databases. The final source-test transcript SHA-256 is 5bd23a9cd7a542968488fe508ebcadbdda9552abf4f4b33ea0212f62e5752b02. An existing preview RDF neighborhood case reached the same 400,000-step guard on the candidate and published predecessor." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/qa/test_staged_profile_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_schema.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindDispatchToClosedStagedWorkflowProfiles a tx:Decision ;
+    rdfs:label "Resolve the exact staged profile before dispatch" ;
+    rdfs:comment "Keep a closed list of staged phase, builder-claim and working profile identities. Resolve the package source and qualification with that identity and derive intake, initial state, sequence and working authority joins from the same profile. Retain immutable database digest fences and preserve the existing signed receipts." ;
+    tx:affects tx:workflowLifecycleStagedAdmission,
+        tx:workflowStagedProfileDispatch,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/340c04e69fcb0b68a48e2a73efe0817dc3c2a429/crates/domain/src/workflow_lifecycle_admission.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff23bf1289a9c68391e51c4a1f4c919a4a6d7c8b/qa/workflow_staged_profile_schema.py> ;
+    tx:recordedIn tx:workflowStagedProfileDispatchChange .

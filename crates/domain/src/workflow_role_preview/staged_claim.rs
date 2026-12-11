@@ -5,7 +5,7 @@ use tixology_workflow::{EventKind, Evidence, Facts, LeaseWindow, SelectionEvent,
 
 use crate::{
     Failure, Operation, forest::StoredNode, validate_id, workflow_enrollment::EnrollmentBinding,
-    workflow_events::digest_json,
+    workflow_events::digest_json, workflow_registry::StagedProfile,
 };
 
 use super::build_dispatch::{BuildStart, START_BUILD};
@@ -64,14 +64,16 @@ impl Operation<'_> {
     pub(crate) fn staged_builder_claim_readback(
         &self,
         node: &StoredNode,
+        digest: &str,
         revision: i64,
         state: &str,
     ) -> Result<Option<Value>, Failure> {
-        if !matches!(state, READY | CLAIMED) {
+        if StagedProfile::recognize(digest) != Some(StagedProfile::BuilderClaim)
+            || !matches!(state, READY | CLAIMED)
+        {
             return Ok(None);
         }
         let task = &node.id;
-        let digest = crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST;
         let enrollment = self
             .query(
                 "SELECT authority_grant FROM workflow_transition_receipts
@@ -160,7 +162,9 @@ impl Operation<'_> {
             revision: input.expected_revision,
         };
         let pin = self.workflow_pin(&node.id)?.ok_or_else(stale)?;
-        if pin["digest"] != binding.digest || !self.lifecycle_pin_digest(&binding.digest)? {
+        if pin["digest"] != binding.digest
+            || self.qualified_staged_profile(&binding.digest)? != Some(StagedProfile::BuilderClaim)
+        {
             return Err(stale());
         }
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;
@@ -434,7 +438,9 @@ impl Operation<'_> {
             revision: input.expected_revision,
         };
         let pin = self.workflow_pin(&node.id)?.ok_or_else(stale)?;
-        if pin["digest"] != binding.digest || !self.lifecycle_pin_digest(&binding.digest)? {
+        if pin["digest"] != binding.digest
+            || self.qualified_staged_profile(&binding.digest)? != Some(StagedProfile::BuilderClaim)
+        {
             return Err(stale());
         }
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use crate::{Method, Request, Result, json, validate_id};
 
 pub(super) const DIGEST: &str = "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582";
+// Historical on-wire identity for CLI hold requests against an existing working pin.
 pub(super) const WORKING_DIGEST: &str =
     "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91";
 const ONTOLOGY_UNCONFIRMED: &str =

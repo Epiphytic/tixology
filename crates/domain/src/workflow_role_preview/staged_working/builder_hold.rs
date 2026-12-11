@@ -8,7 +8,6 @@ use crate::{
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
     workflow_integration_preview::{independent_of, stored_lineage},
-    workflow_registry::{LIFECYCLE_WORKING_DIGEST, PHASE_INTAKE},
 };
 
 use super::{BUILDER, NS, WorkingEvent, stale};
@@ -145,7 +144,7 @@ impl Operation<'_> {
                     json!(binding.task),
                     json!(binding.digest),
                     json!(binding.revision),
-                    json!(PHASE_INTAKE),
+                    json!(super::working_intake_transition(binding)?),
                 ],
             )?
             .pop()
@@ -510,9 +509,11 @@ impl Operation<'_> {
         event: &str,
     ) -> Result<Value, Failure> {
         self.preview_read_node(id)?;
-        if !self.working_builder_hold_schema()?
-            || !self.lifecycle_pin_digest(LIFECYCLE_WORKING_DIGEST)?
-        {
+        if !self.working_builder_hold_schema()? {
+            return Err(not_found());
+        }
+        let digest = self.staged_working_pin(id)?.ok_or_else(not_found)?;
+        if self.qualified_staged_profile(&digest)?.is_none() {
             return Err(not_found());
         }
         let mut row = self.query(
@@ -522,7 +523,7 @@ impl Operation<'_> {
              JOIN task_workflow_pins pin ON pin.task_id = event.task_id AND pin.digest = event.digest
              WHERE event.task_id = ?1 AND event.event_id = ?2 AND proof.action = 'ack'
                AND proof.checkpoint IS NOT NULL AND pin.digest = ?3",
-            &[json!(id), json!(event), json!(LIFECYCLE_WORKING_DIGEST)],
+            &[json!(id), json!(event), json!(digest)],
         )?.pop().ok_or_else(not_found)?;
         row["checkpoint"] =
             serde_json::from_str(field(&row, "checkpoint")?).map_err(|_| Failure::internal())?;

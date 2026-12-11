@@ -13,8 +13,9 @@ use crate::{
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
     workflow_packages::{CLAIM_RECEIPT, SUBMIT_RECEIPT, builtin},
     workflow_registry::{
-        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, build_dispatch_preview_digest,
-        integration_preview_digest, qualified_family, rework_preview_digest, role_preview_family,
+        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, StagedProfile,
+        build_dispatch_preview_digest, integration_preview_digest, qualified_family,
+        rework_preview_digest, role_preview_family,
     },
 };
 
@@ -489,11 +490,12 @@ impl Operation<'_> {
         {
             return Err(Failure::bad_request("invalid builder lease request"));
         }
-        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
-            return self.claim_working_builder(&node, &input);
-        }
-        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
-            return self.claim_staged_builder(&node, &input);
+        match StagedProfile::recognize(&input.workflow_digest) {
+            Some(profile) if profile.supports_working_roles() => {
+                return self.claim_working_builder(&node, &input);
+            }
+            Some(StagedProfile::BuilderClaim) => return self.claim_staged_builder(&node, &input),
+            _ => {}
         }
         if input.expected_sequence.is_some() {
             return Err(Failure::bad_request(
@@ -579,10 +581,7 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let attempt = attempt_number(segment)?;
-        if self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(id)?.is_some() {
             return self.submit_working_artifact(&node, attempt, &self.parse()?);
         }
         let input: AttemptSubmit = self.parse()?;
@@ -1017,10 +1016,7 @@ impl Operation<'_> {
         if !valid_sha256(sha) {
             return Err(not_found());
         }
-        if self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(id)?.is_some() {
             if attempt != 1 {
                 return Err(not_found());
             }

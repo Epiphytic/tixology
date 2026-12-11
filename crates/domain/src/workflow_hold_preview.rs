@@ -283,12 +283,10 @@ impl Operation<'_> {
         }
         let input: Designation = self.parse()?;
         let node = self.preview_read_node(&input.task)?;
-        if self
-            .workflow_pin(&node.id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
+        if let Some(digest) = self.staged_working_pin(&node.id)?
             && self.working_ontology_resume_schema()?
         {
-            self.pinned_workflow_package(crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)?;
+            self.pinned_workflow_package(&digest)?;
         } else {
             self.hold_node(&input.task)?;
         }

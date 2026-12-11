@@ -5,7 +5,6 @@ use crate::{
     forest::StoredNode,
     workflow_enrollment::EnrollmentBinding,
     workflow_integration_preview::{independent_of, stored_lineage},
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
 use super::{
@@ -21,6 +20,7 @@ impl Operation<'_> {
     pub(crate) fn add_working_step_readback(
         &self,
         node: &StoredNode,
+        digest: &str,
         revision: i64,
         stage: &str,
         steps: &mut Value,
@@ -41,17 +41,13 @@ impl Operation<'_> {
                 | "technical-in-review-hold-confirmed",
             ) => ("", ""),
             Some("technical-in-review") => ("approve-technical", "attempts/1/reviews"),
-            Some("ready-to-push")
-                if self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)? =>
-            {
+            Some("ready-to-push") if self.working_integration_enabled(digest)? => {
                 ("claim-integration", "attempts/1/integration-leases")
             }
-            Some("integrating")
-                if self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)? =>
-            {
+            Some("integrating") if self.working_integration_enabled(digest)? => {
                 ("integrate", "attempts/1/integrations")
             }
-            Some("closeout-ready") if self.working_closeout_enabled()? => {
+            Some("closeout-ready") if self.working_closeout_enabled(digest)? => {
                 ("closeout", "attempts/1/closeout")
             }
             Some("rework-enrollment") if self.working_rework_schema()? => {
@@ -95,7 +91,7 @@ impl Operation<'_> {
         }
         let binding = EnrollmentBinding {
             task: node.id.clone(),
-            digest: LIFECYCLE_WORKING_DIGEST.to_owned(),
+            digest: digest.to_owned(),
             revision,
         };
         let last = self
