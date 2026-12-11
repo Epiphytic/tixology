@@ -3895,7 +3895,10 @@ tx:allowModeledReworkFromHeldIntegrationAfterAChangedHead a tx:Decision ;
 
 tx:history tx:includes tx:workflowStagedExplicitOntologyHoldChange .
 
-tx:workflowStagedExplicitOntologyHoldChange a tx:Change ;
+tx:workflowStagedExplicitOntologyHoldChange a tx:PullRequest ;
+    tx:number 259 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/259> ;
     rdfs:label "Support explicit staged ontology-review holds" ;
     rdfs:comment "Schema 77 adds the explicit ontology-review hold routes and immutable hold evidence for the qualified ungated working profile. The ledger retires the exact review generation and preserves the last verified checkpoint across repeated holds. New review follows a freshly claimed generation. This change also updates the cold inventory, updates both ontology graphs and reconciles the PR 258 merge." ;
     tx:affects tx:migrations,
@@ -3909,6 +3912,7 @@ tx:workflowStagedExplicitOntologyHoldChange a tx:Change ;
         commit:a153791b085d35426009b93c1c15373f52e72c9c,
         commit:10e0357e8b9b3f30f2c9864ec034d5e7369fa704,
         commit:605ed39cf1e7f59834cb9ac2287ed3c666fe409a,
+        <https://github.com/Epiphytic/tixology/pull/259/files>,
         <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/migrations/0077_workflow_staged_review_hold.sql>,
         <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/qa/workflow_review_holds.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
