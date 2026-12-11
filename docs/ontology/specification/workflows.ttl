@@ -98,6 +98,7 @@ tx:workflowPluginQualification a tx:Capability ;
         "The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.",
         "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. W2c plans complete qualification of durable per-tix state, lease-generation checks for package transitions and replay with server receipts on both hosts. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.",
         "The offline workflow model tooling supplies the package-derived Lean selector and manifest. The selector comparison uses the same validated package representation as Rust and gives the proof pilot a reproducible starting point.",
+        "The reviewed-build approval profile has a local Lean qualification check. A successful result binds the executable package to the pinned toolchain and approval proof. A package operator verifies this result before preparing an install or update. Signed host tests continue to verify authorization and storage.",
         "The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.",
         "The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.",
         "The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.",
@@ -117,6 +118,7 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowBuilderReadyPreview,
         tx:workflowHandoffConformanceChange,
         tx:workflowHandoffNotifications,
+        tx:workflowLeanApprovalQualification,
         tx:workflowLeanSelectorModel,
         tx:workflowLifecycleQualification,
         tx:workflowPackageEvaluation,
@@ -158,6 +160,25 @@ tx:workflowLeanSelectorModel a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/lean-toolchain> ;
     tx:partOf tx:workflowPluginQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> .
+
+tx:workflowLeanApprovalQualification a tx:Capability ;
+    rdfs:label "Qualify an approval-enabled workflow package with the pinned Lean kernel" ;
+    rdfs:comment "The offline workflow-lean qualify command validates executable workflow Turtle, generates the Lean package model and compiles four package-specific theorems with the pinned compiler. It checks the theorem axiom reports and runs an independent kernel replay using the bundled leanchecker. A compiler, proof or replay failure prevents output publication.",
+        "The proof examines all modeled transition edges, including conditional and automatic edges. Every route to ready-to-push carries an independently recorded approval. To use that approval for modeled integration, the record must match the current task, workflow digest, artifact, revision, work epoch and integration head. The active request binds its event and the technical review event. The approver must differ from the requester, issuer, builder and both reviewers, and the host must attest authority at decision time. Rework resets the decision where the graph requires it. A changed head can make a carried decision stale, and the current-work check refuses its use.",
+        "The qualification receipt binds the package manifest, generated Lean, both model sources, proof, harness and exact compiler and checker binaries through SHA-256. Equivalent graphs produce identical files with the same executables. The local verify-qualification command recomputes and compares the files and reruns proof and kernel replay. A missing, altered or stale result fails verification.",
+        "The model consumes authenticated identities, authority, current state and artifact information supplied by the host. Signed SQLite and workerd fixtures cover the existing host authorization and storage behavior. The enabled host path requires its own signed verification. Qualification provides local evidence for package install and update preparation. Managed admission and activation retain their separate authority checks." ;
+    rdfs:seeAlso tx:workflowLeanApprovalQualificationChange,
+        tx:workflowLeanSelectorModel,
+        tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowLifecycleSignedApprovalSplitFixtureChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Approval.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
+    tx:partOf tx:workflowPluginQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/ApprovalCases.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> .
 
 tx:phasedCoordinatorGuidance a tx:Capability ;
     rdfs:label "Operating guidance for phased coordination" ;

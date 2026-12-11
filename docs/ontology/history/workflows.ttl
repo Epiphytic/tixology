@@ -245,3 +245,37 @@ tx:generateLeanFromValidatedWorkflowPackage a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> ;
     tx:follows tx:boundLeanWorkflowProofs ;
     tx:recordedIn tx:workflowLeanSelectorModelChange .
+
+tx:history tx:includes tx:workflowLeanApprovalQualificationChange .
+
+tx:workflowLeanApprovalQualificationChange a tx:Change ;
+    rdfs:label "Qualify an approval-enabled workflow with the pinned Lean kernel" ;
+    rdfs:comment "Add offline qualification and verification to workflow-lean for the approval-enabled reviewed-build profile. Check that every modeled route to ready-to-push carries a recorded decision and that modeled integration checks its binding to the current work and request. Keep host authorization and durable effects in signed host tests. This change records the proof boundary and reconciles PR 252 in both repository ontology graphs." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLeanApprovalQualification,
+        tx:workflowLeanSelectorModel,
+        tx:workflowLifecycleApprovalEnabledFixture,
+        tx:workflowPluginQualification ;
+    tx:evidence commit:d0e8eae8c0a09216c8e6f6cde1542ff606b966d7,
+        commit:a4f60a0f1086074900d98452dd9f5ca6f171fa5d,
+        commit:e1ef38684d61da4c6f7e98fc2b90e00c809b9f7d,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
+    tx:follows tx:workflowLeanSelectorModelChange,
+        tx:workflowLifecycleSignedApprovalSplitFixtureChange ;
+    tx:verification "The locked model and qualification suites passed 11 tests in 82.68 seconds with pinned Lean and leanchecker. The approval-enabled fixture passed the axiom and kernel checks. Lean cases check that changed head, stale revision and a new work epoch invalidate the prior decision.",
+        "Ten parser-valid package variants failed the formal qualification, including conditional and automatic routes around approval, removal of required decision evidence and early integration. Verification refuses a version change with the same contract digest, a changed guard-semantics digest, an altered receipt, a missing receipt and a missing compiler." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/ApprovalCases.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> ;
+    tx:workItem "workflow-w2a-lean-qualification-check" .
+
+tx:bindLocalApprovalQualificationToPackageAndToolchain a tx:Decision ;
+    rdfs:label "Bind approval qualification to executable package and proof digests" ;
+    rdfs:comment "Generate the package model from the shared validated representation and run both the pinned Lean compiler and a fresh kernel replay. Include the model, proof, harness and executable toolchain hashes in the receipt. Verify by recomputing the files and rerunning the proof. Require the current approval witness at the modeled integration boundary and keep its signed verification in the hosts." ;
+    tx:affects tx:workflowLeanApprovalQualification,
+        tx:workflowPluginQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> ;
+    tx:follows tx:generateLeanFromValidatedWorkflowPackage ;
+    tx:recordedIn tx:workflowLeanApprovalQualificationChange .
