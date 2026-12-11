@@ -158,6 +158,7 @@ tx:workflowSuggestionIntake a tx:Capability ;
         tx:workflowLegacyFencing,
         tx:workflowPhaseIntake,
         tx:workflowPinMigration,
+        tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowSuggestionPoolReplayQualificationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/workflow/packages/predetermined-tree.ttl>,
         <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/workflow/packages/suggestion-pool.ttl>,
@@ -283,6 +284,7 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
         tx:workflowLifecycleFirstPhaseEvent,
         tx:workflowLifecycleStagedAdmissionChange,
         tx:workflowStagedBuilderRoleLedger,
+        tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowPluginQualification,
         tx:workflowProjectActivation ;
@@ -293,6 +295,21 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
     tx:partOf tx:workflowProjectPackageAdmission ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_staged_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_lifecycle_worker_build.py> .
+
+tx:workflowStagedSuggestionSuccessorFixture a tx:Capability ;
+    rdfs:label "Validate the unqualified staged suggestion successor and its refusal" ;
+    rdfs:comment "The 0.4.0-working-preview suggestion fixture uses proposal intake followed by the staged working lifecycle and ungated technical approval. It has 46 declared transitions and 27 states. Its package digest is 38eb8535e770c7983321d8a00b6d6e4abf3957c93cb7cb7e8a444b81f571be6f, its contract digest is 5756d8df04be62caded40e1b9cd8d3f2a249c681bfe885c4722e01978c9c659b, and its Turtle SHA-256 is 02ed8d5f5c8b0e00a1ecf9d9e17d0945eedd49d4a6b536ea59d1bfd2747d4b75.",
+        "The default grammar refuses the working fixture. The preview selector checks signed suggestion intake, enrollment, claim, five expiry boundaries and technical approval with either value of the caller approval fact. The package omits the task authorization gate.",
+        "Signed schema 76 fixtures on SQLite and workerd check default builds and preview builds with and without a matching binding. Staged admission, ordinary admission, relabeled admission, activation and explicit acceptance refuse the candidate. The signed checks compare ready queue, task status, workflow status, activation and durable workflow rows. The positive staged-admission expectation fails with HTTP 400 and unrecognized staged lifecycle package source on both bound preview hosts.",
+        "A bound preview host can replay the existing 0.3.0-preview suggestion staging receipt, and explicit acceptance still refuses that digest. For the earlier builtin suggestion pin, preview hosts require independent proposal approval and intake, deny stale and proposer requests, advance to enrollment and return a byte-identical receipt on retry. The successor requires separately qualified signed intake and enrollment." ;
+    rdfs:seeAlso tx:workflowLifecyclePreviewPackages,
+        tx:workflowStagedSuggestionSuccessorFixtureChange,
+        tx:workflowSuggestionIntake ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-preview.ttl> ;
+    tx:partOf tx:workflowLifecycleStagedAdmission ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_suggestion_working_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_suggestion_intake.py> .
 
 tx:workflowPhaseCoveragePreview a tx:Capability ;
     rdfs:label "Independent review of a declared subset of closed phase child tix" ;

@@ -188,3 +188,46 @@ fn default_registry_excludes_rework_preview() {
             .is_none()
     );
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn suggestion_working_fixture_cannot_be_admitted_or_dispatched() {
+    use crate::workflow_lifecycle_admission::exact_lifecycle_source;
+    use sha2::{Digest, Sha256};
+
+    let fixture =
+        include_str!("../../workflow/tests/fixtures/suggestion-pool-lifecycle-working-preview.ttl");
+    let relabeled = fixture.replace("0.4.0-working-preview", "0.4.0-working-preview+project.p");
+    for (source, expected) in [
+        (
+            fixture,
+            "38eb8535e770c7983321d8a00b6d6e4abf3957c93cb7cb7e8a444b81f571be6f",
+        ),
+        (
+            relabeled.as_str(),
+            "cb56a720312d1426ce85221d1dd40428f70788170a88b3f8af1832531f71c09d",
+        ),
+    ] {
+        let package = Package::parse_turtle(source).unwrap();
+        let digest = hex_digest(package.digest());
+        assert_eq!(digest, expected);
+        assert!(!exact_lifecycle_source(&digest, source));
+        assert!(!staged_lifecycle_digest(&digest));
+        assert!(family_for_digest(&digest).is_none());
+        assert!(qualified_family(&package).is_none());
+    }
+
+    let old = include_str!("../../workflow/packages/suggestion-pool-lifecycle-preview.ttl");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(old)),
+        "040d8076639e248fc37fd98c52edc7819a27a3bcb9731e6b9387ee15dd6ac992"
+    );
+    let old_package = Package::parse_turtle(old).unwrap();
+    let old_digest = hex_digest(old_package.digest());
+    assert_eq!(
+        old_digest,
+        "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4"
+    );
+    assert!(exact_lifecycle_source(&old_digest, old));
+    assert!(!staged_lifecycle_digest(&old_digest));
+}
