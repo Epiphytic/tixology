@@ -16,7 +16,6 @@ from rdf_revision_index import project_db, schema_version
 from run import ROOT, native, worker
 from signing import authorize, build_signer
 from test_lifecycle_staged_admission import CLAIM_DIGEST, WORKING_DIGEST
-from workflow_build_dispatch_preview import reject_unsigned
 from workflow_lifecycle_first_event import (
     DIGEST, PACKAGES_ROUTE, PROJECT, QUALIFICATION, WORKFLOW, candidate, refused_pin, request,
 )
@@ -96,8 +95,21 @@ def recorded_body(receipt):
     return json.loads(bytes.fromhex(receipt["body_hex"]))
 
 
-def replay(origin, signer, evidence):
+def durable_staged_ledger(state):
+    tables = (
+        "task_workflow_pins", "workflow_transition_receipts",
+        "workflow_staged_builder_leases", "workflow_staged_role_events",
+        "workflow_working_role_leases", "workflow_working_role_events",
+        "workflow_handoff_notifications",
+    )
+    path = project_db(state)
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        return tuple(db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables)
+
+
+def replay(origin, signer, state, evidence):
     send = request(origin, signer)
+    before = durable_staged_ledger(state)
     for receipt in evidence["receipts"]:
         actual = send("POST", receipt["route"], recorded_body(receipt), actor=receipt["actor"], raw=True)
         assert actual.hex() == receipt["raw_hex"], receipt["route"]
@@ -106,29 +118,34 @@ def replay(origin, signer, evidence):
         route, body, actor = receipt["route"], recorded_body(receipt), receipt["actor"]
         if route != ROUTES[-1] + "/events":
             continue
-        reject_unsigned(origin, route, body)
+        request_bytes = bytes.fromhex(receipt["body_hex"])
+        assert_http_replay_refused(origin, route, request_bytes)
         replacement = {**body, "workflow_digest": CLAIM_DIGEST}
         # This replacement is a legitimate signed request for a different
         # recognized profile, using the exact retained working receipt key.
-        denied = send("POST", route, replacement, actor=actor, status=409)
-        assert set(denied) == {"error"}, denied
+        assert send("POST", route, replacement, actor=actor, status=409) == {
+            "error": "workflow transition has no installed adapter",
+        }
         missing_sequence = {key: value for key, value in body.items() if key != "expected_sequence"}
         assert send("POST", route, missing_sequence, actor=actor, status=400) == {
             "error": "staged lifecycle event requires expected_sequence",
         }
         # Reuse the original signature with only the body digest changed.
-        assert_body_replacement_refused(origin, signer, route, body, replacement, actor)
+        token = authorize(signer, origin, "POST", route, request_bytes, f"{actor:064x}")
+        changed = json.dumps(replacement, separators=(",", ":")).encode()
+        assert_http_replay_refused(origin, route, changed, token=token)
     for route, previous in evidence["projections_hex"].items():
         assert send("GET", route, actor=3, raw=True).hex() == previous, route
+    assert durable_staged_ledger(state) == before
 
 
-def assert_body_replacement_refused(origin, signer, route, original, replacement, actor):
-    body = json.dumps(original, separators=(",", ":")).encode()
-    tampered = json.dumps(replacement, separators=(",", ":")).encode()
-    token = authorize(signer, origin, "POST", route, body, f"{actor:064x}")
+def assert_http_replay_refused(origin, route, body, *, token=None):
     target = urlsplit(origin)
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = token
     with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=10)) as conn:
-        conn.request("POST", route, tampered, {"Content-Type": "application/json", "Authorization": token})
+        conn.request("POST", route, body, headers)
         reply = conn.getresponse()
         error = json.loads(reply.read())
     assert reply.status == 401 and set(error) == {"error"}, (reply.status, error)
@@ -193,7 +210,7 @@ def main():
                 evidence = json.loads(args.evidence.read_text())
                 assert evidence["host"] == args.host
                 if args.command == "replay":
-                    replay(origin, signer, evidence)
+                    replay(origin, signer, args.state, evidence)
                 else:
                     check_qualification_axis(origin, signer, evidence, args.command)
         with closing(sqlite3.connect(project_db(args.state))) as conn:

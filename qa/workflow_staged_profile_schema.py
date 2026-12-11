@@ -150,15 +150,37 @@ def check_unregistered_working_ledger(before, state, event_id):
     for _, sql in triggers:
         before.execute(sql)
 
-    failures = ("FOREIGN KEY constraint failed",
-                "working ledger event conflicts with the current pin, lease or evidence")
-    for table, row, expected in zip(tables, (lease, event), failures, strict=True):
+    shadow_lease = {**lease, "digest": UNREGISTERED_DIGEST}
+    shadow_event = {**event, "digest": UNREGISTERED_DIGEST}
+    before.execute("SAVEPOINT unregistered_claim")
+    try:
+        insert_row(before, tables[0], shadow_lease)
+        insert_row(before, tables[1], shadow_event)
+    except sqlite3.IntegrityError as error:
+        assert str(error) == "FOREIGN KEY constraint failed", error
+    else:
+        raise AssertionError("working lease and event accepted the unregistered digest")
+    finally:
+        before.execute("ROLLBACK TO unregistered_claim")
+        before.execute("RELEASE unregistered_claim")
+
+    # Check the event independently, with its otherwise valid lease supplied
+    # under a deferred FK in the scratch copy. Never commit this probe.
+    before.execute("PRAGMA defer_foreign_keys = ON")
+    before.execute("SAVEPOINT unregistered_event")
+    try:
+        insert_row(before, tables[0], shadow_lease)
         try:
-            insert_row(before, table, {**row, "digest": UNREGISTERED_DIGEST})
+            insert_row(before, tables[1], shadow_event)
         except sqlite3.IntegrityError as error:
-            assert str(error) == expected, (table, error)
+            assert str(error) == "working ledger event conflicts with the current pin, lease or evidence", error
         else:
-            raise AssertionError(f"{table} unexpectedly accepted the unregistered working digest")
+            raise AssertionError("working event accepted the unregistered digest")
+    finally:
+        before.execute("ROLLBACK TO unregistered_event")
+        before.execute("RELEASE unregistered_event")
+        before.execute("PRAGMA defer_foreign_keys = OFF")
+    for table in tables:
         assert before.execute(f"SELECT count(*) FROM {table} WHERE task_id = ?", (task,)).fetchone() == (0,)
     assert before.execute("SELECT state FROM task_workflow_pins WHERE task_id = ?", (task,)).fetchone() == (
         event["from_state"],
