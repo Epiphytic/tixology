@@ -5,18 +5,23 @@
 
 tx:history tx:includes tx:nativePoolArchiveFixtureExpectedSignerChange .
 
-tx:nativePoolArchiveFixtureExpectedSignerChange a tx:Change ;
-    rdfs:label "Use the enrolled signer in the acknowledged archive fixture" ;
+tx:nativePoolArchiveFixtureExpectedSignerChange a tx:PullRequest ;
+    tx:number 248 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/248> ;
+    rdfs:label "fix(qa): pin the archived recovery fixture to its enrolled signer" ;
     rdfs:comment "The pointer restart fixture reads the public key from its disposable identity pointer and supplies that key to the launcher as the expected signer. The launcher still checks the signing session against the expected key. This change also records updates to both repository ontology graphs." ;
     tx:affects tx:recoverExpiredReassignedNativeCheckout,
         tx:repositoryOntologies,
         tx:settleAcknowledgedSelectorArchive ;
     tx:evidence commit:774f9b64ed4869eae981b5aedb7777ff3073eb62,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        commit:d617db61ce4a8cfad7e8a8497d7052fe1f758c0a,
+        <https://github.com/Epiphytic/tixology/blob/d617db61ce4a8cfad7e8a8497d7052fe1f758c0a/qa/agent_turn.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-qa196-reassignment-retained-62829970/turns?after=2311> ;
     tx:follows tx:nativePoolDetachedReassignmentFenceRecheckChange,
         tx:nativePoolAcknowledgedArchiveReassignmentChange ;
-    tx:verification "The signed SQLite expiry and reassignment test on the base stopped at the launcher with a signer mismatch. The test used the public key of its disposable builder in the pointer and a fixed public key in the launch arguments. Run the expiry and reassignment test on disposable SQLite and local workerd to check archive preservation and the signed recovery path." ;
+    tx:verification "The signed SQLite expiry and reassignment test on the base stopped at the launcher with a signer mismatch. The test used the public key of its disposable builder in the pointer and a fixed public key in the launch arguments.",
+        "The signed runs on disposable SQLite and local workerd each passed all 14 tests with fixture commit d617db61ce4a8cfad7e8a8497d7052fe1f758c0a. The suite checks archive preservation and the signed recovery path." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/774f9b64ed4869eae981b5aedb7777ff3073eb62/qa/test_native_pool_expired_reassignment.py#L303> ;
     tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" .
 
