@@ -89,7 +89,11 @@ Verify the archive SHA-256 before extraction.
 Point `--lean` to the absolute path of its `bin/lean` executable.
 Keep the compiler, the bundled `leanchecker` and the release libraries together.
 The command checks the compiler version and source commit.
-It trusts the executables and libraries from the verified release archive.
+The verified official release archive is the trust root. An installed compiler's version and commit strings alone do not verify its provenance.
+The command hashes the installed `lib` tree as well as both executable files before and after every proof.
+The tree includes the kernel's native shared libraries and all compiled Lean imports.
+It rejects links that point outside this tree.
+The operating system's libraries remain part of the trusted host.
 It gives the tools a private build directory and a controlled environment.
 
 Run the local package qualification.
@@ -105,7 +109,7 @@ It checks the axiom reports for the four qualification theorems.
 It then runs a fresh kernel replay with `leanchecker`.
 A failed compiler check, proof or replay prevents publication of the output directory.
 The successful result adds `qualification.json` to the two generator files.
-It records SHA-256 values for the manifest, generated Lean, both models, proof, qualification harness, and the exact Lean and leanchecker executables.
+It records SHA-256 values for the manifest, generated Lean, both models, proof, qualification harness, the Lean and leanchecker executables, and the installed Lean `lib` tree.
 The manifest binds those results to the exact canonical package digest and its contract digest.
 Equivalent Turtle serializations give the same result with the same executables.
 Regenerate the result to use a different platform's release binaries.

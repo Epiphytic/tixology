@@ -59,10 +59,14 @@ fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
     harness.update(include_bytes!("qualification.rs"));
     let harness = format!("{:x}", harness.finalize());
     let toolchain = TOOLCHAIN.trim_end();
-    let ToolchainIdentity { compiler, checker } = identity;
+    let ToolchainIdentity {
+        compiler,
+        checker,
+        runtime_libs,
+    } = identity;
     format!(
         r#"{{
-  "schema_version": 1,
+  "schema_version": 2,
   "manifest_sha256": "{manifest}",
   "generated_lean_sha256": "{generated}",
   "workflow_model_sha256": "{workflow}",
@@ -73,23 +77,86 @@ fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
   "lean_commit": "{LEAN_COMMIT}",
   "lean_compiler_sha256": "{compiler}",
   "leanchecker_sha256": "{checker}",
+  "lean_runtime_libs_sha256": "{runtime_libs}",
   "result": "verified"
 }}
 "#
     )
 }
 
-fn file_sha256(path: &Path) -> io::Result<String> {
+fn file_sha256(path: &Path) -> io::Result<sha2::digest::Output<Sha256>> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut block = [0; 16 * 1024];
     loop {
         let read = file.read(&mut block)?;
         if read == 0 {
-            return Ok(format!("{:x}", hash.finalize()));
+            return Ok(hash.finalize());
         }
         hash.update(&block[..read]);
     }
+}
+
+/// Hash all installed runtime files, including native libraries and Lean's
+/// compiled imports. Names are relative to the distribution's lib directory.
+fn runtime_libs_sha256(root: &Path) -> io::Result<String> {
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return Err(io::Error::other(
+            "Lean runtime lib must be a real directory",
+        ));
+    }
+    let root = fs::canonicalize(root)?;
+    let mut hash = Sha256::new();
+    hash.update(b"tixology-workflow-lean-runtime-libs-v1\0");
+    hash_runtime_directory(&root, &root, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn hash_runtime_directory(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_unstable_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let marker = if kind.is_dir() {
+            b'D'
+        } else if kind.is_file() {
+            b'F'
+        } else if kind.is_symlink() {
+            b'L'
+        } else {
+            return Err(io::Error::other(format!(
+                "unsupported Lean runtime file {}",
+                path.display()
+            )));
+        };
+        hash.update([marker]);
+        hash_runtime_path(root, &path, hash)?;
+        match marker {
+            b'D' => hash_runtime_directory(root, &path, hash)?,
+            b'F' => hash.update(file_sha256(&path)?),
+            b'L' => {
+                // Hash the link target as well as the contents of that target
+                // under its own entry. Do not trust libraries outside this tree.
+                let target = fs::canonicalize(path)?;
+                hash_runtime_path(root, &target, hash)?;
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}
+
+fn hash_runtime_path(root: &Path, path: &Path, hash: &mut Sha256) -> io::Result<()> {
+    let relative = path.strip_prefix(root).map_err(|_| {
+        io::Error::other(format!("Lean runtime path escapes lib: {}", path.display()))
+    })?;
+    let name = relative
+        .to_str()
+        .ok_or_else(|| io::Error::other("Lean runtime path is not UTF-8"))?;
+    hash.update((name.len() as u64).to_le_bytes());
+    hash.update(name.as_bytes());
+    Ok(())
 }
 
 fn check_file(path: &Path, expected: &[u8]) -> io::Result<()> {
@@ -122,11 +189,13 @@ fn check_file(path: &Path, expected: &[u8]) -> io::Result<()> {
 struct ToolchainIdentity {
     compiler: String,
     checker: String,
+    runtime_libs: String,
 }
 
 struct Toolchain {
     compiler: PathBuf,
     checker: PathBuf,
+    root: PathBuf,
 }
 
 impl Toolchain {
@@ -145,23 +214,29 @@ impl Toolchain {
             ));
         };
         let checker = bin.join("leanchecker");
-        if !checker.is_file() {
+        if !fs::symlink_metadata(&checker).is_ok_and(|metadata| metadata.is_file()) {
             return Err(io::Error::other(
                 "missing bundled leanchecker in the pinned toolchain",
             ));
         }
-        if !bin.parent().unwrap().join("lib/lean/Init.olean").is_file() {
+        let root = bin.parent().unwrap().to_owned();
+        if !root.join("lib/lean/Init.olean").is_file() {
             return Err(io::Error::other(
                 "missing bundled Lean core library in the pinned toolchain",
             ));
         }
-        Ok(Self { compiler, checker })
+        Ok(Self {
+            compiler,
+            checker,
+            root,
+        })
     }
 
     fn identity(&self) -> io::Result<ToolchainIdentity> {
         Ok(ToolchainIdentity {
-            compiler: file_sha256(&self.compiler)?,
-            checker: file_sha256(&self.checker)?,
+            compiler: format!("{:x}", file_sha256(&self.compiler)?),
+            checker: format!("{:x}", file_sha256(&self.checker)?),
+            runtime_libs: runtime_libs_sha256(&self.root.join("lib"))?,
         })
     }
 
@@ -176,6 +251,7 @@ impl Toolchain {
             .env_clear()
             .env("PATH", self.compiler.parent().unwrap())
             .env("LEAN_PATH", cwd)
+            .env("LEAN_SYSROOT", &self.root)
             .env("LC_ALL", "C")
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -376,6 +452,39 @@ mod tests {
                 format!("'Tixology.Workflow.Approval.Qualification.{theorem}' {axioms}\n")
             })
             .collect()
+    }
+
+    #[test]
+    fn qualification_receipt_detects_library_changes_with_unchanged_executables() {
+        let fixture = PrivateDirectory::create().unwrap();
+        let root = &fixture.0;
+        let bin = root.join("bin");
+        let lib = root.join("lib/lean");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(bin.join("lean"), "unchanged executable").unwrap();
+        fs::write(bin.join("leanchecker"), "unchanged checker").unwrap();
+        fs::write(lib.join("Init.olean"), "original core").unwrap();
+        fs::write(lib.join("libleanshared.dylib"), "original kernel").unwrap();
+        let toolchain = Toolchain::open(&bin.join("lean")).unwrap();
+        let bundle = Bundle {
+            lean: String::new(),
+            manifest: String::new(),
+        };
+        let original = receipt(&bundle, &toolchain.identity().unwrap());
+        fs::write(lib.join("libleanshared.dylib"), "modified kernel").unwrap();
+        let changed_kernel = receipt(&bundle, &toolchain.identity().unwrap());
+        assert!(
+            original != changed_kernel,
+            "changed kernel must stale the receipt"
+        );
+        fs::write(lib.join("libleanshared.dylib"), "original kernel").unwrap();
+        fs::write(lib.join("Init.olean"), "different core").unwrap();
+        let changed_core = receipt(&bundle, &toolchain.identity().unwrap());
+        assert!(
+            original != changed_core,
+            "changed core file must stale the receipt"
+        );
     }
 
     #[test]

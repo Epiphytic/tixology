@@ -122,6 +122,9 @@ fn approval_fixture_qualifies_and_replays_identical_evidence() {
         "\"qualification_proof_sha256\"",
         "\"approval_model_sha256\"",
         "\"lean_commit\"",
+        "\"lean_compiler_sha256\"",
+        "\"leanchecker_sha256\"",
+        "\"lean_runtime_libs_sha256\"",
         "\"result\": \"verified\"",
     ] {
         assert!(receipt.contains(field), "{field}");
