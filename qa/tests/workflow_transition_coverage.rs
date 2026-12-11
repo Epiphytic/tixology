@@ -417,6 +417,23 @@ fn reviewed_working_transition_inventory() {
         implicit.explicit_transport.as_ref().unwrap().path,
         "working-review-hold/ontology/resume"
     );
+    for (name, row) in inventory
+        .rows
+        .iter()
+        .filter(|(name, _)| name.starts_with("ontology-in-review-hold-"))
+    {
+        let signed = row
+            .signed_evidence
+            .as_ref()
+            .expect("missing signed ontology hold evidence");
+        assert_eq!(
+            signed.commit, "22dd7411f0782c40899414b14bd43ffeea0d0add",
+            "{name}"
+        );
+        assert_eq!(signed.profile, "qualified-working", "{name}");
+        assert_eq!(signed.fixture, "qa/workflow_review_holds.py", "{name}");
+        assert!(root().join(&signed.fixture).is_file());
+    }
     let explicit_guard = compact(&schema.explicit_review_hold_guard);
     for required in [
         "workflow_working_review_hold_proofs",
