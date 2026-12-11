@@ -218,7 +218,7 @@ tx:workflowLeanSelectorModelChange a tx:PullRequest ;
         tx:workflowPackageEvaluation,
         tx:workflowPluginQualification ;
     tx:evidence commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
-        commit:694a0fbf6494fbc6d6dc80330035a556bb100635,
+        commit:19f9a78b82e4f40687522ae0df4db14b21fb4886,
         <https://github.com/Epiphytic/tixology/pull/252/files>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/model.rs>,

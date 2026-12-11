@@ -3676,7 +3676,9 @@ tx:history tx:includes tx:workflowLifecycleSignedApprovalSplitFixtureChange .
 
 tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:PullRequest ;
     tx:number 251 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:8a4a21f143ea2649f66a4dd71727ac4c2fab08bd ;
+    tx:mergedAt "2026-12-11T18:36:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/251> ;
     rdfs:label "test(workflow): add a signed technical approval split qualification fixture" ;
     rdfs:comment "Compare two approval profiles using signed requests through the technical review boundary. Reuse the staged working-role fixture for admission, enrollment, build, artifact dispatch and independent reviews. Give each host and case a fresh disposable project. This change also reconciles PR 250 and records the corresponding updates to both repository ontology graphs." ;
@@ -3685,10 +3687,10 @@ tx:workflowLifecycleSignedApprovalSplitFixtureChange a tx:PullRequest ;
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedDisabledApprovalFence ;
     tx:evidence commit:4d3a8444f6f62a34eba4522c50468a4da83a08ae,
-        commit:da5368e629fe9d3cc19b849c4e0c3682cece12d2,
+        commit:8a4a21f143ea2649f66a4dd71727ac4c2fab08bd,
         <https://github.com/Epiphytic/tixology/pull/251/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_approval_enabled_lifecycle.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_working_roles.py> ;
+        <https://github.com/Epiphytic/tixology/blob/8a4a21f143ea2649f66a4dd71727ac4c2fab08bd/qa/workflow_approval_enabled_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/8a4a21f143ea2649f66a4dd71727ac4c2fab08bd/qa/workflow_staged_working_roles.py> ;
     tx:follows tx:workflowLifecycleApprovalEnabledFixtureChange ;
     tx:verification "The strict fixture passed the ungated control on SQLite and local workerd. In each enabled case the signed stage request expected HTTP 200 and returned HTTP 400 with unrecognized staged lifecycle package source. The enabled path did not reach enrollment or technical review. The local transcript has SHA-256 98b80a141d0dbe4d2df2369b82757b462c92861ceb5df631387a3aa75380b0fc.",
         "The schema 74 baseline invocation with --expect-unqualified passed on both hosts. It checks HTTP 400 for staged admission, HTTP 400 for explicit acceptance with an unknown digest and HTTP 404 for the admission receipt. The signed activation and task views and compared workflow storage stay byte-identical. The local transcript has SHA-256 4f2a32145e5c1ca00427626e2ae091911b63dd6100f17ae8897b87213e3347c4.",
