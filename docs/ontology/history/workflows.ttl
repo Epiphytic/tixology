@@ -248,7 +248,10 @@ tx:generateLeanFromValidatedWorkflowPackage a tx:Decision ;
 
 tx:history tx:includes tx:workflowLeanApprovalQualificationChange .
 
-tx:workflowLeanApprovalQualificationChange a tx:Change ;
+tx:workflowLeanApprovalQualificationChange a tx:PullRequest ;
+    tx:number 253 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/253> ;
     rdfs:label "Qualify an approval-enabled workflow with the pinned Lean kernel" ;
     rdfs:comment "Add offline qualification and verification to workflow-lean for the approval-enabled reviewed-build profile. Check that every modeled route to ready-to-push carries a recorded decision and that modeled integration checks its binding to the current work and request. Keep host authorization and durable effects in signed host tests. This change records the proof boundary and reconciles PR 252 in both repository ontology graphs." ;
     tx:affects tx:repositoryOntologies,
@@ -259,6 +262,7 @@ tx:workflowLeanApprovalQualificationChange a tx:Change ;
     tx:evidence commit:d0e8eae8c0a09216c8e6f6cde1542ff606b966d7,
         commit:a4f60a0f1086074900d98452dd9f5ca6f171fa5d,
         commit:e1ef38684d61da4c6f7e98fc2b90e00c809b9f7d,
+        <https://github.com/Epiphytic/tixology/pull/253/files>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualificationProof.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
     tx:follows tx:workflowLeanSelectorModelChange,
