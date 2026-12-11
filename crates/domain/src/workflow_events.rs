@@ -16,10 +16,7 @@ use crate::{
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
     workflow_packages::{StoredWorkflowPackage, preview_host_required},
-    workflow_registry::{
-        AdapterFamily, LIFECYCLE_CLAIM_DIGEST, LIFECYCLE_PHASE_DIGEST, LIFECYCLE_WORKING_DIGEST,
-        PHASE_INTAKE, family_for_digest, lifecycle_step, qualified_family, staged_lifecycle_digest,
-    },
+    workflow_registry::{AdapterFamily, StagedProfile, family_for_digest, qualified_family},
     workflow_reviews::Review,
 };
 
@@ -61,10 +58,12 @@ const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
     from_state, to_state, actor, event_id, work_revision, recorded_at";
 
 fn public_receipt(mut receipt: Value) -> Value {
-    if receipt["workflow_digest"]
+    if let Some(profile) = receipt["workflow_digest"]
         .as_str()
-        .is_some_and(staged_lifecycle_digest)
-        && let Some((_, sequence)) = receipt["transition"].as_str().and_then(lifecycle_step)
+        .and_then(StagedProfile::recognize)
+        && let Some((_, sequence)) = receipt["transition"]
+            .as_str()
+            .and_then(|transition| profile.step(transition))
     {
         receipt["sequence"] = json!(sequence);
     }
@@ -88,24 +87,21 @@ impl Operation<'_> {
             .query(
                 &format!(
                     "SELECT {PUBLIC_RECEIPT} FROM workflow_transition_receipts
-                      WHERE task_id = ?1 ORDER BY recorded_at,
-                        CASE WHEN digest IN (?2, ?3, ?4) AND transition = ?5 THEN 1 ELSE 2 END, transition"
+                      WHERE task_id = ?1 ORDER BY recorded_at, transition"
                 ),
-                &[
-                    json!(id),
-                    json!(LIFECYCLE_PHASE_DIGEST),
-                    json!(LIFECYCLE_CLAIM_DIGEST),
-                    json!(LIFECYCLE_WORKING_DIGEST),
-                    json!(PHASE_INTAKE),
-                ],
+                &[json!(id)],
             )?
             .into_iter()
             .map(public_receipt)
             .collect();
-        if receipts
+        // Intake comes before other receipts sharing its recorded time. The
+        // database already orders all other ties by transition.
+        receipts.sort_by_key(|receipt| (receipt["recorded_at"].as_i64(), receipt["sequence"] != 1));
+        let profile = receipts
             .first()
-            .is_some_and(|receipt| receipt["workflow_digest"] == LIFECYCLE_CLAIM_DIGEST)
-        {
+            .and_then(|receipt| receipt["workflow_digest"].as_str())
+            .and_then(StagedProfile::recognize);
+        if profile == Some(StagedProfile::BuilderClaim) {
             receipts.extend(self.query(
                 "SELECT task_id, transition, digest AS workflow_digest, from_state, to_state,
                         actor, event_id, work_revision, recorded_at, sequence
@@ -113,10 +109,7 @@ impl Operation<'_> {
                 &[json!(id)],
             )?);
         }
-        if receipts
-            .first()
-            .is_some_and(|receipt| receipt["workflow_digest"] == LIFECYCLE_WORKING_DIGEST)
-        {
+        if profile.is_some_and(StagedProfile::supports_working_roles) {
             receipts.extend(self.query(
                 "SELECT task_id, transition, digest AS workflow_digest, from_state, to_state,
                         actor, event_id, work_revision, recorded_at, sequence
@@ -134,8 +127,8 @@ impl Operation<'_> {
         }
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
-        let lifecycle = staged_lifecycle_digest(&step.workflow_digest);
-        if lifecycle {
+        let profile = StagedProfile::recognize(&step.workflow_digest);
+        if profile.is_some() {
             #[cfg(not(feature = "workflow-role-preview"))]
             return Err(preview_host_required());
             #[cfg(feature = "workflow-role-preview")]
@@ -174,7 +167,11 @@ impl Operation<'_> {
             self.task_pinned_workflow_package(id, &step.workflow_digest)?
         {
             #[cfg(feature = "workflow-role-preview")]
-            if lifecycle && !self.lifecycle_pin_digest(&step.workflow_digest)? {
+            if profile.is_some()
+                && self
+                    .qualified_staged_profile(&step.workflow_digest)?
+                    .is_none()
+            {
                 return Err(Failure::new(
                     409,
                     "staged lifecycle qualification does not match this build",
@@ -226,8 +223,9 @@ impl Operation<'_> {
                 ENROLL_TRANSITION => WorkflowAdapter::Enrollment,
                 _ => return Err(preview_host_required()),
             }
-        } else if lifecycle && alternate_package.is_some() {
-            lifecycle_step(&step.transition)
+        } else if let Some(profile) = profile.filter(|_| alternate_package.is_some()) {
+            profile
+                .step(&step.transition)
                 .map(|(adapter, _)| adapter)
                 .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?
         } else {
@@ -299,7 +297,7 @@ impl Operation<'_> {
                 self.workflow_approval_grants(&node.path)?
             };
             if grants.is_empty() {
-                if lifecycle {
+                if profile.is_some() {
                     return Err(Failure::new(
                         409,
                         "staged lifecycle event requires phase reviewer authority",
@@ -394,7 +392,7 @@ impl Operation<'_> {
         let revision = work
             .as_ref()
             .map_or(node.version, |work| work.effective_revision);
-        if (!lifecycle && revision != step.expected_revision)
+        if (profile.is_none() && revision != step.expected_revision)
             || work.is_some_and(|work| work.pending_revision.is_some())
         {
             return Err(Failure::new(
@@ -447,9 +445,10 @@ impl Operation<'_> {
             let (binding, _) = builder_scope.as_ref().ok_or_else(Failure::internal)?;
             let enrollment = self.enrollment_evidence(binding, &node, grant)?;
             #[cfg(feature = "workflow-role-preview")]
-            if lifecycle {
+            if let Some(profile) = profile {
                 lifecycle_next = Some(self.evaluate_lifecycle_event(
                     id,
+                    profile,
                     &package,
                     &step,
                     &pin,
@@ -504,9 +503,10 @@ impl Operation<'_> {
                 None => None,
             };
             #[cfg(feature = "workflow-role-preview")]
-            if lifecycle {
+            if let Some(profile) = profile {
                 lifecycle_next = Some(self.evaluate_lifecycle_event(
                     id,
+                    profile,
                     &package,
                     &step,
                     &pin,
@@ -587,7 +587,7 @@ impl Operation<'_> {
             self.record_workflow_artifact(id, artifact)?;
         }
         #[cfg(feature = "workflow-role-preview")]
-        if lifecycle {
+        if profile.is_some() {
             self.query(
                 "INSERT INTO workflow_handoff_notifications
                     (task_id, workflow_digest, attempt, work_revision, transition,
@@ -825,6 +825,7 @@ impl Operation<'_> {
     fn evaluate_lifecycle_event<'a>(
         &self,
         id: &str,
+        profile: StagedProfile,
         package: &'a Package,
         step: &SignedStep,
         pin: &Value,
@@ -844,7 +845,7 @@ impl Operation<'_> {
             || checkpoints.iter().any(|receipt| {
                 receipt["transition"]
                     .as_str()
-                    .and_then(lifecycle_step)
+                    .and_then(|transition| profile.step(transition))
                     .is_none()
             })
         {

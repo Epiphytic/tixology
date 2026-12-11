@@ -13,7 +13,7 @@ use crate::{
         IntegrationProof, Kind, PullRequest, check_independence, github_commit_id, independent_of,
     },
     workflow_integration_target::{IntegrationTarget, decimal_id},
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    workflow_registry::StagedProfile,
 };
 
 pub(super) const ROLE: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
@@ -81,16 +81,16 @@ impl Operation<'_> {
     }
 
     pub(crate) fn working_integration_enabled(&self, digest: &str) -> Result<bool, Failure> {
-        Ok(digest == LIFECYCLE_WORKING_DIGEST
+        Ok(StagedProfile::working(digest).is_some()
             && self.working_integration_schema()?
-            && self.lifecycle_pin_digest(digest)?)
+            && self.qualified_staged_profile(digest)?.is_some())
     }
 
-    pub(crate) fn working_integration_pin(&self, task: &str) -> Result<bool, Failure> {
-        Ok(self
-            .workflow_pin(task)?
-            .is_some_and(|pin| pin["digest"] == LIFECYCLE_WORKING_DIGEST)
-            && self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)?)
+    pub(crate) fn working_integration_pin(&self, task: &str) -> Result<Option<String>, Failure> {
+        let Some(digest) = self.staged_working_pin(task)? else {
+            return Ok(None);
+        };
+        Ok(self.working_integration_enabled(&digest)?.then_some(digest))
     }
 
     fn working_integration_context(
@@ -642,6 +642,7 @@ impl Operation<'_> {
     pub(crate) fn read_working_integration_context(
         &self,
         node: &StoredNode,
+        digest: String,
         attempt: i64,
         kind: Kind,
         grant: &str,
@@ -656,7 +657,7 @@ impl Operation<'_> {
             .effective_revision;
         let binding = EnrollmentBinding {
             task: node.id.clone(),
-            digest: LIFECYCLE_WORKING_DIGEST.to_owned(),
+            digest,
             revision,
         };
         let context = self.working_integration_context(node, &binding)?;

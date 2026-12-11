@@ -8,7 +8,7 @@ use super::{
 use crate::{
     authority::Grant,
     workflow_integration_preview::{independent_of, stored_lineage},
-    workflow_registry::build_dispatch_preview_digest,
+    workflow_registry::{StagedProfile, build_dispatch_preview_digest},
 };
 
 pub(crate) const ARTIFACT_COMMITTED: &str =
@@ -179,11 +179,14 @@ impl Operation<'_> {
                 "invalid workflow build start sequence",
             ));
         }
-        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
-            return self.start_working_builder(&node, attempt, &input);
-        }
-        if input.workflow_digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST {
-            return self.start_staged_builder(&node, attempt, &input);
+        match StagedProfile::recognize(&input.workflow_digest) {
+            Some(profile) if profile.supports_working_roles() => {
+                return self.start_working_builder(&node, attempt, &input);
+            }
+            Some(StagedProfile::BuilderClaim) => {
+                return self.start_staged_builder(&node, attempt, &input);
+            }
+            _ => {}
         }
         if !build_dispatch_preview_digest(&input.workflow_digest) {
             return Err(stale());
@@ -337,10 +340,7 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let attempt = attempt_number(segment)?;
-        if self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(id)?.is_some() {
             return self.dispatch_working_artifact(&node, attempt, &self.parse()?);
         }
         let input: ArtifactDispatch = self.parse()?;

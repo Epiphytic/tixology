@@ -192,7 +192,6 @@ fn default_registry_excludes_rework_preview() {
 #[cfg(feature = "workflow-role-preview")]
 #[test]
 fn suggestion_working_fixture_cannot_be_admitted_or_dispatched() {
-    use crate::workflow_lifecycle_admission::exact_lifecycle_source;
     use sha2::{Digest, Sha256};
 
     let fixture =
@@ -211,8 +210,8 @@ fn suggestion_working_fixture_cannot_be_admitted_or_dispatched() {
         let package = Package::parse_turtle(source).unwrap();
         let digest = hex_digest(package.digest());
         assert_eq!(digest, expected);
-        assert!(!exact_lifecycle_source(&digest, source));
-        assert!(!staged_lifecycle_digest(&digest));
+        assert!(!exact_staged_source(&digest, source));
+        assert!(StagedProfile::recognize(&digest).is_none());
         assert!(family_for_digest(&digest).is_none());
         assert!(qualified_family(&package).is_none());
     }
@@ -228,6 +227,161 @@ fn suggestion_working_fixture_cannot_be_admitted_or_dispatched() {
         old_digest,
         "7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4"
     );
-    assert!(exact_lifecycle_source(&old_digest, old));
-    assert!(!staged_lifecycle_digest(&old_digest));
+    assert!(exact_staged_source(&old_digest, old));
+    assert!(StagedProfile::recognize(&old_digest).is_none());
+}
+
+#[test]
+fn staged_profiles_keep_their_exact_intake_contracts() {
+    use tixology_workflow::ArchivedPackage;
+
+    for (source, digest, profile, working_gate) in [
+        (
+            include_str!("../../workflow/packages/predetermined-tree-lifecycle-preview.ttl"),
+            "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13",
+            StagedProfile::Phase,
+            None,
+        ),
+        (
+            include_str!("../../workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl"),
+            "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63",
+            StagedProfile::BuilderClaim,
+            None,
+        ),
+        (
+            include_str!(
+                "../../workflow/packages/predetermined-tree-lifecycle-working-preview.ttl"
+            ),
+            "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91",
+            StagedProfile::Working,
+            Some(false),
+        ),
+    ] {
+        let archive = ArchivedPackage::parse_turtle(source).unwrap();
+        assert_eq!(hex_digest(&archive.digest), digest);
+        assert_eq!(StagedProfile::recognize(digest), Some(profile));
+        assert!(exact_staged_source(digest, source));
+        assert!(!exact_staged_source(
+            digest,
+            &format!("{source}\n# changed")
+        ));
+        assert_eq!(
+            profile.intake_transition(),
+            "https://tixology.dev/workflows/reviewed-build#accept-phase-transition"
+        );
+        assert_eq!(
+            profile.initial_state(),
+            "https://tixology.dev/workflows/reviewed-build#design-scoped"
+        );
+        assert!(
+            archive
+                .steps
+                .iter()
+                .any(|step| step.id == profile.intake_transition()
+                    && step.from == profile.initial_state())
+        );
+        assert!(matches!(
+            profile.step(PHASE_INTAKE),
+            Some((WorkflowAdapter::Phase, 1))
+        ));
+        assert!(matches!(
+            profile.step(ENROLL_TRANSITION),
+            Some((WorkflowAdapter::Enrollment, 2))
+        ));
+        assert!(profile.step(SUGGESTION_INTAKE).is_none());
+        assert_eq!(profile.working_approval_gate(), working_gate);
+        assert_eq!(
+            profile.qualified_on_build(),
+            cfg!(feature = "workflow-role-preview")
+                && (working_gate.is_none()
+                    || option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")),
+        );
+    }
+    assert!(StagedProfile::recognize(&"f".repeat(64)).is_none());
+}
+
+#[test]
+fn approval_enabled_sources_have_no_staged_identity() {
+    for (source, digest) in [
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-preview.ttl"
+            ),
+            "03353a92c47e6507251edd4fc3a47919b7951cf00cab5382a1df188a998e077b",
+        ),
+        (
+            include_str!(
+                "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
+            ),
+            "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71",
+        ),
+    ] {
+        let archive = tixology_workflow::ArchivedPackage::parse_turtle(source).unwrap();
+        assert_eq!(hex_digest(&archive.digest), digest);
+        assert!(StagedProfile::recognize(digest).is_none());
+        assert!(!exact_staged_source(digest, source));
+        assert!(family_for_digest(digest).is_none());
+    }
+}
+
+fn assert_staged_working_sql(db: &rusqlite::Connection) {
+    let rust_profiles: std::collections::BTreeMap<_, _> = StagedProfile::ALL
+        .into_iter()
+        .filter_map(|profile| {
+            profile
+                .working_approval_gate()
+                .map(|gate| (profile.digest().to_owned(), gate))
+        })
+        .collect();
+    let mut query = db
+        .prepare("SELECT digest, approval_gate FROM workflow_working_profiles")
+        .unwrap();
+    let sql_profiles: std::collections::BTreeMap<String, bool> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rust_profiles, sql_profiles);
+    for (digest, _) in rust_profiles {
+        for guard in [
+            "workflow_working_pin_initial_guard",
+            "workflow_working_pin_guard",
+            "workflow_working_event_guard",
+        ] {
+            let sql: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+                    [guard],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(sql.contains(&digest), "{guard} does not protect {digest}");
+        }
+    }
+}
+
+#[test]
+fn staged_working_profiles_match_the_migrated_sql_registry() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    for migration in crate::MIGRATIONS {
+        db.execute_batch(&format!("BEGIN;\n{migration}\nCOMMIT;"))
+            .unwrap();
+    }
+    assert_staged_working_sql(&db);
+}
+
+#[test]
+#[ignore = "requires databases freshly migrated by native SQLite and local workerd"]
+fn staged_working_profiles_match_both_live_host_schemas() {
+    for key in [
+        "TIXOLOGY_QA_NATIVE_PROFILE_DB",
+        "TIXOLOGY_QA_WORKERD_PROFILE_DB",
+    ] {
+        let path = std::env::var_os(key).unwrap_or_else(|| panic!("missing {key}"));
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        assert_staged_working_sql(&db);
+    }
 }

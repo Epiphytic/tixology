@@ -80,8 +80,8 @@ impl Operation<'_> {
             family.intake_transition()
         } else {
             #[cfg(feature = "workflow-role-preview")]
-            if self.lifecycle_pin_digest(digest)? {
-                crate::workflow_registry::PHASE_INTAKE
+            if let Some(profile) = self.qualified_staged_profile(digest)? {
+                profile.intake_transition()
             } else {
                 return Ok(None);
             }

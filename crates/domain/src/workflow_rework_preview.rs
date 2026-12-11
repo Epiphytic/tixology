@@ -13,7 +13,7 @@ use crate::{
     workflow_integration_preview::{independent_of, lineage_mentions, stored_lineage},
     workflow_packages::StoredWorkflowPackage,
     workflow_registry::{
-        AdapterFamily, LIFECYCLE_WORKING_DIGEST, changed_head_preview_digest, qualified_family,
+        AdapterFamily, StagedProfile, changed_head_preview_digest, qualified_family,
         rework_preview_digest,
     },
 };
@@ -81,7 +81,8 @@ impl<'a> ReworkBasis<'a> {
                 event,
             }),
             ((None, None), (Some(prior_attempt), Some(event)))
-                if changed_head_preview_digest(digest) || digest == LIFECYCLE_WORKING_DIGEST =>
+                if changed_head_preview_digest(digest)
+                    || StagedProfile::working(digest).is_some() =>
             {
                 Ok(Self {
                     kind: ReworkKind::ChangedHead,

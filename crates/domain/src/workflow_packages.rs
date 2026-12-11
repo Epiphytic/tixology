@@ -13,8 +13,8 @@ use crate::{
     forest::{not_found, tree},
     workflow_artifacts::valid_sha256,
     workflow_registry::{
-        WorkflowAdapter, family_for_digest, hex_digest, project_version, qualified_family,
-        staged_lifecycle_digest,
+        StagedProfile, WorkflowAdapter, family_for_digest, hex_digest, project_version,
+        qualified_family,
     },
 };
 
@@ -225,7 +225,7 @@ pub(super) fn parked_preview(record: &Value, id_field: &str) -> bool {
 
 fn checked_stored_package(source: &Value, digest: &str) -> Result<StoredWorkflowPackage, Failure> {
     let parked_lifecycle =
-        !cfg!(feature = "workflow-role-preview") && staged_lifecycle_digest(digest);
+        !cfg!(feature = "workflow-role-preview") && StagedProfile::recognize(digest).is_some();
     if !parked_lifecycle && !parked_preview(source, "workflow_id") {
         return checked_package(source, digest).map(StoredWorkflowPackage::Executable);
     }
@@ -323,10 +323,11 @@ impl Operation<'_> {
             };
 
             #[cfg(feature = "workflow-role-preview")]
-            let lifecycle = self.lifecycle_pin_digest(digest)?;
+            let recognized_profile = StagedProfile::recognize(digest);
             #[cfg(feature = "workflow-role-preview")]
-            let staged_claim_package =
-                lifecycle && digest == crate::workflow_registry::LIFECYCLE_CLAIM_DIGEST;
+            let profile = self.qualified_staged_profile(digest)?;
+            #[cfg(feature = "workflow-role-preview")]
+            let staged_claim_package = profile == Some(StagedProfile::BuilderClaim);
             #[cfg(feature = "workflow-role-preview")]
             let staged_prerequisite_blocked =
                 staged_claim_package && !self.workflow_phase_ready(id)?;
@@ -335,7 +336,7 @@ impl Operation<'_> {
                 && !staged_prerequisite_blocked
                 && self.permitted("task", &node.path, crate::authority::CLAIM)?
             {
-                self.staged_builder_claim_readback(&node, revision, state)?
+                self.staged_builder_claim_readback(&node, digest, revision, state)?
             } else {
                 None
             };
@@ -345,11 +346,11 @@ impl Operation<'_> {
                     .map(|(role, event, transition)| {
                         let adapter = family.and_then(|family| family.adapter(transition.id()));
                         #[cfg(feature = "workflow-role-preview")]
-                        let adapter = if lifecycle {
-                            crate::workflow_registry::lifecycle_step(transition.id())
-                                .map(|(adapter, _)| adapter)
-                        } else {
-                            adapter
+                        let adapter = match profile {
+                            Some(profile) => {
+                                profile.step(transition.id()).map(|(adapter, _)| adapter)
+                            }
+                            None => adapter,
                         };
                         #[cfg(feature = "workflow-role-preview")]
                         let preview_submit = crate::workflow_registry::preview_attempt_adapter(
@@ -367,7 +368,7 @@ impl Operation<'_> {
                         .flatten();
                         let unavailable = match adapter {
                         #[cfg(feature = "workflow-role-preview")]
-                        None if staged_lifecycle_digest(digest) && !lifecycle => {
+                        None if recognized_profile.is_some() && profile.is_none() => {
                             Some("lifecycle_qualification_required")
                         }
                         #[cfg(feature = "workflow-role-preview")]
@@ -518,9 +519,8 @@ impl Operation<'_> {
                             "unavailable": unavailable,
                         });
                         #[cfg(feature = "workflow-role-preview")]
-                        if lifecycle
-                            && let Some((_, sequence)) =
-                                crate::workflow_registry::lifecycle_step(transition.id())
+                        if let Some((_, sequence)) =
+                            profile.and_then(|profile| profile.step(transition.id()))
                         {
                             step["expected_sequence"] = json!(sequence);
                         }
@@ -559,8 +559,14 @@ impl Operation<'_> {
                     .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             #[cfg(feature = "workflow-role-preview")]
-            if lifecycle && digest == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST {
-                self.add_working_step_readback(&node, revision, state, &mut result["steps"])?;
+            if profile.is_some_and(StagedProfile::supports_working_roles) {
+                self.add_working_step_readback(
+                    &node,
+                    digest,
+                    revision,
+                    state,
+                    &mut result["steps"],
+                )?;
             }
             result["receipts"] = json!(self.workflow_receipts(id)?);
             #[cfg(feature = "workflow-role-preview")]
@@ -681,10 +687,10 @@ impl Operation<'_> {
         }
         #[cfg(feature = "workflow-role-preview")]
         if let Some(qualification) = input.staged_qualification {
-            use crate::workflow_lifecycle_admission::exact_lifecycle_source;
+            use crate::workflow_registry::exact_staged_source;
 
             self.require_preview_signed_body()?;
-            if !exact_lifecycle_source(&input.digest, &input.turtle) {
+            if !exact_staged_source(&input.digest, &input.turtle) {
                 return Err(Failure::bad_request(
                     "unrecognized staged lifecycle package source",
                 ));
@@ -854,8 +860,9 @@ impl Operation<'_> {
         digest: &str,
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
+        let recognized_profile = StagedProfile::recognize(digest);
         #[cfg(feature = "workflow-role-preview")]
-        if rework_preview_digest(digest) || staged_lifecycle_digest(digest) {
+        if rework_preview_digest(digest) || recognized_profile.is_some() {
             self.require_preview_signed_body()?;
         }
         if let Some(current) = self.workflow_pin(id)? {
@@ -873,12 +880,13 @@ impl Operation<'_> {
                     return Err(conflict("task already has an enrollment issuer"));
                 }
                 if parked_preview(&current, "id")
-                    || (!cfg!(feature = "workflow-role-preview") && staged_lifecycle_digest(digest))
+                    || (!cfg!(feature = "workflow-role-preview") && recognized_profile.is_some())
                 {
                     return Err(preview_host_required());
                 }
                 #[cfg(feature = "workflow-role-preview")]
-                if staged_lifecycle_digest(digest) && !self.lifecycle_pin_digest(digest)? {
+                if recognized_profile.is_some() && self.qualified_staged_profile(digest)?.is_none()
+                {
                     return Err(unknown_digest());
                 }
                 let designated = self.query(
@@ -930,14 +938,14 @@ impl Operation<'_> {
         }
         let built_in = builtin(digest)?;
         #[cfg(feature = "workflow-role-preview")]
-        let lifecycle = self.lifecycle_pin_digest(digest)?;
+        let staged_profile = self.qualified_staged_profile(digest)?;
         #[cfg(not(feature = "workflow-role-preview"))]
-        let lifecycle = false;
-        if staged_lifecycle_digest(digest) && !lifecycle {
+        let staged_profile: Option<StagedProfile> = None;
+        if recognized_profile.is_some() && staged_profile.is_none() {
             return Err(unknown_digest());
         }
         let alternate;
-        let package = if lifecycle {
+        let package = if staged_profile.is_some() {
             alternate = self.pinned_workflow_package(digest)?;
             &alternate
         } else if let Some(entry) = built_in {
@@ -976,12 +984,19 @@ impl Operation<'_> {
         if let Some(entry) = built_in {
             self.store_builtin_workflow(entry)?;
         }
+        #[cfg(feature = "workflow-role-preview")]
+        let initial = match staged_profile {
+            Some(profile) => profile.initial_state(),
+            None => package.initial(),
+        };
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let initial = package.initial();
         self.query(
             "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[
                 json!(id),
                 json!(digest),
-                json!(package.initial()),
+                json!(initial),
                 json!(issuer),
             ],
         )?;

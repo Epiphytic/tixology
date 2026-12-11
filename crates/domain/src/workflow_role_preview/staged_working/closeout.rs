@@ -8,7 +8,6 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
     workflow_integration_preview::{Kind, independent_of},
     workflow_integration_target::IntegrationTarget,
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
 };
 
 use super::{
@@ -66,17 +65,17 @@ impl Operation<'_> {
             .is_empty())
     }
 
-    pub(crate) fn working_closeout_enabled(&self) -> Result<bool, Failure> {
-        Ok(self.working_closeout_schema()?
-            && self.working_integration_enabled(LIFECYCLE_WORKING_DIGEST)?)
+    pub(crate) fn working_closeout_enabled(&self, digest: &str) -> Result<bool, Failure> {
+        Ok(self.working_closeout_schema()? && self.working_integration_enabled(digest)?)
     }
 
     pub(crate) fn working_closeout_designation_available(
         &self,
         task: &str,
+        digest: &str,
         recipient: &str,
     ) -> Result<bool, Failure> {
-        Ok(self.working_closeout_enabled()?
+        Ok(self.working_closeout_enabled(digest)?
             && !self
                 .query(
                     "SELECT 1 FROM workflow_working_closeout_context

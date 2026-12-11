@@ -555,10 +555,7 @@ impl Operation<'_> {
 
     pub(super) fn claim_preview_review_lease(&self, id: &str) -> Result<Value, Failure> {
         let node = self.signed_preview_review_node(id)?;
-        if self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(id)?.is_some() {
             return self.claim_working_review(&node);
         }
         let input: LeaseClaim = self.parse()?;
@@ -700,10 +697,7 @@ impl Operation<'_> {
         if attempt <= 0 || segment != attempt.to_string() {
             return Err(not_found());
         }
-        if self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == crate::workflow_registry::LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(id)?.is_some() {
             return self.decide_working_review(&node, attempt);
         }
         let input: ReviewDecision = self.parse()?;

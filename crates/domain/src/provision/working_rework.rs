@@ -32,7 +32,7 @@ impl Operation<'_> {
         &self,
         binding: &EnrollmentBinding,
     ) -> Result<(), Failure> {
-        if !self.lifecycle_pin_digest(&binding.digest)?
+        if self.qualified_staged_profile(&binding.digest)?.is_none()
             || self
                 .workflow_pin(&binding.task)?
                 .is_none_or(|pin| pin["digest"] != binding.digest)

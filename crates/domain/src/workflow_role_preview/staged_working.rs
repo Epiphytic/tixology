@@ -6,7 +6,7 @@ use tixology_workflow::{EventKind, Evidence, Facts, LeaseWindow, SelectionEvent,
 use crate::{
     Failure, Operation, forest::StoredNode, validate_id, workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding, workflow_events::digest_json,
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
+    workflow_registry::StagedProfile,
 };
 
 use super::build_dispatch::BuildStart;
@@ -81,6 +81,14 @@ fn required_sequence(input: Option<i64>) -> Result<u64, Failure> {
 }
 
 impl Operation<'_> {
+    pub(crate) fn staged_working_pin(&self, task: &str) -> Result<Option<String>, Failure> {
+        let Some(pin) = self.workflow_pin(task)? else {
+            return Ok(None);
+        };
+        let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
+        Ok(StagedProfile::working(digest).map(|_| digest.to_owned()))
+    }
+
     fn working_binding(
         &self,
         node: &StoredNode,
@@ -90,9 +98,9 @@ impl Operation<'_> {
     ) -> Result<EnrollmentBinding, Failure> {
         self.require_preview_signed_body()?;
         validate_id(key)?;
-        if digest != LIFECYCLE_WORKING_DIGEST
+        if StagedProfile::working(digest).is_none()
             || revision < 1
-            || !self.lifecycle_pin_digest(digest)?
+            || self.qualified_staged_profile(digest)?.is_none()
             || self
                 .workflow_pin(&node.id)?
                 .is_none_or(|pin| pin["digest"] != digest)

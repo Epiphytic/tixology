@@ -8,7 +8,6 @@ use crate::{
     forest::StoredNode,
     validate_id,
     workflow_enrollment::EnrollmentBinding,
-    workflow_registry::LIFECYCLE_WORKING_DIGEST,
     workflow_rework_preview::{ReworkBasis, ReworkKind, present},
 };
 
@@ -44,10 +43,7 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let node = self.preview_read_node(task)?;
-        if self
-            .workflow_pin(task)?
-            .is_some_and(|pin| pin["digest"] == LIFECYCLE_WORKING_DIGEST)
-        {
+        if self.staged_working_pin(task)?.is_some() {
             return self.enroll_working_replacement(&node, attempt);
         }
         self.enroll_rework_preview(task, attempt)

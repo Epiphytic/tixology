@@ -468,7 +468,7 @@ impl Operation<'_> {
     }
 
     fn integration_authority_table(&self, task: &str) -> Result<&'static str, Failure> {
-        if self.working_integration_pin(task)? {
+        if self.working_integration_pin(task)?.is_some() {
             Ok("workflow_working_integration_authority")
         } else {
             Ok("workflow_integration_authority")
@@ -517,7 +517,11 @@ impl Operation<'_> {
             if pin["state"] != READY_TO_PUSH
                 && !(pin["state"] == CLOSEOUT_READY
                     && matches!(input.kind, Kind::Integrator)
-                    && self.working_closeout_designation_available(&node.id, &grant.recipient)?)
+                    && self.working_closeout_designation_available(
+                        &node.id,
+                        query_text(&pin, "digest")?,
+                        &grant.recipient,
+                    )?)
             {
                 return Err(stale());
             }
@@ -730,7 +734,7 @@ impl Operation<'_> {
         let kind = Kind::path(kind)?;
         let (node, digest) = self.integration_node(task, None)?;
         if self.working_integration_enabled(&digest)? {
-            return self.read_working_integration_context(&node, attempt, kind, grant);
+            return self.read_working_integration_context(&node, digest, attempt, kind, grant);
         }
         let grant = self.integration_grant(&node, kind, grant, &self.req.principal)?;
         let context = self.fresh_integration_context(task, attempt)?;
@@ -867,8 +871,8 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
-        if self.working_integration_pin(task)? {
-            let (node, _) = self.integration_node(task, None)?;
+        if let Some(digest) = self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, Some(&digest))?;
             return self.authorize_working_integration(&node, attempt);
         }
         let input: AuthorizeIntegration = self.parse()?;
@@ -979,8 +983,8 @@ impl Operation<'_> {
     pub(super) fn claim_integration(&self, task: &str, attempt: &str) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
-        if self.working_integration_pin(task)? {
-            let (node, _) = self.integration_node(task, None)?;
+        if let Some(digest) = self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, Some(&digest))?;
             return self.claim_working_integration(&node, attempt);
         }
         let input: ClaimIntegration = self.parse()?;
@@ -1102,8 +1106,8 @@ impl Operation<'_> {
 
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
-        if self.working_integration_pin(task)? {
-            let (node, _) = self.integration_node(task, None)?;
+        if let Some(digest) = self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, Some(&digest))?;
             return self.record_working_integration(&node, attempt);
         }
         let input: RecordIntegration = self.parse()?;

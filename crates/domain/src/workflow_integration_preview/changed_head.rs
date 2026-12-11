@@ -181,8 +181,8 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let attempt = attempt_number(attempt)?;
-        if self.working_integration_pin(task)? {
-            let (node, _) = self.integration_node(task, None)?;
+        if let Some(digest) = self.working_integration_pin(task)? {
+            let (node, _) = self.integration_node(task, Some(&digest))?;
             return self.invalidate_working_integration(&node, attempt);
         }
         let input: InvalidateHead = self.parse()?;
