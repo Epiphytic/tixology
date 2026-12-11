@@ -181,7 +181,7 @@ impl Operation<'_> {
             "SELECT proof.action, lease.event_id AS lease_event_id, lease.generation AS lease_generation,
                     lease.holder, lease.grant_id AS review_grant_id, claim.artifact_event_id, lease.active_until,
                     CASE proof.action WHEN 'request' THEN prior.event_id ELSE proof.hold_event_id END AS hold_event_id,
-                    CASE WHEN proof.action IN ('ack', 'expire', 'force') THEN prior.event_id END AS resolution_event_id
+                    CASE WHEN proof.action IN ('ack', 'expire', 'force') THEN prior.event_id END AS resolution_event_id, proof.checkpoint_event_id
              FROM workflow_working_role_events prior
              LEFT JOIN workflow_working_review_hold_proofs proof USING (task_id, event_id)
              JOIN workflow_working_lease_fences lease ON lease.task_id = prior.task_id
@@ -218,22 +218,54 @@ impl Operation<'_> {
         mut receipt: Value,
         edge: Edge,
         source: &Value,
-        checkpoint: Value,
-    ) -> Value {
+    ) -> Result<Value, Failure> {
+        let proof = self.query(
+            "SELECT checkpoint, checkpoint_event_id FROM workflow_working_review_hold_proofs WHERE event_id = ?1",
+            &[receipt["event_id"].clone()],
+        )?.pop().ok_or_else(Failure::internal)?;
         if edge.action == "request" {
             receipt["hold_event_id"] = receipt["event_id"].clone();
         } else {
             receipt["hold_event_id"] = source["hold_event_id"].clone();
         }
-        if edge.action == "ack" {
-            receipt["checkpoint"] = checkpoint;
+        if let Some(checkpoint) = proof["checkpoint"].as_str() {
+            receipt["checkpoint"] =
+                serde_json::from_str(checkpoint).map_err(|_| Failure::internal())?;
+        }
+        if !proof["checkpoint_event_id"].is_null() {
+            receipt["checkpoint_event_id"] = proof["checkpoint_event_id"].clone();
         }
         if edge.action == "resume" {
             receipt["resolution_event_id"] = source["resolution_event_id"].clone();
         }
         receipt["target_role"] = json!(ROLE);
         receipt["held_generation"] = source["lease_generation"].clone();
-        receipt
+        Ok(receipt)
+    }
+
+    fn last_review_checkpoint(
+        &self,
+        binding: &EnrollmentBinding,
+        artifact: &str,
+        sequence: u64,
+    ) -> Result<Value, Failure> {
+        Ok(self
+            .query(
+                "SELECT proof.event_id FROM workflow_working_review_hold_proofs proof
+             JOIN workflow_working_role_events recorded USING (task_id, event_id)
+             WHERE proof.task_id = ?1 AND recorded.digest = ?2 AND recorded.work_revision = ?3
+               AND proof.artifact_event_id = ?4 AND recorded.sequence < ?5 AND proof.action = 'ack'
+             ORDER BY recorded.sequence DESC LIMIT 1",
+                &[
+                    json!(binding.task),
+                    json!(binding.digest),
+                    json!(binding.revision),
+                    json!(artifact),
+                    json!(sequence),
+                ],
+            )?
+            .pop()
+            .map_or(Value::Null, |row| row["event_id"].clone()))
     }
 
     pub(crate) fn apply_working_ontology_hold(
@@ -274,7 +306,7 @@ impl Operation<'_> {
         let checkpoint =
             serde_json::to_value(&input.checkpoint).map_err(|_| Failure::internal())?;
         if let Some(receipt) = prior {
-            return Ok(self.explicit_hold_receipt(receipt, edge, &source, checkpoint));
+            return self.explicit_hold_receipt(receipt, edge, &source);
         }
 
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
@@ -324,11 +356,20 @@ impl Operation<'_> {
                 ..Facts::new(true, true, false)
             },
         )?;
+        let checkpoint_event_id = match edge.action {
+            "ack" => json!(self.req.event_id),
+            "resume" => source["checkpoint_event_id"].clone(),
+            _ => self.last_review_checkpoint(
+                &binding,
+                &input.artifact_event_id,
+                input.expected_sequence,
+            )?,
+        };
         self.query(
             "INSERT INTO workflow_working_review_hold_proofs
              (task_id, event_id, target_role, lease_event_id, artifact_event_id, action,
-              hold_event_id, resolution_event_id, reason, checkpoint)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+              hold_event_id, resolution_event_id, reason, checkpoint, checkpoint_event_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             &[
                 json!(id),
                 json!(self.req.event_id),
@@ -340,10 +381,11 @@ impl Operation<'_> {
                 json!(input.resolution_event_id),
                 json!(input.reason),
                 json!(input.checkpoint.as_ref().map(|_| checkpoint.to_string())),
+                checkpoint_event_id,
             ],
         )?;
         let receipt = self.record_working(&binding, &event, false)?;
-        Ok(self.explicit_hold_receipt(receipt, edge, &source, checkpoint))
+        self.explicit_hold_receipt(receipt, edge, &source)
     }
 
     pub(super) fn add_explicit_ontology_hold_step(
@@ -430,6 +472,7 @@ impl Operation<'_> {
         for key in [
             "hold_event_id",
             "resolution_event_id",
+            "checkpoint_event_id",
             "lease_event_id",
             "lease_generation",
             "artifact_event_id",

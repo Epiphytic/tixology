@@ -11,12 +11,14 @@ CREATE TABLE workflow_working_review_hold_proofs (
     resolution_event_id TEXT REFERENCES workflow_working_review_hold_proofs(event_id),
     reason TEXT,
     checkpoint TEXT,
+    checkpoint_event_id TEXT REFERENCES workflow_working_review_hold_proofs(event_id),
     FOREIGN KEY (task_id, artifact_event_id) REFERENCES workflow_working_artifacts(task_id, event_id),
     CHECK ((hold_event_id IS NULL) = (action = 'request')),
     CHECK ((resolution_event_id IS NOT NULL) = (action = 'resume')),
     CHECK ((reason IS NOT NULL) = (action IN ('request', 'force'))),
     CHECK (reason IS NULL OR (length(CAST(reason AS BLOB)) BETWEEN 1 AND 1024 AND trim(reason) <> '')),
     CHECK ((checkpoint IS NOT NULL) = (action = 'ack')),
+    CHECK (action <> 'ack' OR checkpoint_event_id IS event_id),
     CHECK (checkpoint IS NULL OR (json_valid(checkpoint) AND json_type(checkpoint) = 'object'
         AND json_type(checkpoint, '$.notes') IS 'text' AND json_type(checkpoint, '$.sha256') IS 'text'
         AND length(CAST(json_extract(checkpoint, '$.notes') AS BLOB)) BETWEEN 1 AND 1024
@@ -227,6 +229,18 @@ BEGIN
                        OR (settled.action IN ('expire', 'force') AND NEW.from_state =
                         'https://tixology.dev/workflows/reviewed-build#ontology-in-review-hold-unconfirmed'))
               ELSE 0 END
+          AND CASE proof.action
+              WHEN 'ack' THEN proof.checkpoint_event_id = NEW.event_id
+              WHEN 'resume' THEN proof.checkpoint_event_id IS settled.checkpoint_event_id
+              ELSE proof.checkpoint_event_id IS (
+                  SELECT retained.event_id FROM workflow_working_review_hold_proofs retained
+                  JOIN workflow_working_role_events recorded USING (task_id, event_id)
+                  WHERE retained.task_id = NEW.task_id AND retained.action = 'ack'
+                    AND retained.artifact_event_id = NEW.artifact_event_id
+                    AND recorded.work_revision = NEW.work_revision AND recorded.digest = NEW.digest
+                    AND recorded.sequence < NEW.sequence
+                  ORDER BY recorded.sequence DESC LIMIT 1)
+              END
           AND (proof.action = 'ack' OR (
               grant.branch = node.path AND grant.tree = 'task' AND grant.actions IN (32, 33)
               AND grant.delegable = 0 AND grant.parent_id IS NOT NULL AND NEW.actor <> lease.holder

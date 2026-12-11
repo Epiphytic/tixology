@@ -14,24 +14,35 @@ from rdf_revision_index import project_db
 from run import native, worker
 from workflow_lifecycle_first_event import BUILD, PROJECT, request
 from workflow_hold_preview import CONTROLLER
+from workflow_rework_profile import ONTOLOGY, TECHNICAL
 from workflow_staged_working_roles import DIGEST, builder_to_independent_dispatch
 from workflow_technical_hold_resume import durable, grant_controller, worker_config
 
 
-def exercise(send, state, stage, outcome, expect_missing):
-    endpoint, review = builder_to_independent_dispatch(
+def active_review(send, stage, outcome):
+    return builder_to_independent_dispatch(
         send, reviews=True, pause_ontology=stage == "ontology", pause_technical=stage == "technical",
         ontology_lease_seconds=12 if outcome == "expire" else 60,
         technical_lease_seconds=12 if outcome == "expire" else 60,
     )
+
+
+def exercise(send, state, stage, outcome, expect_missing, *, prior_review=None, previous_checkpoint=None):
+    endpoint, review = prior_review or active_review(send, stage, outcome)
+    repeat = outcome == "repeat"
+    if repeat:
+        outcome = "ack"
     workflow = endpoint.removesuffix("/attempts/1/reviews")
     task = workflow.split("/")[-2]
     route = workflow + "/working-review-hold/" + stage
-    grant_controller(send, task, "explicit-hold-controller", CONTROLLER)
+    if previous_checkpoint is None:
+        grant_controller(send, task, "explicit-hold-controller", CONTROLLER)
+        grant_controller(send, task, "interested-hold-controller", ONTOLOGY if stage == "ontology" else TECHNICAL)
+    generation = review["lease_generation"]
     body = {key: review[key] for key in ("expected_state", "expected_revision", "expected_sequence",
                                          "lease_generation", "lease_event_id")}
     body.update(workflow_digest=DIGEST, artifact_event_id=review["review"]["artifact_event_id"],
-                grant_id="explicit-hold-controller", reason="Pause review", idempotency_key="explicit-review-request")
+                grant_id="explicit-hold-controller", reason="Pause review", idempotency_key=f"explicit-review-request-{generation}")
     if stage == "technical":
         body["ontology_event_id"] = review["review"]["ontology_event_id"]
     before = send("GET", workflow, actor=7)
@@ -59,9 +70,9 @@ def exercise(send, state, stage, outcome, expect_missing):
     pending = stage_prefix + "-hold-requested"
     ordinal = body["expected_sequence"]
     if hint.get("route"):
-        for changed in ({"lease_generation": 2}, {"expected_revision": 2}, {"artifact_event_id": "0" * 64}):
+        for changed in ({"lease_generation": generation + 1}, {"expected_revision": 2}, {"artifact_event_id": "0" * 64}):
             post("request", {**body, **changed}, 7, 409)
-        post("request", body, reviewer, 403)
+        post("request", {**body, "grant_id": "interested-hold-controller"}, reviewer, 403)
         assert durable(state, task) == rows
     opened_raw = post("request", body, 7)
     opened = json.loads(opened_raw)
@@ -79,7 +90,7 @@ def exercise(send, state, stage, outcome, expect_missing):
     if stage == "technical":
         resolve["ontology_event_id"] = body["ontology_event_id"]
     resolve.update(expected_state=pending, expected_sequence=ordinal + 1, hold_event_id=opened["event_id"],
-                   idempotency_key="resolve-review-hold", grant_id=body["grant_id"])
+                   idempotency_key=f"resolve-review-hold-{generation}", grant_id=body["grant_id"])
     notes = "Inspection paused before submitting the review."
     checkpoint = {"notes": notes, "sha256": sha256(notes.encode()).hexdigest()}
     ack = {**resolve, "grant_id": review["review_grant_id"], "checkpoint": checkpoint}
@@ -103,18 +114,30 @@ def exercise(send, state, stage, outcome, expect_missing):
         destination, ordinal + 1, opened["event_id"],
     )
     assert settled.get("checkpoint") == (checkpoint if outcome == "ack" else None)
+    checkpoint_event = settled["event_id"] if outcome == "ack" else previous_checkpoint
+    assert settled.get("checkpoint_event_id") == checkpoint_event, settled
     active_until, _, retired = fence()
     assert active_until <= settled["recorded_at"]
     if outcome != "expire":
         assert retired == settled["recorded_at"]
     assert post(outcome, resolution, actor) == settled_raw
+    if outcome == "ack":
+        post("force", {**force, "idempotency_key": "after-ack-force"}, 7, 409)
+    else:
+        post("ack", {**ack, "idempotency_key": "after-unconfirmed-ack"}, reviewer, 409)
 
     resume = {**resolve, "expected_state": destination, "expected_sequence": ordinal + 2,
-              "resolution_event_id": settled["event_id"], "idempotency_key": "resume-explicit-hold"}
+              "resolution_event_id": settled["event_id"], "idempotency_key": f"resume-explicit-hold-{generation}"}
+    settled_view = send("GET", workflow, actor=7)
+    resume_step, = [row for row in settled_view["steps"]
+                    if row["event"] == BUILD + "resume-role-hold"]
+    assert resume_step["route"] == (route + "/resume").removeprefix(PROJECT)
+    assert resume_step["unavailable"] is None and resume_step["resolution_event_id"] == settled["event_id"]
     post("resume", {**resume, "resolution_event_id": "0" * 64}, 7, 409)
     resumed_raw = post("resume", resume, 7)
     ready = BUILD + ("ontology-ready" if stage == "ontology" else "technical-review-ready")
     assert json.loads(resumed_raw)["to_state"] == ready
+    assert json.loads(resumed_raw).get("checkpoint_event_id") == checkpoint_event
     claim_route = workflow + "/review-leases"
     claim = {
         "workflow_digest": DIGEST, "expected_revision": body["expected_revision"], "expected_state": ready,
@@ -126,21 +149,25 @@ def exercise(send, state, stage, outcome, expect_missing):
     if stage == "technical":
         claim["ontology_event_id"] = body["ontology_event_id"]
     send("POST", claim_route, claim, actor=reviewer, status=409)
-    claim["idempotency_key"] = "claim-after-explicit-review-hold"
+    claim["idempotency_key"] = f"claim-after-explicit-review-hold-{generation}"
     lease_raw = send("POST", claim_route, claim, actor=reviewer, raw=True)
     lease = json.loads(lease_raw)
     assert lease["generation"] == body["lease_generation"] + 1
     decision = {**review, "expected_sequence": ordinal + 4}
     send("POST", endpoint, decision, actor=reviewer, status=409)
     decision.update(lease_generation=lease["generation"], lease_event_id=lease["event_id"])
+    begin = ((route + "/request", body, 7, opened_raw),
+             (route + "/" + outcome, resolution, actor, settled_raw),
+             (route + "/resume", resume, 7, resumed_raw), (claim_route, claim, reviewer, lease_raw))
+    if repeat:
+        decision["idempotency_key"] = "approve-after-second-explicit-hold"
+        _, continued = exercise(send, state, stage, "force", False, prior_review=(endpoint, decision),
+                                previous_checkpoint=checkpoint_event)
+        return "forced second hold carried the original verified checkpoint", (*begin, *continued)
     approval = send("POST", endpoint, decision, actor=reviewer, raw=True)
     final = BUILD + ("technical-review-ready" if stage == "ontology" else "ready-to-push")
     assert send("GET", workflow)["workflow"]["state"] == final
-    return f"{outcome} fenced the exact generation and fresh lease approved", (
-        (route + "/request", body, 7, opened_raw), (route + "/" + outcome, resolution, actor, settled_raw),
-        (route + "/resume", resume, 7, resumed_raw), (claim_route, claim, reviewer, lease_raw),
-        (endpoint, decision, reviewer, approval),
-    )
+    return f"{outcome} fenced the exact generation and fresh lease approved", (*begin, (endpoint, decision, reviewer, approval))
 
 
 def main():
@@ -150,15 +177,27 @@ def main():
     parser.add_argument("--signer", type=Path, required=True)
     parser.add_argument("--stage", action="append", choices=("ontology", "technical"))
     parser.add_argument("--expect-missing", action="store_true")
-    parser.add_argument("--outcome", action="append", choices=("ack", "expire", "force"))
+    parser.add_argument("--outcome", action="append", choices=("ack", "expire", "force", "repeat"))
+    parser.add_argument("--predecessor-native-bin", type=Path)
+    parser.add_argument("--predecessor-worker-config", type=worker_config)
     args = parser.parse_args()
+    if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
+        parser.error("supply both predecessor hosts")
     signer = args.signer.resolve(strict=True)
     failed = []
-    for label, host, options in (("sqlite", native, {"executable": args.native_bin.resolve(strict=True)}),
-                                 ("workerd", worker, {"config": args.worker_config})):
+    hosts = (
+        ("sqlite", native, "executable", args.native_bin.resolve(strict=True), args.predecessor_native_bin),
+        ("workerd", worker, "config", args.worker_config, args.predecessor_worker_config),
+    )
+    for label, host, key, current, predecessor in hosts:
+        options = {key: current}
         selected_stages = args.stage or (("ontology", "technical") if args.expect_missing else ("ontology",))
-        outcomes = args.outcome or (("ack",) if args.expect_missing else ("ack", "expire", "force"))
-        for stage, outcome in ((stage, outcome) for stage in selected_stages for outcome in outcomes):
+        outcomes = args.outcome or (("ack",) if args.expect_missing else ("ack", "expire", "force", "repeat"))
+        cases = [(stage, outcome, False) for stage in selected_stages for outcome in outcomes]
+        if predecessor and not args.expect_missing:
+            cases.append(("ontology", "ack", True))
+        for stage, outcome, upgrade in cases:
+            name = f"{label} {stage} {outcome}" + (" upgrade 76 → 77" if upgrade else "")
             with TemporaryDirectory(prefix="explicit-review-hold-") as temp:
                 root = Path(temp)
                 env = {key: val for key, val in os.environ.items() if not key.startswith("TIXOLOGY_")}
@@ -167,19 +206,38 @@ def main():
                 state = root / "project"
                 try:
                     with patch.dict(os.environ, env, clear=True):
+                        prior_review = None
+                        if upgrade:
+                            with host(state, **{key: predecessor.resolve(strict=True)}) as origin:
+                                prior_review = active_review(request(origin, signer), stage, outcome)
+                            workflow = prior_review[0].removesuffix("/attempts/1/reviews")
+                            task = workflow.split("/")[-2]
+                            retained = durable(state, task)
+                            assert retained[0] == 76
                         with host(state, **options) as origin:
-                            result, replays = exercise(request(origin, signer), state, stage, outcome, args.expect_missing)
+                            send = request(origin, signer)
+                            if upgrade:
+                                assert send("GET", workflow)["workflow"]["state"] == BUILD + "ontology-in-review"
+                                migrated = durable(state, task)
+                                assert migrated[0] == 77 and migrated[1:] == retained[1:]
+                            result, replays = exercise(send, state, stage, outcome, args.expect_missing, prior_review=prior_review)
                         if replays:
+                            task = replays[0][0].split("/tasks/", 1)[1].split("/", 1)[0]
+                            before = durable(state, task)
                             with host(state, **options) as origin:
                                 send = request(origin, signer)
                                 for route, body, actor, raw in replays:
                                     assert send("POST", route, body, actor=actor, raw=True) == raw
-                            result += f"; {len(replays)} byte-identical signed replies after restart"
+                                resume_route, resume_body, resume_actor, _ = replays[2]
+                                send("POST", PROJECT + "/grants/explicit-hold-controller/revoke")
+                                send("POST", resume_route, resume_body, actor=resume_actor, status=404)
+                            assert durable(state, task) == before
+                            result += f"; {len(replays)} identical signed replies, revoked replay refused after restart"
                 except AssertionError as error:
-                    print(f"{label} {stage} {outcome}: FAIL {error!r}", flush=True)
-                    failed.append(f"{label} {stage}")
+                    print(f"{name}: FAIL {error!r}", flush=True)
+                    failed.append(name)
                 else:
-                    print(f"{label} {stage} {outcome}: {result}", flush=True)
+                    print(f"{name}: {result}", flush=True)
     if failed:
         raise SystemExit("Failed: " + ", ".join(failed))
 
