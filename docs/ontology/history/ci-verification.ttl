@@ -673,3 +673,29 @@ tx:sharedRepositoryReaderLintRepairChange a tx:PullRequest ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0cbb45597ba6c09e62c1180f777148e4bbfa86db/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/0cbb45597ba6c09e62c1180f777148e4bbfa86db/crates/cli/tests/rdf_packing.rs>,
         <https://github.com/Epiphytic/tixology/blob/0cbb45597ba6c09e62c1180f777148e4bbfa86db/qa/tests/repository_ontology.rs> .
+
+tx:history tx:includes tx:disposableVerificationCheckoutsChange .
+
+tx:disposableVerificationCheckoutsChange a tx:PullRequest ;
+    rdfs:label "fix(qa): isolate disposable verification checkouts" ;
+    rdfs:comment "Add a local checkout helper and tests. Use a disposable checkout for local verification and review when the command needs no linked worktree. Assign a cleanup owner to each linked worktree. This change also records updates to both repository ontology graphs." ;
+    tx:affects tx:disposableVerificationCheckouts,
+        tx:repositoryOntologies,
+        tx:verification ;
+    tx:evidence commit:4dec3c274865d36001be6ca10b9f2b49fa856662,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/disposable_checkout.py> ;
+    tx:number 246 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/246> ;
+    tx:verification "The real Git fixtures check an exact commit when the source has local changes and private configuration. They check removal after success, a command failure, and SIGTERM. An invalid ref stops before the test command runs. The source worktree list, refs, status and configuration stay the same." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_disposable_checkout.py> .
+
+tx:useDisposableCheckoutsForLocalVerification a tx:Decision ;
+    rdfs:label "Use a private temporary checkout for an exact revision" ;
+    rdfs:comment "Isolate each local test or review that needs an exact Git revision. Keep its temporary checkout out of the source repository's worktree registry. Keep linked worktrees for tasks that need their implementation or signing scope and give each worktree an owner." ;
+    tx:affects tx:disposableVerificationCheckouts,
+        tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/disposable_checkout.py> ;
+    tx:recordedIn tx:disposableVerificationCheckoutsChange .

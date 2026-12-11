@@ -6,6 +6,26 @@ Remove temporary files, directories, Git worktrees, and other artifacts you crea
 
 Before removal, check for uncommitted work and for processes or scheduled jobs that still use the item. Preserve user files, requested deliverables, and required evidence. If an item must stay temporarily, record its path, the reason, and who will remove it when that dependency ends.
 
+For a foreground review or test that needs a clean copy of one commit, run
+`python3 qa/disposable_checkout.py COMMIT -- COMMAND ARGS` from the repository
+root. Inspect the exact commit that the command prints. The temporary checkout
+has no configured remote. The command receives no standard input. Put
+verification outputs that must survive the run in the task's evidence location.
+Run commands that keep all subprocesses in the same process group. The helper
+cleans up after SIGHUP, SIGINT, and SIGTERM. A crash or a different terminating
+signal can leave the command running and the directory on disk. Find those
+directories by the `tix-disposable-checkout-` prefix. Check for live processes
+before you remove them.
+
+Before you create a linked worktree for implementation, record its full path,
+branch, starting commit, and cleanup owner on the task. Add the PR number when
+it is available. At closeout, check the PR state and its final head. A squash
+merge changes the commit SHA on the base branch. A merged PR with a final head
+equal to the checked-out commit is evidence that the PR contains that commit.
+Check that the merge commit is on the base branch. Check the worktree for local
+changes and live users before you remove it. If the checks fail, record the
+reason and the next action on the task.
+
 ## Write documentation in Simplified Technical English
 
 Use ASD-STE100 for all project documentation. Apply its writing rules and dictionary when you write or revise text. Use the same technical name for the same item. Give one instruction per sentence. Keep commands, identifiers, and quoted output exact. During review, check the approved meaning of each word and the use of project-specific technical names. Use the [official ASD-STE100 standard](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
