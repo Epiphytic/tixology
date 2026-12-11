@@ -13,7 +13,7 @@ use super::{
     integration::ROLE as INTEGRATOR,
     integrator_recovery::{HELD as INTEGRATOR_HELD, RESUME as INTEGRATOR_RESUME},
     invalidation::NAME as INVALIDATION,
-    resume::{HELD_STAGE, RESUME_NAME},
+    resume::{HELD_STAGE, RESUME_NAME, ReviewHold, TECHNICAL_HELD_STAGE, TECHNICAL_RESUME_NAME},
     reviews::{ReviewWitness, Stage},
 };
 
@@ -56,6 +56,9 @@ impl Operation<'_> {
             }
             Some(HELD_STAGE) if self.working_ontology_resume_schema()? => {
                 (RESUME_NAME, "working-role-resume")
+            }
+            Some(TECHNICAL_HELD_STAGE) if self.working_technical_resume_schema()? => {
+                (TECHNICAL_RESUME_NAME, "working-role-resume")
             }
             _ => return Ok(()),
         };
@@ -131,8 +134,9 @@ impl Operation<'_> {
                 step.as_object_mut()
                     .ok_or_else(Failure::internal)?
                     .extend(witness);
-            } else if name == RESUME_NAME {
-                let Some(witness) = self.working_resume_step_witness(node, &binding, sequence)?
+            } else if let Some(hold) = ReviewHold::from_transition(&name) {
+                let Some(witness) =
+                    self.working_resume_step_witness(node, hold, &binding, sequence)?
                 else {
                     step["unavailable"] = json!("independent_hold_controller_required");
                     continue;

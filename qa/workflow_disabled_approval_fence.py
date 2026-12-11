@@ -19,7 +19,7 @@ from time import monotonic
 import tomllib
 from urllib.parse import urlsplit
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import native, worker
 from workflow_lifecycle_first_event import BUILD, PROJECT, request
 from workflow_staged_working_roles import builder_to_independent_dispatch
@@ -252,12 +252,12 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--predecessor-native-bin", type=Path)
     parser.add_argument("--predecessor-worker-config", type=Path)
-    parser.add_argument("--schema", type=int, choices=(73, 74, 75), default=74)
+    parser.add_argument("--schema", type=int, choices=range(73, latest_schema_version() + 1), default=74)
     args = parser.parse_args()
     if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
         parser.error("supply both predecessor builds")
     if args.predecessor_native_bin and args.schema == 73:
-        parser.error("upgrade requires schema 74 or 75 builds")
+        parser.error("upgrade requires schema 74 or later builds")
     observations = {}
     with TemporaryDirectory(prefix="disabled-approval-fence-") as temp:
         root = Path(temp)

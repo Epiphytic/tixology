@@ -84,6 +84,7 @@ DROP TRIGGER IF EXISTS workflow_working_pin_initial_guard;
 DROP TRIGGER IF EXISTS workflow_working_legacy_key_guard;
 DROP TRIGGER IF EXISTS workflow_working_ontology_resume_guard;
 DROP VIEW IF EXISTS workflow_working_ontology_expiries;
+DROP VIEW IF EXISTS workflow_working_technical_expiries;
 DROP VIEW IF EXISTS workflow_working_current_enrollments;
 DROP TABLE IF EXISTS workflow_working_rework_enrollments;
 DROP TRIGGER IF EXISTS workflow_working_rework_provision_no_insert;
