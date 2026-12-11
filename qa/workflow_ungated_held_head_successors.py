@@ -96,10 +96,18 @@ def cold_refusals(host, options, state, signer, label, *, include_approval=False
             assert send("POST", PACKAGES_ROUTE, body, status=400) == UNRECOGNIZED, package[0]
             assert project_snapshot(state) == rows, (package[0], "stage")
             send("GET", receipt_route(body["digest"]), status=404)
-            refused_pin(send, task=task, digest=body["digest"])
+            pin_status = 400
+            if package[0] == "suggestion-pool-lifecycle-working-hold-rework-preview":
+                pin_status = 409
+                assert send("POST", task + "/accept", {"workflow_digest": body["digest"]},
+                            status=pin_status) == {
+                    "error": "workflow requires signed staged suggestion selection",
+                }
+            else:
+                refused_pin(send, task=task, digest=body["digest"])
             assert signed_readback(send, held_workflow, tasks) == before, package[0]
             assert project_snapshot(state) == rows, (package[0], "pin")
-            print(f"{label} {package[0]}: stage 400, receipt 404, pin 400, project rows unchanged",
+            print(f"{label} {package[0]}: stage 400, receipt 404, pin {pin_status}, project rows unchanged",
                   flush=True)
 
     with host(state, **options) as origin:
