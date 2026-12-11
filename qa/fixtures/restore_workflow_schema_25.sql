@@ -94,6 +94,7 @@ DROP TABLE IF EXISTS workflow_working_rework_bindings;
 DROP VIEW IF EXISTS workflow_working_rework_rounds;
 DROP TRIGGER IF EXISTS workflow_working_builder_hold_guard;
 DROP VIEW IF EXISTS workflow_working_lease_fences;
+DROP TABLE IF EXISTS workflow_working_review_hold_proofs;
 DROP TABLE IF EXISTS workflow_working_builder_hold_proofs;
 DROP VIEW IF EXISTS workflow_working_request_keys;
 DROP VIEW IF EXISTS workflow_working_role_transitions;

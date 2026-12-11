@@ -21,6 +21,7 @@ mod integrator_recovery;
 mod readback;
 mod renewals;
 mod resume;
+mod review_hold;
 mod reviews;
 mod rework;
 use super::{BUILDER, LeaseClaim, MICROS_PER_SECOND, conflict, key_conflict, stale};
@@ -283,6 +284,8 @@ impl Operation<'_> {
             "expire-working-role"
         } else if event.name == invalidation::NAME {
             "integration-head-changed"
+        } else if let Some(hold) = review_hold::selector_event(event.name) {
+            hold
         } else if matches!(
             event.name,
             resume::RESUME_NAME | resume::TECHNICAL_RESUME_NAME | integrator_recovery::RESUME

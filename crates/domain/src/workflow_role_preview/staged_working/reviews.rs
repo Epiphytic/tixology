@@ -206,6 +206,7 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(Failure::forbidden)?;
+        self.require_fresh_review_claim_key(&binding, &input.idempotency_key)?;
         let prior = self.working_receipt(&binding.task, &input.idempotency_key, true, name)?;
         self.working_review_evidence(
             &binding,
