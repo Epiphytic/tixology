@@ -6,6 +6,7 @@ publish = false
 
 [features]
 workflow-role-preview = []
+lean-model = []
 
 [dependencies]
 oxrdf = "0.3.5"

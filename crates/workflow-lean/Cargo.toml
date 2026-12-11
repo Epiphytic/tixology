@@ -1,0 +1,13 @@
+[package]
+name = "tixology-workflow-lean"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "workflow-lean"
+path = "src/main.rs"
+
+[dependencies]
+tixology-workflow = { path = "../workflow", features = ["workflow-role-preview", "lean-model"] }
+sha2 = "0.10"

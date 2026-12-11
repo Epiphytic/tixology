@@ -107,18 +107,19 @@ impl Facts {
     }
 
     fn mask(self) -> GuardMask {
-        let mask = (GuardMask::from(self.phase_ready) * PHASE_READY)
-            | (GuardMask::from(self.current_revision) * CURRENT_REVISION)
-            | (GuardMask::from(self.independent_reviewer) * INDEPENDENT_REVIEWER);
+        let mask = (GuardMask::from(self.phase_ready) * Guard::PhaseReady.bit())
+            | (GuardMask::from(self.current_revision) * Guard::CurrentRevision.bit())
+            | (GuardMask::from(self.independent_reviewer) * Guard::IndependentReviewer.bit());
         #[cfg(feature = "workflow-role-preview")]
         let mask = mask
-            | (GuardMask::from(self.active_role_lease) * ACTIVE_ROLE_LEASE)
-            | (GuardMask::from(self.rework_available) * REWORK_AVAILABLE)
-            | (GuardMask::from(self.independent_integrator) * INDEPENDENT_INTEGRATOR)
-            | (GuardMask::from(self.integration_authorized) * INTEGRATION_AUTHORIZED)
-            | (GuardMask::from(self.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
-            | (GuardMask::from(self.independent_maintainer) * INDEPENDENT_MAINTAINER)
-            | (GuardMask::from(self.approval_gate_enabled) * APPROVAL_GATE_ENABLED);
+            | (GuardMask::from(self.active_role_lease) * Guard::ActiveRoleLease.bit())
+            | (GuardMask::from(self.rework_available) * Guard::ReworkAvailable.bit())
+            | (GuardMask::from(self.independent_integrator) * Guard::IndependentIntegrator.bit())
+            | (GuardMask::from(self.integration_authorized) * Guard::IntegrationAuthorized.bit())
+            | (GuardMask::from(self.independent_hold_controller)
+                * Guard::IndependentHoldController.bit())
+            | (GuardMask::from(self.independent_maintainer) * Guard::IndependentMaintainer.bit())
+            | (GuardMask::from(self.approval_gate_enabled) * Guard::ApprovalGateEnabled.bit());
         mask
     }
 }
@@ -437,6 +438,24 @@ pub enum BoundaryFixture {
 }
 
 impl BoundaryFixture {
+    #[cfg(feature = "lean-model")]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HandoffSuccess => "handoffSuccess",
+            Self::WorkerDeathBeforeCommit => "workerDeathBeforeCommit",
+            Self::WorkerDeathAfterCommitBeforeReply => "workerDeathAfterCommitBeforeReply",
+            Self::WorkerDeathAfterNotificationBeforeClaim => {
+                "workerDeathAfterNotificationBeforeClaim"
+            }
+            Self::DisconnectAndReplay => "disconnectAndReplay",
+            Self::DuplicateDelivery => "duplicateDelivery",
+            Self::StaleRevision => "staleRevision",
+            Self::ExpiredLease => "expiredLease",
+            Self::ApprovalGateEnabled => "approvalGateEnabled",
+            Self::ApprovalGateDisabled => "approvalGateDisabled",
+        }
+    }
+
     fn parse(iri: &str) -> Result<Self, ValidationError> {
         match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("handoffSuccess") => Ok(Self::HandoffSuccess),
@@ -460,49 +479,112 @@ impl BoundaryFixture {
 
 type GuardMask = u16;
 
-const PHASE_READY: GuardMask = 1;
-const CURRENT_REVISION: GuardMask = 2;
-const INDEPENDENT_REVIEWER: GuardMask = 4;
-#[cfg(feature = "workflow-role-preview")]
-const ACTIVE_ROLE_LEASE: GuardMask = 8;
-#[cfg(feature = "workflow-role-preview")]
-const REWORK_AVAILABLE: GuardMask = 16;
-#[cfg(feature = "workflow-role-preview")]
-const INDEPENDENT_INTEGRATOR: GuardMask = 32;
-#[cfg(feature = "workflow-role-preview")]
-const INTEGRATION_AUTHORIZED: GuardMask = 64;
-#[cfg(feature = "workflow-role-preview")]
-const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
-#[cfg(feature = "workflow-role-preview")]
-const INDEPENDENT_MAINTAINER: GuardMask = 256;
-#[cfg(feature = "workflow-role-preview")]
-const FRESH_EVENT: GuardMask = 512;
-#[cfg(feature = "workflow-role-preview")]
-const APPROVAL_GATE_ENABLED: GuardMask = 1024;
+pub const GUARD_REGISTRY_VERSION: u32 = 1;
+
+/// A validated workflow fact. Discriminants are the existing runtime mask bits.
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Guard {
+    PhaseReady = 1,
+    CurrentRevision = 2,
+    IndependentReviewer = 4,
+    #[cfg(feature = "workflow-role-preview")]
+    ActiveRoleLease = 8,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkAvailable = 16,
+    #[cfg(feature = "workflow-role-preview")]
+    IndependentIntegrator = 32,
+    #[cfg(feature = "workflow-role-preview")]
+    IntegrationAuthorized = 64,
+    #[cfg(feature = "workflow-role-preview")]
+    IndependentHoldController = 128,
+    #[cfg(feature = "workflow-role-preview")]
+    IndependentMaintainer = 256,
+    #[cfg(feature = "workflow-role-preview")]
+    FreshEvent = 512,
+    #[cfg(feature = "workflow-role-preview")]
+    ApprovalGateEnabled = 1024,
+}
+
+const GUARD_REGISTRY: &[(Guard, &str)] = &[
+    (Guard::PhaseReady, "phaseReady"),
+    (Guard::CurrentRevision, "currentRevision"),
+    (Guard::IndependentReviewer, "independentReviewer"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::ActiveRoleLease, "activeRoleLease"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::ReworkAvailable, "reworkAvailable"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::IndependentIntegrator, "independentIntegrator"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::IntegrationAuthorized, "integrationAuthorized"),
+    #[cfg(feature = "workflow-role-preview")]
+    (
+        Guard::IndependentHoldController,
+        "independentHoldController",
+    ),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::IndependentMaintainer, "independentMaintainer"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::FreshEvent, "freshEvent"),
+    #[cfg(feature = "workflow-role-preview")]
+    (Guard::ApprovalGateEnabled, "approvalGateEnabled"),
+];
+
+impl Guard {
+    fn bit(self) -> GuardMask {
+        self as GuardMask
+    }
+
+    #[cfg(feature = "lean-model")]
+    pub fn name(self) -> &'static str {
+        GUARD_REGISTRY
+            .iter()
+            .find_map(|&(guard, name)| (guard == self).then_some(name))
+            .expect("every guard has a registry name")
+    }
+
+    #[cfg(feature = "lean-model")]
+    fn from_mask(mask: GuardMask) -> Result<Vec<Self>, ValidationError> {
+        let mut guards = Vec::new();
+        let mut remaining = mask;
+        for &(guard, _) in GUARD_REGISTRY {
+            if remaining & guard.bit() != 0 {
+                remaining &= !guard.bit();
+                guards.push(guard);
+            }
+        }
+        if remaining != 0 {
+            return Err(ValidationError::Schema);
+        }
+        Ok(guards)
+    }
+}
 
 fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
-    match iri.strip_prefix(WORKFLOW_VOCABULARY) {
-        Some("phaseReady") => Ok(PHASE_READY),
-        Some("currentRevision") => Ok(CURRENT_REVISION),
-        Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("reworkAvailable") => Ok(REWORK_AVAILABLE),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("independentIntegrator") => Ok(INDEPENDENT_INTEGRATOR),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("freshEvent") => Ok(FRESH_EVENT),
-        #[cfg(feature = "workflow-role-preview")]
-        Some("approvalGateEnabled") => Ok(APPROVAL_GATE_ENABLED),
-        _ => Err(ValidationError::Schema),
+    let name = iri
+        .strip_prefix(WORKFLOW_VOCABULARY)
+        .ok_or(ValidationError::Schema)?;
+    GUARD_REGISTRY
+        .iter()
+        .find_map(|&(guard, candidate)| (candidate == name).then_some(guard.bit()))
+        .ok_or(ValidationError::Schema)
+}
+
+#[cfg(test)]
+#[test]
+fn workflow_guard_registry_bits_are_unique_and_complete() {
+    let mut bits = 0;
+    for &(guard, _) in GUARD_REGISTRY {
+        let bit = guard.bit();
+        assert!(bit.is_power_of_two());
+        assert_eq!(bits & bit, 0);
+        bits |= bit;
     }
+    #[cfg(feature = "workflow-role-preview")]
+    assert_eq!(bits, 2047);
+    #[cfg(not(feature = "workflow-role-preview"))]
+    assert_eq!(bits, 7);
 }
 
 fn guards_overlap(
@@ -550,6 +632,16 @@ impl Transition {
     pub fn operation(&self) -> Option<AdapterOperation> {
         self.operation
     }
+
+    #[cfg(feature = "lean-model")]
+    pub fn required_true(&self) -> Result<Vec<Guard>, ValidationError> {
+        Guard::from_mask(self.require_true)
+    }
+
+    #[cfg(feature = "lean-model")]
+    pub fn required_false(&self) -> Result<Vec<Guard>, ValidationError> {
+        Guard::from_mask(self.require_false)
+    }
 }
 
 type Transitions = BTreeMap<(String, String, String), Vec<Transition>>;
@@ -561,8 +653,20 @@ pub struct Package {
     initial: String,
     terminal: BTreeSet<String>,
     transitions: Transitions,
+    #[cfg(feature = "lean-model")]
+    declarations: Declarations,
     digest: [u8; 32],
     contract_digest: [u8; 32],
+}
+
+/// Full declarations from the validated graph, including unused roles and events.
+#[cfg(feature = "lean-model")]
+#[derive(Debug)]
+pub struct Declarations {
+    pub states: BTreeSet<String>,
+    pub roles: BTreeSet<String>,
+    pub signed_events: BTreeSet<String>,
+    pub automatic_events: BTreeSet<String>,
 }
 
 /// Display metadata for a stored workflow graph. This type cannot evaluate a
@@ -695,7 +799,7 @@ impl Package {
             let require_true = node.guards("requireTrue")?;
             let require_false = node.guards("requireFalse")?;
             #[cfg(feature = "workflow-role-preview")]
-            if require_false & FRESH_EVENT != 0 {
+            if require_false & Guard::FreshEvent.bit() != 0 {
                 return Err(ValidationError::Schema);
             }
             if !states.contains(&from)
@@ -747,6 +851,13 @@ impl Package {
             initial,
             terminal,
             transitions,
+            #[cfg(feature = "lean-model")]
+            declarations: Declarations {
+                states,
+                roles,
+                signed_events: signed,
+                automatic_events: automatic,
+            },
             digest,
             contract_digest,
         })
@@ -771,6 +882,28 @@ impl Package {
 
     pub fn initial(&self) -> &str {
         &self.initial
+    }
+
+    #[cfg(feature = "lean-model")]
+    pub fn declarations(&self) -> &Declarations {
+        &self.declarations
+    }
+
+    #[cfg(feature = "lean-model")]
+    pub fn terminal_states(&self) -> &BTreeSet<String> {
+        &self.terminal
+    }
+
+    /// Iterate over complete transition rows in selector order.
+    #[cfg(feature = "lean-model")]
+    pub fn transition_rows(&self) -> impl Iterator<Item = (&str, &str, &str, &Transition)> {
+        self.transitions
+            .iter()
+            .flat_map(|((state, role, event), rules)| {
+                rules
+                    .iter()
+                    .map(|rule| (state.as_str(), role.as_str(), event.as_str(), rule))
+            })
     }
 
     pub fn is_terminal(&self, state: &str) -> bool {
@@ -839,7 +972,7 @@ impl Package {
             event.role,
             event.event,
             event.kind,
-            facts.mask() | (GuardMask::from(fresh_event) * FRESH_EVENT),
+            facts.mask() | (GuardMask::from(fresh_event) * Guard::FreshEvent.bit()),
             evidence,
         )
     }
