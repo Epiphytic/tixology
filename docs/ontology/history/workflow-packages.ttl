@@ -3863,7 +3863,9 @@ tx:history tx:includes tx:workflowHeldHeadSuccessorFixtureChange .
 
 tx:workflowHeldHeadSuccessorFixtureChange a tx:PullRequest ;
     tx:number 258 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:545c3a10aa900b4aff3f8a0e2372751ea7295446 ;
+    tx:mergedAt "2026-12-11T19:37:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/258> ;
     rdfs:label "Model direct changed-head rework from confirmed and unconfirmed integration holds" ;
     rdfs:comment "Derive a test-only approval-enabled successor and add two held changed-head selector edges for an independent maintainer. Preserve the frozen working and approval-enabled packages. This change also updates both ontology graphs and reconciles the PR 257 merge." ;
@@ -3871,10 +3873,10 @@ tx:workflowHeldHeadSuccessorFixtureChange a tx:PullRequest ;
         tx:workflowHeldHeadSuccessorFixture,
         tx:workflowLifecycleApprovalEnabledFixture ;
     tx:evidence commit:559f4ebfa260614fd120017580d0024f6ad21d03,
-        commit:bb31004368c6a70906f5f1b1d7c7d94994af6ce9,
+        commit:545c3a10aa900b4aff3f8a0e2372751ea7295446,
         <https://github.com/Epiphytic/tixology/pull/258/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/lifecycle_held_head_successor.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/545c3a10aa900b4aff3f8a0e2372751ea7295446/crates/workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/545c3a10aa900b4aff3f8a0e2372751ea7295446/crates/workflow/tests/lifecycle_held_head_successor.rs> ;
     tx:follows tx:workflowLifecycleApprovalEnabledFixtureChange,
         tx:workflowStagedIntegratorHoldRecoveryChange ;
     tx:verification "The exact offline locked workflow suites passed 48 default tests and 88 preview tests. The focused tests verify parent and successor digests, both event selections and refusal of the new edges in both predecessor packages.",
@@ -3895,19 +3897,20 @@ tx:history tx:includes tx:workflowStagedExplicitOntologyHoldChange .
 
 tx:workflowStagedExplicitOntologyHoldChange a tx:Change ;
     rdfs:label "Support explicit staged ontology-review holds" ;
-    rdfs:comment "Schema 77 adds the explicit ontology-review hold routes and immutable hold evidence for the qualified ungated working profile. The ledger retires the exact review generation and preserves the last verified checkpoint across repeated holds. New review follows a freshly claimed generation. This change also updates the cold inventory, updates both ontology graphs and reconciles PR 257." ;
+    rdfs:comment "Schema 77 adds the explicit ontology-review hold routes and immutable hold evidence for the qualified ungated working profile. The ledger retires the exact review generation and preserves the last verified checkpoint across repeated holds. New review follows a freshly claimed generation. This change also updates the cold inventory, updates both ontology graphs and reconciles the PR 258 merge." ;
     tx:affects tx:migrations,
         tx:repositoryOntologies,
         tx:workflowStagedExplicitOntologyHold,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowW2aColdTransitionCoverage ;
     tx:evidence commit:559f4ebfa260614fd120017580d0024f6ad21d03,
-        commit:1e609332eacd41263dff991976d6e0162173301b,
-        commit:8412a861cf7ec3254c895d5c17f2d7b4c70095dd,
-        commit:3fc763a1420b04d210a46f2bb2f67afc9be104e1,
-        commit:5d44caa509d52e38865c7a2aa04e062b47406211,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0077_workflow_staged_review_hold.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_review_holds.py> ;
+        commit:545c3a10aa900b4aff3f8a0e2372751ea7295446,
+        commit:6e2bef2633c198c5d0e5cc8036b7849fb7e0e3f0,
+        commit:a153791b085d35426009b93c1c15373f52e72c9c,
+        commit:10e0357e8b9b3f30f2c9864ec034d5e7369fa704,
+        commit:605ed39cf1e7f59834cb9ac2287ed3c666fe409a,
+        <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/migrations/0077_workflow_staged_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/605ed39cf1e7f59834cb9ac2287ed3c666fe409a/qa/workflow_review_holds.py> ;
     tx:follows tx:workflowStagedOntologyHoldResumeChange,
         tx:workflowStagedTechnicalHoldResumeChange,
         tx:workflowW2aColdTransitionCoverageChange ;
