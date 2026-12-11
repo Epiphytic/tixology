@@ -256,7 +256,7 @@ print(json.dumps({
     'ledger': [ledger_row(*row) for row in rows],
     'active_digests': [row[0] for row in db.execute('SELECT digest FROM workflow_activations WHERE digest IS NOT NULL')],
     'profiles': db.execute('SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest').fetchall(),
-    'profile_capabilities': db.execute('SELECT digest, capability FROM workflow_working_profile_capabilities').fetchall(),
+    'profile_capabilities': db.execute('SELECT digest, capability FROM workflow_working_profile_capabilities ORDER BY digest, capability').fetchall(),
     'integration_hold_edges': [(action, ledger_row(*row))
         for action, *row in db.execute('SELECT * FROM workflow_working_integration_hold_edges')],
     'integration_hold_guards': guards,
@@ -436,13 +436,7 @@ fn reviewed_working_transition_inventory() {
     compare_ledger(inventory.expected_ledger(), schema.ledger).unwrap();
     assert_eq!(
         schema.profiles,
-        [
-            (
-                HeldSuccessorInventory::read().qualified_working_successor_digest,
-                0
-            ),
-            (inventory.qualified_working_digest.clone(), 0),
-        ]
+        HeldSuccessorInventory::read().expected_working_profiles(&inventory)
     );
     assert!(schema.compatibility_receipts);
     let guard = compact(&schema.event_guard);
@@ -644,6 +638,8 @@ struct HeldSuccessorInventory {
     contract_digest: String,
     qualified_working_successor_digest: String,
     qualified_working_successor_contract_digest: String,
+    qualified_suggestion_successor_digest: String,
+    qualified_suggestion_successor_contract_digest: String,
     added_rows: BTreeMap<String, Row>,
 }
 
@@ -653,6 +649,14 @@ impl HeldSuccessorInventory {
             "../fixtures/workflow-held-successor-coverage.json"
         ))
         .unwrap()
+    }
+
+    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 3] {
+        [
+            (self.qualified_suggestion_successor_digest.clone(), 0),
+            (self.qualified_working_successor_digest.clone(), 0),
+            (inventory.qualified_working_digest.clone(), 0),
+        ]
     }
 
     fn expected_selectors(&self) -> SelectorRows {
@@ -704,25 +708,48 @@ fn cold_inventory_covers_exact_held_successor() {
     compare_selectors(&working_rows, &selector_rows(&working)).unwrap();
     assert_eq!(working_rows.len(), 52);
 
+    let suggestion = Package::parse_turtle(include_str!(
+        "../../crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl"
+    ))
+    .unwrap();
+    assert_eq!(
+        hex(suggestion.digest()),
+        expected.qualified_suggestion_successor_digest
+    );
+    assert_eq!(
+        hex(suggestion.contract_digest()),
+        expected.qualified_suggestion_successor_contract_digest
+    );
+
     let schema = migrated_schema();
     assert_eq!(
         schema.profiles,
-        [
-            (
-                HeldSuccessorInventory::read().qualified_working_successor_digest,
-                0
-            ),
-            (inventory.qualified_working_digest.clone(), 0),
-        ]
+        expected.expected_working_profiles(&inventory)
     );
     assert_eq!(
         schema.profile_capabilities,
-        [(
-            expected.qualified_working_successor_digest.clone(),
-            "explicit-integration-hold".to_owned()
-        )],
+        [
+            (
+                expected.qualified_suggestion_successor_digest.clone(),
+                "explicit-integration-hold".to_owned(),
+            ),
+            (
+                expected.qualified_working_successor_digest.clone(),
+                "explicit-integration-hold".to_owned(),
+            ),
+        ],
     );
     assert!(!schema.active_digests.contains(&expected.package_digest));
+    assert!(
+        !schema
+            .active_digests
+            .contains(&expected.qualified_working_successor_digest)
+    );
+    assert!(
+        !schema
+            .active_digests
+            .contains(&expected.qualified_suggestion_successor_digest)
+    );
     let router = compact(include_str!("../../crates/domain/src/lib.rs"));
     let invalidation = compact(include_str!(
         "../../crates/domain/src/workflow_role_preview/staged_working/invalidation.rs"
@@ -734,7 +761,7 @@ fn cold_inventory_covers_exact_held_successor() {
     assert!(registry.contains(&expected.qualified_working_successor_digest));
 
     // The active-lease route is separate from the explicit held route.
-    // Only the exact working successor has the explicit hold capability.
+    // Explicit hold requires one of the exact capability rows checked above.
     assert!(invalidation.contains("context[\"state\"]!=ACTIVE"));
     assert!(invalidation.contains("?6<lease.active_until"));
     for (name, row) in &expected.added_rows {
