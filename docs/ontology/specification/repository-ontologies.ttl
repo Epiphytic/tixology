@@ -137,3 +137,5 @@ tx:repositoryOntologySyncClient a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_sync_repository_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/repository_ontology_sync.py> .
+
+tx:repositoryOntologies rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-11-repository-code-ontology-search.md> .
