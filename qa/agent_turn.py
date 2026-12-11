@@ -1405,7 +1405,10 @@ if death == "after-stop":
                     cwd=cwd, check=True,
                 )
         limit = [] if recovery else ["--max-tickets", str(max_tickets)]
-        signer_pin = ["--expected-signer", "a" * 64] if "TIXOLOGY_IDENTITY_FILE" in self.env else []
+        signer_pin = []
+        if pointer := self.env.get("TIXOLOGY_IDENTITY_FILE"):
+            identity = json.loads(Path(pointer).read_text())
+            signer_pin = ["--expected-signer", identity["public_key"]]
         args = ["--loop", state_dir, *signer_pin, *limit, *recovery, "--",
                 *command, hook_path, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]

@@ -686,7 +686,9 @@ tx:disposableVerificationCheckoutsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/disposable_checkout.py> ;
     tx:number 246 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:774f9b64ed4869eae981b5aedb7777ff3073eb62 ;
+    tx:mergedAt "2026-12-11T00:10:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/246> ;
     tx:verification "The real Git fixtures check an exact commit when the source has local changes and private configuration. They check removal after success, a command failure, and SIGTERM. An invalid ref stops before the test command runs. The source worktree list, refs, status and configuration stay the same." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_disposable_checkout.py> .
