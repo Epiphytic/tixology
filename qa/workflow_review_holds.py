@@ -16,7 +16,9 @@ from workflow_lifecycle_first_event import BUILD, PROJECT, request
 from workflow_hold_preview import CONTROLLER
 from workflow_rework_profile import ONTOLOGY, TECHNICAL
 from workflow_staged_working_roles import DIGEST, builder_to_independent_dispatch
-from workflow_technical_hold_resume import durable, grant_controller, worker_config
+from workflow_technical_hold_resume import (
+    durable, exercise as recover_automatic_review, grant_controller, prepare_after_ontology_resume, worker_config,
+)
 
 
 def active_review(send, stage, outcome):
@@ -170,6 +172,25 @@ def exercise(send, state, stage, outcome, expect_missing, *, prior_review=None, 
     return f"{outcome} fenced the exact generation and fresh lease approved", (*begin, (endpoint, decision, reviewer, approval))
 
 
+def preserve_automatic_receipts(host, key, predecessor, current, state, signer):
+    with host(state, **{key: predecessor}) as origin:
+        send = request(origin, signer)
+        context, ontology_replay = prepare_after_ontology_resume(send, state)
+        _, replays = recover_automatic_review(send, state, context, expect_stranded=False,
+                                              ontology_resume=ontology_replay)
+    workflow = context[0]
+    task = workflow.split("/")[-2]
+    before = durable(state, task)
+    assert before[0] == 76
+    with host(state, **{key: current}) as origin:
+        send = request(origin, signer)
+        assert send("GET", workflow)["workflow"]["state"] == BUILD + "ready-to-push"
+        for route, body, actor, raw in (ontology_replay, *replays):
+            assert send("POST", route, body, actor=actor, raw=True) == raw
+    after = durable(state, task)
+    assert after[0] == 77 and after[1:] == before[1:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-bin", type=Path, required=True)
@@ -233,6 +254,10 @@ def main():
                                 send("POST", resume_route, resume_body, actor=resume_actor, status=404)
                             assert durable(state, task) == before
                             result += f"; {len(replays)} identical signed replies, revoked replay refused after restart"
+                        if upgrade:
+                            preserve_automatic_receipts(host, key, predecessor.resolve(strict=True), current,
+                                                        root / "old-automatic-receipts", signer)
+                            result += "; five pre-upgrade automatic receipts identical"
                 except AssertionError as error:
                     print(f"{name}: FAIL {error!r}", flush=True)
                     failed.append(name)
