@@ -59,6 +59,7 @@ mod workflow_integration_preview;
 mod workflow_integration_target;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_lifecycle_admission;
+mod workflow_managed_activation;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
@@ -214,6 +215,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0083_workflow_held_successor_qualification.sql"),
     include_str!("../../../migrations/0084_workflow_staged_suggestion_selections.sql"),
     include_str!("../../../migrations/0085_workflow_working_task_approval.sql"),
+    include_str!("../../../migrations/0086_workflow_managed_activation.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1299,6 +1301,7 @@ fn dispatch_with_context(
         ["tasks", id, "reassign"] => operation.reassign_task(id),
         _ => unreachable!("route matched above"),
     }?;
+    operation.record_managed_workflow_enrollment()?;
     Ok(Reply {
         status: if created { 201 } else { 200 },
         body,

@@ -274,6 +274,7 @@ impl Operation<'_> {
             }
             self.pin_new_workflow(id, digest, issuer)?;
         } else {
+            self.require_qualified_managed_workflow(digest)?;
             let eligibility = self
                 .query(
                     "SELECT accepted_at, accepted_implicitly,

@@ -17,6 +17,7 @@ struct Activation {
     workflow: String,
     #[serde(deserialize_with = "required_digest")]
     digest: Option<String>,
+    qualification_report: Option<String>,
     expected_generation: u64,
     idempotency_key: String,
 }
@@ -53,6 +54,18 @@ impl Operation<'_> {
         )?;
         for row in &mut rows {
             let (version, unsupported) = if let Some(digest) = row["digest"].as_str() {
+                let workflow = row["workflow"].as_str().ok_or_else(Failure::internal)?;
+                let generation = row["generation"].as_i64().ok_or_else(Failure::internal)?;
+                if let Some(qualification) =
+                    self.active_workflow_qualification(workflow, generation)?
+                {
+                    let current = self.qualification_is_current(&qualification, digest)?;
+                    row["qualification"] = json!({
+                        "report_sha256": qualification["report_sha256"],
+                        "current": current,
+                    });
+                }
+                let digest = row["digest"].as_str().ok_or_else(Failure::internal)?;
                 let package = match self.stored_workflow_package(digest)? {
                     StoredWorkflowPackage::Executable(package) => package,
                     StoredWorkflowPackage::Archived(archive) => {
@@ -140,6 +153,10 @@ impl Operation<'_> {
         self.require_project_administrator()?;
         let input: Activation = self.parse()?;
         validate_id(&input.idempotency_key)?;
+        let managed = self.requires_managed_workflow_qualification()?;
+        if managed {
+            self.require_signed_workflow_administration()?;
+        }
         #[cfg(feature = "workflow-role-preview")]
         if input
             .digest
@@ -171,11 +188,13 @@ impl Operation<'_> {
                 .as_object_mut()
                 .ok_or_else(Failure::internal)?
                 .remove("request_digest");
+            self.add_qualification_receipt(&mut prior)?;
             return Ok(prior);
         }
 
         let expected = i64::try_from(input.expected_generation)
             .map_err(|_| Failure::bad_request("activation generation is out of range"))?;
+        let mut qualification = None;
         let entry = if let Some(digest) = &input.digest {
             if !valid_sha256(digest) {
                 return Err(Failure::bad_request("invalid workflow package digest"));
@@ -185,7 +204,15 @@ impl Operation<'_> {
             let package = if let Some(entry) = entry {
                 &entry.package
             } else {
-                admitted = self.admitted_workflow_package(digest)?;
+                #[cfg(feature = "workflow-role-preview")]
+                let staged = managed && self.qualified_staged_profile(digest)?.is_some();
+                #[cfg(not(feature = "workflow-role-preview"))]
+                let staged = false;
+                admitted = if staged {
+                    self.pinned_workflow_package(digest)?
+                } else {
+                    self.admitted_workflow_package(digest)?
+                };
                 &admitted
             };
             if package.id() != input.workflow {
@@ -193,8 +220,26 @@ impl Operation<'_> {
                     "workflow digest belongs to another workflow",
                 ));
             }
+            if managed {
+                let report = input.qualification_report.as_deref().ok_or_else(|| {
+                    Failure::new(409, "a current managed workflow qualification is required")
+                })?;
+                qualification = Some((
+                    self.verify_managed_workflow_report(package, report)?,
+                    report,
+                ));
+            } else if input.qualification_report.is_some() {
+                return Err(Failure::bad_request(
+                    "project does not use managed workflow qualification",
+                ));
+            }
             entry
         } else {
+            if input.qualification_report.is_some() {
+                return Err(Failure::bad_request(
+                    "deactivation does not take a qualification report",
+                ));
+            }
             if !known_workflow(&input.workflow)? {
                 return Err(Failure::bad_request("unknown workflow IRI"));
             }
@@ -215,7 +260,7 @@ impl Operation<'_> {
         if let Some(entry) = entry {
             self.store_builtin_workflow(entry)?;
         }
-        self.query(
+        let mut receipt = self.query(
             &format!(
                 "INSERT INTO workflow_activations
                  (workflow_id, generation, digest, actor, idempotency_key, request_digest, event_id, recorded_at)
@@ -231,6 +276,31 @@ impl Operation<'_> {
                 json!(self.req.event_id),
                 json!(self.now_micros),
             ],
-        )?.pop().ok_or_else(Failure::internal)
+        )?.pop().ok_or_else(Failure::internal)?;
+        if let Some((hash, report)) = qualification {
+            self.query(
+                "INSERT INTO workflow_activation_qualifications
+                 (workflow_id, generation, report_sha256, report) VALUES (?1, ?2, ?3, ?4)",
+                &[
+                    json!(input.workflow),
+                    json!(generation),
+                    json!(hash),
+                    json!(report),
+                ],
+            )?;
+            receipt["qualification_report_sha256"] = json!(hash);
+        }
+        Ok(receipt)
+    }
+
+    fn add_qualification_receipt(&self, receipt: &mut Value) -> Result<(), Failure> {
+        let workflow = receipt["workflow"].as_str().ok_or_else(Failure::internal)?;
+        let generation = receipt["generation"]
+            .as_i64()
+            .ok_or_else(Failure::internal)?;
+        if let Some(qualification) = self.active_workflow_qualification(workflow, generation)? {
+            receipt["qualification_report_sha256"] = qualification["report_sha256"].clone();
+        }
+        Ok(())
     }
 }
