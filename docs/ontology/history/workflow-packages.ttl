@@ -3940,7 +3940,9 @@ tx:history tx:includes tx:workflowStagedFollowUpApprovalProvenanceChange .
 
 tx:workflowStagedFollowUpApprovalProvenanceChange a tx:PullRequest ;
     tx:number 260 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:67e89b4fb6f59e6974c9fb697410d3271f8818bb ;
+    tx:mergedAt "2026-12-11T20:06:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/260> ;
     rdfs:label "Preserve signed provenance for staged follow-up approvals" ;
     rdfs:comment "Schema 78 records an immutable staged approval receipt with exact proposal, scope, review grant lineage, enrollment issuer and child revision. Insert the unaccepted child and receipt atomically with the approval outcome. Prevent legacy suggestion intake from consuming this approval. This change updates both ontology graphs and reconciles PR 259." ;
@@ -3951,10 +3953,10 @@ tx:workflowStagedFollowUpApprovalProvenanceChange a tx:PullRequest ;
         tx:workflowStagedSuggestionSuccessorFixture,
         tx:workflowSuggestionIntake ;
     tx:evidence commit:da68e920f29ebdf817f8d503cd1da4835bab5b5d,
-        commit:fb2f137716498a9113871978356576f35855fdb6,
+        commit:67e89b4fb6f59e6974c9fb697410d3271f8818bb,
         commit:984e8efe5643dd9c915abe43e7be9ba01a7f157b,
         <https://github.com/Epiphytic/tixology/pull/260/files>,
-        <https://github.com/Epiphytic/tixology/blob/984e8efe5643dd9c915abe43e7be9ba01a7f157b/migrations/0078_workflow_staged_follow_up_approvals.sql>,
+        <https://github.com/Epiphytic/tixology/blob/67e89b4fb6f59e6974c9fb697410d3271f8818bb/migrations/0078_workflow_staged_follow_up_approvals.sql>,
         <https://github.com/Epiphytic/tixology/blob/984e8efe5643dd9c915abe43e7be9ba01a7f157b/qa/workflow_staged_follow_up_approval.py> ;
     tx:follows tx:workflowStagedSuggestionSuccessorFixtureChange,
         tx:workflowSuggestionPoolReplayQualificationChange ;
@@ -3974,3 +3976,42 @@ tx:bindStagedFollowUpReceiptToSignedProposalApproval a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0078_workflow_staged_follow_up_approvals.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_follow_up_approval.py> ;
     tx:recordedIn tx:workflowStagedFollowUpApprovalProvenanceChange .
+
+tx:history tx:includes tx:workflowStagedExplicitTechnicalHoldChange .
+
+tx:workflowStagedExplicitTechnicalHoldChange a tx:PullRequest ;
+    tx:number 261 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/261> ;
+    rdfs:label "Add explicit staged technical-review holds" ;
+    rdfs:comment "Schema 79 enables explicit technical-review hold routes on the qualified ungated working profile. Require the exact prior ontology approval and preserve independent control, stage-specific checkpoint retention and key separation. The change adds five ledger shapes, updates both ontology graphs and reconciles PR 260." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowStagedExplicitTechnicalHold,
+        tx:workflowStagedWorkingRolesPreview,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:evidence commit:67e89b4fb6f59e6974c9fb697410d3271f8818bb,
+        commit:283725b451ad124c6d74136f2da9d5d373b940da,
+        commit:0e071a983a28f8896fdf6c6e84bdac52a4cbbb94,
+        commit:7c056ee4e770fddaf7c1b3cb573bb2c7924e045f,
+        <https://github.com/Epiphytic/tixology/pull/261/files>,
+        <https://github.com/Epiphytic/tixology/blob/283725b451ad124c6d74136f2da9d5d373b940da/migrations/0079_workflow_staged_technical_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0e071a983a28f8896fdf6c6e84bdac52a4cbbb94/qa/workflow_review_holds.py> ;
+    tx:follows tx:workflowStagedExplicitOntologyHoldChange,
+        tx:workflowStagedTechnicalHoldResumeChange ;
+    tx:verification "The fresh signed matrix passed 16 cases across SQLite and local workerd, with acknowledgement, expiry, force and repeated checkpoint for each review stage. Both hosts rejected attempts to cross the automatic and explicit recovery paths. Restart recovered identical signed receipts and revoked review authority prevented replay. The fresh run transcript has SHA-256 5abde31136a6d2e3fee35a54c7091185fbea821804f4b962455c2cafc952aad3.",
+        "Persisted schema 77 and 78 projects upgraded to schema 79 on both hosts and preserved an open ontology review hold and the byte-identical automatic expiry and ontology resume receipts. On the older hosts both signed explicit technical hold requests returned HTTP 404 without writing workflow rows. The final upgrade transcript has SHA-256 cf4b89d20a6ac719f156671e18457a3194c53ead21c1b8eec76264f7ae2fc867. The final older-host refusal transcript has SHA-256 5e038a5bf1d6fad4c95ff893383a7c7aaf43faf73dadabd5cbad63a3316c48e6.",
+        "The cold inventory passed four tests and the SQL suites passed 73 tests. The cold inventory transcript has SHA-256 6a047082cdf55ef409a7f9c587e9a392502828773d22eae35aabd801a2f18ebd." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0e071a983a28f8896fdf6c6e84bdac52a4cbbb94/qa/workflow_review_holds.py> ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:bindExplicitTechnicalHoldToPriorOntologyApproval a tx:Decision ;
+    rdfs:label "Carry the prior ontology approval through technical hold and resume" ;
+    rdfs:comment "Store stage-specific hold witnesses and bind the exact preceding ontology approval to each technical request, settlement and resume. Use the current approval for new transitions and the original witness for authorized replay. Treat automatic expiry separately from explicit hold settlement and fence claims from reusing hold-resume keys." ;
+    tx:affects tx:migrations,
+        tx:workflowStagedExplicitTechnicalHold ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/review_hold/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0079_workflow_staged_technical_review_hold.sql>,
+        <https://github.com/Epiphytic/tixology/blob/0e071a983a28f8896fdf6c6e84bdac52a4cbbb94/qa/workflow_review_holds.py> ;
+    tx:recordedIn tx:workflowStagedExplicitTechnicalHoldChange .
