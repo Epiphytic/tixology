@@ -166,8 +166,9 @@ tx:workflowLeanApprovalQualification a tx:Capability ;
     rdfs:comment "The offline workflow-lean qualify command validates executable workflow Turtle, generates the Lean package model and compiles four package-specific theorems with the pinned compiler. It checks the theorem axiom reports and runs an independent kernel replay using the bundled leanchecker. A compiler, proof or replay failure prevents output publication.",
         "The proof examines all modeled transition edges, including conditional and automatic edges. Every route to ready-to-push carries an independently recorded approval. To use that approval for modeled integration, the record must match the current task, workflow digest, artifact, revision, work epoch and integration head. The active request binds its event and the technical review event. The approver must differ from the requester, issuer, builder and both reviewers, and the host must attest authority at decision time. Rework resets the decision where the graph requires it. A changed head can make a carried decision stale, and the current-work check refuses its use.",
         "The qualification receipt binds the package manifest, generated Lean, both model sources, proof, harness, compiler and checker binaries, and installed Lean library tree through SHA-256. The command rechecks the toolchain around proof execution and rejects library links that escape the pinned tree. The verified release archive supplies trusted compiler and library bytes. Equivalent graphs produce identical files with the same toolchain and inputs. The local verify-qualification command recomputes and compares the files and reruns proof and kernel replay. A missing, altered or stale result fails verification.",
-        "The model consumes authenticated identities, authority, current state and artifact information supplied by the host. Signed SQLite and workerd fixtures cover the existing host authorization and storage behavior. The enabled host path requires its own signed verification. Qualification provides local evidence for package install and update preparation. Managed admission and activation retain their separate authority checks." ;
-    rdfs:seeAlso tx:workflowLeanApprovalQualificationChange,
+        "The model consumes authenticated identities, authority, current state and artifact information supplied by the host. Signed SQLite and workerd fixtures cover the existing host authorization and storage behavior. The enabled host path requires its own signed verification. Qualification provides local evidence for package install and update preparation. The local proof also verifies the 51-transition approval-enabled held-head successor. Managed admission and activation require separate host authority checks." ;
+    rdfs:seeAlso tx:workflowHeldHeadSuccessorQualification,
+        tx:workflowLeanApprovalQualificationChange,
         tx:workflowLeanSelectorModel,
         tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowLifecycleSignedApprovalSplitFixtureChange ;
@@ -179,6 +180,19 @@ tx:workflowLeanApprovalQualification a tx:Capability ;
     tx:partOf tx:workflowPluginQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/ApprovalCases.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> .
+
+tx:workflowHeldHeadSuccessorQualification a tx:Capability ;
+    rdfs:label "Check the exact local proof and cold coverage for the held-head successor" ;
+    rdfs:comment "The 0.6.0-approval-enabled-preview held-head successor has 51 declared transitions. The package-derived Lean kernel check verifies that modeled ready-to-push paths carry a recorded approval and that applicable integration requires a current independent decision. The local workflow-lean qualify and verify-qualification commands produce and verify a digest-bound manifest and matching receipt for the exact successor.",
+        "The cold inventory derives a separate 51-transition comparison from the original 49-transition enabled inventory and the two new held invalidation declarations. The original disabled inventory has 50 transitions. The schema 79 ledger has no matching held invalidation rows. The existing integration invalidation route requires integrating state and an active lease. The successor lacks runtime registration, admission and activation.",
+        "The mutation check adds a requirement for a current integration authorization to a held invalidation declaration and confirms that the selector comparison rejects the changed contract. Host authorization, provider observation and signed storage execution require independent verification." ;
+    rdfs:seeAlso tx:workflowHeldHeadSuccessorFixture,
+        tx:workflowHeldHeadSuccessorQualificationChange,
+        tx:workflowW2aColdTransitionCoverage ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/workflow-held-successor-coverage.json> ;
+    tx:partOf tx:workflowLeanApprovalQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3755e08b13da0c646ccc8b5bf21b631f68a21d5a/crates/workflow-lean/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d17774c375d7e430bc84f9fae0b936f0e294f8be/qa/tests/workflow_transition_coverage.rs> .
 
 tx:phasedCoordinatorGuidance a tx:Capability ;
     rdfs:label "Operating guidance for phased coordination" ;
