@@ -15,6 +15,7 @@ mod builder_hold;
 mod closeout;
 mod expiry;
 mod integration;
+mod integration_hold;
 mod invalidation;
 pub(crate) use invalidation::MAINTAINER as STAGED_INVALIDATING_ROLE;
 mod integrator_recovery;
@@ -298,7 +299,9 @@ impl Operation<'_> {
             "expire-working-role"
         } else if event.name == invalidation::NAME {
             "integration-head-changed"
-        } else if let Some(hold) = review_hold::selector_event(event.name) {
+        } else if let Some(hold) = integration_hold::selector_event(event.name)
+            .or_else(|| review_hold::selector_event(event.name))
+        {
             hold
         } else if matches!(
             event.name,

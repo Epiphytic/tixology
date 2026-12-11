@@ -496,7 +496,7 @@ impl Operation<'_> {
         self.record_working(&binding, &event, true)
     }
 
-    fn working_live_integrator_lease(
+    pub(super) fn working_live_integrator_lease(
         &self,
         task: &str,
         grant: &str,

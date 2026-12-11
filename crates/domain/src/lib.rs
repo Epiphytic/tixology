@@ -210,6 +210,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0079_workflow_staged_technical_review_hold.sql"),
     include_str!("../../../migrations/0080_workflow_working_profile_intakes.sql"),
     include_str!("../../../migrations/0081_workflow_working_profile_guards.sql"),
+    include_str!("../../../migrations/0082_workflow_staged_integration_hold.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -583,11 +584,34 @@ fn dispatch_with_context(
                 "tasks",
                 _,
                 "workflow",
+                "working-integration-hold",
+                "request" | "ack" | "expire" | "force" | "observation" | "resume" | "invalidate",
+            ]
+            | [
+                "tasks",
+                _,
+                "workflow",
                 "attempts",
                 _,
                 "events" | "reviews" | "enroll" | "start" | "dispatch",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "working-integration-hold",
+                "observation",
+                grant,
+            ],
+        ) => {
+            return operation
+                .read_explicit_integration_hold_observation_scope(id, grant)
+                .map(|body| Reply { status: 200, body });
+        }
         #[cfg(feature = "workflow-role-preview")]
         (
             "GET",
@@ -1090,6 +1114,22 @@ fn dispatch_with_context(
             stage @ ("ontology" | "technical"),
             action @ ("request" | "ack" | "expire" | "force" | "resume"),
         ] => operation.apply_working_review_hold(id, stage, action),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "working-integration-hold",
+            "observation",
+        ] => operation.observe_explicit_working_integration_hold(id),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "working-integration-hold",
+            action @ ("request" | "ack" | "expire" | "force" | "resume" | "invalidate"),
+        ] => operation.apply_working_integration_hold(id, action),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "events"] => {
             operation.submit_preview_artifact(id, attempt)

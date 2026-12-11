@@ -22,15 +22,15 @@ const FRESH_FOR: i64 = 300 * MICROS_PER_SECOND;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Scope {
-    workflow_digest: String,
-    expected_revision: i64,
-    expected_sequence: u64,
-    hold_event_id: String,
-    lease_event_id: String,
-    lease_generation: i64,
-    authorization_event_id: String,
-    approval_digest: String,
+pub(super) struct Scope {
+    pub(super) workflow_digest: String,
+    pub(super) expected_revision: i64,
+    pub(super) expected_sequence: u64,
+    pub(super) hold_event_id: String,
+    pub(super) lease_event_id: String,
+    pub(super) lease_generation: i64,
+    pub(super) authorization_event_id: String,
+    pub(super) approval_digest: String,
 }
 
 impl Scope {
@@ -46,7 +46,7 @@ impl Scope {
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum ProviderObservation {
+pub(super) enum ProviderObservation {
     Open {
         pull_request: OpenPullObservation,
     },
@@ -174,25 +174,21 @@ impl Operation<'_> {
             return Ok(());
         }
         let recovery = self.query(
-            "SELECT controller.actor, controller.grant_id FROM workflow_working_integrator_resumes resume
-             JOIN workflow_working_integrator_observations observation ON observation.event_id = resume.observation_event_id
-             JOIN workflow_working_role_events controller ON controller.task_id = resume.task_id AND controller.event_id = resume.event_id
-             WHERE resume.task_id = ?1 AND observation.authorization_event_id = ?2",
+            "SELECT DISTINCT actor, grant_id FROM workflow_working_integrator_recovery_exclusions
+             WHERE task_id = ?1 AND authorization_event_id = ?2",
             &[json!(node.id), approval["event_id"].clone()],
         )?;
         if recovery.is_empty() {
             return Ok(());
         }
         let lineage = self.claim_lineage(grant)?;
-        for prior in recovery.into_iter().chain(self.query(
-            "SELECT DISTINCT lease.holder AS actor, lease.grant_id
-             FROM workflow_working_role_leases lease
-             JOIN workflow_working_role_events claim ON claim.task_id = lease.task_id AND claim.event_id = lease.event_id
-             WHERE lease.task_id = ?1 AND lease.role = ?2 AND claim.artifact_event_id = ?3",
-            &[json!(node.id), json!(ROLE), approval["artifact_event_id"].clone()],
-        )?) {
-            independent_of(&self.req.principal, &lineage, text(&prior, "actor")?,
-                           Some(self.claim_lineage(text(&prior, "grant_id")?)?))?;
+        for prior in recovery {
+            independent_of(
+                &self.req.principal,
+                &lineage,
+                text(&prior, "actor")?,
+                Some(self.claim_lineage(text(&prior, "grant_id")?)?),
+            )?;
         }
         Ok(())
     }
@@ -204,15 +200,23 @@ impl Operation<'_> {
         if !self.working_integrator_recovery_schema()? {
             return Ok(None);
         }
-        self.query(
-            "SELECT evidence FROM workflow_working_integrator_observations
+        let legacy = self
+            .query(
+                "SELECT evidence FROM workflow_working_integrator_observations
              WHERE authorization_event_id = ?1 AND json_extract(evidence, '$.kind') = 'merged'
              ORDER BY recorded_at, event_id LIMIT 1",
+                &[approval["event_id"].clone()],
+            )?
+            .pop()
+            .map(|row| Ok(decode(&row, "evidence")?["proof"].clone()))
+            .transpose()?;
+        if legacy.is_some() || !self.explicit_integration_hold_schema()? {
+            return Ok(legacy);
+        }
+        self.query(
+            "SELECT proof FROM workflow_working_explicit_pinned_merges WHERE authorization_event_id = ?1 LIMIT 1",
             &[approval["event_id"].clone()],
-        )?
-        .pop()
-        .map(|row| Ok(decode(&row, "evidence")?["proof"].clone()))
-        .transpose()
+        )?.pop().map(|row| decode(&row, "proof")).transpose()
     }
 
     pub(crate) fn observe_working_integrator_expiry(&self, id: &str) -> Result<Value, Failure> {

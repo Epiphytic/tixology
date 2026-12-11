@@ -24,7 +24,7 @@ from run import native, worker
 from workflow_hold_preview import DELEGATOR
 from workflow_rework_profile import signed
 from workflow_staged_changed_head import observation as changed_head
-from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request
+from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request, without_reply
 from workflow_staged_integrator_recovery import (
     BUILD, CLOSER, CONTROLLER, HELD, PROJECT, hold_designation, prepare_hold, snapshot,
 )
@@ -66,7 +66,9 @@ def durable_digest(state, task):
         rows = []
         for (name,) in tables:
             quoted = '"' + name.replace('"', '""') + '"'
-            rows.append((name, sorted(map(repr, db.execute(f"SELECT * FROM {quoted} WHERE task_id = ?", (task,))))))
+            entries = sorted(map(repr, db.execute(f"SELECT * FROM {quoted} WHERE task_id = ?", (task,))))
+            if entries:
+                rows.append((name, entries))
     return sha256(repr(rows).encode()).hexdigest()
 
 
@@ -87,12 +89,12 @@ def active_integration(send, state, *, lease_seconds=60, package=None):
     return task, workflow, integration, body
 
 
-def predecessor_request(host, options, state, signer, *, expect_red):
+def predecessor_request(host, options, state, signer, *, expect_red, schema):
     failure = None
     with host(state, **options) as origin:
         send = request(origin, signer)
         task, workflow, integration, body = active_integration(send, state)
-        check_schema(state, 78)
+        check_schema(state, schema)
         assert body["workflow_digest"] == DIGEST
         before = send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True)
         view = json.loads(before)
@@ -110,7 +112,7 @@ def predecessor_request(host, options, state, signer, *, expect_red):
                 assert (method, failed_route, expected, actual) == ("POST", route, 200, 404)
                 failure = error
             else:
-                raise AssertionError("schema 78 unexpectedly accepted the signed integration hold")
+                raise AssertionError(f"schema {schema} unexpectedly accepted the signed integration hold")
         else:
             reply = send("POST", route, body, actor=CONTROLLER_ACTOR, status=404)
         assert reply == {"error": "route not found"}, reply
@@ -118,7 +120,7 @@ def predecessor_request(host, options, state, signer, *, expect_red):
         assert snapshot(state, task) == durable
         assert durable_digest(state, task) == before_digest, "refusal changed scoped workflow rows"
         print(json.dumps({
-            "host": host.__name__, "schema": 78, "route": route, "actor": CONTROLLER_ACTOR,
+            "host": host.__name__, "schema": schema, "route": route, "actor": CONTROLLER_ACTOR,
             "request": body, "expected_status": 200 if expect_red else 404, "actual_status": 404,
             "response": reply, "state": ACTIVE, "workflow_rows_sha256": before_digest,
             "role_events": len(durable[1]), "leases": len(durable[2]), "notifications": len(durable[3]),
@@ -150,8 +152,8 @@ def provider_request(integration, scope, *, kind, grant=None):
     }
 
 
-def legacy_receipts(host, options, state, signer, *, kind):
-    with host(state, **options) as origin:
+def legacy_receipts(host, options, state, signer, *, kind, schema, predecessor):
+    with host(state, **(predecessor or options)) as origin:
         send = request(origin, signer)
         task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False)
         scope = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
@@ -186,6 +188,8 @@ def legacy_receipts(host, options, state, signer, *, kind):
         after_digest = durable_digest(state, task)
     with host(state, **options) as origin:
         send = request(origin, signer)
+        assert send("GET", workflow)["workflow"]["state"] == BUILD + "ready-to-push"
+        check_schema(state, schema)
         assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
         for route, body, actor, raw in replays:
             assert send("POST", route, body, actor=actor, raw=True) == raw
@@ -207,15 +211,21 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
         base = workflow + "/working-integration-hold"
         replays = []
 
-        def record(action, payload, actor):
+        def record(action, payload, actor, *, lose_reply=False):
             route = base + "/" + action
+            signed_event = None
+            if lose_reply:
+                signed_event = without_reply(origin, signer, route, payload, actor=actor, confirm_delivery=True)
             raw = send("POST", route, payload, actor=actor, raw=True)
             replays.append((route, payload, actor, raw))
-            return json.loads(raw)["event_id"]
+            event = json.loads(raw)["event_id"]
+            if signed_event:
+                assert event == signed_event
+            return event
 
-        def transition(action, payload, actor, destination):
+        def transition(action, payload, actor, destination, *, lose_reply=False):
             prior = snapshot(state, task)
-            event = record(action, payload, actor)
+            event = record(action, payload, actor, lose_reply=lose_reply)
             pins, roles, _, notifications, *_ = snapshot(state, task)
             assert pins == [(destination,)]
             assert send("GET", workflow)["workflow"]["state"] == destination
@@ -227,8 +237,7 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
 
         proof = integration["merge"]["proof"]
         proof["reported_merged_at"] = integration["approval_at"] // 1_000_000 + 1
-        if kind == "merged":
-            sleep(max(0, proof["reported_merged_at"] - time() + 0.02))
+        sleep(max(0, proof["reported_merged_at"] - time() + 0.02))
         hold_event = transition("request", body, CONTROLLER_ACTOR, PENDING)
         send("POST", base + "/request", {**body, "reason": "Different hold body"},
              actor=CONTROLLER_ACTOR, status=409)
@@ -254,6 +263,11 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
                 send("POST", base + "/force", force, actor=CONTROLLER_ACTOR, status=409)
             resolved = HELD
             resolution = transition(outcome, force if outcome == "force" else pending, CONTROLLER_ACTOR, resolved)
+        if outcome == "ack":
+            send("POST", base + "/force", {**force, "idempotency_key": "competing-force"},
+                 actor=CONTROLLER_ACTOR, status=409)
+        else:
+            send("POST", base + "/ack", {**ack, "idempotency_key": "competing-ack"}, actor=8, status=409)
 
         scope = {key: body[key] for key in WORKFLOW_SCOPE}
         scope.update(expected_sequence=pending["expected_sequence"] + 1, hold_event_id=hold_event)
@@ -267,7 +281,19 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
         observed = provider_request(integration, scope, kind=kind,
                                     grant=DISQUALIFICATION_GRANT if kind == "changed" else None)
         observed["resolution_event_id"] = resolution
+        offer = send("GET", base + "/observation/" + observed["grant_id"], actor=observer)
+        assert offer["scope"] == scope and offer["resolution_event_id"] == resolution
+        assert offer["route"] == (base + "/observation").removeprefix(PROJECT)
         before = snapshot(state, task)
+        before_digest = durable_digest(state, task)
+        for invalid in (
+            {"resolution_event_id": "0" * 64},
+            {"scope": {**scope, "lease_event_id": "0" * 64}},
+            {"observed_at": 1},
+            {"observed_at": time_ns() // 1000 + 60_000_000},
+        ):
+            send("POST", base + "/observation", {**observed, **invalid}, actor=observer, status=409)
+        assert durable_digest(state, task) == before_digest
         observation_event = record("observation", observed, observer)
         assert snapshot(state, task) == before
         held_digest = durable_digest(state, task)
@@ -287,11 +313,13 @@ def explicit_case(host, options, state, signer, package, *, outcome, kind):
             send("POST", base + "/resume", resume, actor=CONTROLLER_ACTOR, status=409)
             assert snapshot(state, task) == before
             invalidation = {**resolve, "grant_id": DISQUALIFICATION_GRANT, "idempotency_key": "invalidate-held-head"}
-            transition("invalidate", invalidation, observer, REWORK)
+            transition("invalidate", invalidation, observer, REWORK, lose_reply=True)
             signed(origin, signer, "POST", claim_route, {**claim, "expected_sequence": scope["expected_sequence"] + 1},
                    actor=9, expect=(403, 409))
         else:
-            transition("resume", resume, CONTROLLER_ACTOR, READY)
+            send("POST", base + "/resume", {**resume, "observation_event_id": "0" * 64},
+                 actor=CONTROLLER_ACTOR, status=409)
+            transition("resume", resume, CONTROLLER_ACTOR, READY, lose_reply=True)
         final = snapshot(state, task)
         durable = durable_digest(state, task)
     with host(state, **options) as origin:
@@ -326,12 +354,19 @@ def main():
     parser.add_argument("--native-bin", type=Path, required=True)
     parser.add_argument("--worker-config", type=worker_config, required=True)
     parser.add_argument("--signer", type=Path, required=True)
+    parser.add_argument("--schema", type=int, default=78, help="expected schema of the selected cold hosts")
+    parser.add_argument("--predecessor-native-bin", type=Path, help="legacy receipt source for an actual upgrade")
+    parser.add_argument("--predecessor-worker-config", type=worker_config)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-red", action="store_true", help="expect HTTP 200 on the schema 78 predecessor")
     mode.add_argument("--successor-package", type=Path,
                       help="run the opt-in matrix on an admitted ungated predetermined successor")
     parser.add_argument("--successor-digest", help="canonical workflow digest of the supplied successor")
     args = parser.parse_args()
+    if bool(args.predecessor_native_bin) != bool(args.predecessor_worker_config):
+        parser.error("supply both legacy receipt source hosts")
+    if args.predecessor_native_bin and (args.successor_package or args.expect_red):
+        parser.error("legacy receipt upgrade checks use cold mode")
     if bool(args.successor_package) != bool(args.successor_digest):
         parser.error("supply both the successor package and its canonical digest")
     package = None
@@ -357,6 +392,10 @@ def main():
                                WRANGLER_LOG_PATH=str(root / "wrangler.log"))
             options = ({"executable": executable} if host is native
                        else {"config": isolated_config(args.worker_config, root / "config")})
+            predecessor = None
+            if args.predecessor_native_bin:
+                predecessor = ({"executable": args.predecessor_native_bin.resolve(strict=True)} if host is native
+                               else {"config": isolated_config(args.predecessor_worker_config, root / "prior-config")})
             with patch.dict(os.environ, environment, clear=True):
                 try:
                     if package:
@@ -365,10 +404,12 @@ def main():
                             explicit_case(host, options, root / f"{outcome}-{kind}", signer, package,
                                           outcome=outcome, kind=kind)
                     else:
-                        predecessor_request(host, options, root / "project", signer, expect_red=args.expect_red)
+                        predecessor_request(host, options, root / "project", signer,
+                                            expect_red=args.expect_red, schema=args.schema)
                         if not args.expect_red:
                             for kind in ("open", "merged"):
-                                legacy_receipts(host, options, root / kind, signer, kind=kind)
+                                legacy_receipts(host, options, root / kind, signer, kind=kind,
+                                                schema=args.schema, predecessor=predecessor)
                 except AssertionError as error:
                     print(f"{host.__name__}: FAIL {error!r}", flush=True)
                     print_exc()
