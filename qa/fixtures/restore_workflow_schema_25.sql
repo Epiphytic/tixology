@@ -103,6 +103,7 @@ DROP TABLE IF EXISTS workflow_working_role_renewals;
 DROP TABLE IF EXISTS workflow_working_role_events;
 DROP TABLE IF EXISTS workflow_working_artifacts;
 DROP TABLE IF EXISTS workflow_working_role_leases;
+DROP TABLE IF EXISTS workflow_working_profiles;
 -- Remove RDF neighborhood sidecars before restoring their RDF index.
 DROP TABLE IF EXISTS rdf_neighborhood_cursors;
 DROP TABLE IF EXISTS rdf_neighborhood_sessions;

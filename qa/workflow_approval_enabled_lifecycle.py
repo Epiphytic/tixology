@@ -6,7 +6,7 @@ config must omit its build command and use a prebuilt local shim. Use the
 disposable fixture signer.
 
 The default invocation requires both profile paths to succeed. The opt-in
---expect-unqualified invocation verifies both exact refusals on schema 74.
+--expect-unqualified invocation verifies both exact refusals on the selected schema.
 Admission fails before lease, storage fence and review adapter behavior can
 be observed for the enabled profile.
 """
@@ -51,7 +51,7 @@ def readonly_project(state):
     return closing(sqlite3.connect(f"{project_db(state).as_uri()}?mode=ro", uri=True))
 
 
-def exact_unqualified_refusals(send, state):
+def exact_unqualified_refusals(send, state, *, expected_schema=74):
     retain_previous_pin(send)
     candidate(send, TASK)
 
@@ -78,14 +78,14 @@ def exact_unqualified_refusals(send, state):
     assert project_snapshot(state) == rows
 
     with readonly_project(state) as db:
-        assert schema_version(db) == 74
+        assert schema_version(db) == expected_schema
         for table in ("workflow_packages", "workflow_package_admissions", "workflow_lifecycle_staged_admissions"):
             assert db.execute(f"SELECT 1 FROM {table} WHERE digest = ?", (DIGEST,)).fetchone() is None, table
         for table in ("task_workflow_pins", "workflow_transition_receipts", "workflow_working_role_events"):
             assert db.execute(
                 f"SELECT 1 FROM {table} WHERE task_id = ? OR digest = ?", (TASK, DIGEST),
             ).fetchone() is None, table
-    return f"schema 74 signed stage 400 ({ADMISSION_ERROR}), accept 400 ({UNKNOWN_DIGEST}), receipt 404; rows unchanged"
+    return f"schema {expected_schema} signed stage 400 ({ADMISSION_ERROR}), accept 400 ({UNKNOWN_DIGEST}), receipt 404; rows unchanged"
 
 
 def active_technical_review(send, package):
@@ -177,7 +177,9 @@ def main():
     for name in ("native-bin", "worker-config", "signer"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expect-unqualified", action="store_true",
-                        help="verify exact stage and accept refusals on the schema 74 baseline")
+                        help="verify exact stage and accept refusals on the selected schema")
+    parser.add_argument("--schema", type=int, choices=(74, 75), default=74,
+                        help="expected schema for the unqualified probes")
     args = parser.parse_args()
     signer = args.signer.resolve(strict=True)
     config = args.worker_config.resolve(strict=True)
@@ -190,7 +192,10 @@ def main():
         ("workerd", worker, {"config": config}),
     )
     if args.expect_unqualified:
-        cases = (("unqualified", exact_unqualified_refusals),)
+        def unqualified(send, state):
+            return exact_unqualified_refusals(send, state, expected_schema=args.schema)
+
+        cases = (("unqualified", unqualified),)
     else:
         cases = (("disabled-control", disabled_control), ("enabled-positive", enabled_technical_approval))
     failures = []

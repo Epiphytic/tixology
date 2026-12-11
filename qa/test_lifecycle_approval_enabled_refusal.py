@@ -10,7 +10,7 @@ from time import monotonic
 import unittest
 from unittest.mock import patch
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 import run
 from test_lifecycle_admission_rollback import project_snapshot
 from test_lifecycle_staged_admission import (
@@ -162,7 +162,7 @@ class LifecycleApprovalEnabledRefusal(unittest.TestCase):
         path = project_db(state)
         with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
             schema = schema_version(db)
-            self.assertEqual(schema, 74)
+            self.assertEqual(schema, latest_schema_version())
             for table in (
                 "workflow_packages", "workflow_package_admissions",
                 "workflow_lifecycle_staged_admissions", "workflow_activations", "task_workflow_pins",
