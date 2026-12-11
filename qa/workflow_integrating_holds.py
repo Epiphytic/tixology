@@ -1,0 +1,381 @@
+"""Exercise signed explicit integration holds with disposable local hosts.
+
+Set PYTHONPATH to crates/native/scripts. Supply prebuilt qualification hosts
+and the fixture signer. Use --expect-red on the schema 78 predecessor. The
+successor matrix is opt-in and uses local pull request evidence fixtures.
+"""
+
+import argparse
+from contextlib import closing
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from tempfile import TemporaryDirectory
+from time import sleep, time, time_ns
+import tomllib
+from traceback import print_exc
+from unittest.mock import patch
+
+from rdf_revision_index import project_db
+from run import native, worker
+from workflow_hold_preview import DELEGATOR
+from workflow_rework_profile import signed
+from workflow_staged_changed_head import observation as changed_head
+from workflow_staged_integration import approve_and_claim, check_schema, designate, prepare, request
+from workflow_staged_integrator_recovery import (
+    BUILD, CLOSER, CONTROLLER, HELD, PROJECT, hold_designation, prepare_hold, snapshot,
+)
+from workflow_staged_working_roles import DIGEST, WORKING_ROLE_PACKAGE, WorkingRolePackage
+from workflow_technical_hold_resume import worker_config
+
+ACTIVE = BUILD + "integrating"
+PENDING = BUILD + "integrating-hold-requested"
+READY = BUILD + "ready-to-push"
+REWORK = BUILD + "rework-enrollment"
+CONTROLLER_GRANT = "explicit-integration-hold-controller"
+CONTROLLER_ACTOR = 11
+SUCCESSOR_GRANT = "post-hold-integrator"
+DISQUALIFICATION_GRANT = "independent-disqualification-maintainer"
+WORKFLOW_SCOPE = ("workflow_digest", "expected_revision", "expected_sequence", "lease_event_id",
+                  "lease_generation", "authorization_event_id", "approval_digest")
+
+
+def isolated_config(config, directory):
+    directory.mkdir()
+    main = Path(tomllib.loads(config.read_text())["main"])
+    if main.is_absolute() or len(main.parts) < 2 or ".." in main.parts:
+        raise ValueError("Workerd shim must be in a relative build directory")
+    (directory / main.parts[0]).symlink_to(config.parent / main.parts[0], target_is_directory=True)
+    result = directory / "wrangler.toml"
+    result.write_bytes(config.read_bytes())
+    return result
+
+
+def durable_digest(state, task):
+    path = project_db(state).resolve().as_uri()
+    with closing(sqlite3.connect(path + "?mode=ro", uri=True)) as db:
+        tables = db.execute("""
+            SELECT name FROM sqlite_schema
+            WHERE type = 'table' AND (name GLOB 'workflow_*' OR name = 'task_workflow_pins')
+              AND EXISTS (SELECT 1 FROM pragma_table_info(sqlite_schema.name) WHERE name = 'task_id')
+            ORDER BY name
+        """).fetchall()
+        rows = []
+        for (name,) in tables:
+            quoted = '"' + name.replace('"', '""') + '"'
+            rows.append((name, sorted(map(repr, db.execute(f"SELECT * FROM {quoted} WHERE task_id = ?", (task,))))))
+    return sha256(repr(rows).encode()).hexdigest()
+
+
+def active_integration(send, state, *, lease_seconds=60, package=None):
+    case = prepare(send, package=package)
+    task, workflow, *_ = case
+    hold_designation(send, task, CONTROLLER_GRANT, CONTROLLER)
+    if package:
+        designate(send, task, "integrator", DELEGATOR, SUCCESSOR_GRANT)
+        designate(send, task, "maintainer", CLOSER, DISQUALIFICATION_GRANT)
+    integration = approve_and_claim(send, case, state, lease_seconds=lease_seconds)
+    claim = json.loads(integration["claim"][-1])
+    assert claim["state"] == ACTIVE and claim["expires_at"] > time_ns() // 1000
+    body = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
+    body.update({field: integration["approval"][1][field] for field in ("artifact_event_id", "technical_event_id")})
+    body.update(expected_state=ACTIVE, grant_id=CONTROLLER_GRANT, reason="Pause integration",
+                idempotency_key="request-explicit-integration-hold")
+    return task, workflow, integration, body
+
+
+def predecessor_request(host, options, state, signer, *, expect_red):
+    failure = None
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        task, workflow, integration, body = active_integration(send, state)
+        check_schema(state, 78)
+        assert body["workflow_digest"] == DIGEST
+        before = send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True)
+        view = json.loads(before)
+        assert view["workflow"]["state"] == ACTIVE
+        hint, = [row for row in view["steps"] if row["transition"] == BUILD + "integrating-hold-request-transition"]
+        assert hint["unavailable"] == "missing_adapter" and "route" not in hint, hint
+        durable = snapshot(state, task)
+        before_digest = durable_digest(state, task)
+        route = workflow + "/working-integration-hold/request"
+        if expect_red:
+            try:
+                send("POST", route, body, actor=CONTROLLER_ACTOR)
+            except AssertionError as error:
+                method, failed_route, expected, actual, reply = error.args[0]
+                assert (method, failed_route, expected, actual) == ("POST", route, 200, 404)
+                failure = error
+            else:
+                raise AssertionError("schema 78 unexpectedly accepted the signed integration hold")
+        else:
+            reply = send("POST", route, body, actor=CONTROLLER_ACTOR, status=404)
+        assert reply == {"error": "route not found"}, reply
+        assert send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True) == before
+        assert snapshot(state, task) == durable
+        assert durable_digest(state, task) == before_digest, "refusal changed scoped workflow rows"
+        print(json.dumps({
+            "host": host.__name__, "schema": 78, "route": route, "actor": CONTROLLER_ACTOR,
+            "request": body, "expected_status": 200 if expect_red else 404, "actual_status": 404,
+            "response": reply, "state": ACTIVE, "workflow_rows_sha256": before_digest,
+            "role_events": len(durable[1]), "leases": len(durable[2]), "notifications": len(durable[3]),
+        }), flush=True)
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        assert send("GET", workflow, actor=CONTROLLER_ACTOR, raw=True) == before
+        for endpoint, payload, actor, raw in (integration["approval"], integration["claim"]):
+            assert send("POST", endpoint, payload, actor=actor, raw=True) == raw
+        assert snapshot(state, task) == durable
+        assert durable_digest(state, task) == before_digest, "restart or replay changed scoped workflow rows"
+    print(f"{host.__name__}: state and existing approval and claim bytes identical after restart", flush=True)
+    if failure:
+        raise failure
+
+
+def provider_request(integration, scope, *, kind, grant=None):
+    if kind == "merged":
+        observed = {"kind": "merged", "draft": False, "proof": integration["merge"]["proof"]}
+    else:
+        pull = changed_head(integration)["pull_request"]
+        if kind == "open":
+            pull["head"] = json.loads(integration["approval"][-1])["pull_request"]["head"]
+        observed = {"kind": "open", "pull_request": pull}
+    return {
+        "scope": scope, "grant_id": grant or integration["maintainer"],
+        "idempotency_key": "observe-integration-hold", "observed_at": time_ns() // 1000,
+        "observation": observed,
+    }
+
+
+def legacy_receipts(host, options, state, signer, *, kind):
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        task, workflow, integration, expiry, hold = prepare_hold(send, state, repeated=False)
+        scope = {field: integration["merge"][field] for field in WORKFLOW_SCOPE}
+        scope.update(hold_event_id=hold["event_id"], expected_sequence=hold["sequence"] + 1)
+        claim_route, old_claim, *_ = integration["claim"]
+        claim = {**old_claim, "grant_id": "recovery-integrator", "idempotency_key": "claim-while-held",
+                 "expected_sequence": scope["expected_sequence"], "expected_generation": hold["generation"]}
+        observe_route = workflow + "/working-integrator-observation"
+        resume_route = workflow + "/working-integrator-resume"
+        resume = {"scope": scope, "hold_grant_id": "recovery-controller",
+                  "idempotency_key": "resume-automatic-integration-hold", "observation_event_id": "0" * 64}
+        before = snapshot(state, task)
+        before_digest = durable_digest(state, task)
+        assert before[0] == [(HELD,)]
+        send("POST", claim_route, claim, actor=9, status=409)
+        send("POST", resume_route, resume, actor=CONTROLLER_ACTOR, status=409)
+        send("POST", observe_route, provider_request(integration, scope, kind="changed"), actor=7, status=409)
+        invalidation = {**changed_head(integration), "expected_sequence": scope["expected_sequence"]}
+        send("POST", workflow + "/attempts/1/integration-invalidations", invalidation, actor=7, status=409)
+        assert snapshot(state, task) == before and durable_digest(state, task) == before_digest
+        observed = provider_request(integration, scope, kind=kind)
+        observation_raw = send("POST", observe_route, observed, actor=7, raw=True)
+        resume["observation_event_id"] = json.loads(observation_raw)["event_id"]
+        resume_raw = send("POST", resume_route, resume, actor=CONTROLLER_ACTOR, raw=True)
+        assert json.loads(resume_raw)["to_state"] == BUILD + "ready-to-push"
+        replays = (
+            (expiry[0], expiry[1], 1, expiry[2]),
+            (observe_route, observed, 7, observation_raw),
+            (resume_route, resume, CONTROLLER_ACTOR, resume_raw),
+        )
+        after = snapshot(state, task)
+        after_digest = durable_digest(state, task)
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
+        for route, body, actor, raw in replays:
+            assert send("POST", route, body, actor=actor, raw=True) == raw
+        assert snapshot(state, task) == after and durable_digest(state, task) == after_digest
+    print(f"{host.__name__}: automatic {kind} recovery rejected four stale or non-ready writes (409)", flush=True)
+    for route, _, _, raw in replays:
+        print(json.dumps({"host": host.__name__, "legacy_case": kind, "route": route,
+                          "after_restart": "byte-identical", "receipt": raw.decode(),
+                          "workflow_rows_sha256": after_digest}), flush=True)
+
+
+def explicit_case(host, options, state, signer, package, *, outcome, kind):
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        task, workflow, integration, body = active_integration(
+            send, state, lease_seconds=12 if outcome == "expire" else 60, package=package,
+        )
+        assert body["workflow_digest"] == package.digest
+        base = workflow + "/working-integration-hold"
+        replays = []
+
+        def record(action, payload, actor):
+            route = base + "/" + action
+            raw = send("POST", route, payload, actor=actor, raw=True)
+            replays.append((route, payload, actor, raw))
+            return json.loads(raw)["event_id"]
+
+        def transition(action, payload, actor, destination):
+            prior = snapshot(state, task)
+            event = record(action, payload, actor)
+            pins, roles, _, notifications, *_ = snapshot(state, task)
+            assert pins == [(destination,)]
+            assert send("GET", workflow)["workflow"]["state"] == destination
+            sequence, edge, recorded = roles[-1]
+            assert roles[:-1] == prior[1]
+            assert (sequence, recorded) == (payload["expected_sequence"], event)
+            assert notifications.count((edge, event)) == 1
+            return event
+
+        proof = integration["merge"]["proof"]
+        proof["reported_merged_at"] = integration["approval_at"] // 1_000_000 + 1
+        if kind == "merged":
+            sleep(max(0, proof["reported_merged_at"] - time() + 0.02))
+        hold_event = transition("request", body, CONTROLLER_ACTOR, PENDING)
+        send("POST", base + "/request", {**body, "reason": "Different hold body"},
+             actor=CONTROLLER_ACTOR, status=409)
+        pending = {**body, "expected_state": PENDING, "expected_sequence": body["expected_sequence"] + 1,
+                   "hold_event_id": hold_event, "idempotency_key": "resolve-explicit-integration-hold"}
+        del pending["reason"]
+        notes = "Integration paused after checking the approved pull request."
+        checkpoint = {"notes": notes, "sha256": sha256(notes.encode()).hexdigest()}
+        ack = {**pending, "grant_id": integration["integrator"], "checkpoint": checkpoint}
+        force = {**pending, "reason": "Retire the stopped integration lease"}
+        merge_while_pending = {**integration["merge"], "expected_sequence": pending["expected_sequence"]}
+        send("POST", integration["merge_route"], merge_while_pending, actor=8, status=409)
+        send("POST", base + "/expire", pending, actor=CONTROLLER_ACTOR, status=409)
+        if outcome == "ack":
+            tampered = {**ack, "checkpoint": {**checkpoint, "sha256": "0" * 64}}
+            send("POST", base + "/ack", tampered, actor=8, status=400)
+            resolved = BUILD + "integrating-hold-confirmed"
+            resolution = transition("ack", ack, 8, resolved)
+        else:
+            if outcome == "expire":
+                sleep(max(0, integration["expires_at"] / 1_000_000 - time() + 0.02))
+                send("POST", base + "/ack", ack, actor=8, status=409)
+                send("POST", base + "/force", force, actor=CONTROLLER_ACTOR, status=409)
+            resolved = HELD
+            resolution = transition(outcome, force if outcome == "force" else pending, CONTROLLER_ACTOR, resolved)
+
+        scope = {key: body[key] for key in WORKFLOW_SCOPE}
+        scope.update(expected_sequence=pending["expected_sequence"] + 1, hold_event_id=hold_event)
+        claim_route, old_claim, *_ = integration["claim"]
+        claim = {**old_claim, "grant_id": SUCCESSOR_GRANT, "idempotency_key": "claim-after-explicit-hold",
+                 "expected_sequence": scope["expected_sequence"], "expected_generation": body["lease_generation"]}
+        send("POST", claim_route, claim, actor=9, status=409)
+        if kind == "changed":
+            send("POST", PROJECT + f"/grants/{integration['maintainer']}/revoke")
+        observer = 12 if kind == "changed" else 7
+        observed = provider_request(integration, scope, kind=kind,
+                                    grant=DISQUALIFICATION_GRANT if kind == "changed" else None)
+        observed["resolution_event_id"] = resolution
+        before = snapshot(state, task)
+        observation_event = record("observation", observed, observer)
+        assert snapshot(state, task) == before
+        held_digest = durable_digest(state, task)
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        assert snapshot(state, task) == before and durable_digest(state, task) == held_digest
+        # Revoking the original authorization can affect replay of the
+        # earlier hold commands. The disqualification actor remains live.
+        held_replays = replays[-1:] if kind == "changed" else replays
+        for route, payload, actor, raw in held_replays:
+            assert send("POST", route, payload, actor=actor, raw=True) == raw
+        assert snapshot(state, task) == before and durable_digest(state, task) == held_digest
+        resolve = {**pending, "expected_state": resolved, "expected_sequence": scope["expected_sequence"],
+                   "resolution_event_id": resolution, "observation_event_id": observation_event}
+        resume = {**resolve, "idempotency_key": "resume-explicit-integration-hold"}
+        if kind == "changed":
+            send("POST", base + "/resume", resume, actor=CONTROLLER_ACTOR, status=409)
+            assert snapshot(state, task) == before
+            invalidation = {**resolve, "grant_id": DISQUALIFICATION_GRANT, "idempotency_key": "invalidate-held-head"}
+            transition("invalidate", invalidation, observer, REWORK)
+            signed(origin, signer, "POST", claim_route, {**claim, "expected_sequence": scope["expected_sequence"] + 1},
+                   actor=9, expect=(403, 409))
+        else:
+            transition("resume", resume, CONTROLLER_ACTOR, READY)
+        final = snapshot(state, task)
+        durable = durable_digest(state, task)
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        assert snapshot(state, task) == final and durable_digest(state, task) == durable
+        route, payload, actor, raw = replays[-1]
+        assert send("POST", route, payload, actor=actor, raw=True) == raw
+        assert snapshot(state, task) == final and durable_digest(state, task) == durable
+        if kind != "changed":
+            claim["expected_sequence"] += 1
+            lease = send("POST", claim_route, claim, actor=9)
+            assert lease["generation"] == scope["lease_generation"] + 1
+            result = {**integration["merge"], "expected_sequence": lease["sequence"] + 1,
+                      "grant_id": SUCCESSOR_GRANT, "lease_event_id": lease["event_id"],
+                      "lease_generation": lease["generation"]}
+            if kind == "open":
+                result["proof"] = {**proof, "reported_merged_at": int(time())}
+            else:
+                tampered = {**result, "proof": {**proof, "merge_commit": "7" * 40}}
+                send("POST", integration["merge_route"], tampered, actor=9, status=409)
+                invalidation = changed_head({**integration, "claim": [json.dumps(lease)]})
+                invalidation["workflow_digest"] = package.digest
+                send("POST", workflow + "/attempts/1/integration-invalidations", invalidation, actor=7, status=409)
+            recorded = send("POST", integration["merge_route"], result, actor=9)
+            assert recorded["proof"] == result["proof"]
+            assert recorded["state"] == BUILD + "closeout-ready"
+    print(f"{host.__name__}: successor {outcome}/{kind} with {len(held_replays) + 1} exact restart replays", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-bin", type=Path, required=True)
+    parser.add_argument("--worker-config", type=worker_config, required=True)
+    parser.add_argument("--signer", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect-red", action="store_true", help="expect HTTP 200 on the schema 78 predecessor")
+    mode.add_argument("--successor-package", type=Path,
+                      help="run the opt-in matrix on an admitted ungated predetermined successor")
+    parser.add_argument("--successor-digest", help="canonical workflow digest of the supplied successor")
+    args = parser.parse_args()
+    if bool(args.successor_package) != bool(args.successor_digest):
+        parser.error("supply both the successor package and its canonical digest")
+    package = None
+    if args.successor_package:
+        source = args.successor_package.resolve(strict=True)
+        versions = re.findall(r'\bw:version\s+"([^"]+)"', source.read_text())
+        if len(versions) != 1 or not re.fullmatch("[0-9a-f]{64}", args.successor_digest):
+            parser.error("supply a single versioned successor package and a lowercase 64-digit digest")
+        if args.successor_digest == DIGEST or source.read_bytes() == WORKING_ROLE_PACKAGE.source.read_bytes():
+            parser.error("the immutable working predecessor is only for the cold and RED cases")
+        package = WorkingRolePackage(args.successor_digest, source, versions[0],
+                                     WORKING_ROLE_PACKAGE.technical_transition)
+    signer = args.signer.resolve(strict=True)
+    executable = args.native_bin.resolve(strict=True)
+    failed = []
+    for host in (native, worker):
+        with TemporaryDirectory(prefix="integrating-holds-") as temporary:
+            root = Path(temporary)
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
+            environment.update(XDG_CONFIG_HOME=temporary, XDG_STATE_HOME=temporary,
+                               CLOUDFLARE_CF_FETCH_ENABLED="false", npm_config_offline="true",
+                               CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"),
+                               WRANGLER_LOG_PATH=str(root / "wrangler.log"))
+            options = ({"executable": executable} if host is native
+                       else {"config": isolated_config(args.worker_config, root / "config")})
+            with patch.dict(os.environ, environment, clear=True):
+                try:
+                    if package:
+                        for outcome, kind in (("ack", "open"), ("force", "open"), ("ack", "merged"),
+                                              ("expire", "merged"), ("ack", "changed"), ("force", "changed")):
+                            explicit_case(host, options, root / f"{outcome}-{kind}", signer, package,
+                                          outcome=outcome, kind=kind)
+                    else:
+                        predecessor_request(host, options, root / "project", signer, expect_red=args.expect_red)
+                        if not args.expect_red:
+                            for kind in ("open", "merged"):
+                                legacy_receipts(host, options, root / kind, signer, kind=kind)
+                except AssertionError as error:
+                    print(f"{host.__name__}: FAIL {error!r}", flush=True)
+                    print_exc()
+                    failed.append(host.__name__)
+    if failed:
+        raise SystemExit("Failed: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    main()
