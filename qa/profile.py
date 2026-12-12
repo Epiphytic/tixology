@@ -270,9 +270,20 @@ if __name__ == "__main__":
     parser.add_argument("--federated-only", action="store_true", help="skip ordinary profiles and run only the federated HTTP workload")
     parser.add_argument("--baseline-cli", type=Path, help="optional release CLI executable from the baseline revision")
     parser.add_argument("--baseline-worker", type=Path, help="optional worker-build bundle directory from the baseline revision")
+    parser.add_argument("--rdf-publication", action="store_true", help="only profile staged RDF publication")
+    parser.add_argument("--host", choices=("native", "workerd"), help="RDF publication host (default both)")
+    parser.add_argument("--native", type=lambda p: Path(p).resolve(), help="release native executable")
+    parser.add_argument("--worker-config", type=lambda p: Path(p).resolve(), help="prebuilt Wrangler config")
+    parser.add_argument("--sizes", type=int, nargs="+", choices=(1000, 10000, 100000))
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
+    if args.rdf_publication:
+        from rdf_publication_profile import run
+        run(args)
+        raise SystemExit
+    if args.host or args.native or args.worker_config or args.sizes:
+        parser.error("RDF profile options require --rdf-publication")
     print(platform.platform(), flush=True)
     if not args.federated_only:
         subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)

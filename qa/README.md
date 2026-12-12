@@ -282,6 +282,37 @@ python3 -B qa/rdf_mirror_delivery.py --mixed workerd --worker-config "$WORKER_CO
 
 The loopback GitHub fixture blocks delivery during capture and drops the first commit response. Rate-limit and remote-unavailable messages are expected. The check matches eight commits to accepted events, verifies parent links, receipts and full file contents, and checks that a second restart preserves the confirmed head with no duplicates. A negative control drops the staged approval from a copy of the recorded history.
 
+## Staged RDF publication profile
+
+Run the offline checks with `python3 -B qa/test_rdf_publication_profile.py`.
+For a signed run, start with a 1,000-assertion smoke test on each host.
+
+```sh
+python3 -B qa/profile.py --rdf-publication --host native --native "$NATIVE" --sizes 1000 --samples 10
+python3 -B qa/profile.py --rdf-publication --host workerd --worker-config "$WORKER_CONFIG" --sizes 1000 --samples 10
+```
+
+Use a release native binary and a Wrangler config pointing at a prebuilt Worker.
+Omitting the host runs both. Omitting sizes runs 1,000, 10,000 and 100,000
+distinct assertions in separate disposable projects. Each directed chain is
+split into sources of at most 8,192 statements. The first upload stops halfway
+through its parts. After a process restart the client checks the stage ID and
+missing-part list before sending the rest. Each source must retain one ready
+revision with the expected indexed row count. Archive fallback fails the run.
+
+Standard output contains one JSON record per completed host and scale.
+Timings cover the signed HTTP request through reading the response body,
+excluding signing and JSON decoding. The validation total sums advance times
+per source. Response sizes count raw body bytes. Percentiles use nearest rank.
+Check the sample count before interpreting p95, especially for a single commit.
+
+The first page after restarting the server measures process-cold retrieval,
+with no attempt to evict OS caches. A depth-two query reads three entities in
+two pages. The profile follows every cursor and checks the terminal digest.
+The reader can hold eight sessions, so at most seven warm first pages follow
+the cold one. With `--samples 10`, the profile measures eleven continuations,
+including three replays of the last cursor.
+
 ## Scoped import profile
 
 The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
