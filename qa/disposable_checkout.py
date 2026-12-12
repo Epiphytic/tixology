@@ -1,11 +1,24 @@
-"""Run a foreground verification command in a private checkout of one commit."""
+"""Run a foreground verification command in a private checkout of one commit.
+
+A descendant that calls setsid can leave the process group. A bounded cleanup
+retry can remove a late write. It does not identify or stop the writer.
+"""
 import argparse
+import errno
 import os
 from pathlib import Path
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
+
+
+REMOVE_ATTEMPTS = 3
+REMOVE_DELAY = 0.05
+remove_tree = shutil.rmtree
 
 
 class Interrupted(Exception):
@@ -64,6 +77,61 @@ class Commands:
         return (output or "").strip(), child.returncode
 
 
+def checkout_identity(root, *, fd=None):
+    info = os.lstat(root) if fd is None else os.fstat(fd)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise OSError(errno.EPERM, "checkout root identity changed", root)
+    return info.st_dev, info.st_ino
+
+
+def repair_read_only_parent(root, identity, operation, path, error):
+    path = Path(path)
+    if error.errno != errno.EACCES or operation not in (os.unlink, os.rmdir) or path == root:
+        raise error
+
+    # Change only the containing directory. A file can be a link to data
+    # outside the checkout. Open each directory with symlink following off.
+    relative = path.relative_to(root)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        if checkout_identity(root, fd=fd) != identity:
+            raise OSError(errno.EPERM, "checkout root identity changed", root)
+        for part in relative.parts[:-1]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        parent = os.fstat(fd)
+        needed = stat.S_IWUSR | stat.S_IXUSR
+        if parent.st_uid != os.geteuid() or parent.st_mode & needed == needed:
+            raise error
+        os.fchmod(fd, stat.S_IMODE(parent.st_mode) | needed)
+        operation(relative.name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def remove_checkout(root, identity, sleep):
+    def onerror(operation, path, exc_info):
+        repair_read_only_parent(root, identity, operation, path, exc_info[1])
+
+    for attempt in range(REMOVE_ATTEMPTS):
+        try:
+            current = checkout_identity(root)
+        except FileNotFoundError:
+            return
+        if current != identity:
+            raise OSError(errno.EPERM, "checkout root identity changed", root)
+        try:
+            remove_tree(root, onerror=onerror)
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY or attempt + 1 == REMOVE_ATTEMPTS:
+                raise
+            sleep(REMOVE_DELAY)
+        else:
+            return
+
+
 def verify(commands, ref, args):
     env = {
         key: value for key, value in os.environ.items()
@@ -80,8 +148,10 @@ def verify(commands, ref, args):
     object_format, _ = commands.run(
         ["git", "rev-parse", "--show-object-format"], cwd=source, env=env, capture=True,
     )
-    with tempfile.TemporaryDirectory(prefix="tix-disposable-checkout-") as temp:
-        root = Path(temp)
+    root = Path(tempfile.mkdtemp(prefix="tix-disposable-checkout-"))
+    identity = checkout_identity(root)
+    status = 0
+    try:
         tree = root / "source"
         scratch = root / "tmp"
         tree.mkdir()
@@ -95,6 +165,12 @@ def verify(commands, ref, args):
             commands.run(["git", *git_args], cwd=tree, env=env)
         print(f"Verifying {head}", file=sys.stderr, flush=True)
         _, status = commands.run(args, cwd=tree, env=env, check=False)
+    finally:
+        try:
+            remove_checkout(root, identity, time.sleep)
+        except OSError as error:
+            print(f"Disposable checkout cleanup failed for {root}: {error}", file=sys.stderr)
+            status = status or 1
     return 128 - status if status < 0 else status
 
 

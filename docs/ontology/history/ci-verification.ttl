@@ -701,3 +701,18 @@ tx:useDisposableCheckoutsForLocalVerification a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/disposable_checkout.py> ;
     tx:recordedIn tx:disposableVerificationCheckoutsChange .
+
+tx:history tx:includes tx:disposableCheckoutCleanupRetryChange .
+
+tx:disposableCheckoutCleanupRetryChange a tx:PullRequest ;
+    tx:number 290 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/290> ;
+    rdfs:label "fix(qa): retry disposable checkout cleanup after late writes" ;
+    rdfs:comment "Check scratch root identity before bounded cleanup retries and preserve cleanup of read-only directories. Report unrecovered cleanup failures without hiding an earlier command or signal failure. Record the verified merge of PR 289." ;
+    tx:affects tx:disposableVerificationCheckouts, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/290/files> ;
+    tx:follows tx:disposableVerificationCheckoutsChange ;
+    tx:verification "Fixtures check one command run after a late write, bounded retries, unrelated errors, absent and replaced roots, TERM during the retry delay, and preservation of exit 23 and signal status 143. A read-only directory fixture checks that external targets keep their content and permissions." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_disposable_checkout.py> ;
+    tx:workItem "workflow-review-scratch-cleanup" .
