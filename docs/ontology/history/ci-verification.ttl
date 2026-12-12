@@ -706,7 +706,9 @@ tx:history tx:includes tx:disposableCheckoutCleanupRetryChange .
 
 tx:disposableCheckoutCleanupRetryChange a tx:PullRequest ;
     tx:number 290 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d2093f7bf614ecbcd87953b81c8a8f60527ae6aa ;
+    tx:mergedAt "2026-12-12T08:42:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/290> ;
     rdfs:label "fix(qa): retry disposable checkout cleanup after late writes" ;
     rdfs:comment "Check scratch root identity before bounded cleanup retries and preserve cleanup of read-only directories. Report unrecovered cleanup failures without hiding an earlier command or signal failure. Record the verified merge of PR 289." ;
