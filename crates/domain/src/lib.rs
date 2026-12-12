@@ -218,6 +218,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0086_workflow_managed_activation.sql"),
     include_str!("../../../migrations/0087_workflow_phased_coordinator.sql"),
     include_str!("../../../migrations/0088_workflow_staged_phase_coverage.sql"),
+    include_str!("../../../migrations/0089_workflow_reviewed_merge_recovery.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -708,6 +709,21 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "integration-investigations"]) => {
+            let after = match req.route.split_once('?') {
+                None => None,
+                Some((_, query)) => Some(
+                    query
+                        .strip_prefix("after=")
+                        .filter(|after| !after.is_empty())
+                        .ok_or_else(|| Failure::bad_request("invalid investigation cursor"))?,
+                ),
+            };
+            return operation
+                .list_integration_investigations(after)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
         (
             "POST",
             ["workflow", "integration-authority"]
@@ -720,6 +736,7 @@ fn dispatch_with_context(
                 "integration-authorizations"
                 | "integration-leases"
                 | "integrations"
+                | "integration-investigations"
                 | "closeout"
                 | "integration-invalidations",
             ],
@@ -1207,6 +1224,15 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "attempts", attempt, "integrations"] => {
             operation.record_integration(id, attempt)
         }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-investigations",
+        ] => operation.record_integration_investigation(id, attempt),
         #[cfg(feature = "workflow-role-preview")]
         ["workflow", "hold-authority"] => operation.designate_hold_authority(),
         #[cfg(feature = "workflow-role-preview")]

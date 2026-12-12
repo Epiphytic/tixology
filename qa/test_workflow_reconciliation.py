@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 import sqlite3
+from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -86,6 +87,11 @@ class PreviewLedger(unittest.TestCase):
             invoke(["--all"], [2, 0])
             invoke(["--all"], [1, 2, 0])
             invoke(["--interval", "5"], [1], interval=True)
+
+    def test_signed_read_timeout_is_reported_as_resumable(self):
+        with patch.object(reconcile, "run", side_effect=TimeoutExpired("fixture", 30)):
+            with self.assertRaisesRegex(RuntimeError, "timed out for inventory entry task; rerun to resume"):
+                reconcile.read_workflow("tix", "https://example.test", "project", "task")
 
     def test_only_node_not_found_is_a_skipped_item(self):
         def read(stderr):

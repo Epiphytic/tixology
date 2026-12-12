@@ -198,6 +198,8 @@ pub enum Evidence {
     #[cfg(feature = "workflow-role-preview")]
     VerifiedTaskSingleParentIntegration,
     #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskReplayedIntegration,
+    #[cfg(feature = "workflow-role-preview")]
     VerifiedTaskCloseout,
     #[cfg(feature = "workflow-role-preview")]
     ObservedIntegrationHeadChange,
@@ -239,6 +241,8 @@ impl Evidence {
             #[cfg(feature = "workflow-role-preview")]
             Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
             #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskReplayedIntegration => "verifiedTaskReplayedIntegration",
+            #[cfg(feature = "workflow-role-preview")]
             Self::VerifiedTaskCloseout => "verifiedTaskCloseout",
             #[cfg(feature = "workflow-role-preview")]
             Self::ObservedIntegrationHeadChange => "observedIntegrationHeadChange",
@@ -261,6 +265,8 @@ impl Evidence {
             Some("integration") => Ok(Self::Integration),
             #[cfg(feature = "workflow-role-preview")]
             Some("verifiedTaskIntegration") => Ok(Self::VerifiedTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskReplayedIntegration") => Ok(Self::VerifiedTaskReplayedIntegration),
             #[cfg(feature = "workflow-role-preview")]
             Some("holdRequest") => Ok(Self::HoldRequest),
             #[cfg(feature = "workflow-role-preview")]

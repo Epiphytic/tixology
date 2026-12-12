@@ -15,6 +15,8 @@ const SUGGESTION_INTAKE: &str =
 
 pub(super) const SUGGESTION_WORKING_DIGEST: &str =
     "36253b37447c9227649a4e3e5aa09b6706da3dc0167cca03aa3e4c0606ec6e73";
+pub(super) const MERGE_RECOVERY_DIGEST: &str =
+    "5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca";
 pub(super) const TASK_APPROVAL_SUCCESSOR_DIGEST: &str =
     "df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71";
 
@@ -28,6 +30,7 @@ pub(super) enum StagedProfile {
     SuggestionWorking,
     WorkingGatedSuccessor,
     PhasedCoordinator,
+    MergeRecovery,
 }
 
 #[cfg(any(feature = "workflow-role-preview", test))]
@@ -55,7 +58,7 @@ const RECORDED_SUGGESTION: StagedSource = StagedSource {
 };
 
 impl StagedProfile {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Phase,
         Self::BuilderClaim,
         Self::Working,
@@ -63,6 +66,7 @@ impl StagedProfile {
         Self::SuggestionWorking,
         Self::WorkingGatedSuccessor,
         Self::PhasedCoordinator,
+        Self::MergeRecovery,
     ];
 
     pub(super) fn recognize(digest: &str) -> Option<Self> {
@@ -78,6 +82,7 @@ impl StagedProfile {
                 "2641eb047a84c7e355cdfa139c635492cc62755b61d6d8f48c6484f2c5897c63"
             }
             Self::SuggestionWorking => SUGGESTION_WORKING_DIGEST,
+            Self::MergeRecovery => MERGE_RECOVERY_DIGEST,
             Self::WorkingGatedSuccessor => TASK_APPROVAL_SUCCESSOR_DIGEST,
             Self::PhasedCoordinator => {
                 "ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d"
@@ -124,6 +129,12 @@ impl StagedProfile {
                 include_str!("../../workflow/packages/phased-coordinator.ttl"),
                 "8a8f30757b37fac528f8e7a8b4d5a403891a7b9fa22611dce17eb8b3ba4fc449",
             ),
+            Self::MergeRecovery => (
+                include_str!(
+                    "../../workflow/packages/predetermined-tree-merge-recovery-preview.ttl"
+                ),
+                "1a04947d67c05090aa30c0fbeb2770423a7f9f740e79cf86eddfb27973b10319",
+            ),
             Self::WorkingGatedSuccessor => (
                 include_str!(
                     "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
@@ -161,6 +172,9 @@ impl StagedProfile {
                 Self::PhasedCoordinator => {
                     option_env!("TIXOLOGY_LIFECYCLE_PHASED_COORDINATOR") == Some(self.digest())
                 }
+                Self::MergeRecovery => {
+                    option_env!("TIXOLOGY_LIFECYCLE_MERGE_RECOVERY") == Some(self.digest())
+                }
                 _ => true,
             }
     }
@@ -171,7 +185,8 @@ impl StagedProfile {
             Self::Working
             | Self::WorkingHeldSuccessor
             | Self::SuggestionWorking
-            | Self::PhasedCoordinator => Some(false),
+            | Self::PhasedCoordinator
+            | Self::MergeRecovery => Some(false),
             Self::WorkingGatedSuccessor => Some(true),
         }
     }
@@ -184,6 +199,7 @@ impl StagedProfile {
                 | Self::SuggestionWorking
                 | Self::WorkingGatedSuccessor
                 | Self::PhasedCoordinator
+                | Self::MergeRecovery
         )
     }
 
@@ -209,7 +225,8 @@ impl StagedProfile {
             | Self::Working
             | Self::WorkingHeldSuccessor
             | Self::WorkingGatedSuccessor
-            | Self::PhasedCoordinator => (PHASE_INTAKE, WorkflowAdapter::Phase),
+            | Self::PhasedCoordinator
+            | Self::MergeRecovery => (PHASE_INTAKE, WorkflowAdapter::Phase),
         }
     }
 
@@ -224,9 +241,8 @@ impl StagedProfile {
             | Self::Working
             | Self::WorkingHeldSuccessor
             | Self::WorkingGatedSuccessor
-            | Self::PhasedCoordinator => {
-                "https://tixology.dev/workflows/reviewed-build#design-scoped"
-            }
+            | Self::PhasedCoordinator
+            | Self::MergeRecovery => "https://tixology.dev/workflows/reviewed-build#design-scoped",
         }
     }
 

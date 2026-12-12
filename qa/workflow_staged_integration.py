@@ -65,7 +65,8 @@ def prepare(send, *, package=None, intake_setup=None, artifact_override=None, af
     else:
         options = {"package": package} if package is not None else {}
         route, review = builder_to_independent_dispatch(
-            send, reviews=True, pause_technical=True, intake_setup=intake_setup, **options,
+            send, reviews=True, pause_technical=True, intake_setup=intake_setup,
+            artifact_override=artifact_override, after_commit=after_commit, **options,
         )
         reviewed = send("POST", route, review, actor=5)
         assert reviewed["to_state"] == BUILD + "ready-to-push"

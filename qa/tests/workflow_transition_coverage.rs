@@ -15,6 +15,8 @@ use std::{
 use tixology_workflow::{EventKind, Package};
 
 const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const MERGE_RECOVERY_DIGEST: &str =
+    "5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca";
 const PHASED_COORDINATOR_DIGEST: &str =
     "ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d";
 const COORDINATOR_ROLE: &str = "https://tixology.dev/workflows/phased-coordinator#coordinator";
@@ -217,7 +219,11 @@ fn selector_rows(package: &Package) -> SelectorRows {
         let row = json!([
             local(from),
             local(edge.next_state()),
-            if actor_role == COORDINATOR_ROLE { actor_role } else { local(actor_role) },
+            if actor_role == COORDINATOR_ROLE {
+                actor_role
+            } else {
+                local(actor_role)
+            },
             local(event),
             kind,
             true_guards,
@@ -723,9 +729,10 @@ impl HeldSuccessorInventory {
         .unwrap()
     }
 
-    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 5] {
+    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 6] {
         [
             (self.qualified_suggestion_successor_digest.clone(), 0),
+            (MERGE_RECOVERY_DIGEST.to_owned(), 0),
             (self.qualified_working_successor_digest.clone(), 0),
             (self.package_digest.clone(), 1),
             (inventory.qualified_working_digest.clone(), 0),
@@ -810,6 +817,10 @@ fn cold_inventory_covers_exact_held_successor() {
         [
             (
                 expected.qualified_suggestion_successor_digest.clone(),
+                "explicit-integration-hold".to_owned(),
+            ),
+            (
+                MERGE_RECOVERY_DIGEST.to_owned(),
                 "explicit-integration-hold".to_owned(),
             ),
             (

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
-from subprocess import PIPE, run
+from subprocess import PIPE, TimeoutExpired, run
 from time import sleep
 from urllib.parse import urlsplit
 
@@ -164,8 +164,11 @@ def scan(path, origin, project, inventory_id, items, limit, read, *, signer_scop
 
 def read_workflow(tix, origin, project, task):
     base = [tix, "--origin", origin, "--project", project]
-    completed = run([*base, "request", "GET", "/tasks/" + task + "/workflow"],
-                    stdout=PIPE, stderr=PIPE, timeout=30, check=False)
+    try:
+        completed = run([*base, "request", "GET", "/tasks/" + task + "/workflow"],
+                        stdout=PIPE, stderr=PIPE, timeout=30, check=False)
+    except TimeoutExpired as error:
+        raise RuntimeError(f"signed workflow read timed out for inventory entry {task}; rerun to resume") from error
     if completed.returncode == 0:
         return json.loads(completed.stdout)
     # The server makes hidden tasks indistinguishable from absent tasks.
@@ -243,5 +246,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except TimeoutExpired:
+        raise SystemExit("signed identity lookup timed out; rerun to resume")
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         raise SystemExit(str(error))

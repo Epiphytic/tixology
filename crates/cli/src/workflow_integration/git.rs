@@ -30,6 +30,12 @@ pub(super) struct MergeProof {
     pub(super) reviewed_head_tree: String,
 }
 
+pub(super) struct RebaseProof {
+    pub(super) merge: MergeProof,
+    pub(super) reviewed_commits: Vec<String>,
+    pub(super) rewritten_commits: Vec<String>,
+}
+
 impl<'a> LocalGit<'a> {
     pub(super) fn open(repo: &'a Path) -> Result<Self> {
         let local = Self {
@@ -190,7 +196,7 @@ impl<'a> LocalGit<'a> {
 
     /// Recreate a reviewed two-parent merge in a disposable object database.
     /// The trusted checkout supplies objects, but its config and hooks are not run.
-    fn recreate_merge_tree(&self, first_parent: &str, head: &str) -> Result<String> {
+    fn merge_repository(&self) -> Result<tempfile::TempDir> {
         let source = fs::canonicalize(self.git_path("objects")?)?;
         let mut alternate = source.as_os_str().as_bytes().to_vec();
         if alternate.contains(&b'\n') || alternate.contains(&b'\r') {
@@ -214,12 +220,23 @@ impl<'a> LocalGit<'a> {
             return Err("could not initialize the disposable Git object database".into());
         }
         fs::write(scratch.path().join("objects/info/alternates"), alternate)?;
-        let mut git = crate::workflow_review::git(scratch.path());
-        let (status, bytes) = process_output(
-            git.args(["merge-tree", "--write-tree", first_parent, head]),
-            MAX_METADATA,
-            self.deadline,
-        )?;
+        Ok(scratch)
+    }
+
+    fn recreate_merge_tree(
+        &self,
+        scratch: &Path,
+        first_parent: &str,
+        head: &str,
+        base: Option<&str>,
+    ) -> Result<String> {
+        let mut git = crate::workflow_review::git(scratch);
+        git.args(["merge-tree", "--write-tree"]);
+        if let Some(base) = base {
+            git.args(["--merge-base", base]);
+        }
+        let (status, bytes) =
+            process_output(git.args([first_parent, head]), MAX_METADATA, self.deadline)?;
         if !status.success() {
             return Err("local Git could not recreate a clean merge of the reviewed change and the target parent".into());
         }
@@ -265,7 +282,7 @@ impl<'a> LocalGit<'a> {
         let expected = if first == base {
             head_commit.tree.clone()
         } else {
-            self.recreate_merge_tree(first, head)?
+            self.recreate_merge_tree(self.merge_repository()?.path(), first, head, None)?
         };
         if merge_commit.tree != expected
             || self.line(&["cat-file", "-t", &head_commit.tree])? != "tree"
@@ -278,6 +295,86 @@ impl<'a> LocalGit<'a> {
             second_parent: Some(second.clone()),
             merge_tree: expected,
             reviewed_head_tree: head_commit.tree,
+        })
+    }
+
+    pub(super) fn verify_rebase(
+        &self,
+        base: &str,
+        head: &str,
+        result: &str,
+        tip: &str,
+    ) -> Result<RebaseProof> {
+        const MAX_COMMITS: usize = 64;
+        let base_commit = self.commit(base)?;
+        let head_commit = self.commit(head)?;
+        let result_commit = self.commit(result)?;
+        let _ = self.commit(tip)?;
+        self.require_review_base(base, head)?;
+        if head == result || !self.ancestor(result, tip)? {
+            return Err("rebased result is not a distinct commit on the observed target".into());
+        }
+        let mut original = Vec::new();
+        let mut inspected = head.to_owned();
+        while inspected != base {
+            if original.len() == MAX_COMMITS {
+                return Err("reviewed rebase exceeds the 64-commit limit".into());
+            }
+            let entry = self.commit(&inspected)?;
+            let [parent] = entry.parents.as_slice() else {
+                return Err(
+                    "reviewed rebase requires a linear chain from the approved base".into(),
+                );
+            };
+            original.push((inspected, entry.tree, parent.clone()));
+            inspected = parent.clone();
+        }
+        original.reverse();
+        let mut rewritten = Vec::with_capacity(original.len());
+        inspected = result.to_owned();
+        for _ in &original {
+            let entry = self.commit(&inspected)?;
+            let [parent] = entry.parents.as_slice() else {
+                return Err("provider rebase result does not have a matching linear chain".into());
+            };
+            rewritten.push((inspected, entry.tree, parent.clone()));
+            inspected = parent.clone();
+        }
+        let onto = inspected;
+        if !self.ancestor(base, &onto)? || self.ancestor(head, &onto)? {
+            return Err("rebase target parent must descend from the approved base without the reviewed head".into());
+        }
+        rewritten.reverse();
+
+        let scratch = self.merge_repository()?;
+        let mut original_parent_tree = base_commit.tree;
+        let mut rewritten_parent_tree = self.commit(&onto)?.tree;
+        for ((id, tree, parent), (rewritten_id, rewritten_tree, rewritten_parent)) in
+            original.iter().zip(&rewritten)
+        {
+            let expected =
+                self.recreate_merge_tree(scratch.path(), rewritten_parent, id, Some(parent))?;
+            if tree == &original_parent_tree
+                || rewritten_tree == &rewritten_parent_tree
+                || rewritten_tree != &expected
+                || original
+                    .iter()
+                    .any(|(candidate, _, _)| candidate == rewritten_id)
+            {
+                return Err("rebased commit does not reproduce the exact reviewed change".into());
+            }
+            original_parent_tree.clone_from(tree);
+            rewritten_parent_tree.clone_from(rewritten_tree);
+        }
+        Ok(RebaseProof {
+            merge: MergeProof {
+                first_parent: onto,
+                second_parent: None,
+                merge_tree: result_commit.tree,
+                reviewed_head_tree: head_commit.tree,
+            },
+            reviewed_commits: original.into_iter().map(|(id, _, _)| id).collect(),
+            rewritten_commits: rewritten.into_iter().map(|(id, _, _)| id).collect(),
         })
     }
 
@@ -477,6 +574,49 @@ mod reconciliation_tests {
             local
                 .verify_reconciliation(&base, &head, &resolved, &resolved)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn verifies_a_two_commit_rebase_with_an_advanced_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        git(
+            path,
+            &[
+                "init",
+                "--quiet",
+                "--initial-branch=main",
+                "--object-format=sha1",
+            ],
+        );
+        git(path, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
+        let base = git(path, &["rev-parse", "HEAD"]);
+        git(path, &["switch", "--quiet", "-c", "reviewed"]);
+        for name in ["first", "second"] {
+            fs::write(path.join(name), name).unwrap();
+            git(path, &["add", name]);
+            git(path, &["commit", "--quiet", "-m", name]);
+        }
+        let reviewed = git(path, &["rev-parse", "HEAD"]);
+        git(path, &["switch", "--quiet", "main"]);
+        fs::write(path.join("target"), "target content").unwrap();
+        git(path, &["add", "target"]);
+        git(path, &["commit", "--quiet", "-m", "advance target"]);
+        let onto = git(path, &["rev-parse", "HEAD"]);
+        git(path, &["switch", "--quiet", "reviewed"]);
+        git(path, &["rebase", "--quiet", "--onto", &onto, &base]);
+        let result = git(path, &["rev-parse", "HEAD"]);
+        let proof = LocalGit::open(path)
+            .unwrap()
+            .verify_rebase(&base, &reviewed, &result, &result)
+            .unwrap();
+        assert_eq!(proof.merge.first_parent, onto);
+        assert_eq!(proof.reviewed_commits.len(), 2);
+        assert_eq!(proof.rewritten_commits.last(), Some(&result));
+        assert_eq!(
+            proof.merge.merge_tree,
+            git(path, &["rev-parse", "HEAD^{tree}"])
         );
     }
 

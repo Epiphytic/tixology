@@ -65,6 +65,8 @@ def check_schema(db):
         expected_profiles.append(("df48a573935ff13a617407960f2a39fac13ddbdca62e0da957bfe7ec21be3e71", 1))
     if version >= 87:
         expected_profiles.append(("ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d", 0))
+    if version >= 89:
+        expected_profiles.append(("5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca", 0))
     assert db.execute("SELECT digest, approval_gate FROM workflow_working_profiles ORDER BY digest").fetchall() == (
         sorted(expected_profiles)
     )
