@@ -1076,7 +1076,9 @@ tx:history tx:includes tx:localAssertionPatchesChange .
 tx:localAssertionPatchesChange a tx:PullRequest ;
     rdfs:label "feat(ontology): review local assertions independently of upstream refreshes" ;
     rdfs:comment "Reserve a fresh binding on first approval so upstream refreshes preserve local assertions. Migration 102 leaves existing sources unmarked." ;
-    tx:number 335 ; tx:state "open" ;
+    tx:number 335 ; tx:state "merged" ;
+    tx:mergeCommit commit:712b6f9a963882b879015634d6ffd53a7627d8b2 ;
+    tx:mergedAt "2026-12-12T20:57:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/335> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/335/files> ;
     tx:verification "Signed SQLite tests covered competing sources, stale edits, revocation, schema checks, refresh isolation and CLI replay. Upgrade from schema 101 passed and the prior host refused schema 102." ;
