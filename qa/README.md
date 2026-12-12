@@ -1165,3 +1165,28 @@ A writer with permission to replace data can choose a different policy.
 For rollback, pause new writes, keep the compatible reader and storage,
 and compare the retained exports before restoring any writer. A client
 rollback alone cannot convert a staged history to the older storage format.
+
+### Phase V execution review
+
+```sh
+python3 -B qa/test_phase_v_report.py
+python3 -B qa/phase_v_report.py "$SANITIZED_INPUT"
+```
+
+Use the fixed, access-controlled collection containing only the format 1
+CLI aggregate `trace-summary.json` and 62 verified signed-readback arrays
+`workflow-000.json` through `workflow-061.json`. Verification of provenance
+belongs to collection. The driver validates the pinned reviewed-build digest,
+work revision, full transition and state sequence, identifiers and clock.
+The 14-event path requires another integration claim before integration.
+The input SHA-256 covers a compact sorted-key JSON array of the parsed CLI
+summary followed by receipt arrays in filename order.
+
+Workflow intervals use recorded microseconds and nearest-rank p50 and p95
+with sample counts. Ready starts at enrollment into the ready state. Elapsed
+time includes waiting. Task prefixes describe only the observed cohort.
+CLI rates are fractions. UTC day numbers count days since the Unix epoch.
+The driver emits fixed categories, folds unfamiliar labels into `other`,
+and counts phase tag presence without disclosing tags. No CLI-to-ticket
+join is available. Unknown queue time, active time and unobserved attempts
+remain null. Known eviction and drop counters limit coverage.
