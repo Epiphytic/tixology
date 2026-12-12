@@ -507,3 +507,12 @@ tx:rdfSchemaRollbackV1 a tx:Capability ;
     tx:partOf tx:rdfSchemaActivationV1 ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_rollback.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:rdfNeighborhood
+    rdfs:comment "Signed exact-version backfill returns pending only after progress. Report unavailable with storage_quota, source_failed or no_progress for stalls. A degree limit still returns unavailable without a reason. Omit internal errors." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_backfill_progress.py> .
+
+tx:immutableRdfRevisionIndex
+    rdfs:comment "Check capacity before creating a backfill revision. Reuse existing transport reservations. Resume after quota relief." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_backfill_progress.py> .

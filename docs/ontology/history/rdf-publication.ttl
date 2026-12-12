@@ -1614,9 +1614,22 @@ tx:signingExchangeRetry a tx:Decision ;
 tx:history tx:includes tx:rdfSchemaRollbackV1Change .
 tx:rdfSchemaRollbackV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): restore schema pins and resume inheritance" ;
-    tx:number 319 ; tx:state "open" ;
+    tx:number 319 ; tx:state "merged" ;
+    tx:mergeCommit commit:2683ff4ceae48a8e6d467c374f2431fc53d22261 ;
+    tx:mergedAt "2026-12-12T16:37:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/319> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/319/files> ;
     tx:verification "Signed rollback and migration 97 tests passed on SQLite and local workerd." ;
     tx:affects tx:rdfSchemaRollbackV1, tx:rdfSchemaActivationV1, tx:repositoryOntologies ;
     tx:workItem "schema-v1-rollback" .
+
+tx:history tx:includes tx:rdfBackfillProgressChange .
+tx:rdfBackfillProgressChange a tx:PullRequest ;
+    rdfs:label "fix(domain): stop reporting stalled RDF backfills as pending" ;
+    tx:number 320 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/320> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/320/files> ;
+    tx:verification "Signed stall and recovery tests passed on SQLite and local workerd. Check schema 58 before upgrade and the latest after." ;
+    rdfs:comment "Stop retries when an exact source cannot advance." ;
+    tx:affects tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:repositoryOntologies ;
+    tx:workItem "rdf-backfill-progress" .

@@ -17,6 +17,14 @@ struct Backfill {
 
 const MAX_DISCOVERED_BACKFILLS: i64 = 4096;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Stall {
+    StorageQuota,
+    SourceFailed,
+    NoProgress,
+}
+
 impl Operation<'_> {
     // Advance at most one source part per successful RDF mutation. The cursor
     // and each batch commit together using the host's project transaction.
@@ -28,26 +36,44 @@ impl Operation<'_> {
         )?.pop() else {
             return Ok(());
         };
-        self.advance_rdf_backfill_row(row)
+        self.advance_rdf_backfill_row(row).map(|_| ())
     }
 
-    pub(super) fn advance_exact_rdf_backfill(&self, binding: &[Value; 3]) -> Result<(), Failure> {
-        self.query(
-            "INSERT INTO rdf_backfill_pending(destination,source,version)
-             VALUES(?1,?2,?3) ON CONFLICT(destination,source,version) DO NOTHING",
+    pub(super) fn advance_exact_rdf_backfill(
+        &self,
+        binding: &[Value; 3],
+    ) -> Result<Option<Stall>, Failure> {
+        let cursor = || {
+            self.query(
+            "SELECT id,destination,source,version,next_part,byte_offset,failure IS NOT NULL AS failed
+             FROM rdf_backfill_pending WHERE destination=?1 AND source=?2 AND version=?3",
             binding,
-        )?;
-        if let Some(row) = self.query(
-            "SELECT id,destination,source,version,next_part,byte_offset
-             FROM rdf_backfill_pending WHERE destination=?1 AND source=?2 AND version=?3 AND failure IS NULL",
-            binding,
-        )?.pop() {
-            self.advance_rdf_backfill_row(row)?;
+        ).map(|mut rows| rows.pop())
+        };
+        let row = match cursor()? {
+            Some(row) => row,
+            None => {
+                self.query(
+                    "INSERT INTO rdf_backfill_pending(destination,source,version) VALUES(?1,?2,?3)",
+                    binding,
+                )?;
+                cursor()?.ok_or_else(Failure::internal)?
+            }
+        };
+        if row["failed"] == 1 {
+            return Ok(Some(Stall::SourceFailed));
         }
-        Ok(())
+        let before = (row["next_part"].clone(), row["byte_offset"].clone());
+        if let Some(reason) = self.advance_rdf_backfill_row(row)? {
+            return Ok(Some(reason));
+        }
+        // Completion deletes the queue entry. A retained entry must move forward.
+        Ok(cursor()?
+            .filter(|r| r["next_part"] == before.0 && r["byte_offset"] == before.1)
+            .map(|_| Stall::NoProgress))
     }
 
-    fn advance_rdf_backfill_row(&self, row: Value) -> Result<(), Failure> {
+    fn advance_rdf_backfill_row(&self, row: Value) -> Result<Option<Stall>, Failure> {
         let work: Backfill = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         let key = [
             json!(work.destination),
@@ -58,7 +84,7 @@ impl Operation<'_> {
             "SELECT staged FROM import_graphs WHERE destination=?1 AND source=?2 AND version=?3",
             &key,
         )?.pop() else {
-            return self.finish_rdf_backfill(work.id);
+            return self.finish_rdf_backfill(work.id).map(|_| None);
         };
         let generated = format!(
             "{:x}",
@@ -81,7 +107,7 @@ impl Operation<'_> {
             )?
             .pop();
         if indexed.as_ref().is_some_and(|row| row["ready"] == 1) {
-            return self.finish_rdf_backfill(work.id);
+            return self.finish_rdf_backfill(work.id).map(|_| None);
         }
         let revision = indexed
             .as_ref()
@@ -98,9 +124,9 @@ impl Operation<'_> {
             rebuild,
         );
         match result {
-            Ok(()) => Ok(()),
+            Ok(stall) => Ok(stall),
             // Leave the current cursor available for retry after collection.
-            Err(error) if error.status == 429 => Ok(()),
+            Err(error) if error.status == 429 => Ok(Some(Stall::NoProgress)),
             Err(error) if error.status == 400 || error.status == 413 => {
                 self.query(
                     "UPDATE rdf_index_revisions SET retired=1,ready=0,version=NULL
@@ -111,7 +137,7 @@ impl Operation<'_> {
                     "UPDATE rdf_backfill_pending SET failure=?2 WHERE id=?1",
                     &[json!(work.id), error.body["error"].clone()],
                 )?;
-                Ok(())
+                Ok(Some(Stall::SourceFailed))
             }
             Err(error) => Err(error),
         }
@@ -166,7 +192,7 @@ impl Operation<'_> {
         staged: bool,
         exists: bool,
         rebuild: bool,
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<Stall>, Failure> {
         let args = [
             json!(work.destination),
             json!(work.source),
@@ -234,6 +260,22 @@ impl Operation<'_> {
                 row["bytes"].as_u64() == Some((work.byte_offset + end) as u64),
             )
         };
+        let statements = turtle.bytes().filter(|byte| *byte == b'\n').count();
+        if !turtle.is_empty()
+            && (turtle.len() > MAX_PART_BYTES
+                || statements == 0
+                || statements > MAX_PART_STATEMENTS)
+        {
+            return Err(Failure::new(
+                413,
+                "RDF backfill part exceeds processing limits",
+            ));
+        }
+        // A transport-ready revision already reserves both bytes and assertions.
+        // Check new storage before inserting even the first revision row.
+        if !rebuild && !self.rdf_index_has_capacity(!exists, turtle.len(), statements)? {
+            return Ok(Some(Stall::StorageQuota));
+        }
         if !exists {
             self.create_rdf_index(
                 revision,
@@ -244,18 +286,11 @@ impl Operation<'_> {
             )?;
         }
         if !turtle.is_empty() {
-            let statements = turtle.bytes().filter(|byte| *byte == b'\n').count();
-            if turtle.len() > MAX_PART_BYTES || statements == 0 || statements > MAX_PART_STATEMENTS
-            {
-                return Err(Failure::new(
-                    413,
-                    "RDF backfill part exceeds processing limits",
-                ));
-            }
             if rebuild {
                 self.rebuild_rdf_assertions(revision, work.next_part, &turtle, statements)?;
             } else {
-                self.index_rdf_part(revision, work.next_part, &turtle, statements)?;
+                let triples = super::rdf_index::parse_rdf_part(&turtle, statements)?;
+                self.store_rdf_index_part(revision, work.next_part, &turtle, &triples)?;
             }
             self.verify_rdf_index_part(revision, work.next_part, &turtle)?;
         }
@@ -275,7 +310,7 @@ impl Operation<'_> {
                 &[json!(work.id), json!(turtle.len())],
             )?;
         }
-        Ok(())
+        Ok(None)
     }
 
     fn finish_rdf_backfill(&self, id: i64) -> Result<(), Failure> {
