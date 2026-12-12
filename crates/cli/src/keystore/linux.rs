@@ -114,30 +114,6 @@ pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
     checked
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires an isolated session bus. Run under dbus-run-session"]
-    fn creation_reservation_cannot_be_preempted() {
-        let creator = Connection::session().unwrap();
-        let contender = Connection::session().unwrap();
-        reserve_creation(&creator).unwrap();
-        assert!(reserve_creation(&contender).is_err());
-        assert!(
-            contender
-                .request_name_with_flags(
-                    CREATION_NAME,
-                    RequestNameFlags::ReplaceExisting | RequestNameFlags::DoNotQueue,
-                )
-                .is_err()
-        );
-        assert!(creator.release_name(CREATION_NAME).unwrap());
-        reserve_creation(&contender).unwrap();
-    }
-}
-
 pub(super) fn delete(name: &str) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
     reserve_creation(&connection)?;
@@ -205,4 +181,28 @@ pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'st
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an isolated session bus. Run under dbus-run-session"]
+    fn creation_reservation_cannot_be_preempted() {
+        let creator = Connection::session().unwrap();
+        let contender = Connection::session().unwrap();
+        reserve_creation(&creator).unwrap();
+        assert!(reserve_creation(&contender).is_err());
+        assert!(
+            contender
+                .request_name_with_flags(
+                    CREATION_NAME,
+                    RequestNameFlags::ReplaceExisting | RequestNameFlags::DoNotQueue,
+                )
+                .is_err()
+        );
+        assert!(creator.release_name(CREATION_NAME).unwrap());
+        reserve_creation(&contender).unwrap();
+    }
 }
