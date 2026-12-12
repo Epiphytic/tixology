@@ -460,3 +460,10 @@ tx:rdfMirrorOperations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/qa/tests/jwt.rs#L186> .
+
+tx:rdfSchemaShapesV1 a tx:Capability ;
+    rdfs:label "Normalize and digest schema v1 shapes" ;
+    rdfs:comment "Compile bounded Turtle declarations and closed SHACL rules for declared targets, IRI paths, counts, datatype, node kind and enumeration. Reject unsupported constructs. Hash the versioned normalized model." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes.rs> .

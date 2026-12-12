@@ -1,0 +1,8 @@
+@prefix r: <urn:research:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+r:Claim a rdfs:Class .
+r:Rule a sh:NodeShape ; sh:targetClass r:Claim ;
+  sh:property [ sh:path r:statement ; sh:minCount 1 ;
+                sh:datatype <http://www.w3.org/2001/XMLSchema#string> ],
+              [ sh:path r:evidence ; sh:minCount 1 ; sh:nodeKind sh:IRI ] .

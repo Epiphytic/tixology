@@ -577,7 +577,9 @@ tx:repositoryCodeSearchBenchmarkChange a tx:PullRequest ;
 tx:history tx:includes tx:repositoryCodeSearchGuidanceChange .
 tx:repositoryCodeSearchGuidanceChange a tx:PullRequest ;
     rdfs:label "feat(plugin): gate code search on local qualification" ;
-    tx:number 312 ; tx:state "open" ;
+    tx:number 312 ; tx:state "merged" ;
+    tx:mergeCommit commit:3d5eacc6ab71eb102ec13bbaef35fa31fd1db5e9 ;
+    tx:mergedAt "2026-12-12T14:55:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/312> ;
     tx:affects tx:repositoryCodeSearchGuidance, tx:repositoryOntologies ;
     tx:verification "Installed 0.15.0 qualified locally with warm search 224.82 ms and hook 95.02 ms p95, 40 each. Repeat reservation and disabled opt-in fell back." ;

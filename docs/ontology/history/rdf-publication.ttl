@@ -1526,3 +1526,13 @@ tx:retainLinkedIntakeSourceRevisions a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/99295da19e2da7dfb878cab9241759ed5d1f1b17/crates/domain/src/imports/rdf_neighborhood/retrieval.rs> ;
     tx:recordedIn tx:linkedOntologyIntakeChange .
+
+tx:history tx:includes tx:rdfSchemaShapesV1Change .
+tx:rdfSchemaShapesV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): compile bounded versioned RDF schema shapes" ;
+    tx:number 313 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/313> ;
+    tx:affects tx:rdfSchemaShapesV1, tx:repositoryOntologies ;
+    rdfs:comment "Update three domain coverage pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/313/files> ;
+    tx:workItem "schema-v1-shapes" .

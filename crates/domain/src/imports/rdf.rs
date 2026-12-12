@@ -521,7 +521,7 @@ pub(super) fn rdf_limit() -> Failure {
     Failure::new(413, "RDF graph exceeds processing limits")
 }
 
-fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
+pub(super) fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
     let mut graph = HashSet::new();
     let mut blank = HashSet::new();
     let mut bytes = 0;
