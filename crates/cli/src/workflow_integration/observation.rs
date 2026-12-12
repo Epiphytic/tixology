@@ -13,10 +13,23 @@ use serde_json::Value;
 
 type Output<T> = std::result::Result<T, CliError>;
 
+const MERGE_RECOVERY_DIGEST: &str =
+    "5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca";
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReplayMethod {
+    TwoParent,
+    Squash,
+    Rebase,
+}
+
 pub(crate) fn supports_observation(digest: &str) -> bool {
     matches!(
         digest,
-        CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST | WORKING_DIGEST
+        CHANGED_HEAD_PREVIEW_DIGEST
+            | PHASE_CHILD_PREVIEW_DIGEST
+            | WORKING_DIGEST
+            | MERGE_RECOVERY_DIGEST
     )
 }
 
@@ -43,6 +56,9 @@ pub(crate) struct Inspect {
     /// Verify the observed merge using exact commit objects in this local repository
     #[arg(long)]
     repo: Option<std::path::PathBuf>,
+    /// Replay an explicit merge method for the qualified merge-recovery package
+    #[arg(long, value_enum, requires = "repo")]
+    replay_method: Option<ReplayMethod>,
 }
 
 impl Scope {
@@ -94,6 +110,12 @@ impl Inspect {
         let route = scope.route()?;
         let (context, observation, tip) =
             scope.observe(&route, "integrator", self.repo.is_some(), &query)?;
+        let recovery = context.workflow_digest == MERGE_RECOVERY_DIGEST;
+        if self.replay_method.is_some() && !recovery {
+            return Err(input_error(
+                "explicit replay requires the merge-recovery workflow pin",
+            ));
+        }
         let mut report = json!({
             "task": scope.task,
             "attempt": scope.attempt,
@@ -119,14 +141,53 @@ impl Inspect {
                 if let Some(repo) = self.repo {
                     let tip = tip.ok_or_else(|| failure("missing observed GitHub target tip"))?;
                     match super::git::LocalGit::open(&repo).and_then(|git| {
-                        git.verify_reconciliation(
+                        if matches!(self.replay_method, Some(ReplayMethod::Rebase)) {
+                            let proof = git.verify_rebase(
+                                &context.base,
+                                &context.head,
+                                &pull.merge_commit,
+                                &tip,
+                            )?;
+                            return Ok((
+                                proof.merge,
+                                Some(json!({
+                                    "method": "rebase", "reviewed_base": context.base,
+                                    "reviewed_commits": proof.reviewed_commits,
+                                    "rewritten_commits": proof.rewritten_commits,
+                                })),
+                            ));
+                        }
+                        let proof = git.verify_reconciliation(
                             &context.base,
                             &context.head,
                             &pull.merge_commit,
                             &tip,
-                        )
+                        )?;
+                        let method = match self.replay_method {
+                            Some(ReplayMethod::TwoParent) if proof.second_parent.is_some() => {
+                                Some("two_parent")
+                            }
+                            Some(ReplayMethod::Squash) if proof.second_parent.is_none() => {
+                                Some("squash")
+                            }
+                            Some(_) => {
+                                return Err(
+                                    "observed commit does not match the explicit replay method"
+                                        .into(),
+                                );
+                            }
+                            None => None,
+                        };
+                        Ok((
+                            proof,
+                            method.map(|method| {
+                                json!({
+                                    "method": method, "reviewed_base": context.base,
+                                })
+                            }),
+                        ))
                     }) {
-                        Ok(proof) => {
+                        Ok((proof, replay)) => {
                             report["verification"] = json!({
                                 "repository_id": context.integration_target.repository_id,
                                 "target_ref": context.integration_target.target_ref,
@@ -138,7 +199,27 @@ impl Inspect {
                                 "reviewed_head_tree": proof.reviewed_head_tree,
                                 "target_tip": tip,
                             });
-                            if proof.second_parent.is_some() {
+                            if let Some(replay) = replay {
+                                let mut signed_proof = json!({
+                                    "pull_request_id": pull.id, "pull_request_number": scope.pr,
+                                    "base_repository_id": context.integration_target.repository_id,
+                                    "head_repository_id": context.integration_target.repository_id,
+                                    "target_ref": context.integration_target.target_ref,
+                                    "head": context.head, "merge_commit": pull.merge_commit,
+                                    "first_parent": proof.first_parent,
+                                    "merge_parent_count": 1 + u8::from(proof.second_parent.is_some()),
+                                    "merge_tree": proof.merge_tree, "reviewed_head_tree": proof.reviewed_head_tree,
+                                    "target_tip": tip, "target_contains_merge": true,
+                                    "reported_merged_at": pull.reported_merged_at,
+                                    "verification": "githubReviewedReplayAttestation", "replay": replay,
+                                });
+                                if let Some(second) = proof.second_parent {
+                                    signed_proof["second_parent"] = json!(second);
+                                }
+                                report["proof"] = signed_proof;
+                            } else if recovery {
+                                report["status"] = json!("replay_method_required");
+                            } else if proof.second_parent.is_some() {
                                 report["status"] = json!("investigate_incompatible_merge_method");
                             }
                         }

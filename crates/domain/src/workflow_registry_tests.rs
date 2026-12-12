@@ -579,3 +579,36 @@ fn phased_coordinator_requires_its_own_exact_build_qualification() {
         Some((WorkflowAdapter::Phase, 1))
     ));
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn merge_recovery_profile_has_independent_proof_evidence() {
+    use tixology_workflow::Evidence;
+    let profile = StagedProfile::MergeRecovery;
+    let source = profile.source();
+    let package = Package::parse_turtle(source.source).unwrap();
+    assert_eq!(hex_digest(package.digest()), MERGE_RECOVERY_DIGEST);
+    assert!(exact_staged_source(MERGE_RECOVERY_DIGEST, source.source));
+    assert!(!exact_staged_source(
+        MERGE_RECOVERY_DIGEST,
+        StagedProfile::Working.source().source
+    ));
+    assert_eq!(
+        profile.qualified_on_build(),
+        option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")
+            && option_env!("TIXOLOGY_LIFECYCLE_MERGE_RECOVERY") == Some(MERGE_RECOVERY_DIGEST)
+    );
+    for (package, expected) in [
+        (package, Evidence::VerifiedTaskReplayedIntegration),
+        (
+            Package::parse_turtle(StagedProfile::Working.source().source).unwrap(),
+            Evidence::VerifiedTaskSingleParentIntegration,
+        ),
+    ] {
+        let integrate = package
+            .transitions()
+            .find(|step| step.id().ends_with("#integrate-transition"))
+            .unwrap();
+        assert_eq!(integrate.evidence(), &[expected].into_iter().collect());
+    }
+}

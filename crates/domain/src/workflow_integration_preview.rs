@@ -217,12 +217,99 @@ pub(crate) struct IntegrationProof {
     target_contains_merge: bool,
     pub(crate) reported_merged_at: i64,
     verification: String,
+    #[serde(
+        default,
+        deserialize_with = "nonnull_replay",
+        skip_serializing_if = "Option::is_none"
+    )]
+    replay: Option<ReviewedReplay>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+enum ReviewedReplay {
+    TwoParent {
+        reviewed_base: String,
+    },
+    Squash {
+        reviewed_base: String,
+    },
+    Rebase {
+        reviewed_base: String,
+        reviewed_commits: Vec<String>,
+        rewritten_commits: Vec<String>,
+    },
+}
+
+fn nonnull_replay<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<ReviewedReplay>, D::Error> {
+    ReviewedReplay::deserialize(value).map(Some)
 }
 
 impl IntegrationProof {
     pub(crate) fn validate_single_parent(&self) -> Result<(), Failure> {
         self.validate_shape(IntegrationShape::SingleParent)
             .map(|_| ())
+    }
+
+    pub(crate) fn validate_replayed(&self) -> Result<&str, Failure> {
+        let invalid = || Failure::bad_request("invalid reviewed GitHub replay attestation");
+        let replay = self.replay.as_ref().ok_or_else(invalid)?;
+        let (base, shape) = match replay {
+            ReviewedReplay::TwoParent { reviewed_base } => (
+                reviewed_base,
+                self.merge_parent_count == 2
+                    && self.second_parent.as_deref() == Some(self.head.as_str()),
+            ),
+            ReviewedReplay::Squash { reviewed_base } => (
+                reviewed_base,
+                self.merge_parent_count == 1
+                    && self.second_parent.is_none()
+                    && self.first_parent == *reviewed_base
+                    && self.merge_tree == self.reviewed_head_tree,
+            ),
+            ReviewedReplay::Rebase {
+                reviewed_base,
+                reviewed_commits,
+                rewritten_commits,
+            } => (
+                reviewed_base,
+                self.merge_parent_count == 1
+                    && self.second_parent.is_none()
+                    && reviewed_commits.len() == rewritten_commits.len()
+                    && reviewed_commits.last() == Some(&self.head)
+                    && rewritten_commits.last() == Some(&self.merge_commit)
+                    && valid_replay_chain(reviewed_commits, reviewed_base)
+                    && valid_replay_chain(rewritten_commits, &self.first_parent)
+                    && rewritten_commits
+                        .iter()
+                        .all(|commit| !reviewed_commits.contains(commit)),
+            ),
+        };
+        if !shape
+            || self.verification != "githubReviewedReplayAttestation"
+            || !self.target_contains_merge
+            || [
+                base,
+                &self.head,
+                &self.merge_commit,
+                &self.first_parent,
+                &self.merge_tree,
+                &self.reviewed_head_tree,
+                &self.target_tip,
+            ]
+            .into_iter()
+            .any(|id| !nonzero_git_id(id))
+            || self.head == *base
+            || self.head == self.first_parent
+            || self.merge_commit == *base
+            || self.merge_commit == self.head
+            || self.merge_commit == self.first_parent
+        {
+            return Err(invalid());
+        }
+        Ok(base)
     }
 
     fn validate_shape(
@@ -248,6 +335,7 @@ impl IntegrationProof {
             ),
         };
         if !valid_shape
+            || self.replay.is_some()
             || self.verification != verification
             || !self.target_contains_merge
             || self.merge_tree != self.reviewed_head_tree
@@ -272,6 +360,19 @@ impl IntegrationProof {
         }
         Ok(evidence)
     }
+}
+
+fn nonzero_git_id(id: &str) -> bool {
+    github_commit_id(id) && id.bytes().any(|byte| byte != b'0')
+}
+
+fn valid_replay_chain(commits: &[String], base: &str) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    !commits.is_empty()
+        && commits.len() <= 64
+        && commits
+            .iter()
+            .all(|id| nonzero_git_id(id) && id != base && seen.insert(id))
 }
 
 fn deserialize_parent<'de, D: serde::Deserializer<'de>>(

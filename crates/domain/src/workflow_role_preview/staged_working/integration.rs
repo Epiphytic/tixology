@@ -78,6 +78,24 @@ struct Reconciliation {
     proof: IntegrationProof,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Investigation {
+    workflow_digest: String,
+    expected_revision: i64,
+    expected_sequence: u64,
+    grant_id: String,
+    idempotency_key: String,
+    authorization_event_id: String,
+    approval_digest: String,
+    reason: String,
+    evidence_digest: String,
+}
+
+const INVESTIGATION_FIELDS: &str =
+    "task_id, authorization_event_id, approval_digest, work_revision, expected_sequence, actor, grant_id,
+     request_id AS idempotency_key, reason, evidence_digest, event_id, recorded_at";
+
 pub(super) fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, Failure> {
     row[field].as_str().ok_or_else(Failure::internal)
 }
@@ -87,6 +105,13 @@ pub(super) fn decode(row: &Value, field: &str) -> Result<Value, Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn integration_investigation_schema(&self) -> Result<bool, Failure> {
+        Ok(!self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflow_working_integration_investigations'",
+            &[],
+        )?.is_empty())
+    }
+
     fn working_integration_schema(&self) -> Result<bool, Failure> {
         Ok(!self.query(
             "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'workflow_working_integration_event_guard'",
@@ -634,6 +659,105 @@ impl Operation<'_> {
         )?.pop().map(serde_json::from_value).transpose().map_err(|_| Failure::internal())
     }
 
+    pub(crate) fn record_integration_investigation(
+        &self,
+        id: &str,
+        attempt: &str,
+    ) -> Result<Value, Failure> {
+        self.require_preview_signed_body()?;
+        let node = self.preview_read_node(id)?;
+        if attempt != "1" {
+            return Err(not_found());
+        }
+        let input: Investigation = self.parse()?;
+        if !matches!(
+            input.reason.as_str(),
+            "unverified_merge" | "wrong_target" | "ambiguous_merge"
+        ) || !crate::workflow_artifacts::valid_sha256(&input.evidence_digest)
+        {
+            return Err(Failure::bad_request(
+                "invalid integration investigation evidence",
+            ));
+        }
+        let binding = self.working_binding(
+            &node,
+            &input.workflow_digest,
+            input.expected_revision,
+            &input.idempotency_key,
+        )?;
+        let grant = self.integration_grant(
+            &node,
+            Kind::Integrator,
+            &input.grant_id,
+            &self.req.principal,
+        )?;
+        let fingerprint = self.body_fingerprint();
+        if let Some(mut receipt) = self.query(
+            &format!("SELECT {INVESTIGATION_FIELDS}, request_digest FROM workflow_working_integration_investigations
+                      WHERE task_id = ?1 AND actor = ?2 AND request_id = ?3"),
+            &[json!(id), json!(self.req.principal), json!(input.idempotency_key)],
+        )?.pop() {
+            if receipt["request_digest"] != fingerprint {
+                return Err(key_conflict());
+            }
+            receipt.as_object_mut().ok_or_else(Failure::internal)?.remove("request_digest");
+            return Ok(receipt);
+        }
+        self.require_unused_working_request(id, &input.idempotency_key)?;
+        let approval = self.exact_working_integration_approval(
+            &node,
+            &input.authorization_event_id,
+            &input.approval_digest,
+        )?;
+        let context = self.working_integration_scope(&node, &binding, &grant.id, &approval)?;
+        if !matches!(
+            context["state"].as_str(),
+            Some(
+                READY
+                    | ACTIVE
+                    | "https://tixology.dev/workflows/reviewed-build#integrating-hold-unconfirmed"
+                    | "https://tixology.dev/workflows/reviewed-build#integrating-hold-confirmed"
+            )
+        ) {
+            return Err(stale());
+        }
+        self.query(
+            &format!(
+                "INSERT INTO workflow_working_integration_investigations (task_id, authorization_event_id,
+                   approval_digest, work_revision, expected_sequence, actor, grant_id, request_id,
+                   request_digest, reason, evidence_digest, event_id, recorded_at)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+                 WHERE ?5 = (SELECT COALESCE(MAX(sequence), 0) + 1 FROM workflow_working_role_events
+                             WHERE task_id = ?1)
+                   AND NOT EXISTS (SELECT 1 FROM workflow_working_integration_investigations
+                                   WHERE task_id = ?1 AND authorization_event_id = ?2)
+                 RETURNING {INVESTIGATION_FIELDS}"
+            ),
+            &[json!(id), json!(input.authorization_event_id), json!(input.approval_digest),
+              json!(input.expected_revision), json!(input.expected_sequence), json!(self.req.principal),
+              json!(grant.id), json!(input.idempotency_key), json!(fingerprint), json!(input.reason),
+              json!(input.evidence_digest), json!(self.req.event_id), json!(self.now_micros)],
+        )?.pop().ok_or_else(stale)
+    }
+
+    pub(crate) fn list_integration_investigations(
+        &self,
+        after: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        if let Some(after) = after {
+            crate::validate_id(after)?;
+        }
+        let mut items = self.query(
+            &format!("SELECT {INVESTIGATION_FIELDS}, status FROM workflow_working_integration_investigation_status
+                      WHERE status IN ('open', 'authority_lost') AND event_id > ?1 ORDER BY event_id LIMIT 33"),
+            &[json!(after.unwrap_or_default())],
+        )?;
+        let next = (items.len() > 32).then(|| items[31]["event_id"].clone());
+        items.truncate(32);
+        Ok(json!({"investigations": items, "next": next}))
+    }
+
     pub(crate) fn record_working_integration(
         &self,
         node: &StoredNode,
@@ -697,11 +821,16 @@ impl Operation<'_> {
             request_id: &input.idempotency_key,
             grant: &grant.id,
         };
+        let evidence = if binding.digest == crate::workflow_registry::MERGE_RECOVERY_DIGEST {
+            Evidence::VerifiedTaskReplayedIntegration
+        } else {
+            Evidence::VerifiedTaskSingleParentIntegration
+        };
         self.select_working(
             &binding,
             &event,
             Some(&lease),
-            &[Evidence::VerifiedTaskSingleParentIntegration],
+            &[evidence],
             integration_facts(approval),
         )?;
         self.query(
@@ -816,6 +945,22 @@ impl Operation<'_> {
             "integration_target": authorization.as_ref().map(|row| &row["integration_target"]),
             "authorization": authorization,
         });
+        if matches!(kind, Kind::Integrator)
+            && self.integration_investigation_schema()?
+            && let Some(authorization) = result["authorization"]["event_id"].as_str()
+            && let Some(investigation) = self
+                .query(
+                    &format!(
+                        "SELECT {INVESTIGATION_FIELDS}, status, resolution_event_id
+                          FROM workflow_working_integration_investigation_status
+                          WHERE task_id = ?1 AND authorization_event_id = ?2"
+                    ),
+                    &[json!(node.id), json!(authorization)],
+                )?
+                .pop()
+        {
+            result["investigation"] = investigation;
+        }
         if let Some(witness) = hold_observation {
             result["hold_observation"] = witness;
         }
@@ -933,14 +1078,20 @@ pub(super) fn validate_proof(
     authorization: &Value,
     now: i64,
 ) -> Result<(), Failure> {
-    proof.validate_single_parent()?;
+    let receipt = decode(authorization, "receipt")?;
+    let base = if receipt["workflow_digest"] == crate::workflow_registry::MERGE_RECOVERY_DIGEST {
+        proof.validate_replayed()?
+    } else {
+        proof.validate_single_parent()?;
+        &proof.first_parent
+    };
     if pr["id"] != proof.pull_request_id
         || pr["number"] != proof.pull_request_number
         || pr["base_repository_id"] != proof.base_repository_id
         || pr["head_repository_id"] != proof.head_repository_id
         || pr["target_ref"] != proof.target_ref
         || pr["head"] != proof.head
-        || pr["base"] != proof.first_parent
+        || pr["base"] != base
     {
         return Err(conflict(
             "GitHub proof differs from the authorized reviewed change",

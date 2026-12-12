@@ -164,12 +164,20 @@ impl Operation<'_> {
     }
 
     fn require_unused_working_request(&self, task: &str, request: &str) -> Result<(), Failure> {
+        let args = &[json!(task), json!(self.req.principal), json!(request)];
         if !self.query(
             "SELECT request_id FROM workflow_working_request_keys WHERE task_id = ?1 AND actor = ?2 AND request_id = ?3
              UNION ALL SELECT idempotency_key FROM workflow_transition_receipts
                WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3",
-            &[json!(task), json!(self.req.principal), json!(request)],
-        )?.is_empty() {
+            args,
+        )?.is_empty() || (
+            self.integration_investigation_schema()?
+            && !self.query(
+                "SELECT request_id FROM workflow_working_integration_investigations
+                 WHERE task_id = ?1 AND actor = ?2 AND request_id = ?3",
+                args,
+            )?.is_empty()
+        ) {
             return Err(key_conflict());
         }
         Ok(())

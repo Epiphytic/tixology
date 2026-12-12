@@ -159,6 +159,8 @@ fn every_shipped_package_has_a_named_conformance_path() {
         ])
         // The phased preview uses phased_coordinator_conformance.
         .chain(["phased-coordinator".to_owned()])
+        // The merge recovery contract is checked below.
+        .chain(["predetermined-tree-merge-recovery-preview".to_owned()])
         .collect();
     assert_eq!(shipped, covered);
     for (name, version, digest, _) in PACKAGES {
@@ -178,6 +180,84 @@ fn every_shipped_package_has_a_named_conformance_path() {
             "{name}: review the path fixtures for the changed package"
         );
     }
+}
+
+const MERGE_RECOVERY_SOURCE: &str =
+    include_str!("../packages/predetermined-tree-merge-recovery-preview.ttl");
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_merge_recovery_package() {
+    assert!(Package::parse_turtle(MERGE_RECOVERY_SOURCE).is_err());
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn merge_recovery_requires_replayed_evidence_and_the_live_integrator_lease() {
+    use tixology_workflow::{LeaseWindow, SelectionEvent, SelectionState};
+
+    let package = Package::parse_turtle(MERGE_RECOVERY_SOURCE).unwrap();
+    assert_eq!(package.version(), "0.6.0-merge-recovery-preview");
+    let stage = iri("integrating");
+    let role = iri("integrator");
+    let action = iri("integrate");
+    let state = SelectionState {
+        stage: &stage,
+        revision: 1,
+        now: 2,
+        last_event_at: 1,
+        last_sequence: 3,
+        lease: Some(LeaseWindow {
+            generation: "current",
+            issued_at: 1,
+            expires_at: 3,
+        }),
+        accepted_requests: &BTreeSet::new(),
+    };
+    let event = SelectionEvent {
+        role: &role,
+        event: &action,
+        kind: EventKind::Signed,
+        revision: 1,
+        sequence: 4,
+        request_id: "verified-merge",
+        lease_generation: Some("current"),
+    };
+    let facts = Facts {
+        phase_ready: true,
+        independent_integrator: true,
+        integration_authorized: true,
+        ..Facts::default()
+    };
+    assert_eq!(
+        package
+            .evaluate_event(
+                state,
+                event,
+                facts,
+                &[Evidence::VerifiedTaskSingleParentIntegration].into(),
+            )
+            .unwrap_err(),
+        Denied::Evidence
+    );
+    let evidence = [Evidence::VerifiedTaskReplayedIntegration].into();
+    assert_eq!(
+        package
+            .evaluate_event(SelectionState { now: 3, ..state }, event, facts, &evidence)
+            .unwrap_err(),
+        Denied::Guard
+    );
+    let transition = package
+        .evaluate_event(state, event, facts, &evidence)
+        .unwrap();
+    assert_eq!(transition.id(), iri("integrate-transition"));
+    assert_eq!(transition.next_state(), iri("closeout-ready"));
+    assert_eq!(
+        transition.operation(),
+        Some(AdapterOperation::RecordTaskIntegration)
+    );
+    assert_eq!(transition.evidence(), &evidence);
+    assert!(!package.is_terminal(transition.next_state()));
 }
 
 #[test]
