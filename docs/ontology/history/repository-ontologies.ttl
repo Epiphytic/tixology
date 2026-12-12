@@ -384,11 +384,25 @@ tx:repositoryCodeGraphModuleBoundsChange a tx:PullRequest ;
     tx:verification "Fixtures check inclusive byte and triple caps, import reachability, chunk reconstruction and diagnostics before writes." ;
     tx:workItem "repository-code-ontology-module-bounds" .
 
+tx:history tx:includes tx:repositoryCodeManifestChange .
+
+tx:repositoryCodeManifestChange a tx:PullRequest ;
+    tx:number 299 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/299> ;
+    rdfs:label "feat(cli): verify code files against a SHA-256 manifest" ;
+    tx:affects tx:repositoryCodeManifest, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/299/files> ;
+    tx:follows tx:repositoryCodeGraphSourceIoChange ;
+    tx:workItem "repository-code-ontology-sha256-manifest" .
+
 tx:history tx:includes tx:repositoryCodeGraphSourceIoChange .
 
 tx:repositoryCodeGraphSourceIoChange a tx:PullRequest ;
     tx:number 298 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:47a0227ad60547040cfabc311131a6d602aa9493 ;
+    tx:mergedAt "2026-12-12T10:22:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/298> ;
     rdfs:label "fix(cli): bound checkout reads and match exact Cargo filenames" ;
     rdfs:comment "Separate source and generated-file reads from repository-code-ontology-sha256-manifest. Record the merge of PR 297." ;
