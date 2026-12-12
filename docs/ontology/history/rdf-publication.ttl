@@ -1892,10 +1892,24 @@ tx:history tx:includes tx:rdfStagingBoundsChange .
 tx:rdfStagingBoundsChange a tx:PullRequest ;
     rdfs:label "test(profile): exercise combined RDF staging and traversal limits" ;
     rdfs:comment "Hold two publication totals exactly at their limits while increasing the third by one. Compare stored rows before and after each rejection. Defer aborts until those comparisons finish so collection of earlier aborted transfers cannot interfere. Document signed request timings and separate reservation checks and reconcile PR 345." ;
-    tx:number 346 ; tx:state "open" ;
+    tx:number 346 ; tx:state "merged" ;
+    tx:mergeCommit commit:28c92bb7798f7939480a8fd215ed53d472c0e742 ;
+    tx:mergedAt "2026-12-12T22:36:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/346> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/346/files> ;
     tx:verification "Five offline tests passed. Native SQLite and local workerd each completed 64 uploads, 66 advances, one commit and 64 signed part reads. Both returned publication SHA-256 bba718a37363dab90cbf1a65760ccd0d885b03e399c559d99a26978cfa22d89e and neighborhood SHA-256 410724f661fe7da6bdcf03f9f8dc4e471d47552d3234dc27ab4602f403d78429. Separate mixed and legacy-only accounting fixtures on both hosts reached 128 MiB and 262,144 reserved assertions with one readable fallback part each." ;
     tx:follows tx:rdfGraphFixtureChange ;
     tx:affects tx:rdfPublicationProfile, tx:resumableRdfPublication, tx:stagedRdfProposals, tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:repositoryOntologies ;
     tx:workItem "phase-j-staging-bounds" .
+
+tx:history tx:includes tx:rdfDevQualificationChange .
+tx:rdfDevQualificationChange a tx:PullRequest ;
+    rdfs:label "test(qa): verify signed RDF upload recovery and legacy conflict handling" ;
+    rdfs:comment "Interrupt the real importer after observing acknowledged progress. Reopen the same operation to prove the stage survives client termination. Compare the published export and receipt across a divergent inline import. Scope the refusal to the explicit conflict policy because other write policies can permit replacement. Document server-first rollout and retained exports for rollback. Reconcile PR 346." ;
+    tx:number 347 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/347> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/347/files> ;
+    tx:verification "Eight offline tests passed. Signed native SQLite, local workerd and a separate approved dev scratch run retained one, two and one of ten parts respectively before resume. All three published 2,560 statements at version one. The pinned tix 0.8.0 client received HTTP 409 import conflict under explicit conflict_on_change and each source retained its receipt and an export isomorphic to the input." ;
+    tx:follows tx:rdfStagingBoundsChange ;
+    tx:affects tx:rdfCliRecoveryQualification, tx:verification, tx:resumableRdfPublication, tx:explicitRdfSourceVersionPublication, tx:rdfPublicationPolicies, tx:rdfImports, tx:repositoryOntologies ;
+    tx:workItem "phase-e3-dev-qualification" .

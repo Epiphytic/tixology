@@ -1108,3 +1108,60 @@ slots. One additional part remained readable from fallback storage in
 each case. Capacity for complete indexed retrieval ends at the reservation
 limit even when publication succeeds. These checks seed accounting rows
 in stopped disposable fixtures and measure quota behavior.
+
+### Interrupted CLI publication and legacy conflict
+
+Use the pinned macOS tix 0.8.0 executable as `OLD_TIX` and the current
+release-mode binary as `NEW_TIX`. The script checks the old binary's SHA-256
+before running any CLI operation. The Python environment needs RDFLib.
+
+```sh
+target/geas/venv/bin/python -B qa/test_rdf_dev_qualification.py
+target/geas/venv/bin/python -B qa/rdf_dev_qualification.py \
+  --old-cli "$OLD_TIX" --new-cli "$NEW_TIX" \
+  --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml
+```
+
+Local runs bootstrap disposable hosts. The current client preflights 2,560
+statements and opens a new ten-part stage with expected version zero. During
+the first import, at most twelve signed status probes wait for evidence of
+an accepted part. The driver interrupts and reaps just that importer. The
+number accepted can vary with scheduling. A repeat begin must recover the
+same stage with a nonempty suffix still missing. A fresh status check confirms
+the suffix before one resume attempt. The resulting receipt must identify the
+original stage and version one. A divergent inline import with the old
+client must return HTTP 409 and an import conflict under `conflict_on_change`.
+The driver compares source-scoped Turtle exports with the input using RDF
+isomorphism before and after that refusal.
+
+For an authorized dev run, choose a fresh reviewed `QA_SOURCE` matching
+`qa-rdf-` plus 32 lowercase hexadecimal digits. Record it before starting.
+Run under the installed signing broker with the explicit dev options below.
+Both CLI children inherit the signing session directly.
+
+```sh
+tix session run --no-prompt -- target/geas/venv/bin/python -B qa/rdf_dev_qualification.py \
+  --old-cli "$OLD_TIX" --new-cli "$NEW_TIX" --dev \
+  --origin https://tix.dev.epiphytic.org --project tixology --source "$QA_SOURCE"
+```
+
+The dev run writes to `/spec/qa/rdf/` only after confirming source version
+zero. A successful run leaves one scratch publication. A failed run can
+leave an open transfer or a committed result. Inspect the recorded binding
+before considering another run. Reports omit command output, source names
+and signing details.
+
+At `5b8b7200`, local native, local workerd and dev each returned the same
+graph for the 2,560 assertions. The runs retained one, two and one accepted
+parts respectively before resume. All three refused the conflicting legacy
+import with HTTP 409 and kept the original version-one receipt.
+
+For rollout, deploy the compatible server before updating writers. Retain
+the old documents while verifying both source versions and exports. Keep
+old clients read-only for migrated sources by retiring their write grants
+at cutover. The conflict test covers the explicit conflict policy only.
+A writer with permission to replace data can choose a different policy.
+For rollback, pause new writes, keep the compatible reader and storage,
+and compare the retained exports before restoring any writer. A client
+rollback alone cannot convert a staged history to the older storage format.
