@@ -336,6 +336,7 @@ fn captures(
     symbols: &mut symbols::Builder,
     output: &mut Modules,
     settings: &mut manifest::Settings,
+    partial: &mut usize,
 ) -> Result<BTreeMap<String, String>> {
     if !files.keys().any(|path| path.ends_with(".rs")) {
         return Ok(BTreeMap::new());
@@ -456,6 +457,7 @@ fn captures(
             let mut capture =
                 rust_source::decode(profile, &wire, |p| files.get(&path_for(p)).cloned())
                     .map_err(|e| contextual(e, &label))?;
+            *partial += capture.issues.len();
             writeln!(
                 text,
                 "<{iri}> code:profile {} ; code:coverageIssueCount {} .",
@@ -483,12 +485,13 @@ fn captures(
 }
 
 fn generate(
-    root: &Path,
+    links: &links::Inputs,
     files: &Files,
     analyzer: &Path,
     limits: bounds::Limits,
     settings: &mut manifest::Settings,
-) -> Result<Modules> {
+    mode: Mode,
+) -> Result<(Modules, usize)> {
     let mut output = Modules::new();
     let root_iri = format!("{NS}index");
     let mut root_graph = ontology(&root_iri);
@@ -499,7 +502,15 @@ fn generate(
     }
     output.insert("index.ttl".into(), root_graph);
     let mut builder = symbols::Builder::default();
-    let crates = captures(analyzer, files, &mut builder, &mut output, settings)?;
+    let mut partial = 0;
+    let crates = captures(
+        analyzer,
+        files,
+        &mut builder,
+        &mut output,
+        settings,
+        &mut partial,
+    )?;
     let mut graph_for = BTreeMap::new();
     for (path, bytes) in files {
         if cargo_name(path).is_some() || path == REVIEWED_LINKS {
@@ -547,6 +558,9 @@ fn generate(
                     .add_python(&file, &doc)
                     .map_err(|e| format!("{path}: {e:?}"))?;
                 if !doc.issues.is_empty() {
+                    if matches!(mode, Mode::Refresh) {
+                        return Err(format!("{path}: incomplete Python parse"));
+                    }
                     writeln!(
                         output.get_mut(&graph_for[path].0).unwrap(),
                         "<{}> code:coverage \"incomplete\" .",
@@ -628,10 +642,8 @@ fn generate(
             .unwrap();
         }
     }
-    if let Some(raw) = files.get(REVIEWED_LINKS) {
-        links::add(root, raw, &inventory, &mut output)?;
-    }
-    bounds::partition(output, limits)
+    links::add(links, &inventory, &mut output)?;
+    Ok((bounds::partition(output, limits)?, partial))
 }
 
 fn hex_id(value: &str) -> bool {
@@ -727,19 +739,32 @@ fn run_with_limits(
     analyzer: &Path,
     limits: bounds::Limits,
 ) -> Result<String> {
+    if matches!(mode, Mode::Refresh) {
+        return checkout_root(checkout)
+            .and_then(|root| refresh(&root, analyzer, limits))
+            .map_err(|e| format!("stale code index: {e}"));
+    }
     let root = checkout_root(checkout)?;
-    let files = tracked(&root)?;
-    compare(&root, mode, analyzer, limits, &files)
+    compare(&root, mode, analyzer, limits, &tracked(&root)?)
 }
 
-fn compare(
-    root: &Path,
-    mode: Mode,
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn refresh(root: &Path, analyzer: &Path, limits: bounds::Limits) -> Result<String> {
+    atomic::refresh(root, analyzer, limits, || ())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn refresh(_: &Path, _: &Path, _: bounds::Limits) -> Result<String> {
+    Err("atomic code index refresh is unsupported on this platform".into())
+}
+
+fn render(
+    files: &Files,
+    links: &links::Inputs,
     analyzer: &Path,
     limits: bounds::Limits,
-    files: &Files,
-) -> Result<String> {
-    let old = existing(root)?;
+    mode: Mode,
+) -> Result<(Modules, String, usize)> {
     let mut settings = manifest::Settings {
         generator: "tix-code-index-v1".into(),
         extractors: [
@@ -754,43 +779,37 @@ fn compare(
         analyzer: ANALYZER.into(),
         profiles: Vec::new(),
     };
-    let mut new = generate(root, files, analyzer, limits, &mut settings)?;
+    let (mut new, partial) = generate(links, files, analyzer, limits, &mut settings, mode)?;
     let digest = manifest::build(&mut new, files, &settings)?;
-    let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
-    let drift: Vec<_> = paths
-        .into_iter()
-        .filter(|&path| old.get(path) != new.get(path))
-        .collect();
-    if matches!(mode, Mode::Check) && !drift.is_empty() {
+    Ok((new, digest, partial))
+}
+
+fn compare(
+    root: &Path,
+    mode: Mode,
+    analyzer: &Path,
+    limits: bounds::Limits,
+    files: &Files,
+) -> Result<String> {
+    let old = existing(root)?;
+    let (new, digest, _) = render(files, &links::inputs(root, files)?, analyzer, limits, mode)?;
+    let mut paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    paths.retain(|path| old.get(*path) != new.get(*path));
+    if !paths.is_empty() {
         return Err(format!(
             "code index differs: {}",
-            drift
-                .iter()
-                .map(|path| path.as_str())
+            paths
+                .into_iter()
+                .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
     }
-    for path in drift {
-        let relative = format!("{OUTPUT}/{path}");
-        let actual = root.join(&relative);
-        if let Some(graph) = new.get(path) {
-            let parent = actual.parent().unwrap();
-            safe_path(root, relative.rsplit_once('/').unwrap().0, false)?;
-            fs::create_dir_all(parent).map_err(|e| contextual(e, parent.display()))?;
-            safe_path(root, &relative, true)?;
-            let mut temp = tempfile::NamedTempFile::new_in(parent)
-                .map_err(|e| contextual(e, parent.display()))?;
-            io::Write::write_all(&mut temp, graph.as_bytes())
-                .map_err(|e| contextual(e, actual.display()))?;
-            temp.persist(&actual)
-                .map_err(|e| contextual(e, actual.display()))?;
-        } else if let Some(path) = safe_path(root, &relative, true)? {
-            fs::remove_file(&path).map_err(|e| contextual(e, path.display()))?;
-        }
-    }
     Ok(digest)
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod atomic;
 
 mod bounds;
 mod links;

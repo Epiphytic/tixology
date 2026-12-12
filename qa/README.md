@@ -777,3 +777,9 @@ For the local macOS ARM64 PR gate, build tix from HEAD with Cargo 1.96.1,
 `--locked --offline`. Add `--pr-base <local-base>` and
 `--rustc "$(rustup which --toolchain 1.96.1 rustc)"` above. Use
 `--allow-bootstrap` only when both trees lack the corpus.
+
+`tix code index refresh` publishes a complete directory on macOS and Linux.
+It checks inputs before publication and prints no digest on failure.
+Inspect any retained `docs/ontology/.tix-code-refresh` directory before
+retrying. `code index verify` proves file membership against a trusted
+digest.

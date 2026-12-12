@@ -42,7 +42,7 @@ impl Relationship {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Item {
     capability: String,
@@ -80,7 +80,8 @@ fn parse(raw: &[u8]) -> Result<Vec<Item>> {
     Ok(document.mappings)
 }
 
-fn specification(root: &Path) -> Result<BTreeSet<String>> {
+fn specification(root: &Path) -> Result<(BTreeSet<String>, super::Files)> {
+    let mut sources = super::Files::new();
     let mut pending = BTreeSet::from([format!("{SPEC}.ttl")]);
     let mut seen = BTreeSet::new();
     let mut capabilities = BTreeSet::new();
@@ -128,8 +129,9 @@ fn specification(root: &Path) -> Result<BTreeSet<String>> {
                 }
             }
         }
+        sources.insert(path, raw);
     }
-    Ok(capabilities)
+    Ok((capabilities, sources))
 }
 
 struct Resolved<'a> {
@@ -284,17 +286,38 @@ fn write_references(graph: &mut String, inventory: &symbols::Inventory, rows: &[
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Inputs {
+    items: Vec<Item>,
+    capabilities: BTreeSet<String>,
+    sources: super::Files,
+}
+
+pub(super) fn inputs(root: &Path, files: &super::Files) -> Result<Inputs> {
+    let Some(raw) = files.get(super::REVIEWED_LINKS) else {
+        return Ok(Inputs::default());
+    };
+    let items = parse(raw)?;
+    if items.is_empty() {
+        return Ok(Inputs::default());
+    }
+    let (capabilities, sources) = specification(root)?;
+    Ok(Inputs {
+        items,
+        capabilities,
+        sources,
+    })
+}
+
 pub(super) fn add(
-    root: &Path,
-    raw: &[u8],
+    inputs: &Inputs,
     inventory: &symbols::Inventory,
     output: &mut Modules,
 ) -> Result<()> {
-    let items = parse(raw)?;
-    if items.is_empty() {
+    if inputs.items.is_empty() {
         return Ok(());
     }
-    let rows = resolve(items, &specification(root)?, inventory)?;
+    let rows = resolve(inputs.items.clone(), &inputs.capabilities, inventory)?;
     let iri = format!("{NS}{DIR}");
     let mut graph = ontology(&iri);
     for row in &rows {
