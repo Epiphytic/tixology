@@ -1626,10 +1626,23 @@ tx:rdfSchemaRollbackV1Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfBackfillProgressChange .
 tx:rdfBackfillProgressChange a tx:PullRequest ;
     rdfs:label "fix(domain): stop reporting stalled RDF backfills as pending" ;
-    tx:number 320 ; tx:state "open" ;
+    tx:number 320 ; tx:state "merged" ;
+    tx:mergeCommit commit:790456e27b7906b70f20d020de9a65e48532d995 ;
+    tx:mergedAt "2026-12-12T17:00:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/320> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/320/files> ;
     tx:verification "Signed stall and recovery tests passed on SQLite and local workerd. Check schema 58 before upgrade and the latest after." ;
     rdfs:comment "Stop retries when an exact source cannot advance." ;
     tx:affects tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:repositoryOntologies ;
     tx:workItem "rdf-backfill-progress" .
+
+tx:history tx:includes tx:rdfIntakeReserveChange .
+tx:rdfIntakeReserveChange a tx:PullRequest ;
+    rdfs:label "fix(domain): reserve bounded indexing capacity for live claim intake" ;
+    tx:number 321 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/321> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/321/files> ;
+    tx:workItem "rdf-intake-reserve" ;
+    tx:verification "SQLite and local workerd passed all three quota tests. Both returned the same depth 2 digest after restart for 6787 triples in 32 parts." ;
+    rdfs:comment "Keep ordinary staging and background work at their current limits so archive growth cannot use the intake reserve." ;
+    tx:affects tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:linkedOntologyIntake, tx:repositoryOntologies .

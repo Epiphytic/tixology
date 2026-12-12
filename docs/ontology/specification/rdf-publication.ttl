@@ -516,3 +516,11 @@ tx:rdfNeighborhood
 tx:immutableRdfRevisionIndex
     rdfs:comment "Check capacity before creating a backfill revision. Reuse existing transport reservations. Resume after quota relief." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_backfill_progress.py> .
+
+tx:immutableRdfRevisionIndex
+    rdfs:comment "Only exact intake backfill can exceed ordinary limits. Count all reservations toward the higher project totals of 192 MiB, 294912 assertions and 4160 revisions." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_intake_reserve.py> .
+tx:rdfNeighborhood
+    rdfs:comment "Reserve capacity covers /spec/ itself and the project, repository and rules subtrees. On each step, supply task and verify task READ and CLAIM, live lease ownership, source READ and current version." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_backfill.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_intake_reserve.py> .
