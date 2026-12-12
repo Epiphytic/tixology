@@ -155,6 +155,20 @@ repository's reviewed Turtle files govern publication.
 
 Place project specs under `/spec/project/` or `/spec/repository/` and rules under `/spec/rules/`. Link tix and specifications with `references` edges. Context follows readable references, deduplicates cycles, and includes relevant recorded decisions. A worker can learn its effective permissions and inspect its tix's recorded turns via `tix request GET /tasks/TICKET_ID/turns`.
 
+When readable links exist, the pinned context adds `external_references`.
+Each item names its `origin_id` and `origin_revision`. The tix follows the
+holder’s acknowledged revision. Specifications, rules and recorded decisions
+use their first claim snapshots, filtered by current read access on every
+page. External targets are never fetched.
+
+Items follow the regular context groups in order of origin ID, relation,
+target and reference ID. The ID hashes the origin and link fields except the
+label with SHA-256. An occurrence suffix distinguishes duplicates in document
+order. Removing a duplicate can renumber later occurrences. The list stops at
+256 references or 256 KiB of serialized entries. If
+`external_references_truncated` is true, inspect the readable origin documents
+for additional links.
+
 ### End-of-turn updates and cleanup
 
 Install the [agent turn plugin](../integrations/agent-turn/README.md) and start workers through its launcher. Use a fresh binding path with `tix claim-next --turn-binding FILE`; the file carries the project, tix and public claim reference. The lease token is saved in the OS keystore. For a long-running tix, `TIXOLOGY_TURN_BINDING=FILE tix heartbeat TICKET_ID --lease-seconds 900` renews the lease and its local expiration. The plugin records a comment on ordinary turn completion. Marking a tix completed is explicit.

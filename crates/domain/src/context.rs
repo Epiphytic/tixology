@@ -7,6 +7,8 @@ use crate::{
     forest::not_found,
 };
 
+const REFERENCE_BYTES: usize = 256 * 1024;
+const MAX_REFERENCES: usize = 256;
 const PAGE_SIZE: usize = 20;
 const PAGE_BYTES: usize = crate::MAX_BODY_BYTES;
 const MAX_SPECIFICATIONS: usize = 2048;
@@ -71,6 +73,8 @@ WITH RECURSIVE grants(index_id) AS (
     UNION ALL SELECT index_id + 1 FROM grants WHERE index_id + 1 < ?4
 ),
 entries(kind, id, content, inline_archive_id) AS (
+    SELECT 'external_references', CAST(value AS TEXT), NULL, NULL FROM json_each(?8)
+    UNION ALL
     SELECT 'effective_grants', CAST(index_id AS TEXT), NULL, NULL FROM grants
     UNION ALL
     SELECT 'notes', CAST(rowid AS TEXT), NULL, NULL FROM task_turn_updates WHERE task_id = ?1
@@ -83,7 +87,8 @@ entries(kind, id, content, inline_archive_id) AS (
     )
 )
 SELECT kind, id, content, inline_archive_id FROM entries
-ORDER BY kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC, id
+ORDER BY kind = 'external_references', kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC,
+         CASE WHEN kind = 'external_references' THEN CAST(id AS INTEGER) END, id
 LIMIT ?5 OFFSET ?6";
 
 impl Operation<'_> {
@@ -268,6 +273,96 @@ impl Operation<'_> {
         Ok(())
     }
 
+    // The tix follows its acknowledged revision. Its context origins come
+    // from the first snapshot, even after an edit re-pins other context.
+    fn claim_references(
+        &self,
+        id: &str,
+        revision: i64,
+        branches: &str,
+    ) -> Result<(Vec<Value>, bool), Failure> {
+        // Sort only metadata. Fetch through the first overflowing origin so
+        // the final digest ordering and byte boundary are decided in Rust.
+        let sources = self.query(
+            "WITH origins(origin, snapshot, version, n, bytes) AS (
+                 SELECT task_id,NULL,revision,json_array_length(content,'$.document.externalReferences'),
+                        length(CAST(json_extract(content,'$.document.externalReferences') AS BLOB))
+                 FROM task_work_revisions WHERE task_id=?1 AND revision=?2
+                 UNION ALL
+                 SELECT item_id,rowid,json_extract(content,'$.version'),
+                        json_array_length(content,'$.document.externalReferences'),
+                        length(CAST(json_extract(content,'$.document.externalReferences') AS BLOB))
+                 FROM task_revision_context s
+                 WHERE task_id=?1
+                   AND revision=(SELECT min(revision) FROM task_work_revisions WHERE task_id=?1)
+                   AND kind IN ('specifications','rules','decisions')
+                   AND EXISTS (SELECT 1 FROM json_each(?3) WHERE substr(s.path,1,length(value))=value)
+             ), bounded AS (
+                 SELECT *,sum(n) OVER (ORDER BY origin)-n AS prior,
+                        sum(bytes) OVER (ORDER BY origin)-bytes AS consumed
+                 FROM origins WHERE n>0
+             )
+             SELECT origin,version,json_extract(CASE WHEN snapshot IS NULL THEN
+                 (SELECT content FROM task_work_revisions WHERE task_id=?1 AND revision=?2)
+                 ELSE (SELECT content FROM task_revision_context WHERE rowid=snapshot)
+             END,'$.document.externalReferences') AS links FROM bounded
+             WHERE prior<=?4 AND consumed<=?5 ORDER BY origin",
+            &[json!(id), json!(revision),json!(branches), json!(MAX_REFERENCES), json!(REFERENCE_BYTES)],
+        )?;
+        let mut bytes = 0;
+        let mut result = Vec::new();
+        for row in sources {
+            let links: Vec<Value> =
+                serde_json::from_str(row["links"].as_str().ok_or_else(Failure::internal)?)
+                    .map_err(|_| Failure::internal())?;
+            let mut occurrences = std::collections::BTreeMap::new();
+            let mut ordered = std::collections::BTreeMap::new();
+            for mut link in links {
+                if !link.is_object() {
+                    return Err(Failure::internal());
+                }
+                let selector = &link["selector"];
+                let digest = &link["digest"];
+                let identity = json!([
+                    row["origin"],
+                    link["relation"],
+                    link["target"],
+                    link["versionUri"],
+                    selector["type"],
+                    selector["rangeConvention"],
+                    selector["sourceVersion"],
+                    selector["value"],
+                    digest["algorithm"],
+                    digest["covers"],
+                    digest["value"]
+                ]);
+                let hash = format!("{:x}", Sha256::digest(identity.to_string()));
+                let ordinal = occurrences.entry(hash.clone()).or_insert(0usize);
+                let key = format!("{hash}-{ordinal}");
+                *ordinal += 1;
+                link["id"] = json!(key);
+                link["origin_id"] = row["origin"].clone();
+                link["origin_revision"] = row["version"].clone();
+                ordered.insert(
+                    (
+                        link["relation"].as_str().unwrap_or_default().to_owned(),
+                        link["target"].as_str().unwrap_or_default().to_owned(),
+                        key,
+                    ),
+                    link,
+                );
+            }
+            for entry in ordered.into_values() {
+                bytes += entry.to_string().len();
+                if result.len() == MAX_REFERENCES || bytes > REFERENCE_BYTES {
+                    return Ok((result, true));
+                }
+                result.push(entry);
+            }
+        }
+        Ok((result, false))
+    }
+
     fn claim_context_page(
         &self,
         id: &str,
@@ -310,7 +405,12 @@ impl Operation<'_> {
             .pop()
             .ok_or_else(Failure::internal)?["last"]
             .clone();
-        let binding = json!([
+        let branches = serde_json::to_string(&branches).map_err(|_| Failure::internal())?;
+        let (references, truncated) = match pinned_revision {
+            Some(rev) => self.claim_references(id, rev, &branches)?,
+            None => (Vec::new(), false),
+        };
+        let mut binding = json!([
             self.project,
             self.req.principal,
             id,
@@ -326,6 +426,9 @@ impl Operation<'_> {
                 pinned_revision
             },
         ]);
+        if !references.is_empty() {
+            binding.as_array_mut().unwrap().push(json!("references-v1"));
+        }
         let cursor_for = |offset: usize| {
             let material = if include_ontologies {
                 json!([binding, offset, token])
@@ -406,7 +509,10 @@ impl Operation<'_> {
             "notes":[],
             "next_cursor":null
         });
-        let branches = serde_json::to_string(&branches).map_err(|_| Failure::internal())?;
+        if !references.is_empty() {
+            response["external_references"] = json!([]);
+            response["external_references_truncated"] = json!(truncated);
+        }
         let rows = if let Some(revision) = pinned_revision {
             if !include_ontologies {
                 let gaps = self.query(
@@ -430,6 +536,7 @@ impl Operation<'_> {
                     json!(PAGE_SIZE + 1),
                     json!(offset),
                     json!(i64::from(include_ontologies)),
+                    json!(json!((0..references.len()).collect::<Vec<_>>()).to_string()),
                 ],
             )?
         } else {
@@ -471,6 +578,7 @@ impl Operation<'_> {
                 self.visible_context_entry(kind, content, row["inline_archive_id"].as_i64())?
             } else {
                 match kind {
+                "external_references" => references.get(index_of()?).cloned().ok_or_else(Failure::internal)?,
                 "effective_grants" => scopes
                     .get(index_of()?)
                     .cloned()
