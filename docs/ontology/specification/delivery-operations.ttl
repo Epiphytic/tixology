@@ -556,15 +556,17 @@ tx:cliWorkflowReview a tx:Capability ;
     rdfs:label "Verify the local Git patch before signing an artifact review" ;
     rdfs:comment "After verification, the CLI uses configured project authentication to submit the exact pinned digest, state, work revision and review attestation. A scoped server receipt records the result.",
         "Approval and --request-changes also accept the exact preview.6 digest when the stored artifact matches the requested attempt. The task authorization decision is separate from the artifact review attestation.",
-        "Run tix workflow review TASK ontology or tix workflow review TASK technical with --artifact, --operation-key and --findings. Use --repo to specify a trusted local Git repository. The technical command also needs --ontology-event from the ontology approval receipt. The CLI retrieves the artifact by tix and digest under current read authority. It checks the tix, byte count, 32 KiB patch limit and SHA-256. It requires each full object ID to identify an exact local Git commit.",
+        "Run tix workflow review TASK ontology or tix workflow review TASK technical with --artifact, --operation-key and --findings. Use --repo to specify a trusted local Git repository. The technical command also needs --ontology-event from the ontology approval receipt. The CLI retrieves the artifact by tix and digest under current read authority. For an inline patch it checks the tix, byte count, 32 KiB limit and SHA-256. It requires each full object ID to identify an exact local Git commit.",
         "The CLI regenerates the binary Git diff with full index lines and compares the bytes. It also accepts an exact match with the earlier abbreviated index format. Use matching Git versions and patch-affecting repository settings. The command disables replacement objects, lazy fetch, external diff and text conversion. It bounds the comparison output to the retrieved patch length plus one byte. A failed comparison prevents signing. Verification reads the local Git objects without applying the patch or changing the checkout. Keep the reviewer signer, Git executable and repository under custody independent of the builder.",
         "The opt-in review CLI accepts the exact preview.7 digest for approval and request changes. The server requires the applied dispatch for the matching artifact before review.",
         "Use the opt-in CLI and --request-changes to reject an artifact under the exact preview.3 pin. Supply the same attempt-scoped inputs and, for technical review, the exact ontology approval event. The CLI verifies correspondence to the exact commits in the local Git repository before it signs either review outcome. The default CLI rejects --request-changes.",
-        "With the nondefault workflow-role-preview feature, supply --attempt, --enrollment-event, --review-grant and --lease-generation together for a preview.2 approval. Use the exact inputs of the claimed reviewer lease. The CLI checks the attempt and exact preview.2 digest on the downloaded artifact. It verifies the exact local Git diff before signing the attempt-scoped review request. The technical command also binds --ontology-event to that artifact. The default CLI rejects the preview flags." ;
+        "With the nondefault workflow-role-preview feature, supply --attempt, --enrollment-event, --review-grant and --lease-generation together for a preview.2 approval. Use the exact inputs of the claimed reviewer lease. The CLI checks the attempt and exact preview.2 digest on the downloaded artifact. It verifies the exact local Git diff before signing the attempt-scoped review request. The technical command also binds --ontology-event to that artifact. The default CLI rejects the preview flags.",
+        "For the qualified merge recovery pin, the preview CLI also takes --lease-event and --expected-sequence. It retrieves each part of a large attachment and verifies its index, decoded length and digest. It checks the combined patch size and SHA-256 and uses the same trusted local Git verification before signing." ;
     rdfs:seeAlso tx:verifyArtifactWithLocalGit,
         tx:workflowArtifactReview,
         tx:workflowArtifactSubmission,
         tx:workflowBuildDispatchPreview,
+        tx:workflowLargeArtifactAttachments,
         tx:workflowReviewRoleLeasePreview,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowTaskAuthorizationPreview ;
@@ -573,12 +575,14 @@ tx:cliWorkflowReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/cli/src/workflow_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/workflow/README.md#approval-of-an-exact-artifact>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/cli/src/workflow_review_attachment.rs> ;
     tx:partOf tx:cli ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/common/git_review.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_role_preview.rs> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_role_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/qa/workflow_large_artifact.py> .
 
 tx:cliWorkflowSingleParentIntegrationPreview a tx:Capability ;
     rdfs:label "Verify GitHub observations and the reviewed single-parent tree before signing" ;
