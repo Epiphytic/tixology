@@ -345,7 +345,7 @@ fn captures(
     Ok(crates)
 }
 
-fn generate(root: &Path, analyzer: &Path) -> Result<Modules> {
+fn generate(root: &Path, analyzer: &Path, limits: bounds::Limits) -> Result<Modules> {
     let files = tracked(root)?;
     let mut output = Modules::new();
     let root_iri = format!("{NS}index");
@@ -486,7 +486,7 @@ fn generate(root: &Path, analyzer: &Path) -> Result<Modules> {
             .unwrap();
         }
     }
-    Ok(output)
+    bounds::partition(output, limits)
 }
 
 fn existing(root: &Path) -> Result<Modules> {
@@ -541,6 +541,15 @@ fn existing(root: &Path) -> Result<Modules> {
 
 /// Refresh owned Turtle modules or check their exact bytes and membership.
 pub fn run(checkout: &Path, mode: Mode, analyzer: &Path) -> Result<()> {
+    run_with_limits(checkout, mode, analyzer, bounds::Limits::CODE)
+}
+
+fn run_with_limits(
+    checkout: &Path,
+    mode: Mode,
+    analyzer: &Path,
+    limits: bounds::Limits,
+) -> Result<()> {
     let root = git(checkout, &["rev-parse", "--show-toplevel"])?;
     let root = Path::new(
         std::str::from_utf8(&root)
@@ -548,7 +557,7 @@ pub fn run(checkout: &Path, mode: Mode, analyzer: &Path) -> Result<()> {
             .trim_end_matches('\n'),
     );
     let old = existing(root)?;
-    let new = generate(root, analyzer)?;
+    let new = generate(root, analyzer, limits)?;
     let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let drift: Vec<_> = paths
         .into_iter()
@@ -584,6 +593,8 @@ pub fn run(checkout: &Path, mode: Mode, analyzer: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+mod bounds;
 
 #[cfg(test)]
 mod tests;

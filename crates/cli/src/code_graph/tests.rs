@@ -320,3 +320,280 @@ fn pinned_analyzer_indexes_fixture_without_running_its_build_code() {
     run(root, Mode::Check, Path::new(&tool)).unwrap();
     assert_eq!(read_tree(&root.join(OUTPUT)), output);
 }
+
+use super::bounds::{Limits, partition};
+use oxrdf::{Term, Triple};
+
+fn triples(text: &str) -> Vec<Triple> {
+    oxttl::TurtleParser::new()
+        .for_slice(text.as_bytes())
+        .map(std::result::Result::unwrap)
+        .collect()
+}
+
+fn module_id(path: &str) -> String {
+    match path {
+        "index.ttl" => format!("{NS}index"),
+        _ => format!(
+            "{NS}{}",
+            path.strip_suffix("/index.ttl")
+                .or_else(|| path.strip_suffix(".ttl"))
+                .unwrap()
+        ),
+    }
+}
+
+fn closure(output: &Modules) -> (Vec<Triple>, BTreeSet<String>, usize) {
+    let by_id: BTreeMap<_, _> = output
+        .iter()
+        .map(|(path, text)| (module_id(path), text))
+        .collect();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![(format!("{NS}index"), 0)];
+    let mut union = Vec::new();
+    let mut depth = 0;
+    while let Some((iri, level)) = pending.pop() {
+        if !visited.insert(iri.clone()) {
+            continue;
+        }
+        depth = depth.max(level);
+        for triple in triples(by_id[&iri]) {
+            if triple.predicate.as_str() == "http://www.w3.org/2002/07/owl#imports" {
+                assert_eq!(triple.subject.to_string(), format!("<{iri}>"));
+                let Term::NamedNode(target) = &triple.object else {
+                    panic!("invalid import")
+                };
+                pending.push((target.as_str().into(), level + 1));
+            }
+            union.push(triple);
+        }
+    }
+    (union, visited, depth)
+}
+
+fn assert_bounded(output: &Modules, limits: Limits) {
+    for (path, text) in output {
+        assert!(text.len() <= limits.bytes, "{path}: {} bytes", text.len());
+        let distinct: std::collections::HashSet<_> = triples(text).into_iter().collect();
+        assert!(
+            distinct.len() <= limits.triples,
+            "{path}: {} triples",
+            distinct.len()
+        );
+        assert!(text.starts_with(STAMP));
+    }
+}
+
+#[test]
+fn inclusive_distinct_triple_limit_preserves_duplicate_lines() {
+    let iri = module_id("index.ttl");
+    let mut graph = ontology(&iri);
+    for i in 0..2047 {
+        writeln!(graph, "<urn:s> <urn:p> {i} .").unwrap();
+    }
+    graph.push_str("<urn:s> <urn:p> 1 .\n");
+    let original = Modules::from([("index.ttl".into(), graph.clone())]);
+    assert_eq!(partition(original.clone(), Limits::CODE).unwrap(), original);
+    graph.push_str("<urn:s> <urn:p> 4096 .\n");
+    let shards = partition(Modules::from([("index.ttl".into(), graph)]), Limits::CODE).unwrap();
+    assert_bounded(&shards, Limits::CODE);
+    assert!(shards.len() > 1);
+}
+
+#[test]
+fn inclusive_serialized_bytes_are_preserved() {
+    let mut graph = ontology(&module_id("index.ttl"));
+    let syntax = "<urn:s> code:documentation \"\" .\n";
+    let count = Limits::CODE.bytes - graph.len() - syntax.len();
+    writeln!(
+        graph,
+        "<urn:s> code:documentation \"{}\" .",
+        "x".repeat(count)
+    )
+    .unwrap();
+    let original = Modules::from([("index.ttl".into(), graph.clone())]);
+    assert_eq!(graph.len(), Limits::CODE.bytes);
+    assert_eq!(partition(original.clone(), Limits::CODE).unwrap(), original);
+    graph.push('\n');
+    let shards = partition(Modules::from([("index.ttl".into(), graph)]), Limits::CODE).unwrap();
+    assert_bounded(&shards, Limits::CODE);
+}
+
+#[test]
+fn import_manifests_shrink_across_multiple_levels_and_reject_collisions() {
+    let iri = module_id("index.ttl");
+    let mut graph = ontology(&iri);
+    let mut original = Modules::new();
+    let mut targets = BTreeSet::from([iri.clone()]);
+    for i in 0..24 {
+        let path = format!("markdown/{}.ttl", hash(&i.to_string()));
+        let target = module_id(&path);
+        writeln!(graph, "<{iri}> owl:imports <{target}> .").unwrap();
+        original.insert(path, ontology(&target));
+        targets.insert(target);
+    }
+    original.insert("index.ttl".into(), graph);
+    let limits = Limits {
+        bytes: 1024,
+        triples: 3,
+    };
+    let first = partition(original.clone(), limits).unwrap();
+    assert_bounded(&first, limits);
+    let (_, visited, depth) = closure(&first);
+    assert!(depth >= 4);
+    assert_eq!(visited.len(), first.len());
+    assert!(targets.is_subset(&visited));
+    assert_eq!(first, partition(original.clone(), limits).unwrap());
+    let extra = first
+        .keys()
+        .find(|key| !original.contains_key(*key))
+        .unwrap();
+    original.insert(extra.clone(), first[extra].clone());
+    assert!(
+        partition(original.clone(), limits)
+            .unwrap_err()
+            .contains("collision")
+    );
+    assert!(
+        partition(
+            original,
+            Limits {
+                bytes: 1024,
+                triples: 2
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn oversized_escaped_documentation_reconstructs_ordered_distinct_literals() {
+    let mut graph = ontology(&module_id("index.ttl"));
+    let values = [
+        "quote \" slash \\ 😀\n\t".repeat(144),
+        "second é summary".repeat(127),
+    ];
+    for value in &values {
+        writeln!(graph, "<urn:s> code:documentation {} .", literal(value)).unwrap();
+    }
+    graph.push_str("<urn:s> code:label \"keep\" .\n");
+    writeln!(graph, "<{NS}index> code:physicalPath \"guide.md\" .").unwrap();
+    let expected: BTreeSet<_> = triples(&graph).iter().map(ToString::to_string).collect();
+    let limits = Limits {
+        bytes: 800,
+        triples: 5,
+    };
+    let shards = partition(Modules::from([("index.ttl".into(), graph)]), limits).unwrap();
+    assert_bounded(&shards, limits);
+    let (all, visited, _) = closure(&shards);
+    assert_eq!(visited.len(), shards.len());
+
+    let rows = |subject: &str, predicate: &str| {
+        let subject = subject.to_owned();
+        let predicate = format!("{NS}{predicate}");
+        all.iter()
+            .filter(move |t| t.subject.to_string() == subject && t.predicate.as_str() == predicate)
+    };
+    assert_eq!(rows("<urn:s>", "label").count(), 1);
+    assert_eq!(rows("<urn:s>", "documentation").count(), 0);
+    let mut reconstructed = BTreeSet::new();
+    for series in rows("<urn:s>", "documentationChunks") {
+        let mut ordered = BTreeMap::new();
+        for chunk in rows(&series.object.to_string(), "chunk") {
+            let id = chunk.object.to_string();
+            let Term::Literal(index) = &rows(&id, "chunkIndex").next().unwrap().object else {
+                panic!("non-literal index");
+            };
+            let Term::Literal(text) = &rows(&id, "chunkText").next().unwrap().object else {
+                panic!("non-literal chunk");
+            };
+            assert!(
+                ordered
+                    .insert(index.value().parse::<usize>().unwrap(), text.value())
+                    .is_none()
+            );
+        }
+        assert!(ordered.keys().copied().eq(0..ordered.len()));
+        reconstructed.insert(ordered.into_values().collect::<String>());
+    }
+    let mut restored: BTreeSet<_> = all
+        .iter()
+        .filter(|triple| {
+            let p = triple.predicate.as_str();
+            !matches!(
+                p.strip_prefix(NS),
+                Some("documentationChunks" | "chunk" | "chunkIndex" | "chunkText")
+            ) && p != "http://www.w3.org/2002/07/owl#imports"
+                && (p != "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                    || triple.subject.to_string() == format!("<{NS}index>"))
+        })
+        .map(ToString::to_string)
+        .collect();
+    restored.extend(
+        reconstructed
+            .iter()
+            .map(|value| format!("<urn:s> <{NS}documentation> {}", literal(value))),
+    );
+    assert_eq!(restored, expected);
+    assert_eq!(reconstructed, BTreeSet::from(values));
+}
+
+#[test]
+fn indivisible_records_leave_preexisting_output_unchanged() {
+    let temp = fixture(&[("guide.md", "# Small")]);
+    let root = temp.path();
+    check(root, Mode::Refresh).unwrap();
+    let before = read_tree(&root.join(OUTPUT));
+    fs::write(root.join("guide.md"), format!("# {}", "é".repeat(900))).unwrap();
+    let err = run_with_limits(
+        root,
+        Mode::Refresh,
+        Path::new("missing-fixture-analyzer"),
+        Limits {
+            bytes: 900,
+            triples: 10,
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("indivisible"), "{err}");
+    for detail in ["guide.md", "ontology/code/symbol/", "ontology/code/label"] {
+        assert!(err.contains(detail), "missing {detail}: {err}");
+    }
+    assert_eq!(read_tree(&root.join(OUTPUT)), before);
+}
+
+#[test]
+fn refresh_and_check_remove_stale_owned_partitions() {
+    let names: Vec<_> = (0..25).map(|i| format!("guide-{i}.md")).collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), "# Guide"))
+        .collect();
+    let temp = fixture(&files);
+    let root = temp.path();
+    let limits = Limits {
+        bytes: 1500,
+        triples: 10,
+    };
+    let run = |mode| run_with_limits(root, mode, Path::new("missing-fixture-analyzer"), limits);
+    run(Mode::Refresh).unwrap();
+    run(Mode::Check).unwrap();
+    let read = || {
+        read_tree(&root.join(OUTPUT))
+            .into_iter()
+            .collect::<Modules>()
+    };
+    let first = read();
+    assert_bounded(&first, limits);
+    let (_, visited, _) = closure(&first);
+    assert_eq!(visited.len(), first.len());
+    let mut args = vec!["rm", "--cached", "-f", "--"];
+    args.extend(names[1..].iter().map(String::as_str));
+    git(root, &args);
+    run(Mode::Refresh).unwrap();
+    run(Mode::Check).unwrap();
+    let second = read();
+    assert!(first.len() > names.len() + second.len());
+    assert_bounded(&second, limits);
+    assert_eq!(closure(&second).1.len(), second.len());
+}
