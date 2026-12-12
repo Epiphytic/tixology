@@ -33,13 +33,8 @@ pub enum Mode {
 
 #[derive(clap::Subcommand)]
 pub enum CodeCommand {
-    /// Find exact labels in the current local code index
-    Search {
-        label: String,
-        /// Return the versioned response for plugin consumers
-        #[arg(long, required = true)]
-        json: bool,
-    },
+    /// Search the current local code index
+    Search(search::Options),
     /// Check or refresh the local code ontology
     Index {
         #[command(subcommand)]
@@ -75,7 +70,7 @@ impl CodeCommand {
                 action,
                 rust_analyzer,
             } => (action, rust_analyzer),
-            Self::Search { label, .. } => return search::execute(label),
+            Self::Search(options) => return search::execute(options),
         };
         let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
         let limits = bounds::Limits::CODE;

@@ -243,3 +243,45 @@ pub(super) fn enrich(shards: &BTreeMap<String, Shard>, hits: &mut [Hit]) -> (usi
     }
     (dangling.len(), truncated)
 }
+
+// Propagate only matched evidence along the reverse of the enrichment edges.
+pub(super) fn signals<'a>(
+    shards: &'a BTreeMap<String, Shard>,
+    keys: &[String],
+) -> std::collections::HashMap<&'a str, rank::Score> {
+    use std::collections::HashMap;
+    let mut scores = HashMap::new();
+    let mut upstream = HashMap::<&str, Vec<&str>>::new();
+    for m in shards.values().map(|s| &s.metadata) {
+        for (from, to) in &m.related {
+            upstream.entry(to).or_default().push(from);
+        }
+        for (cap, id, _) in &m.links {
+            upstream.entry(cap).or_default().push(id);
+        }
+    }
+    for (id, item) in shards.values().flat_map(|s| &s.metadata.evidence) {
+        let mut value = rank::Score::default();
+        for (set, class) in [(&item.signatures, 3), (&item.terms, 2)] {
+            for v in set {
+                value.add(rank::score(keys, v, class, &mut 0));
+            }
+        }
+        if let Some(v) = &item.label {
+            value.add(rank::score(keys, v, 1, &mut 0));
+        }
+        if value == rank::Score::default() {
+            continue;
+        }
+        let mut pending = vec![id.as_str()];
+        while let Some(target) = pending.pop() {
+            let s = scores.entry(target).or_insert_with(rank::Score::default);
+            let old = *s;
+            s.add(value);
+            if *s != old {
+                pending.extend(upstream.get(target).into_iter().flatten().copied());
+            }
+        }
+    }
+    scores
+}
