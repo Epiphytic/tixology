@@ -853,3 +853,9 @@ The helper reads the exact version recorded in the assignment and authenticates
 each part with the current worker signer. It prints the reassembled visible
 Turtle after all parts are checked. An inaccessible or unavailable revision
 exits with an error before producing the graph.
+
+### Code index freshness
+
+`TIX_CODE_INDEX_DIRTY=1` enables advisory edit paths on bound Codex and
+Claude turns. The default is off. `code_index_cache.lookup` verifies
+worktree inputs before it returns readable artifact bytes.
