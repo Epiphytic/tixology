@@ -343,13 +343,13 @@ tx:scopedWorkflowDispatch a tx:Capability ;
         tx:watches,
         tx:workflowHandoffNotifications,
         tx:workflowReviewedCoveredBySettlementPreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/cli/src/workflow_dispatch.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/workflow_dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/docs/watches.md#staged-phase-dispatch>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/migrations/0093_workflow_dispatch.sql> ;
     tx:partOf tx:queue ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/cli/tests/workflow.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow.rs>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/test_workflow_dispatch_coverage_storage.py>,
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py>,

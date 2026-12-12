@@ -340,24 +340,19 @@ impl Operation<'_> {
             } else {
                 None
             };
-            let steps =
-                package
-                    .steps_at(state)
-                    .map(|(role, event, transition)| {
-                        let adapter = family.and_then(|family| family.adapter(transition.id()));
-                        #[cfg(feature = "workflow-role-preview")]
-                        let adapter = match profile {
-                            Some(profile) => {
-                                profile.step(transition.id()).map(|(adapter, _)| adapter)
-                            }
-                            None => adapter,
-                        };
-                        #[cfg(feature = "workflow-role-preview")]
-                        let preview_submit = crate::workflow_registry::preview_attempt_adapter(
-                            family,
-                            transition.id(),
-                        );
-                        #[cfg(feature = "workflow-role-preview")]
+            let steps = package
+                .steps_at(state)
+                .map(|(role, event, transition)| {
+                    let adapter = family.and_then(|family| family.adapter(transition.id()));
+                    #[cfg(feature = "workflow-role-preview")]
+                    let adapter = match profile {
+                        Some(profile) => profile.step(transition.id()).map(|(adapter, _)| adapter),
+                        None => adapter,
+                    };
+                    #[cfg(feature = "workflow-role-preview")]
+                    let preview_submit =
+                        crate::workflow_registry::preview_attempt_adapter(family, transition.id());
+                    #[cfg(feature = "workflow-role-preview")]
                     let preview_review = family
                         .is_some_and(AdapterFamily::is_review_role_preview)
                         .then(|| {
@@ -366,7 +361,7 @@ impl Operation<'_> {
                             )
                         })
                         .flatten();
-                        let unavailable = match adapter {
+                    let unavailable = match adapter {
                         #[cfg(feature = "workflow-role-preview")]
                         None if recognized_profile.is_some() && profile.is_none() => {
                             Some("lifecycle_qualification_required")
@@ -377,11 +372,12 @@ impl Operation<'_> {
                                 == crate::workflow_role_preview::STAGED_CLAIM_TRANSITION =>
                         {
                             builder_claim
-                                .is_none().then_some(if staged_prerequisite_blocked {
-                                "prerequisite_blocked"
-                            } else {
-                                "builder_enrollment_required"
-                            })
+                                .is_none()
+                                .then_some(if staged_prerequisite_blocked {
+                                    "prerequisite_blocked"
+                                } else {
+                                    "builder_enrollment_required"
+                                })
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if staged_claim_package
@@ -391,7 +387,8 @@ impl Operation<'_> {
                             if staged_prerequisite_blocked {
                                 Some("prerequisite_blocked")
                             } else {
-                                builder_claim.as_ref()
+                                builder_claim
+                                    .as_ref()
                                     .and_then(|claim| claim["available_after"].as_i64())
                                     .filter(|deadline| *deadline > self.now_micros)
                                     .map(|_| "lease_active")
@@ -402,8 +399,13 @@ impl Operation<'_> {
                             && transition.id() == crate::workflow_role_preview::START_BUILD =>
                         {
                             match builder_claim.as_ref() {
-                                Some(claim) if claim["available_after"].as_i64()
-                                    .is_some_and(|deadline| deadline > self.now_micros) => None,
+                                Some(claim)
+                                    if claim["available_after"]
+                                        .as_i64()
+                                        .is_some_and(|deadline| deadline > self.now_micros) =>
+                                {
+                                    None
+                                }
                                 Some(_) => Some("lease_expired"),
                                 None if staged_prerequisite_blocked => Some("prerequisite_blocked"),
                                 None => Some("builder_enrollment_required"),
@@ -435,7 +437,9 @@ impl Operation<'_> {
                             }
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        Some(WorkflowAdapter::Suggestion) if profile == Some(StagedProfile::SuggestionWorking) => {
+                        Some(WorkflowAdapter::Suggestion)
+                            if profile == Some(StagedProfile::SuggestionWorking) =>
+                        {
                             self.selected_suggestion_blocker(&node, revision)?
                         }
                         Some(adapter) => self.intake_blocker(id, &node.path, adapter, None)?,
@@ -513,54 +517,53 @@ impl Operation<'_> {
                         #[cfg(not(feature = "workflow-role-preview"))]
                         None => Some("missing_adapter"),
                     };
-                        let mut step = json!({
-                            "transition": transition.id(),
-                            "role": role,
-                            "event": event,
-                            "operation": transition.operation().map(AdapterOperation::name),
-                            "required_evidence": transition.evidence().iter()
-                                .map(|item| item.name()).collect::<Vec<_>>(),
-                            "unavailable": unavailable,
-                        });
-                        #[cfg(feature = "workflow-role-preview")]
-                        if let Some((_, sequence)) =
-                            profile.and_then(|profile| profile.step(transition.id()))
-                        {
-                            step["expected_sequence"] = json!(sequence);
+                    let mut step = json!({
+                        "transition": transition.id(),
+                        "role": role,
+                        "event": event,
+                        "operation": transition.operation().map(AdapterOperation::name),
+                        "required_evidence": transition.evidence().iter()
+                            .map(|item| item.name()).collect::<Vec<_>>(),
+                        "unavailable": unavailable,
+                    });
+                    #[cfg(feature = "workflow-role-preview")]
+                    if let Some((_, sequence)) =
+                        profile.and_then(|profile| profile.step(transition.id()))
+                    {
+                        step["expected_sequence"] = json!(sequence);
+                    }
+                    #[cfg(feature = "workflow-role-preview")]
+                    if staged_claim_package
+                        && transition.id() == crate::workflow_role_preview::STAGED_EXPIRY_TRANSITION
+                    {
+                        step["automatic"] = json!(true);
+                    }
+                    #[cfg(feature = "workflow-role-preview")]
+                    if staged_claim_package
+                        && transition.id() == crate::workflow_role_preview::START_BUILD
+                        && let Some(claim) = builder_claim.as_ref()
+                    {
+                        step["route"] = json!(format!("/tasks/{id}/workflow/attempts/1/start"));
+                        step["expected_sequence"] = claim["expected_sequence"].clone();
+                        step["lease_event_id"] = claim["lease_event_id"].clone();
+                        step["lease_generation"] = claim["expected_generation"].clone();
+                    }
+                    match adapter {
+                        Some(WorkflowAdapter::OntologyReview) => {
+                            step["review_stage"] = json!("ontology")
                         }
-                        #[cfg(feature = "workflow-role-preview")]
-                        if staged_claim_package
-                            && transition.id()
-                                == crate::workflow_role_preview::STAGED_EXPIRY_TRANSITION
-                        {
-                            step["automatic"] = json!(true);
+                        Some(WorkflowAdapter::TechnicalReview) => {
+                            step["review_stage"] = json!("technical")
                         }
-                        #[cfg(feature = "workflow-role-preview")]
-                        if staged_claim_package
-                            && transition.id() == crate::workflow_role_preview::START_BUILD
-                            && let Some(claim) = builder_claim.as_ref()
-                        {
-                            step["route"] = json!(format!("/tasks/{id}/workflow/attempts/1/start"));
-                            step["expected_sequence"] = claim["expected_sequence"].clone();
-                            step["lease_event_id"] = claim["lease_event_id"].clone();
-                            step["lease_generation"] = claim["expected_generation"].clone();
-                        }
-                        match adapter {
-                            Some(WorkflowAdapter::OntologyReview) => {
-                                step["review_stage"] = json!("ontology")
-                            }
-                            Some(WorkflowAdapter::TechnicalReview) => {
-                                step["review_stage"] = json!("technical")
-                            }
-                            _ => {}
-                        }
-                        #[cfg(feature = "workflow-role-preview")]
-                        if let Some(stage) = preview_review {
-                            step["review_stage"] = json!(stage.name());
-                        }
-                        Ok(step)
-                    })
-                    .collect::<Result<Vec<_>, Failure>>()?;
+                        _ => {}
+                    }
+                    #[cfg(feature = "workflow-role-preview")]
+                    if let Some(stage) = preview_review {
+                        step["review_stage"] = json!(stage.name());
+                    }
+                    Ok(step)
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             #[cfg(feature = "workflow-role-preview")]
             if profile.is_some_and(StagedProfile::supports_working_roles) {
@@ -870,7 +873,9 @@ impl Operation<'_> {
     ) -> Result<(), Failure> {
         let recognized_profile = StagedProfile::recognize(digest);
         if recognized_profile == Some(StagedProfile::SuggestionWorking) {
-            return Err(conflict("workflow requires signed staged suggestion selection"));
+            return Err(conflict(
+                "workflow requires signed staged suggestion selection",
+            ));
         }
         #[cfg(feature = "workflow-role-preview")]
         if rework_preview_digest(digest) || recognized_profile.is_some() {
@@ -957,14 +962,18 @@ impl Operation<'_> {
             return Err(unknown_digest());
         }
         if !staged_profile.is_some_and(StagedProfile::supports_working_roles)
-            && !self.query(
-                "SELECT 1 FROM workflow_phase_members member
+            && !self
+                .query(
+                    "SELECT 1 FROM workflow_phase_members member
                  JOIN workflow_phase_schedule_policy policy USING (phase_id)
                  WHERE member.task_id = ?1 LIMIT 1",
-                &[json!(id)],
-            )?.is_empty()
+                    &[json!(id)],
+                )?
+                .is_empty()
         {
-            return Err(conflict("phase schedule requires a staged working workflow"));
+            return Err(conflict(
+                "phase schedule requires a staged working workflow",
+            ));
         }
         #[cfg(feature = "workflow-role-preview")]
         if staged_profile == Some(StagedProfile::PhasedCoordinator) {

@@ -1652,7 +1652,9 @@ tx:rdfIntakeReserveChange a tx:PullRequest ;
 tx:history tx:includes tx:rdfE1RoundTripChange .
 tx:rdfE1RoundTripChange a tx:PullRequest ;
     rdfs:label "test(qa): verify signed repository and Geas graph round trips" ;
-    tx:number 322 ; tx:state "open" ;
+    tx:number 322 ; tx:state "merged" ;
+    tx:mergeCommit commit:0150ef96bedd3ff8c8399ac28bb6137866b623eb ;
+    tx:mergedAt "2026-12-12T17:39:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/322> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/322/files>,
         commit:0ae0bdbc3e14c9527b289f0c659bae76c7b30236 ;
@@ -1660,3 +1662,15 @@ tx:rdfE1RoundTripChange a tx:PullRequest ;
     tx:follows tx:rdfPublicationE1Change ;
     tx:affects tx:rdfImports, tx:repositoryHistorySnapshots, tx:geasProjectionQualification, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-roundtrip" .
+
+tx:history tx:includes tx:rdfE1LocalChecksChange .
+tx:rdfE1LocalChecksChange a tx:PullRequest ;
+    rdfs:label "fix(cli): restore workflow lint and inventory checks" ;
+    rdfs:comment "The CLI passes a single connection to dispatch so the claim function borrows the same origin, project and credentials without exceeding the argument limit. This change also formats workflow code and tests, lists the code search adapter and updates the five CLI coverage counts by four each." ;
+    tx:number 323 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/323> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/323/files> ;
+    tx:verification "Domain and CLI formatting and strict Clippy checks passed. All five CLI workflow tests and the workflow inventory test passed. All 27 coverage counts matched the updated pins." ;
+    tx:follows tx:rdfE1RoundTripChange ;
+    tx:affects tx:verification, tx:scopedWorkflowDispatch, tx:workflowProcedureInventory, tx:repositoryOntologies ;
+    tx:workItem "rdf-e1-local-checks" .
