@@ -10,6 +10,65 @@ The hook sends the turn ID and a short comment through `tix turn-update --stdin`
 
 From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" OPERATION IDENTITY_FILE` once per slot. Use one unique operation and absolute pointer path per worker. Pass the pointer with `TIXOLOGY_IDENTITY_FILE` and the original receipt’s public key with `agent-launch.py --expected-signer "$public_key"`. The worker can claim across the project and propose changes to tix and specifications. Independent reviewers approve proposed changes. [Phase setup and dispatch](skills/phase-dependency-review/SKILL.md#enroll-phased-builders)
 
+## Standby roles
+
+Use the [dependency review procedure](skills/phase-dependency-review/SKILL.md) before parallel dispatch.
+Use a host that supports the phase schedule and role dispatch preview.
+Give each role a separate enrolled worktree and signer.
+Limit the proposal reviewer to the specification scopes that it can review.
+Use a different signer for each proposal author.
+Do not copy client configuration between roles.
+
+Make a private directory outside the checkout.
+Set its permissions to 0700.
+Put the operator plan in this directory.
+Use the public keys from the enrollment receipts.
+Each row starts a separate signing session.
+The following example uses placeholder keys.
+
+```json
+{
+  "phase": "release",
+  "age_seconds": 300,
+  "roles": [
+    {"stage":"build", "workspace":"/work/build", "signer":"BUILDER_PUBLIC_KEY"},
+    {"stage":"review", "workspace":"/work/review", "signer":"REVIEWER_PUBLIC_KEY"},
+    {"stage":"integration", "workspace":"/work/integration", "signer":"INTEGRATOR_PUBLIC_KEY"},
+    {"stage":"proposal", "workspace":"/work/proposals", "signer":"APPROVER_PUBLIC_KEY"}
+  ]
+}
+```
+
+Start the supervisor in the foreground.
+
+```sh
+python3 "$plugin/scripts/role_standby.py" "$private/plan.json"
+```
+
+The supervisor starts a separate Claude session for each assignment.
+It checks the active signer before it reads the queue.
+The proposal listener lists the backlog again after each wake or disconnect.
+A notification does not authorize a decision.
+Check the semantic change, scope and current version before review.
+Use the JSON lines on standard output to identify idle roles, the backlog, aging work and stalled listeners.
+Each build, review, or integration listener registers for 90 seconds before a queue check.
+Registration does not reserve a slot.
+The server limits new role leases to 300 seconds.
+If integration requires a provider observation, supply the verified JSON file in the private directory.
+Use the file name `TASK.REVISION.provider.json`.
+The server checks the evidence when it processes the claim.
+The listener skips tasks that have no required observation file.
+An `exited_with_artifact` record requires a signed submit receipt for the claimed revision.
+The coordinator must still dispatch the artifact.
+A `missing_decision` record retains the proposal ID for another signed check.
+Check the proposal with `tix approvals show ID` before any manual action.
+Keep the private directory when you restart the supervisor.
+Use `--once` for one pass.
+Use `--recover-only` to check retained claims without requesting new work.
+Do not remove a retained claim until you verify the server state.
+Stop the supervisor with SIGTERM.
+Retire the scoped grants after the last verified handoff.
+
 ## Install
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.
