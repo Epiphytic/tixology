@@ -700,7 +700,8 @@ tx:workflowArtifactReview a tx:Capability ;
 
 tx:workflowHandoffNotifications a tx:Capability ;
     rdfs:label "Store workflow handoff notifications with their receipts" ;
-    rdfs:comment "A notification for artifact commit, review or integration result records the lease role and generation from the receipt. A changed-head notification records the latest integrator generation for that authorization if its recorded lease interval contains the receipt time.",
+    rdfs:comment "The signed recovery harness checks that an interrupted working-profile operation yields one role receipt or compatible intake receipt and one matching durable notification. It checks both registered gate modes through closeout.",
+        "A notification for artifact commit, review or integration result records the lease role and generation from the receipt. A changed-head notification records the latest integrator generation for that authorization if its recorded lease interval contains the receipt time.",
         "An exact retry returns the saved receipt under the applicable authority checks. It adds no second notification. The journal is internal to the database.",
         "Each notification records the tix, package digest, attempt, work revision, operation and previous and new states. It also records the actor, event ID, request ID and server UTC time from the receipt. The request ID is the receipt idempotency key. The time is in microseconds since the Unix epoch.",
         "The database stores one notification for each supported handoff on a predetermined-tree pin for preview.7 through preview.11. The receipt, the notification, any state change and the applicable lease disposition commit in the same transaction. A notification write failure causes the transaction to roll back.",
@@ -708,6 +709,7 @@ tx:workflowHandoffNotifications a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/142/files>,
         tx:migrations,
         tx:w2cAtomicHandoffNotificationChange,
+        tx:workflowInterruptedHandoffQualification,
         tx:workflowBuildDispatchPreview,
         tx:workflowChangedHeadPreview,
         tx:workflowPhaseChildPreview,
@@ -717,7 +719,8 @@ tx:workflowHandoffNotifications a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql> ;
     tx:partOf tx:workflowRuntimePinning ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_notification.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_notification.py> .
 
 tx:workflowPackageValidation a tx:Capability ;
     rdfs:label "Bounded validation and digest of named Turtle workflow packages" ;
@@ -1291,6 +1294,7 @@ tx:workflowRuntimePinning a tx:Capability ;
         tx:workflowChangedHeadPreview,
         tx:workflowCredentialEnrollment,
         tx:workflowHandoffNotifications,
+        tx:workflowInterruptedHandoffQualification,
         tx:workflowLegacyFencing,
         tx:workflowLifecycleAdmissionRollback,
         tx:workflowManagedQualification,
@@ -1350,7 +1354,8 @@ tx:workflowRuntimePinning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0033_workflow_single_parent_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_cli_pin_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/workflow_phase_child_preview.py>,
