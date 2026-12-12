@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS rdf_local_sources;
+
 -- Remove schema registry state (0094–0099) before rewinding its dependencies.
 DROP TABLE IF EXISTS rdf_proposal_schema;
 DROP TABLE IF EXISTS schema_heads;

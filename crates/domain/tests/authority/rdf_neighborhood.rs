@@ -163,10 +163,14 @@ fn schema58_import(source: &str, graph: &str) -> Host {
         host.conn.execute_batch(migration).unwrap();
     }
     host.bootstrap();
-    // Today's import handler also looks up active schema pins. Remove the
+    // Today's import handler also checks pins and local ownership. Remove the
     // empty registry again before exercising the actual 58 to 59 upgrade.
     host.conn.execute_batch(MIGRATIONS[95]).unwrap();
+    host.conn.execute_batch(MIGRATIONS[101]).unwrap();
     import(&mut host, source, graph);
+    host.conn
+        .execute_batch("DROP TABLE rdf_local_sources")
+        .unwrap();
     host.conn
         .execute_batch("DROP TABLE schema_heads; DROP TABLE schema_activations;")
         .unwrap();

@@ -50,6 +50,62 @@ impl Operation<'_> {
         self.import_version(&edit.destination, &edit.source)
     }
 
+    fn local_source(&self, destination: &str, source: &str) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                "SELECT 1 AS present FROM rdf_local_sources WHERE destination=?1 AND source=?2",
+                &[json!(destination), json!(source)],
+            )?
+            .is_empty())
+    }
+
+    pub(crate) fn require_unowned(&self, destination: &str, source: &str) -> Result<(), Failure> {
+        if self.local_source(destination, source)? {
+            return Err(conflict(source, "local source requires ontology_patch"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn patch_content(
+        &self,
+        edit: &RdfEdit,
+        add: &str,
+        retract: &str,
+    ) -> Result<String, Failure> {
+        if edit.expected_version != 0 && !self.local_source(&edit.destination, &edit.source)? {
+            return Err(conflict(&edit.source, "source is not local"));
+        }
+        let add = parse_graph(add)?;
+        let retract = parse_graph(retract)?;
+        if add.is_empty() && retract.is_empty()
+            || !add.is_disjoint(&retract)
+            || add
+                .iter()
+                .chain(&retract)
+                .any(|t| blank_nodes(t.as_ref()).next().is_some())
+        {
+            return Err(Failure::bad_request(
+                "patch requires disjoint nonempty changes without blank nodes",
+            ));
+        }
+        let mut graph = HashSet::new();
+        if let Some(head) = self.load_import_graph(&edit.destination, &edit.source)? {
+            if self.visible_rdf_snapshot(&head.document)? != head.document {
+                return Err(not_found());
+            }
+            graph = read_graph(&head.document)?;
+        }
+        if !retract.is_subset(&graph) || !add.is_disjoint(&graph) {
+            return Err(conflict(
+                &edit.source,
+                "missing retraction or existing addition",
+            ));
+        }
+        graph.retain(|t| !retract.contains(t));
+        graph.extend(add);
+        Ok(serialize(graph.iter()))
+    }
+
     pub(crate) fn prepare_rdf_edit(&self, edit: &RdfEdit) -> Result<PreparedRdf, Failure> {
         let incoming = parse_graph(&edit.content)?;
         for triple in &incoming {
@@ -170,6 +226,7 @@ impl Operation<'_> {
         document: Option<String>,
         checked: Option<super::stage::CheckedPublication>,
     ) -> Result<Value, Failure> {
+        self.require_unowned(&input.destination, &input.source)?;
         if stored.is_some() && !same && tree(&input.destination) == "history" {
             return Err(conflict(&input.source, "history graphs are immutable"));
         }

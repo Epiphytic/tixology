@@ -313,3 +313,15 @@ tx:claimSchemaHelp a tx:Capability ;
     tx:partOf tx:claimContext ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/claim_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:localAssertionPatches a tx:Capability ;
+    rdfs:label "Review local RDF assertions" ;
+    rdfs:comment "Propose ontology_patch on one specification source with expected_version, add and retract. Start at version zero on an absent binding. Require a nonempty change with disjoint Turtle sets, new additions, existing retractions and no blank nodes. Only patches can change a local binding, even after its last triple is removed.",
+        "Check the resulting graph at submission and independent approval. Recheck version, scope and schema. Record the resulting source version and Turtle SHA-256. Hide unreadable schema pins on readback. Preserve mirror capture." ;
+    rdfs:seeAlso tx:rdfImports, tx:rdfSchemaWritesV1 ;
+    tx:partOf tx:reviewedProposals ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0102_local_sources.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/local_assertions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/local_patch_cli.py> .

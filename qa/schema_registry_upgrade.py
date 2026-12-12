@@ -1,4 +1,4 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 100, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 101, default 93."""
 
 import json
 import sys
@@ -126,7 +126,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"], ["99"], ["100"])
+    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"], ["99"], ["100"], ["101"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:

@@ -1062,10 +1062,23 @@ tx:history tx:includes tx:claimSchemaHelpChange .
 tx:claimSchemaHelpChange a tx:PullRequest ;
     rdfs:label "feat(context): include pinned schema guidance in claim pages" ;
     rdfs:comment "Store schema guidance with the work revision so later activations cannot change its examples or rules. Migration 101 excludes hosts that cannot render the new context entries. Existing leases keep their earlier snapshots." ;
-    tx:number 334 ; tx:state "open" ;
+    tx:number 334 ; tx:state "merged" ;
+    tx:mergeCommit commit:854d90934305ca034b22eebc19b73344c49d1e44 ;
+    tx:mergedAt "2026-12-12T20:38:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/334> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/334/files> ;
     tx:verification "Signed SQLite and local workerd tests covered paging, active and archived snapshots, validated and unavailable examples, revocation and stale cursors. Upgrade from schema 100 preserved an existing claim without adding guidance. Both predecessor hosts refused schema 101. All 14 rewind tests passed. A 17-pin claim initially returned 422. SQLite then passed claim, edit and revocation checks with a scoped truncation marker. Unit tests checked row and byte limits." ;
     tx:follows tx:claimContextReferencesChange ;
     tx:affects tx:claimContext, tx:claimSchemaHelp, tx:migrations, tx:repositoryOntologies ;
     tx:workItem "q18-help" .
+
+tx:history tx:includes tx:localAssertionPatchesChange .
+tx:localAssertionPatchesChange a tx:PullRequest ;
+    rdfs:label "feat(ontology): review local assertions independently of upstream refreshes" ;
+    rdfs:comment "Reserve a fresh binding on first approval so upstream refreshes preserve local assertions. Migration 102 leaves existing sources unmarked." ;
+    tx:number 335 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/335> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/335/files> ;
+    tx:verification "Signed SQLite tests covered competing sources, stale edits, revocation, schema checks, refresh isolation and CLI replay. Upgrade from schema 101 passed and the prior host refused schema 102." ;
+    tx:affects tx:localAssertionPatches, tx:rdfImports, tx:reviewedProposals, tx:migrations, tx:repositoryOntologies ;
+    tx:workItem "p9l-local" .

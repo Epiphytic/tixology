@@ -925,6 +925,7 @@ impl Operation<'_> {
         }
         let expected = manifest(&stage.manifest)?;
         check_publication_limits(&expected)?;
+        self.require_unowned(&stage.destination, &stage.source)?;
         let mut validation = self.require_rdf_validation(&stage)?;
         self.stage_scope(&stage.destination, &stage.source, Some(stage.mode), true)?;
         if stage.mode == Mode::Proposal {
