@@ -262,3 +262,10 @@ tx:repositoryCodeAtomicRefresh a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/atomic.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/atomic_tests.rs> .
+
+tx:repositoryCodeSearch a tx:Capability ;
+    rdfs:label "Search local code symbols by exact label" ;
+    rdfs:comment "JSON reports checked excerpts, ambiguity and coverage. Stale or unavailable yields no hits. Unchanged inputs rely on trusted filesystem metadata." ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search/tests.rs> .

@@ -767,3 +767,6 @@ mod links;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "atomic_tests.rs"]
 mod atomic_refresh;
+
+#[path = "search/tests.rs"]
+mod search_query;

@@ -31,6 +31,13 @@ pub enum Mode {
 
 #[derive(clap::Subcommand)]
 pub enum CodeCommand {
+    /// Find exact labels in the current local code index
+    Search {
+        label: String,
+        /// Return the versioned response for plugin consumers
+        #[arg(long, required = true)]
+        json: bool,
+    },
     /// Check or refresh the local code ontology
     Index {
         #[command(subcommand)]
@@ -61,10 +68,13 @@ pub enum IndexAction {
 
 impl CodeCommand {
     pub fn execute(&self) -> Result<()> {
-        let Self::Index {
-            action,
-            rust_analyzer,
-        } = self;
+        let (action, rust_analyzer) = match self {
+            Self::Index {
+                action,
+                rust_analyzer,
+            } => (action, rust_analyzer),
+            Self::Search { label, .. } => return search::execute(label),
+        };
         let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
         let limits = bounds::Limits::CODE;
         let digest = match action {
@@ -765,7 +775,14 @@ fn render(
     limits: bounds::Limits,
     mode: Mode,
 ) -> Result<(Modules, String, usize)> {
-    let mut settings = manifest::Settings {
+    let mut settings = default_settings();
+    let (mut new, partial) = generate(links, files, analyzer, limits, &mut settings, mode)?;
+    let digest = manifest::build(&mut new, files, &settings)?;
+    Ok((new, digest, partial))
+}
+
+fn default_settings() -> manifest::Settings {
+    manifest::Settings {
         generator: "tix-code-index-v1".into(),
         extractors: [
             "pulldown-cmark=0.13.6",
@@ -778,10 +795,7 @@ fn render(
         .into(),
         analyzer: ANALYZER.into(),
         profiles: Vec::new(),
-    };
-    let (mut new, partial) = generate(links, files, analyzer, limits, &mut settings, mode)?;
-    let digest = manifest::build(&mut new, files, &settings)?;
-    Ok((new, digest, partial))
+    }
 }
 
 fn compare(
@@ -818,3 +832,5 @@ mod staged;
 
 #[cfg(test)]
 mod tests;
+
+pub mod search;
