@@ -1091,3 +1091,20 @@ racing collection of expired rows. It then verifies the committed receipt,
 bytes and neighborhood digest again. JSONL timing distributions cover only
 the successful publication's part uploads, validation advances, commit and
 first signed readback. Use `--host native` or `--host workerd` for one host.
+
+At `98c0c0ea` on Apple Silicon with macOS 26.6, both hosts returned the
+same publication and neighborhood SHA-256 values. The following measurements
+are HTTP times in ms. Pairs give p50 / p95. Each host made one commit.
+
+| Host | 64 uploads | 66 advances | Commit | 64 part reads |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 30.523 / 34.675 | 28.051 / 31.988 | 27.295 | 13.472 / 14.695 |
+| workerd | 15.231 / 20.199 | 8.387 / 11.599 | 9.034 | 4.804 / 6.091 |
+
+Separate `rdf_revision_index.check_revision_cap` runs with both values of
+`legacy_only` on both hosts filled the 128 MiB and 262,144 assertion
+reservation budgets. The legacy-only case also occupied 4,096 revision
+slots. One additional part remained readable from fallback storage in
+each case. Capacity for complete indexed retrieval ends at the reservation
+limit even when publication succeeds. These checks seed accounting rows
+in stopped disposable fixtures and measure quota behavior.
