@@ -330,9 +330,12 @@ its pending alert while the signed checks pass. It cannot cause an
 incident until another open status sample is available. If a new
 snapshot arrives during the check,
 the sentry checks the replacement once before its next wait. When
-slot capacity is unknown, the sentry can use a claimed status in a
-current snapshot for the bound tix. The signed lease must still be
-current at the time of the sentry check.
+slot capacity is unknown, the sentry can use a signed claim in a current
+snapshot. The ticket, signer, and generation must match the local binding.
+The signed task path must have the correct form. If the binding has a task
+path, the paths must match. The signed lease must be current at the time
+of the sentry check. An older snapshot without the signed claim identity
+cannot confirm a slot claim. Restart the observer and sentry together.
 
 ## Install or restore the observer sweep
 

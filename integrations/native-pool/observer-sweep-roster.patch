@@ -1,6 +1,6 @@
 --- a/observe.py
 +++ b/observe.py
-@@ -2,7 +2,11 @@
+@@ -2,7 +2,12 @@
  import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
  from threading import Event, Thread
  from health_signals import handoff_signal
@@ -8,12 +8,13 @@
 +from observer_sweep import (
 +    DETACHED_UNRESOLVED, READ_ERRORS, READS_DEGRADED, ReadOutages, classify,
 +    detached_reservation, detached_reservations, observe_roster_slots, read_tickets,
++    signed_claim_identity,
 +)
 +from slot_capacity import host_alive, queue_alerts, queue_candidates, reservation_present
 
  D=pathlib.Path(__file__).resolve().parent
  POOL=D.parent
-@@ -23,9 +27,9 @@
+@@ -23,9 +28,9 @@
      tmp=D/'latest.tmp'
      tmp.write_text(json.dumps({'at':stamp(),**value},indent=2)+'\n')
      tmp.replace(D/'latest.json')
@@ -26,7 +27,7 @@
      return json.loads(p.stdout)
  def watch():
      while active.is_set():
-@@ -57,6 +61,11 @@
+@@ -57,6 +62,11 @@
              running=alive(pid)
          result[f.parent.name+'-reviewer']={'pid':pid,'alive':running}
      for slot in builder_slots(POOL):
@@ -38,7 +39,7 @@
          info={'receipts':[]}
          for f in sorted(slot.glob('loop/claim-*/binding.json.exit.json'),key=lambda x:x.stat().st_mtime)[-2:]:
              try:
-@@ -68,7 +77,6 @@
+@@ -68,7 +78,6 @@
                          'last_renewed_at': x.get('last_renewed_at'),
                      })
              except (OSError,ValueError): pass
@@ -46,7 +47,7 @@
          if evidence.get('coordinator_reserved') or reservation_present(slot):
              reserved_pid = evidence.get('reserved_supervisor_pid')
              info.update(pid=reserved_pid, alive=True if reserved_pid is not None else None,
-@@ -90,6 +98,8 @@
+@@ -90,6 +99,8 @@
  (D/'observer.pid').write_text(str(os.getpid()))
  Thread(target=watch,daemon=True).start()
  since={};previous={};last_alert={};last_activity={};cursors={};review_wait={}
@@ -55,7 +56,7 @@
  while active.is_set():
      now=time.time()
      try:
-@@ -103,20 +113,30 @@
+@@ -103,20 +114,32 @@
                  claims.setdefault(b.get('ticket'),set()).add(b.get('claim'))
          for role in ['implementation','operations']:
              reviewer_keys.add(json.loads((POOL/'review'/role/'identity.json').read_text())['public_key'])
@@ -90,12 +91,14 @@
 +            states[tid]['comments_complete'] = sample.get('comments_complete', False)
 +            if 'comments_error' in sample:
 +                states[tid]['comments_error'] = sample['comments_error']
-+            if state=='claimed':states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'])
++            if state == 'claimed':
++                states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'])
++                states[tid].update(signed_claim_identity(row))
 +            for update in sample.get('comments', []):
                  cursors[tid]=max(cursors.get(tid,0),update['sequence'])
                  signal_kind=handoff_signal(row,update,claims.get(tid,set()),reviewer_keys)
                  if signal_kind=='submitted':
-@@ -125,25 +145,40 @@
+@@ -125,25 +148,40 @@
                  if signal_kind=='answered':
                      review_wait.pop(tid,None)
              if state=='completed':review_wait.pop(tid,None)
@@ -145,7 +148,7 @@
      wake.wait(60);wake.clear()
 --- a/sentry.py
 +++ b/sentry.py
-@@ -2,7 +2,11 @@
+@@ -2,7 +2,12 @@
  from pathlib import Path
  from datetime import datetime,timezone
  import fcntl,json,os,shutil,subprocess,sys,time
@@ -153,15 +156,17 @@
 +from observer_sweep import (
 +    DETACHED_UNRESOLVED, READ_OUTAGE_REASONS, READS_DEGRADED, SNAPSHOT_MAX_AGE,
 +    SWEEP_DEFERRED, detached_reservation, detached_reservations, observe_roster_slots,
++    matches_signed_claim,
 +)
 +from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, queue_candidates, reservation_present
 
  D=Path(__file__).resolve().parent
  pool=D.parent
-@@ -15,26 +19,62 @@
+@@ -15,26 +20,62 @@
      if not isinstance(pid,int) or pid<2:return False
      r=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
      return r.returncode==0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith('Z')
+-def problems(now,snapshot,snapshot_mtime,slot_rows,capacity=()):
 +QUEUE_PREFIX = QUEUE_ALERT + ' '
 +READ_OUTAGE_PREFIXES = tuple(reason + ' ' for reason in READ_OUTAGE_REASONS.values())
 +
@@ -182,7 +187,6 @@
 +    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
 +
 +
--def problems(now,snapshot,snapshot_mtime,slot_rows,capacity=()):
 +def problems(now,snapshot,snapshot_mtime,slot_rows,capacity=(), *, fences=()):
      found=set()
 -    if now-snapshot_mtime>180:return {'observer_silent'}
@@ -227,21 +231,25 @@
          if evidence.get('coordinator_reserved') or reservation_present(s):
              verified = evidence.get('reserved_supervisor_pid') is not None
              current = True if verified else None
-@@ -49,9 +89,11 @@
+@@ -49,12 +90,14 @@
              binding_path = latest_binding(s)
              if binding_path:
                  b = json.loads(binding_path.read_text())
 -                claimed = (evidence.get('state') == 'occupied'
-+                row = snapshot['tix'].get(b.get('ticket'), {})
 +                claimed = (evidence.get('state') == 'occupied' and evidence['expires_at'] > now
                             or (evidence.get('state') in {None, 'unknown'}
 -                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
-+                               and row.get('status') == 'claimed'
-+                               and row.get('lease_expires_at', 0) > now))
++                               and matches_signed_claim(snapshot['tix'], b, now)))
                  receipt = binding_path.with_suffix('.json.exit.json')
                  if receipt.exists():
-                     host = host_alive(json.loads(receipt.read_text()))
-@@ -65,7 +107,9 @@
+-                    host = host_alive(json.loads(receipt.read_text()))
++                    value = json.loads(receipt.read_text())
++                    if isinstance(value, dict) and ('binding' not in value or value['binding'] == b):
++                        host = host_alive(value)
+         except (OSError, ValueError):
+             pass
+         activity=max((f.stat().st_mtime for f in (s/'events.jsonl',s/'worker.err') if f.exists()),default=time.time())
+@@ -65,7 +108,9 @@
      assert problems(1000,snap,999,{})==set()
      assert problems(1000,snap,800,{})=={'observer_silent'}
      assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
@@ -252,7 +260,7 @@
      idle = {'state': 'idle', 'sampled_at': 1000}
      occupied = {'state': 'occupied', 'expires_at': 1050}
      assert problems(1000,snap,999,{},[occupied]*3) == {'lease_near_expiry slot-1'}
-@@ -75,6 +119,8 @@
+@@ -75,6 +120,8 @@
      idle['ready'] = ['open-task']
      assert problems(1000,snap,999,{},[idle,occupied,{'state':'unknown'}]) == {
          QUEUE_ALERT+' open-task', 'lease_near_expiry slot-1'}
@@ -261,13 +269,20 @@
      assert problems(1061,snap,1060,{},[idle]) == {'lease_near_expiry slot-1'}
 
      from tempfile import TemporaryDirectory
-@@ -88,11 +134,12 @@
+@@ -86,13 +133,18 @@
+         fixture_pool = Path(directory)
+         binding = fixture_pool / 'slot-2/loop/claim-fixture/binding.json'
          binding.parent.mkdir(parents=True)
-         binding.write_text(json.dumps({'ticket': 'claimed-task'}))
+-        binding.write_text(json.dumps({'ticket': 'claimed-task'}))
++        identity = {'ticket': 'claimed-task', 'signer': 'a' * 64, 'generation': 'b' * 64}
++        binding.write_text(json.dumps(identity))
          (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
 -        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
 +        snapshot = {'tix': {'claimed-task': {'status': 'claimed', 'age_s': 0, 'status_sampled_at': 1000,
-+                         'lease_expires_at': 1060}}, 'alerts': []}
++                         'id': 'claimed-task', 'claimant': 'a' * 64, 'generation': 'b' * 64,
++                         'path': '/task/claimed-task/', 'lease_expires_at': 1060}}, 'alerts': []}
++        stale_identity = dict(identity, generation='c' * 64)
++        assert not matches_signed_claim(snapshot['tix'], stale_identity, 1000)
          with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
              sys.modules[__name__], 'alive', lambda pid: pid == 42
          ):
@@ -276,7 +291,7 @@
          assert rows['slot-2']['claimed'], rows
          assert problems(1000, snapshot, 999, rows) == set(), rows
          assert rows['slot-2']['host_alive'] is None, rows
-@@ -135,57 +182,112 @@
+@@ -135,57 +187,112 @@
                  sys.modules[__name__], 'host_alive',
                  lambda value: classifier(value, lambda pid: start),
              ):
@@ -288,7 +303,7 @@
                  {'bound_host_exited slot-2'} if expected is False else set()
              ), rows
 -    print('16 health classifier checks passed');sys.exit()
-+    print('18 health classifier checks passed');sys.exit()
++    print('19 health classifier checks passed');sys.exit()
  import guardian
 
  os.umask(0o077)
@@ -342,14 +357,14 @@
          checked = time.time()
 -        rows = details(snap, capacity)
 -        flags = problems(checked,snap,sampled,rows,wake_capacity)
+-        for key in flags:started.setdefault(key,now)
+-        started={k:v for k,v in started.items() if k in flags}
+-        triggered=sorted(k for k,v in started.items() if now-v>=60 and now-handled.get(k,0)>1800)
 +        fences = detached_reservations(pool, rows) if fresh_snapshot(checked, sampled) else {}
 +        wake_capacity = [row for slot, row in probed.items()
 +                         if row['state'] == 'idle' and row['sampled_at'] >= probe_started
 +                         and slot not in fences]
 +        flags = problems(checked,snap,sampled,rows,wake_capacity, fences=fences)
--        for key in flags:started.setdefault(key,now)
--        started={k:v for k,v in started.items() if k in flags}
--        triggered=sorted(k for k,v in started.items() if now-v>=60 and now-handled.get(k,0)>1800)
 +        queue_samples = {QUEUE_PREFIX + subject: snap['tix'][subject]['status_sampled_at']
 +                         for subject in current_queue_candidates(snap, checked)
 +                         if QUEUE_PREFIX + subject in flags}
@@ -397,13 +412,13 @@
 +            for key in set(triggered) - read_outages:handled[key]=checked
              append('investigations.ndjson',{'event':'started','reasons':triggered,'pid':investigation.pid})
 -        append('supervision.ndjson',{'alerts':sorted(flags),'active_investigation':investigation.pid if investigation else None})
+-    except (OSError,ValueError,KeyError) as e:append('supervision.ndjson',{'error':type(e).__name__})
 +        diagnostics = {DETACHED_UNRESOLVED + ' ' + slot for slot in fences}
 +        supervision = {'alerts': sorted(flags | diagnostics),
 +                       'active_investigation': investigation.pid if investigation else None}
 +        if fences:
 +            supervision['detached_reservations'] = fences
 +        append('supervision.ndjson', supervision)
--    except (OSError,ValueError,KeyError) as e:append('supervision.ndjson',{'error':type(e).__name__})
 +    except (OSError,ValueError,KeyError) as e:
 +        retried_snapshot = False
 +        for key in first_queue_sample:
