@@ -22,12 +22,10 @@ type Result<T> = std::result::Result<T, String>;
 type Files = BTreeMap<String, Vec<u8>>;
 type Modules = BTreeMap<String, String>;
 
-#[derive(Clone, Copy, Default, clap::Subcommand)]
+#[derive(Clone, Copy, Default)]
 pub enum Mode {
-    /// Compare generated files with tracked source
     #[default]
     Check,
-    /// Update generated files and print the manifest root SHA-256
     Refresh,
 }
 
@@ -44,8 +42,14 @@ pub enum CodeCommand {
 
 #[derive(clap::Subcommand)]
 pub enum IndexAction {
-    #[command(flatten)]
-    Build(Mode),
+    /// Compare generated files with tracked source
+    Check {
+        /// Check only the effective Git index, including staged output
+        #[arg(long)]
+        staged: bool,
+    },
+    /// Update generated files and print the manifest root SHA-256
+    Refresh,
     /// Prove membership of one generated file against a trusted root SHA-256
     Verify {
         #[arg(long)]
@@ -62,14 +66,23 @@ impl CodeCommand {
             rust_analyzer,
         } = self;
         let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
-        let mode = match action {
+        let limits = bounds::Limits::CODE;
+        let digest = match action {
             Some(IndexAction::Verify { root_sha256, path }) => {
                 return verify_checkout(&checkout, root_sha256, path);
             }
-            Some(IndexAction::Build(mode)) => *mode,
-            None => Mode::Check,
+            Some(IndexAction::Check { staged: true }) => {
+                staged::check(&checkout, rust_analyzer, limits)?
+            }
+            _ => {
+                let mode = if matches!(action, Some(IndexAction::Refresh)) {
+                    Mode::Refresh
+                } else {
+                    Mode::Check
+                };
+                run_with_limits(&checkout, mode, rust_analyzer, limits)?
+            }
         };
-        let digest = run_with_limits(&checkout, mode, rust_analyzer, bounds::Limits::CODE)?;
         println!("{digest}");
         Ok(())
     }
@@ -195,26 +208,35 @@ fn cargo_name(path: &str) -> Option<&str> {
         .filter(|name| matches!(*name, "Cargo.toml" | "Cargo.lock"))
 }
 
+fn index_rows(index: &[u8]) -> impl Iterator<Item = Result<(&[u8], &[u8])>> {
+    index
+        .split(|b| *b == 0)
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let mut fields = row.splitn(2, |b| *b == b'\t');
+            Ok((
+                fields.next().unwrap(),
+                fields.next().ok_or("invalid Git index record")?,
+            ))
+        })
+}
+
+fn source_path(path: &[u8]) -> bool {
+    let name = path.rsplit(|b| *b == b'/').next().unwrap_or_default();
+    !path.starts_with(b"docs/ontology/code/")
+        && (matches!(name, b"Cargo.toml" | b"Cargo.lock")
+            || path == REVIEWED_LINKS.as_bytes()
+            || [b".md", b".py", b".rs"]
+                .iter()
+                .any(|suffix| name.ends_with(*suffix)))
+}
+
 fn tracked(root: &Path) -> Result<Files> {
     let index = git(root, &["ls-files", "--stage", "-z"])?;
     let mut files = Files::new();
-    for row in index.split(|b| *b == 0).filter(|row| !row.is_empty()) {
-        let tab = row
-            .iter()
-            .position(|b| *b == b'\t')
-            .ok_or("invalid Git index record")?;
-        let (header, path) = (&row[..tab], &row[tab + 1..]);
-        if header.starts_with(b"160000 ") {
-            continue;
-        }
-        let name = path.rsplit(|b| *b == b'/').next().unwrap();
-        if path.starts_with(b"docs/ontology/code/")
-            || !(matches!(name, b"Cargo.toml" | b"Cargo.lock")
-                || path == REVIEWED_LINKS.as_bytes()
-                || [b".md", b".py", b".rs"]
-                    .iter()
-                    .any(|suffix| name.ends_with(*suffix)))
-        {
+    for row in index_rows(&index) {
+        let (header, path) = row?;
+        if header.starts_with(b"160000 ") || !source_path(path) {
             continue;
         }
         let path = std::str::from_utf8(path)
@@ -287,9 +309,19 @@ fn module(
     (file, iri)
 }
 
+fn analysis_command(tool: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(tool);
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 fn metadata(root: &Path, profile: &rust_source::Profile) -> Result<Vec<rust_source::CargoPackage>> {
     let output = command(
-        Command::new("cargo")
+        analysis_command("cargo")
             .current_dir(root)
             .args(profile.metadata_args())
             .arg("--offline"),
@@ -308,7 +340,7 @@ fn captures(
     if !files.keys().any(|path| path.ends_with(".rs")) {
         return Ok(BTreeMap::new());
     }
-    let version = command(Command::new(tool).arg("--version"), "rust-analyzer")?;
+    let version = command(analysis_command(tool).arg("--version"), "rust-analyzer")?;
     if String::from_utf8_lossy(&version.stdout).trim() != ANALYZER {
         return Err(format!(
             "rust-analyzer version mismatch: expected {ANALYZER}"
@@ -400,7 +432,7 @@ fn captures(
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(contextual(e, index.display())),
             }
-            let mut analyzer = Command::new(&tool);
+            let mut analyzer = analysis_command(&tool);
             analyzer
                 .current_dir(&base_dir)
                 .env("CARGO_NET_OFFLINE", "true")
@@ -696,9 +728,18 @@ fn run_with_limits(
     limits: bounds::Limits,
 ) -> Result<String> {
     let root = checkout_root(checkout)?;
-    let root = root.as_path();
+    let files = tracked(&root)?;
+    compare(&root, mode, analyzer, limits, &files)
+}
+
+fn compare(
+    root: &Path,
+    mode: Mode,
+    analyzer: &Path,
+    limits: bounds::Limits,
+    files: &Files,
+) -> Result<String> {
     let old = existing(root)?;
-    let files = tracked(root)?;
     let mut settings = manifest::Settings {
         generator: "tix-code-index-v1".into(),
         extractors: [
@@ -713,8 +754,8 @@ fn run_with_limits(
         analyzer: ANALYZER.into(),
         profiles: Vec::new(),
     };
-    let mut new = generate(root, &files, analyzer, limits, &mut settings)?;
-    let digest = manifest::build(&mut new, &files, &settings)?;
+    let mut new = generate(root, files, analyzer, limits, &mut settings)?;
+    let digest = manifest::build(&mut new, files, &settings)?;
     let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let drift: Vec<_> = paths
         .into_iter()
@@ -754,6 +795,7 @@ fn run_with_limits(
 mod bounds;
 mod links;
 mod manifest;
+mod staged;
 
 #[cfg(test)]
 mod tests;
