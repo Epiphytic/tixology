@@ -98,7 +98,14 @@ Record recurring or unresolved issues and known coverage gaps in the phase
 handoff, using the classified labels and counts. This review is available
 when opt-in trace collection is disabled.
 
-Tixology tracks standby role dispatch and queue supervision under `workflow-handoffs-4` (Beads `tixology-knf.4`). This procedure uses the existing proposal commands with a separately supervised reviewer session. See the [workflow handoff plan](https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#4-dispatch-workers-and-supervise-queues).
+On a host with the role dispatch preview, use the [standby supervisor](../../README.md#standby-roles).
+Keep its operator plan and retained claim data outside the worktree.
+Use a separate signer and worktree for each role.
+Read the signed queue again after reconnect.
+Record a repair action when the role cannot advance.
+In manual recovery, use `--recover-only`.
+Never restart generic claiming during recovery.
+On a host without the preview, use the separate proposal reviewer procedure above.
 
 ## Observe active builds and keep a phase ledger
 
