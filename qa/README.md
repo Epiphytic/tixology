@@ -313,6 +313,34 @@ The reader can hold eight sessions, so at most seven warm first pages follow
 the cold one. With `--samples 10`, the profile measures eleven continuations,
 including three replays of the last cursor.
 
+### Measured publication and resume
+
+On 2026-12-12, macOS 26.6 arm64, Rust 1.96.1, release builds at
+`be18db6f`, local Wrangler 4.170.0. Use the commands above with
+`--sizes 1000 10000 100000 --samples 100`. The workerd run split
+the smoke case into a separate invocation. The two hosts ran in sequence.
+An independent Linux QA guest was active. The measurements describe this local workload. Each row used a fresh project, resumed its first
+source after process interruption, and verified every indexed assertion.
+
+Times in ms are p50 / p95 except the single cold first page. The warm
+first page has seven samples, continuation has 101 including 93 replays,
+and commit and total validation have one sample per source. The nearest
+rank p95 is the maximum for fewer than 20 samples.
+
+| Host | Indexed | Sources | Parts | Advances | Part | Advance | Validation total | Commit | Cold | Warm | Continuation |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| native | 1000 | 1 | 4 | 6 | 27.87 / 33.49 | 23.24 / 25.60 | 141.96 / 141.96 | 24.89 / 24.89 | 22.67 | 12.05 / 12.37 | 13.59 / 15.74 |
+| native | 10000 | 2 | 40 | 44 | 41.53 / 51.11 | 33.41 / 36.22 | 335.85 / 1141.38 | 33.32 / 35.44 | 39.58 | 18.57 / 19.80 | 17.28 / 18.48 |
+| native | 100000 | 13 | 391 | 417 | 34.94 / 44.43 | 29.67 / 35.22 | 1001.50 / 1135.38 | 30.41 / 36.64 | 41.82 | 16.25 / 16.89 | 15.80 / 17.08 |
+| workerd | 1000 | 1 | 4 | 6 | 17.49 / 29.17 | 8.92 / 12.42 | 57.57 / 57.57 | 12.81 / 12.81 | 55.77 | 7.68 / 9.38 | 5.97 / 8.27 |
+| workerd | 10000 | 2 | 40 | 44 | 18.01 / 24.64 | 7.63 / 9.11 | 72.84 / 278.45 | 8.55 / 10.77 | 57.84 | 6.60 / 7.78 | 5.70 / 7.59 |
+| workerd | 100000 | 13 | 391 | 417 | 16.45 / 22.04 | 8.03 / 11.74 | 282.30 / 366.22 | 8.50 / 12.57 | 73.21 | 7.93 / 9.14 | 6.94 / 8.48 |
+
+The 100,000-assertion input occupied 3,777,785 bytes across 13 sources,
+with 16 parts reused after restart. Each query traversed only two edges
+from the first subject. These results do not measure high-degree subjects,
+private branches or a single 100,000-statement upload.
+
 ## Scoped import profile
 
 The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
