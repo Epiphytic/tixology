@@ -6,6 +6,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: &str = "tix-code-manifest-v1";
 pub(super) const DIR: &str = "manifest";
@@ -309,7 +310,7 @@ fn tree(output: &mut Modules, entries: Vec<Entry>, generated: bool) -> Result<Ch
     Err("manifest depth limit exceeded".into())
 }
 
-fn file_digest(bytes: &[u8]) -> String {
+pub(super) fn file_digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -365,16 +366,9 @@ pub(super) fn build(output: &mut Modules, files: &Files, settings: &Settings) ->
     Ok(digest)
 }
 
-pub(super) fn verify(root: &Path, trusted: &str, path: &str) -> Result<()> {
-    if !turtle_path(path) || !hex_id(trusted) {
-        return Err("invalid code file path or trusted root digest".into());
-    }
-    let raw = read_limited(root, ROOT, NODE_BYTES)?;
-    if root_digest(&raw) != trusted {
-        return Err("manifest root digest mismatch".into());
-    }
+fn parse_root(raw: &[u8]) -> Result<Root> {
     let manifest: Root =
-        serde_json::from_slice(&raw).map_err(|e| format!("invalid manifest JSON: {e}"))?;
+        serde_json::from_slice(raw).map_err(|e| format!("invalid manifest JSON: {e}"))?;
     if canonical(&manifest)?.as_bytes() != raw {
         return Err("noncanonical manifest bytes".into());
     }
@@ -387,6 +381,91 @@ pub(super) fn verify(root: &Path, trusted: &str, path: &str) -> Result<()> {
     {
         return Err("invalid manifest root fields".into());
     }
+    Ok(manifest)
+}
+
+pub(super) struct Inventory {
+    pub source: BTreeMap<String, String>,
+    pub graphs: BTreeMap<String, String>,
+}
+
+pub(super) fn inventory(files: &Modules, settings: &Settings) -> Result<Inventory> {
+    fn scan(
+        files: &Modules,
+        tree: Child,
+        generated: bool,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>> {
+        let mut entries = BTreeMap::new();
+        let mut stack = vec![(tree, 0)];
+        while let Some((expected, depth)) = stack.pop() {
+            let path = node_path(&expected.digest);
+            if depth >= DEPTH || !seen.insert(path.clone()) {
+                return Err(format!("repeated or over-depth node {path}"));
+            }
+            let raw = files.get(&path).ok_or("missing manifest node")?;
+            let node: Envelope =
+                serde_json::from_str(raw).map_err(|e| super::contextual(e, &path))?;
+            if node.format != FORMAT
+                || canonical(&node)? != *raw
+                || node
+                    .node
+                    .summary(node.node.digest(raw.as_bytes()), generated)?
+                    != expected
+            {
+                return Err(format!("invalid manifest node {path}"));
+            }
+            match node.node {
+                Node::Leaf { entries: leaf } => {
+                    entries.extend(leaf.into_iter().map(|e| (e.path, e.digest)))
+                }
+                Node::Branch { children } => {
+                    stack.extend(children.into_iter().map(|child| (child, depth + 1)))
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    let raw = files.get(ROOT).ok_or("missing code manifest root")?;
+    let manifest = parse_root(raw.as_bytes())?;
+    let actual = &manifest.input.settings;
+    if actual.generator != settings.generator
+        || actual.extractors != settings.extractors
+        || actual.analyzer != settings.analyzer
+    {
+        return Err("code index generator settings differ".into());
+    }
+    let mut seen = BTreeSet::from([ROOT.to_owned()]);
+    let source = scan(files, manifest.input.tree, false, &mut seen)?;
+    let graphs = scan(files, manifest.generated, true, &mut seen)?;
+    if !graphs.contains_key("index.ttl") {
+        return Err("missing generated code index".into());
+    }
+    for (path, digest) in &graphs {
+        if files
+            .get(path)
+            .is_none_or(|raw| raw == super::STAMP || file_digest(raw.as_bytes()) != *digest)
+        {
+            return Err(format!("{path}: generated file digest mismatch"));
+        }
+        seen.insert(path.clone());
+    }
+    if !files.keys().eq(seen.iter()) {
+        return Err("generated file membership differs".into());
+    }
+    Ok(Inventory { source, graphs })
+}
+
+pub(super) fn verify(root: &Path, trusted: &str, path: &str) -> Result<()> {
+    if !turtle_path(path) || !hex_id(trusted) {
+        return Err("invalid code file path or trusted root digest".into());
+    }
+    let raw = read_limited(root, ROOT, NODE_BYTES)?;
+    if root_digest(&raw) != trusted {
+        return Err("manifest root digest mismatch".into());
+    }
+    let manifest = parse_root(&raw)?;
     let mut expected = manifest.generated;
     for _ in 0..DEPTH {
         if path < expected.first.as_str() || path > expected.last.as_str() {
