@@ -62,8 +62,10 @@ even if the Turtle text fits the 256 KiB compiler limit.
 
 - `/schemas/authority` takes `scope`, `principal` and boolean `enabled`.
   A tree root can grant or remove schema management for that scope and
-  its descendants. The issuer root must remain live. Removing one grant
-  leaves any independent grants in effect.
+  its descendants. Each principal and scope pair has one entry.
+  Enabling it again replaces the issuer root, which must remain live.
+  Any qualifying tree root can remove the entry. Entries at other scopes
+  remain in effect.
 - `/schemas/publish` takes `scope`, `name`, `version` and `turtle`.
   Require READ and either a tree root or schema management at the scope.
   WRITE alone cannot publish. The reply contains the first three fields
