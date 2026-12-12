@@ -1007,3 +1007,42 @@ Each replay matched the corresponding signed commit and persisted effect.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | native | 6,046 | 5,995 | 51 | 13 | 20,226 |
 | workerd | 6,061 | 6,010 | 51 | 13 | 20,271 |
+
+### Real graph publication and rebuild
+
+Run with the Geas qualification environment and an existing upstream checkout.
+
+```sh
+target/geas/venv/bin/python -B qa/test_rdf_graph_profile.py
+target/geas/venv/bin/python -B qa/rdf_graph_profile.py "$GEAS_CHECKOUT" \
+  --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml --samples 10
+```
+
+The Geas case builds and verifies the pinned topic and evidence, then retracts
+the questioning claim's stance in a disposable copy. The repository case
+uses a representative subset at the current checkout. It combines the full
+`rdf-publication.ttl` modules from `docs/ontology/history` and
+`docs/ontology/specification`, then removes one decision label in memory.
+Use the same checkout for comparisons. The transport encoder covers the
+named subjects and IRI or literal objects used by these inputs.
+
+Each case checks a complete outgoing depth-one neighborhood against RDFLib
+and an independently framed digest. Geas follows the claim to evidence
+anchors. The repository case follows the decision to the affected capability.
+Both revision exports use signed staged part reads, exact byte comparisons
+and RDF graph isomorphism.
+
+Only after stopping the disposable host does the driver delete version two's
+assertion rows and seed its backfill queue. It verifies that no rows remain,
+then reopens the host for bounded signed exact-version backfill requests.
+The queue must drain. Both revisions must retain their IDs, part SHA-256
+values, exact indexed triples, adjacency coverage and export content.
+
+JSONL lists revision metrics in publication order. `total_ms` sums HTTP
+round trips for each operation. Import and replacement include staging,
+upload, validation and commit. Rebuild includes the signed backfill requests.
+Fixture preparation, signing, process startup and offline verification are
+excluded. Cold means one first query after another process restart. Warm
+queries reuse that process. `ms` and `response_bytes` report per-request
+distributions with nearest-rank percentiles.
