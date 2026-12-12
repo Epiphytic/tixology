@@ -19,6 +19,10 @@ pub(super) const ATTENDED_RECOVERY_PROTOCOL: &str = "attended-detached-recovery-
 
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
+    /// Run one validation step. Completion does not indicate acceptance or approval.
+    Advance {
+        id: String,
+    },
     List {
         #[arg(long)]
         after: Option<String>,
@@ -327,6 +331,9 @@ impl Client<'_> {
     }
 
     fn approvals(&self, command: Option<QueueCommand>, wait: bool) -> Output<()> {
+        if let Some(QueueCommand::Advance { id }) = &command {
+            return print_json(&self.decision(id, "advance")?);
+        }
         if let Some(QueueCommand::Show { id }) = &command {
             validate_id(id).map_err(input_error)?;
             return print_json(&self.query(Request::new(

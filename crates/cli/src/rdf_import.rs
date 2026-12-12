@@ -258,14 +258,36 @@ impl StagedImport {
                 return Err(unknown_outcome("staged RDF part was not acknowledged"));
             }
         }
-        if validate && let Some(receipt) = advance_validation(client, &id, version, count)? {
+        let mut remaining = 0..MAX_VALIDATION_ADVANCES;
+        let commit = || {
+            client.query(Request::new(
+                Method::POST,
+                format!("{ROUTE}/{id}/commit"),
+                None,
+            ))
+        };
+        if validate
+            && let Some(receipt) = advance_validation(client, &id, version, count, &mut remaining)?
+        {
             return Ok(receipt);
         }
-        let reply = client.query(Request::new(
-            Method::POST,
-            format!("{ROUTE}/{id}/commit"),
-            None,
-        ))?;
+        let reply = match commit() {
+            Err((1, error))
+                if validate
+                    && error
+                        .downcast_ref::<crate::retry::SchemaRecheck>()
+                        .and_then(|signal| signal.upload_source.as_deref())
+                        .is_some_and(|source| self.metadata["source"] == source) =>
+            {
+                if let Some(receipt) =
+                    advance_validation(client, &id, version, count, &mut remaining)?
+                {
+                    return Ok(receipt);
+                }
+                commit()?
+            }
+            result => result?,
+        };
         if Status::verify(&reply, Some(&id), count)?.state != State::Committed {
             return Err(unknown_outcome(
                 "staged RDF publication was not acknowledged",
@@ -280,9 +302,10 @@ fn advance_validation(
     id: &str,
     version: u64,
     part_count: usize,
+    remaining: &mut std::ops::Range<usize>,
 ) -> std::result::Result<Option<Value>, CliError> {
     let route = format!("{ROUTE}/{id}/advance");
-    for _ in 0..MAX_VALIDATION_ADVANCES {
+    for _ in remaining {
         let reply = client.query(Request::new(Method::POST, &route, None))?;
         let status = Status::verify(&reply, Some(id), part_count)?;
         if status.state == State::Committed {

@@ -254,7 +254,34 @@ pub(super) fn http_transport_error(error: ureq::Error, body: bool) -> AttemptFai
     }
 }
 
+// Preserve the discriminator separately from the redacted human-readable error.
+#[derive(Debug)]
+pub(super) struct SchemaRecheck {
+    pub(super) upload_source: Option<String>,
+    diagnostic: String,
+}
+
+impl std::fmt::Display for SchemaRecheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.diagnostic)
+    }
+}
+
+impl std::error::Error for SchemaRecheck {}
+
+fn upload_recheck(body: &Value) -> Option<&str> {
+    let [item] = body["conflicts"].as_array()?.as_slice() else {
+        return None;
+    };
+    let source = item["id"].as_str()?;
+    (body
+        == &serde_json::json!({"error":"import conflict","conflicts":[{"id":source,
+        "reason":"schema changed; advance the upload again"}]}))
+        .then_some(source)
+}
+
 fn http_result(
+    request: &Request,
     mut response: HttpResponse,
     credentials: &Credentials,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
@@ -268,10 +295,14 @@ fn http_result(
         return Err(AttemptFailure::Transient(error));
     }
     let body = response.body_mut().read_to_vec().map(Zeroizing::new);
+    let parsed = body
+        .as_ref()
+        .ok()
+        .filter(|_| matches!(status.as_u16(), 409 | 428))
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
     let retained_revision = if status == http::StatusCode::CONFLICT {
-        body.as_ref()
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        parsed
+            .as_ref()
             .filter(|body| {
                 body["error"] == "task has retained work; use an explicit ticket revision"
             })
@@ -288,8 +319,35 @@ fn http_result(
         Ok(_) => String::new(),
         Err(error) => format!(" (could not read error response: {error})"),
     };
+    let diagnostic = format!("HTTP {status}{details}");
+    let error = if status == StatusCode::CONFLICT
+        && let Some(source) = parsed.as_ref().and_then(upload_recheck)
+    {
+        failure(SchemaRecheck {
+            upload_source: Some(source.to_owned()),
+            diagnostic,
+        })
+    } else if status == StatusCode::PRECONDITION_REQUIRED
+        && request.method == Method::POST
+        && let Some(id) = request
+            .route
+            .strip_prefix("/proposals/")
+            .and_then(|rest| rest.strip_suffix("/approve"))
+        && validate_id(id).is_ok()
+        && parsed
+            == Some(serde_json::json!({"error":"schema recheck required; advance the proposal"}))
+    {
+        failure(SchemaRecheck {
+            upload_source: None,
+            diagnostic: format!(
+                "{diagnostic}\nRun tix approvals advance {id} for one scan step. Review the proposal before approving separately."
+            ),
+        })
+    } else {
+        failure(diagnostic)
+    };
     Err(AttemptFailure::Terminal {
-        error: failure(format!("HTTP {status}{details}")),
+        error,
         retained_revision,
     })
 }
@@ -331,7 +389,7 @@ fn observe_http(
     let observation = Request::new(Method::GET, route, None);
     while Instant::now() < recovery.deadline() {
         let result = exchange(&observation, &url, Some(recovery.deadline()), true)
-            .and_then(|response| http_result(response, credentials))
+            .and_then(|response| http_result(&observation, response, credentials))
             .and_then(|mut response| http_bytes(&mut response));
         match result {
             Ok(body) => return serde_json::from_slice(&Zeroizing::new(body)).ok(),
@@ -402,7 +460,7 @@ pub(super) fn recover_http<T>(
             recovering.as_ref().map(Recovery::deadline),
             recovering.is_some(),
         )
-        .and_then(|response| http_result(response, credentials))
+        .and_then(|response| http_result(request, response, credentials))
         .and_then(|mut response| consume(&mut response));
         match result {
             Ok(value) => {

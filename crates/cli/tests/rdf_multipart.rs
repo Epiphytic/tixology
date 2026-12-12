@@ -532,3 +532,69 @@ fn staged_publication_refuses_invalid_validation_progress() {
         });
     }
 }
+
+#[test]
+fn schema_recheck_only_revalidates_one_matching_commit_with_shared_budget() {
+    let conflict = json!({"error":"import conflict","conflicts":[{"id":"multipart-fixture","reason":"schema changed; advance the upload again"}]});
+    let mut other = conflict.clone();
+    other["conflicts"][0]["id"] = json!("other");
+    let mut multiple = conflict.clone();
+    multiple["conflicts"]
+        .as_array_mut()
+        .unwrap()
+        .push(conflict["conflicts"][0].clone());
+    for (error, validate, steps, exit) in [
+        (other, true, 1, 1),
+        (multiple, true, 1, 1),
+        (conflict.clone(), false, 0, 1),
+        (conflict.clone(), true, 1, 0),
+        (conflict.clone(), true, 1, 1),
+        (conflict.clone(), true, 511, 3),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let input = source();
+        let id = "a".repeat(64);
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &input, true));
+            prelude_with_validation(&listener, 4, validate);
+            let (socket, _) = receive(&listener, "POST", URL);
+            respond(socket, "200 OK", stage(&id, 4, &[]));
+            let step = |done: bool| {
+                let (socket, _) = receive(&listener, "POST", &format!("{URL}/{id}/advance"));
+                let mut reply = stage(&id, 4, &[]);
+                reply["validated"] = json!(done);
+                respond(socket, "200 OK", reply);
+            };
+            let commit = || receive(&listener, "POST", &format!("{URL}/{id}/commit")).0;
+            for i in 0..steps {
+                step(i + 1 == steps);
+            }
+            respond(commit(), "409 Conflict", error.clone());
+            if validate && error == conflict {
+                step(false);
+                if exit != 3 {
+                    step(true);
+                    if exit == 0 {
+                        respond(
+                            commit(),
+                            "200 OK",
+                            json!({"id":id,"version":5,"state":"committed","missing":[],"result":{"updated":1}}),
+                        );
+                    } else {
+                        respond(commit(), "409 Conflict", conflict.clone());
+                    }
+                }
+            }
+            let output = child.join().unwrap();
+            assert_eq!(output.status.code(), Some(exit), "{output:?}");
+            if exit == 3 {
+                assert!(String::from_utf8_lossy(&output.stderr).contains("advance limit"));
+            }
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
