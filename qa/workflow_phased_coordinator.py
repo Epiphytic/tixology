@@ -29,18 +29,20 @@ PACKAGE = WorkingRolePackage(DIGEST, ROOT / "crates/workflow/packages/phased-coo
 APPROVER = "acd484e2f0c7f65309ad178a9f559abde09796974c57e714c35f110dfc27ccbe"
 
 
-def seed(send):
+def seed(send, package=PACKAGE):
     retain_previous_pin(send)
-    body = {"digest": DIGEST, "turtle": PACKAGE.source.read_text(), "staged_qualification": QUALIFICATION}
+    body = {"digest": package.digest, "turtle": package.source.read_text(), "staged_qualification": QUALIFICATION}
     receipt = send("POST", PACKAGES_ROUTE, body, raw=True)
-    assert json.loads(receipt)["workflow"] == WORKFLOW_ID
+    assert json.loads(receipt)["digest"] == package.digest
+    if package == PACKAGE:
+        assert json.loads(receipt)["workflow"] == WORKFLOW_ID
     send("POST", PACKAGES_ROUTE, {**body, "turtle": body["turtle"] + "\n# different source\n"}, status=400)
 
 
-def enroll(send, task, branch=BRANCH, *, freeze_owner=False):
+def enroll(send, task, branch=BRANCH, *, freeze_owner=False, package=PACKAGE):
     send("POST", PROJECT + "/nodes", {"id": task, "path": branch + task + "/", "title": task}, status=201)
     route = PROJECT + f"/tasks/{task}"
-    send("POST", route + "/accept", {"workflow_digest": DIGEST, "enrollment_issuer": ISSUER})
+    send("POST", route + "/accept", {"workflow_digest": package.digest, "enrollment_issuer": ISSUER})
     if freeze_owner:
         send("POST", PROJECT + "/phases", {
             "id": "later-nested-phase", "path": branch + task + "/",
@@ -48,20 +50,20 @@ def enroll(send, task, branch=BRANCH, *, freeze_owner=False):
     workflow = route + "/workflow"
     revision = send("GET", workflow)["work_revision"]
     intake = {
-        "idempotency_key": "intake", "workflow_digest": DIGEST,
+        "idempotency_key": "intake", "workflow_digest": package.digest,
         "transition": BUILD + "accept-phase-transition", "expected_state": BUILD + "design-scoped",
         "expected_revision": revision, "expected_sequence": 1,
     }
     send("POST", workflow + "/events", intake, actor=1, status=409)
     send("POST", workflow + "/events", {**intake, "expected_revision": revision + 1}, actor=2, status=409)
     send("POST", workflow + "/events", intake, actor=2)
-    provision = grant_request(task, revision, digest=DIGEST)
+    provision = grant_request(task, revision, digest=package.digest)
     for grant in provision["grants"]:
         grant["branch"] = branch + task + "/"
     grants = send("POST", PROJECT + "/tasks/provision", provision, actor=6, status=201)
     grant = grants["grants"][0]["id"]
     enrollment = send("POST", workflow + "/events", {
-        "idempotency_key": "enrollment", "workflow_digest": DIGEST,
+        "idempotency_key": "enrollment", "workflow_digest": package.digest,
         "transition": BUILD + "enroll-transition", "expected_state": BUILD + "enrollment",
         "expected_revision": revision, "expected_sequence": 2, "enrollment_grant_id": grant,
     }, actor=3)
@@ -178,7 +180,7 @@ def proposal_approval(send, scope):
     return route, body, approver, receipt
 
 
-def delivery(host, options, state, signer, *, shared):
+def delivery(host, options, state, signer, *, shared, package=PACKAGE):
     dispatch_replays = {}
     integrator_actor = 8 if shared else 12
     integrator_recipient = INTEGRATOR if shared else CLOSER
@@ -193,10 +195,11 @@ def delivery(host, options, state, signer, *, shared):
                 if shared and body["id"] in ("ontology-review", "technical-review"):
                     body = {**body, "branch": "/task/"}
             if method == "POST" and route.endswith("/dispatch") and actor == 2:
-                if kwargs.get("status", 200) == 200:
-                    signed(method, route, body, actor=2, status=403)
-                body = {**body, "dispatch_grant_id": "root-task"}
-                actor = 1
+                if package == PACKAGE:
+                    if kwargs.get("status", 200) == 200:
+                        signed(method, route, body, actor=2, status=403)
+                    body = {**body, "dispatch_grant_id": "root-task"}
+                    actor = 1
                 if kwargs.get("status", 200) == 200:
                     receipt = signed(method, route, body, actor=actor, raw=True)
                     record = (route, body, actor, receipt)
@@ -209,10 +212,10 @@ def delivery(host, options, state, signer, *, shared):
 
     with host(state, **options) as origin:
         send = client(origin)
-        seed(send)
+        seed(send, package)
         proposal = proposal_approval(send, "/task/" if shared else BRANCH)
-        case = prepare(send, package=PACKAGE, intake_setup=lambda client, _: enroll(
-            client, "implementation", freeze_owner=True,
+        case = prepare(send, package=package, intake_setup=lambda client, selected: enroll(
+            client, "implementation", freeze_owner=True, package=selected,
         ))
         task, workflow, _, _, _ = case
         integration = approve_and_claim(send, case, state, integrator_recipient=integrator_recipient,
@@ -226,7 +229,7 @@ def delivery(host, options, state, signer, *, shared):
         merged = send("POST", route, merge, actor=integrator_actor, raw=True)
         result = json.loads(merged)
         closeout = {
-            "workflow_digest": DIGEST, "expected_revision": result["work_revision"],
+            "workflow_digest": package.digest, "expected_revision": result["work_revision"],
             "expected_sequence": result["sequence"] + 1, "grant_id": integration["integrator"],
             "idempotency_key": "exact-closeout", "integration_event_id": result["event_id"],
             "approval_digest": result["approval_digest"], "integration_target": TARGET,
@@ -239,23 +242,24 @@ def delivery(host, options, state, signer, *, shared):
         closed = send("POST", closeout_route, closeout, actor=closer_actor, raw=True)
         exact = send("GET", workflow, raw=True)
         final_view = json.loads(exact)
-        assert final_view["workflow"]["digest"] == DIGEST
+        assert final_view["workflow"]["digest"] == package.digest
         assert final_view["workflow"]["state"] == json.loads(closed)["to_state"] == BUILD + "done"
         transition_fields = ("sequence", "transition", "from_state", "to_state", "actor", "generation")
         transitions = [
             tuple(row.get(field) for field in transition_fields) for row in final_view["receipts"]
         ]
         assert len(dispatch_replays) == 1
-        dispatch = json.loads(next(iter(dispatch_replays.values()))[-1])
-        rejected_storage_write(state, """
-            INSERT INTO workflow_working_role_events
-                (task_id, sequence, digest, work_revision, transition, from_state, to_state,
-                 actor, grant_id, event_id, request_id, request_digest, artifact_event_id, recorded_at)
-            SELECT task_id, sequence, digest, work_revision, transition, from_state, to_state,
-                   ?, grant_id, 'unapproved-dispatch', 'unapproved-dispatch', request_digest,
-                   artifact_event_id, recorded_at
-            FROM workflow_working_role_events WHERE event_id = ?
-        """, (BUILDER, dispatch["event_id"]), "phased dispatch requires the pinned coordinator")
+        if package == PACKAGE:
+            dispatch = json.loads(next(iter(dispatch_replays.values()))[-1])
+            rejected_storage_write(state, """
+                INSERT INTO workflow_working_role_events
+                    (task_id, sequence, digest, work_revision, transition, from_state, to_state,
+                     actor, grant_id, event_id, request_id, request_digest, artifact_event_id, recorded_at)
+                SELECT task_id, sequence, digest, work_revision, transition, from_state, to_state,
+                       ?, grant_id, 'unapproved-dispatch', 'unapproved-dispatch', request_digest,
+                       artifact_event_id, recorded_at
+                FROM workflow_working_role_events WHERE event_id = ?
+            """, (BUILDER, dispatch["event_id"]), "phased dispatch requires the pinned coordinator")
         receipts = (proposal, *dispatch_replays.values(), integration["approval"], integration["claim"],
                     (route, merge, integrator_actor, merged),
                     (closeout_route, closeout, closer_actor, closed))

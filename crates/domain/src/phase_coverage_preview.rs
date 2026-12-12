@@ -169,7 +169,7 @@ impl Operation<'_> {
             "SELECT child.task_id, child.attempt, child.digest AS workflow_digest, child.work_revision,
                     child.integration_event AS integration_event_id, child.closeout_event AS closeout_event_id,
                     child.repository_id, child.target_ref, child.merge_commit, node.path
-             FROM workflow_phase_coverage_children child JOIN nodes node ON node.id = child.task_id
+             FROM workflow_phase_coverage_all_children child JOIN nodes node ON node.id = child.task_id
              WHERE child.phase_id = ?1 AND child.receipt_event = ?2 ORDER BY child.position",
             &[header["phase"].clone(), header["event_id"].clone()],
         )?;
@@ -226,24 +226,36 @@ impl Operation<'_> {
         child: &Child,
         lineage: &Value,
     ) -> Result<Value, Failure> {
-        let node = self
-            .query(
-                "SELECT node.path FROM nodes node
+        let nodes = self.query(
+            "SELECT node.path, 0 AS staged FROM nodes node
              JOIN workflow_task_integration_targets target ON target.task_id = node.id
              JOIN workflow_phase_child_integration_ownership ownership USING (task_id, digest)
-             WHERE node.id = ?1 AND target.owning_phase_id = ?2",
-                &[json!(child.task_id), json!(phase)],
-            )?
-            .pop()
-            .ok_or_else(not_found)?;
-        if !self.permitted("task", text(&node, "path")?, READ)? {
+             WHERE node.id = ?1 AND target.owning_phase_id = ?2
+             UNION ALL
+             SELECT node.path, 1 AS staged FROM nodes node
+             JOIN workflow_staged_phase_coverage_owners ownership ON ownership.task_id = node.id
+             WHERE node.id = ?1 AND ownership.phase_id = ?2",
+            &[json!(child.task_id), json!(phase)],
+        )?;
+        let [node] = nodes.as_slice() else {
+            return Err(not_found());
+        };
+        if !self.permitted("task", text(node, "path")?, READ)? {
             return Err(not_found());
         }
+        let staged = node["staged"] == 1;
+        let table = if staged {
+            "workflow_staged_phase_coverage_terminal_children"
+        } else {
+            "workflow_phase_coverage_terminal_chain"
+        };
         let mut proof = self
             .query(
-                "SELECT * FROM workflow_phase_coverage_terminal_chain
+                &format!(
+                    "SELECT * FROM {table}
              WHERE phase_id = ?1 AND task_id = ?2 AND attempt = ?3 AND work_revision = ?4
-               AND integration_event = ?5 AND closeout_event = ?6 AND closeout_recorded_at <= ?7",
+               AND integration_event = ?5 AND closeout_event = ?6 AND closeout_recorded_at <= ?7"
+                ),
                 &[
                     json!(phase),
                     json!(child.task_id),
@@ -259,30 +271,10 @@ impl Operation<'_> {
                 conflict("child integration and closeout evidence is missing or stale")
             })?;
 
-        for (actor, prior_lineage) in [
-            ("acceptance_actor", None),
-            ("enrollment_issuer", None),
-            ("enrollee", Some("enrollment_lineage")),
-            ("intake_actor", Some("intake_lineage")),
-            ("builder", Some("builder_lineage")),
-            ("builder", Some("build_start_lineage")),
-            ("dispatcher", Some("dispatch_lineage")),
-            ("ontology_actor", Some("ontology_lineage")),
-            ("technical_actor", Some("technical_lineage")),
-            ("maintainer", Some("maintainer_lineage")),
-            ("claimant", Some("claim_lineage")),
-            ("integrator", Some("integration_lineage")),
-            ("closer", Some("closeout_lineage")),
-        ] {
-            self.coverage_child_independence(lineage, &proof, actor, prior_lineage)?;
-        }
-        for prior in self.query(
-            "SELECT DISTINCT actor, authority_lineage
-             FROM workflow_changed_head_prior_participants
-             WHERE task_id = ?1 AND invalidated_attempt < ?2",
-            &[json!(child.task_id), json!(child.attempt)],
-        )? {
-            self.coverage_child_independence(lineage, &prior, "actor", Some("authority_lineage"))?;
+        if staged {
+            self.verify_staged_child_independence(&child.task_id, lineage)?;
+        } else {
+            self.verify_legacy_child_independence(child, lineage, &proof)?;
         }
 
         let evidence = proof.as_object_mut().ok_or_else(Failure::internal)?;
@@ -302,6 +294,64 @@ impl Operation<'_> {
             )
         });
         Ok(proof)
+    }
+
+    fn verify_staged_child_independence(&self, task: &str, lineage: &Value) -> Result<(), Failure> {
+        for prior in self.query(
+            "SELECT DISTINCT actor, authority_lineage, grant_id
+             FROM workflow_staged_phase_coverage_participants WHERE task_id = ?1",
+            &[json!(task)],
+        )? {
+            let historical = if !prior["authority_lineage"].is_null() {
+                Some(stored_lineage(&prior, "authority_lineage")?)
+            } else if let Some(grant) = prior["grant_id"].as_str() {
+                Some(self.claim_lineage(grant)?)
+            } else {
+                None
+            };
+            independent_of(
+                &self.req.principal,
+                lineage,
+                text(&prior, "actor")?,
+                historical,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn verify_legacy_child_independence(
+        &self,
+        child: &Child,
+        lineage: &Value,
+        proof: &Value,
+    ) -> Result<(), Failure> {
+        for (actor, prior_lineage) in [
+            ("acceptance_actor", None),
+            ("enrollment_issuer", None),
+            ("enrollee", Some("enrollment_lineage")),
+            ("intake_actor", Some("intake_lineage")),
+            ("builder", Some("builder_lineage")),
+            ("builder", Some("build_start_lineage")),
+            ("dispatcher", Some("dispatch_lineage")),
+            ("ontology_actor", Some("ontology_lineage")),
+            ("technical_actor", Some("technical_lineage")),
+            ("maintainer", Some("maintainer_lineage")),
+            ("claimant", Some("claim_lineage")),
+            ("integrator", Some("integration_lineage")),
+            ("closer", Some("closeout_lineage")),
+        ] {
+            self.coverage_child_independence(lineage, proof, actor, prior_lineage)?;
+        }
+        for prior in self.query(
+            "SELECT DISTINCT actor, authority_lineage
+             FROM workflow_changed_head_prior_participants
+             WHERE task_id = ?1 AND invalidated_attempt < ?2",
+            &[json!(child.task_id), json!(child.attempt)],
+        )? {
+            self.coverage_child_independence(lineage, &prior, "actor", Some("authority_lineage"))?;
+        }
+
+        Ok(())
     }
 
     fn coverage_child_independence(

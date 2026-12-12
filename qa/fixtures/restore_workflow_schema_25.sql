@@ -1,3 +1,12 @@
+DROP TRIGGER IF EXISTS workflow_phase_coverage_receipts_apply;
+DROP TRIGGER IF EXISTS workflow_phase_coverage_receipts_guard;
+DROP TRIGGER IF EXISTS workflow_staged_phase_coverage_pin;
+DROP VIEW IF EXISTS workflow_phase_coverage_all_children;
+DROP VIEW IF EXISTS workflow_staged_phase_coverage_participants;
+DROP VIEW IF EXISTS workflow_staged_phase_coverage_terminal_children;
+DROP TABLE IF EXISTS workflow_phase_coverage_staged_children;
+DROP TABLE IF EXISTS workflow_staged_phase_coverage_owners;
+
 -- Remove the schema 68 exact claim columns before replaying migrations.
 DROP INDEX task_claim_exact_operations;
 ALTER TABLE task_claim_acquisitions DROP COLUMN exact_request_digest;
