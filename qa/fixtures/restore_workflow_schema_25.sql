@@ -1,3 +1,10 @@
+-- Remove schema registry state (0094–0097) before rewinding its dependencies.
+DROP TABLE IF EXISTS schema_heads;
+DROP TABLE IF EXISTS schema_activations;
+DROP TABLE IF EXISTS schema_previews;
+DROP TABLE IF EXISTS schema_versions;
+DROP TABLE IF EXISTS schema_managers;
+
 -- Remove staged dispatch before restoring its workflow and task dependencies.
 DROP TRIGGER IF EXISTS workflow_dispatch_coverage_closeout;
 DROP TRIGGER IF EXISTS workflow_dispatch_coverage_revision;
