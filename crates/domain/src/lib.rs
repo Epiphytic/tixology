@@ -455,9 +455,17 @@ fn dispatch_with_context(
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
         #[cfg(feature = "workflow-role-preview")]
-        ("GET", ["workflow", "dispatch"]) => return operation
-            .read_workflow_dispatch()
-            .map(|body| Reply { status: 200, body }),
+        ("GET", ["workflow", "dispatch"]) => {
+            return operation
+                .read_workflow_dispatch()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "workflow", "dispatch-repair"]) if req.route == path => {
+            return operation
+                .read_dispatch_repairs(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
             return operation
                 .list_proposals(parts[0] == "history")
@@ -830,7 +838,10 @@ fn dispatch_with_context(
             ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
-        ("POST", ["workflow", "dispatch", "claim"]) if req.route == path => false,
+        (
+            "POST",
+            ["workflow", "dispatch", "claim"] | ["tasks", _, "workflow", "dispatch-repair"],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -1372,6 +1383,8 @@ fn dispatch_with_context(
         ["tasks", id, "review-readiness", turn_id] => operation.record_claim_review(id, turn_id),
         #[cfg(feature = "workflow-role-preview")]
         ["workflow", "dispatch", "claim"] => operation.claim_workflow_dispatch(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "dispatch-repair"] => operation.record_dispatch_repair(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),

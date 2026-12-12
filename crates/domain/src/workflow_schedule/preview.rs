@@ -342,7 +342,7 @@ impl Operation<'_> {
         }))
     }
 
-    fn schedule_expiry_alert(&self, task: &str, role: &str) -> Result<Option<i64>, Failure> {
+    pub(crate) fn schedule_expiry_alert(&self, task: &str, role: &str) -> Result<Option<i64>, Failure> {
         let row = self.query(
             "SELECT minimum AS retry_limit FROM (
                  SELECT min(policy.expiry_retry_limit) AS minimum

@@ -19,7 +19,7 @@ from rdf_revision_index import project_db, schema_version
 from run import native, worker
 from workflow_lifecycle_first_event import BRANCH, PROJECT, request
 from workflow_phased_coordinator import PACKAGE, enroll
-from workflow_schedule import policy, seed
+from workflow_schedule import policy, seed, wait_until
 from workflow_staged_integration import approve_and_claim, prepare
 
 QUEUE = PROJECT + "/workflow/dispatch?phase=release&stage=build"
@@ -113,9 +113,28 @@ def exercise(host, root, signer, cli):
             assert api("GET", QUEUE, actor=3)["tasks"] == []
             api("POST", CLAIM, {**call_body(key), "lease_seconds": 2}, actor=3, status=409)
             api("POST", CLAIM, call_body("outside"), actor=4, status=200)
+            repair = PROJECT + "/tasks/visible/workflow/dispatch-repair"
+            evidence = {
+                "reason": "worker_exited", "workflow_digest": claimed["workflow_digest"],
+                "work_revision": claimed["work_revision"], "role": claimed["role"],
+                "lease_event_id": claimed["lease"]["event_id"],
+                "lease_generation": claimed["lease"]["generation"], "operation_key": "repair-visible",
+            }
+            api("POST", repair, evidence, actor=4, status=403)
+            api("POST", PROJECT + "/tasks/visible/comment", {"comment": "not authorized"}, actor=3, status=403)
+            api("POST", repair, {**evidence, "reason": "expiry_limit"}, actor=3, status=409)
+            api("POST", repair, {**evidence, "reason": "arbitrary"}, actor=3, status=400)
+            api("POST", repair, {**evidence, "lease_generation": 2}, actor=3, status=403)
+            recorded = api("POST", repair, evidence, actor=3)
+            assert recorded["reason"] == "worker_exited" and recorded["task_id"] == "visible"
+            assert api("POST", repair, evidence, actor=3) == recorded
+            api("POST", repair, {**evidence, "operation_key": "repair-duplicate"}, actor=3, status=409)
+            api("POST", repair, {**evidence, "reason": "stale_workflow_step"}, actor=3, status=409)
+            assert api("GET", repair, actor=4)["repairs"] == [recorded]
 
     with host(state) as origin:
         api = request(origin, signer)
+        assert api("GET", repair, actor=3)["repairs"] == [recorded]
         assert api("POST", CLAIM, call_body(key), actor=3) == claimed
         replay = api("GET", QUEUE + "&cursor=" + cursor, actor=4)
         assert replay["events"] == [event]
@@ -145,6 +164,35 @@ def exercise(host, root, signer, cli):
         assert renewed["type"] == "resync_required"
         assert renewed["cursor"] != builder_cursor
         assert renewed["live"][0]["event_id"] == claimed["lease"]["event_id"]
+
+
+def expired_repair(host, root, signer):
+    with host(root / "expiry") as origin:
+        api = request(origin, signer)
+        seed(api)
+        policy(api, retries=1)
+        enroll(api, "expiry")
+        claim = api("POST", CLAIM, {
+            **call_body("expiring-lease", task="expiry"), "lease_seconds": 1,
+        }, actor=3)
+        lease = claim["lease"]
+        wait_until(lease["expires_at"])
+        repair = PROJECT + "/tasks/expiry/workflow/dispatch-repair"
+        evidence = {
+            "reason": "expiry_limit", "workflow_digest": claim["workflow_digest"],
+            "work_revision": claim["work_revision"], "role": claim["role"],
+            "lease_event_id": lease["event_id"], "lease_generation": lease["generation"],
+            "operation_key": "expiry-repair",
+        }
+        api("POST", repair, {**evidence, "reason": "worker_exited"}, actor=3, status=403)
+        alert = api("GET", QUEUE, actor=3)["expiry_alerts"]
+        assert len(alert) == 1 and alert[0]["task_id"] == "expiry", alert
+        row = api("POST", repair, evidence, actor=3)
+        assert row["reason"] == "expiry_limit" and row["lease_event_id"] == lease["event_id"]
+        assert api("GET", repair, actor=3)["repairs"] == [row]
+        api("POST", PROJECT + "/grants/" + row["grant_id"] + "/revoke")
+        api("POST", repair, evidence, actor=3, status=403)
+        assert api("GET", repair, actor=3)["repairs"] == [row]
 
 
 def other_roles(host, root, signer):
@@ -224,7 +272,8 @@ def main():
             }, clear=True):
                 exercise(host, root, signer, cli)
                 other_roles(host, root, signer)
-        print(f"{label}: dispatch, retained claim, wake, scoped replay and resync passed in {monotonic() - started:.2f}s")
+                expired_repair(host, root, signer)
+        print(f"{label}: dispatch, retained claim, wake, scoped replay, resync and lease repair passed in {monotonic() - started:.2f}s")
 
 
 if __name__ == "__main__":

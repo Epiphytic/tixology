@@ -39,3 +39,21 @@ BEGIN
     SELECT task_id FROM workflow_phase_members WHERE phase_id = NEW.phase_id
     ON CONFLICT DO NOTHING;
 END;
+
+CREATE TABLE workflow_dispatch_repairs (
+    actor TEXT NOT NULL,
+    operation_key TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
+    event_id TEXT NOT NULL UNIQUE,
+    lease_event_id TEXT NOT NULL REFERENCES workflow_working_role_leases(event_id),
+    reason TEXT NOT NULL CHECK (reason IN (
+        'worker_exited', 'artifact_delivery_failed', 'stale_workflow_step', 'expiry_limit', 'expired'
+    )),
+    recorded_at INTEGER NOT NULL,
+    UNIQUE (lease_event_id, reason),
+    PRIMARY KEY (actor, operation_key)
+) WITHOUT ROWID;
+
+CREATE INDEX workflow_dispatch_repairs_task
+ON workflow_dispatch_repairs (task_id, recorded_at DESC, event_id DESC);

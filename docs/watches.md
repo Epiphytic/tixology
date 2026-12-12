@@ -77,3 +77,18 @@ refreshes periodically for changes in eligibility, such as a lease expiring
 without a new role event. Read ready again before acting on a wake. The
 legacy task and branch watches keep their existing format and reconnect
 behavior.
+
+Use signed `POST /tasks/{id}/workflow/dispatch-repair` to record a failed
+dispatch. It accepts `reason`, `workflow_digest`, `work_revision`, the full
+`role` IRI, `lease_event_id`, `lease_generation`, and `operation_key`.
+The exact lease holder must still have task read and the lease's role grant.
+The current pin, work revision, and last role generation must still match.
+Use `worker_exited`, `artifact_delivery_failed`, or `stale_workflow_step`
+for a live lease and `expired` or `expiry_limit` for a naturally expired
+lease that has not been retired or superseded. Reporting does not advance the
+workflow or grant write access. An exact retry with the same operation key
+returns the original receipt while the claim evidence and grant still match.
+
+Signed `GET /tasks/{id}/workflow/dispatch-repair` returns `repairs` and
+`truncated` to task readers. The latest 64 receipts include the reason,
+signer, timestamp, and exact lease witness.

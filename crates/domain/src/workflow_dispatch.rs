@@ -529,3 +529,174 @@ mod tests {
         assert!(body.get("task").is_none());
     }
 }
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RepairReason {
+    WorkerExited,
+    ArtifactDeliveryFailed,
+    StaleWorkflowStep,
+    ExpiryLimit,
+    Expired,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairRequest {
+    reason: RepairReason,
+    workflow_digest: String,
+    work_revision: i64,
+    role: String,
+    lease_event_id: String,
+    lease_generation: i64,
+    operation_key: String,
+}
+
+const REPAIR_SELECT: &str =
+    "SELECT repair.task_id, repair.actor, repair.reason, repair.event_id,
+            repair.recorded_at, repair.lease_event_id, lease.role, lease.generation AS lease_generation,
+            lease.digest AS workflow_digest, lease.work_revision, lease.grant_id
+       FROM workflow_dispatch_repairs repair
+       JOIN workflow_working_role_leases lease ON lease.event_id = repair.lease_event_id";
+
+impl Operation<'_> {
+    fn dispatch_repair_path(&self, id: &str) -> Result<String, Failure> {
+        let node = self.load_node(id)?;
+        if crate::forest::tree(&node.path) != "task"
+            || !self.permitted("task", &node.path, crate::authority::READ)?
+        {
+            return Err(crate::forest::not_found());
+        }
+        Ok(node.path)
+    }
+
+    pub(super) fn read_dispatch_repairs(&self, id: &str) -> Result<Value, Failure> {
+        self.require_preview_signed_body()?;
+        self.dispatch_repair_path(id)?;
+        let mut rows = self.query(
+            &format!("{REPAIR_SELECT} WHERE repair.task_id = ?1 ORDER BY repair.recorded_at DESC, repair.event_id DESC LIMIT 65"),
+            &[json!(id)],
+        )?;
+        let truncated = rows.len() > 64;
+        rows.truncate(64);
+        Ok(json!({"repairs": rows, "truncated": truncated}))
+    }
+
+    pub(super) fn record_dispatch_repair(&self, id: &str) -> Result<Value, Failure> {
+        use crate::authority::{APPROVE, CLAIM};
+        self.require_preview_signed_body()?;
+        let input: RepairRequest = self.parse()?;
+        crate::validate_id(&input.operation_key)?;
+        let path = self.dispatch_repair_path(id)?;
+        let action = match &*input.role {
+            role if stage_roles(DispatchStage::Build).contains(&role) => CLAIM,
+            role if [DispatchStage::Review, DispatchStage::Integration]
+                .iter()
+                .any(|stage| stage_roles(*stage).contains(&role)) =>
+            {
+                APPROVE
+            }
+            _ => {
+                return Err(Failure::bad_request(
+                    "invalid workflow dispatch repair role",
+                ));
+            }
+        };
+        let denied = || {
+            Failure::new(
+                403,
+                "workflow dispatch repair requires the exact current role lease",
+            )
+        };
+        let row = self.query(
+            "SELECT lease.grant_id, lease.effective_expires_at, lease.retired_at
+               FROM workflow_working_lease_fences lease
+               JOIN task_workflow_pins pin ON pin.task_id = lease.task_id AND pin.digest = lease.digest
+               JOIN task_work_state work ON work.task_id = lease.task_id AND work.effective_revision = lease.work_revision
+               JOIN nodes n ON n.id = lease.task_id
+              WHERE lease.task_id = ?1 AND lease.role = ?2 AND lease.holder = ?3
+                AND lease.digest = ?4 AND lease.work_revision = ?5 AND lease.event_id = ?6
+                AND lease.generation = ?7 AND n.task_open = 1
+                AND NOT EXISTS (
+                    SELECT 1 FROM workflow_working_role_leases newer
+                     WHERE newer.task_id = lease.task_id AND newer.role = lease.role
+                       AND newer.generation > lease.generation
+                )",
+            &[json!(id), json!(input.role), json!(self.req.principal), json!(input.workflow_digest),
+              json!(input.work_revision), json!(input.lease_event_id), json!(input.lease_generation)],
+        )?.pop().ok_or_else(denied)?;
+        let grant_id = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
+        if !self.live_grant(grant_id)?.is_some_and(|grant| {
+            grant.recipient == self.req.principal
+                && grant.tree == "task"
+                && path.starts_with(&grant.branch)
+                && grant.actions & action != 0
+        }) {
+            return Err(denied());
+        }
+
+        // Include the task in the idempotency binding even though the signed
+        // body only carries the lease witness.
+        let mut digest = Sha256::new();
+        digest.update(id.as_bytes());
+        digest.update(b"\0");
+        digest.update(&self.req.body);
+        let digest = hex_digest(&digest.finalize().into());
+        let receipt = || {
+            self.query(
+                &format!("{REPAIR_SELECT} WHERE repair.actor = ?1 AND repair.operation_key = ?2"),
+                &[json!(self.req.principal), json!(input.operation_key)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)
+        };
+        if let Some(prior) = self.query(
+            "SELECT request_digest FROM workflow_dispatch_repairs WHERE actor = ?1 AND operation_key = ?2",
+            &[json!(self.req.principal), json!(input.operation_key)],
+        )?.pop() {
+            return if prior["request_digest"] == digest {
+                receipt()
+            } else {
+                Err(Failure::new(409, "workflow dispatch repair operation key already used"))
+            };
+        }
+
+        let expires_at = row["effective_expires_at"]
+            .as_i64()
+            .ok_or_else(Failure::internal)?;
+        if !row["retired_at"].is_null() {
+            return Err(denied());
+        }
+        match input.reason {
+            RepairReason::ExpiryLimit if expires_at <= self.now_micros => {
+                if self.schedule_expiry_alert(id, &input.role)?.is_none() {
+                    return Err(Failure::new(
+                        409,
+                        "workflow dispatch expiry retry limit not reached",
+                    ));
+                }
+            }
+            RepairReason::Expired if expires_at <= self.now_micros => {}
+            RepairReason::Expired | RepairReason::ExpiryLimit => {
+                return Err(Failure::new(409, "workflow dispatch lease has not expired"));
+            }
+            _ if expires_at > self.now_micros => {}
+            _ => return Err(denied()),
+        }
+        let inserted = self.query(
+            "INSERT INTO workflow_dispatch_repairs
+                (actor, operation_key, request_digest, task_id, event_id, lease_event_id, reason, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (lease_event_id, reason) DO NOTHING RETURNING event_id",
+            &[json!(self.req.principal), json!(input.operation_key), json!(digest), json!(id),
+              json!(self.req.event_id), json!(input.lease_event_id), json!(input.reason), json!(self.now_micros)],
+        )?;
+        if inserted.is_empty() {
+            return Err(Failure::new(
+                409,
+                "workflow dispatch repair already recorded for this lease and reason",
+            ));
+        }
+        receipt()
+    }
+}
