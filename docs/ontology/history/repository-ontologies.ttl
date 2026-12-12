@@ -586,3 +586,19 @@ tx:repositoryCodeSearchGuidanceChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/312/files>,
         <https://github.com/Epiphytic/tixology/blob/2707dfee0f46290dd8d9394fc8bb0b5b386a7b6f/qa/code_performance_baseline.json> ;
     tx:workItem "repository-code-ontology-agent-guidance" .
+
+tx:history tx:includes tx:repositoryCodeOntologySearchPlan .
+
+tx:repositoryCodeOntologySearchPlan a tx:PullRequest ;
+    rdfs:label "docs: plan repository code ontology and search" ;
+    tx:number 247 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/247> ;
+    rdfs:comment "Preserve the original three-part proposal as historical context. Link the implementation across 24 merged PRs and distinguish generated local output from the proposed tracked corpus. Document the opt-in staged check, the unverified hosted gate and the narrower search guidance. Reconcile PR 213." ;
+    tx:follows tx:repositoryCodeSearchGuidanceChange ;
+    tx:affects tx:repositoryOntologies, tx:repositoryCodeGraphModules, tx:repositoryCodeStagedCheck, tx:repositoryCodeGraphPrCheck, tx:repositoryCodePerformance, tx:repositoryCodeSearchBenchmark, tx:repositoryCodeSearchGuidance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/247/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-11-repository-code-ontology-search.md>,
+        commit:f74accb559b023e0a239d7c5ffcbba4ad815313f,
+        commit:d78b67f12cdfeaca0e18e75a415d1de855dd7b1e ;
+    tx:verification "Three checks failed with the plan absent and passed after restoration. The original proposal retains SHA-256 27a1c20e64c9841ee6a355e1e71419edf86f11e1697c3888a00539558686beae. Separate checks confirmed CLI options, first-parent merges and benchmark categories. The 40-sample baseline measured p95 warm search at 224.820166 ms and post-edit hook at 95.01775 ms with offline comments. The generated graph occupied 14,850,470 bytes with zero tracked output bytes." ;
+    tx:workItem "draft-247-plan-reconciliation" .
