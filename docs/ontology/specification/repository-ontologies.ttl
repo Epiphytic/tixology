@@ -167,7 +167,7 @@ tx:repositoryPythonExtraction a tx:Capability ;
 
 tx:repositoryRustExtraction a tx:Capability ;
     rdfs:label "Extract Rust source records from SCIP" ;
-    rdfs:comment "Decode SCIP with Cargo profile and exporter provenance. Inventory package features and target requirements. Validate paths and UTF-8, UTF-16 or UTF-32 source positions. Preserve definitions and references. Empty symbols are unresolved." ;
+    rdfs:comment "Decode SCIP and retain the supplied Cargo profile. Inventory package features and target requirements. Validate paths and UTF-8, UTF-16 or UTF-32 source positions. Preserve definitions and references. Empty symbols are unresolved." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rust_source.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rust_source/tests.rs> .
