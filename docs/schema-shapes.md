@@ -141,3 +141,28 @@ assertions and 262144 input bytes. Each source must satisfy its own rules.
 The preview accepts up to 128 source heads. A subject that exceeds its
 limits, excess heads or a full preview queue returns 413. This operation
 does not activate rules. Hosts through migration 94 refuse schema 95.
+
+## Activate a branch schema
+
+Send a signed POST to `/schemas/activate` with the preview's `scope`,
+`name`, `version`, `branch` and its ID in `preview`. Add a new request
+`id` using the preview ID format. Set `expected_generation` to the current
+local generation, zero before the first activation. Choose `mode` explicitly.
+Both `warn` and `enforce` require a complete, current and unexpired preview
+by the same actor. Only `warn` permits findings. Activation records the
+policy. Import behavior stays unchanged.
+
+Each successful write appends one immutable generation and returns the
+branch, generation, schema key, digest and mode. Repeating the request as
+the same actor returns that receipt even after preview expiry. The actor
+still needs current management and read access. A changed request under
+the same ID, generation conflict or stale preview returns 409.
+
+Preview excludes sources under descendant pins before counting source
+heads. Up to 128 descendant pins and their generations enter the snapshot.
+Migration 96 preserves valid previews without overrides. Older hosts
+refuse the upgraded database.
+
+Send a signed POST to `/schemas/effective` with `branch`. The reply's
+`pin` is the nearest local or inherited activation. With READ at the
+requested branch, an absent or unreadable pin returns null.

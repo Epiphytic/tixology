@@ -1,3 +1,5 @@
+mod activation;
+
 use super::{key, path};
 use crate::{
     Failure, Operation,
@@ -41,17 +43,35 @@ fn limit() -> Failure {
 }
 
 impl Operation<'_> {
-    fn preview_heads(&self, branch: &str) -> Result<Vec<Value>, Failure> {
+    fn preview_snapshot(
+        &self,
+        scope: &str,
+        name: &str,
+        version: &str,
+        branch: &str,
+        digest: &Value,
+    ) -> Result<(String, Vec<Value>), Failure> {
         // Valid paths end in '/'. The next ASCII character gives the exclusive bound.
         let end = format!(
             "{}0",
             branch.strip_suffix('/').ok_or_else(Failure::internal)?
         );
+        let overrides = self.query(
+            "SELECT h.branch,h.generation FROM schema_heads h
+             JOIN schema_activations a USING(branch,generation)
+             WHERE h.branch>?1 AND h.branch<?2 AND a.pin IS NOT NULL ORDER BY h.branch LIMIT 129",
+            &[json!(branch), json!(end)],
+        )?;
+        if overrides.len() > 128 {
+            return Err(limit());
+        }
         let heads = self.query(
             "SELECT g.destination,g.source,g.version,r.id,r.ready,r.retired,r.assertions,r.bytes
             FROM import_graphs g LEFT JOIN rdf_index_revisions r USING(destination,source,version)
-            WHERE g.destination>=?1 AND g.destination<?2 ORDER BY g.destination,g.source LIMIT 129",
-            &[json!(branch), json!(end)],
+            WHERE g.destination>=?1 AND g.destination<?2
+            AND NOT EXISTS (SELECT 1 FROM json_each(?3) o WHERE instr(g.destination,o.value->>'branch')=1)
+            ORDER BY g.destination,g.source LIMIT 129",
+            &[json!(branch), json!(end), json!(json!(overrides).to_string())],
         )?;
         if heads.len() > 128 {
             return Err(limit());
@@ -59,7 +79,12 @@ impl Operation<'_> {
         for head in &heads {
             self.schema_reader(head["destination"].as_str().ok_or_else(Failure::internal)?)?;
         }
-        Ok(heads)
+        // Preserve schema 95 fingerprints in the absence of descendant pins.
+        let mut binding = json!([scope, name, version, branch, digest, heads]);
+        if !overrides.is_empty() {
+            binding = json!([binding, overrides]);
+        }
+        Ok((format!("{:x}", Sha256::digest(binding.to_string())), heads))
     }
 
     pub(crate) fn preview_schema(&self) -> Result<Value, Failure> {
@@ -87,15 +112,8 @@ impl Operation<'_> {
             "SELECT turtle,digest FROM schema_versions WHERE scope=?1 AND name=?2 AND version=?3",
             &[json!(scope), json!(name), json!(version)]
         )?.pop().ok_or_else(not_found)?;
-        let heads = self.preview_heads(&branch)?;
-        let snapshot = format!(
-            "{:x}",
-            Sha256::digest(
-                json!([scope, name, version, branch, row["digest"], heads])
-                    .to_string()
-                    .as_bytes()
-            )
-        );
+        let (snapshot, heads) =
+            self.preview_snapshot(&scope, &name, &version, &branch, &row["digest"])?;
         let actor = &self.req.principal;
         let now = self.req.now;
         let previous = self
