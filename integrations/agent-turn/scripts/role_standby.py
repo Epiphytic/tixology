@@ -274,6 +274,13 @@ def cycle(plan, entry, recover, state_dir):
     if live:
         store_claim(path, dict(live[0], lease=live[0]), entry, plan["phase"])
         return
+    if not tasks:
+        # Record scoped demand while the last slot is occupied. An eligible
+        # arrival between the snapshot and this poll may acquire the slot.
+        result = read("claim-next", *selector, "--lease-seconds", "300")
+        if result["task_id"] is not None or result["lease"] is not None:
+            store_claim(path, result, entry, plan["phase"])
+            return
     for item in tasks:
         task = item["task_id"]
         if item["stage"] != stage or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", task):

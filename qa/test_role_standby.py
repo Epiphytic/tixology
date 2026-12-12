@@ -65,7 +65,15 @@ elif args[0] == 'ready':
         dict(task_id=k,stage=stage,queued_at=1,step=dict(expected_generation=0),work_revision=7,workflow_digest='a'*64)
         for k in ('blocked','current')], 'cursor':'42'}))
 elif args[0] == 'claim-next':
-    task = args[args.index('--task')+1]
+    if '--task' not in args:
+        assert args[args.index('--phase')+1]=='sprint'
+        assert args[args.index('--stage')+1]==stage
+        if not (p/'arrival').exists():
+            print(json.dumps(dict(task_id=None,lease=None)))
+            sys.exit(0)
+        task='just-arrived'
+    else:
+        task = args[args.index('--task')+1]
     assert int(args[args.index('--lease-seconds')+1]) <= 300
     if task=='blocked':
         sys.exit(1)
@@ -316,6 +324,19 @@ time.sleep(15)
         result = self.invoke()
         self.assertIn('"clock_skew"', result.stdout)
         self.assertTrue(list(self.root.glob("*.claim")))
+
+    def test_empty_snapshot_registers_demand_and_takes_racing_arrival(self):
+        self.config["roles"] = self.roles[1:2]
+        self.tix.write_text(self.tix.read_text().replace("('blocked','current')", "()"))
+        result = self.invoke()
+        self.assertIn('"idle"', result.stdout)
+        calls = (self.root/'review/calls').read_text()
+        self.assertIn('"claim-next", "--stage", "review", "--phase", "sprint"', calls)
+        self.assertNotIn('"--task"', calls)
+        (self.root/'review/arrival').touch()
+        result = self.invoke()
+        self.assertIn('just-arrived', (self.root/'review/done').read_text())
+        self.assertIn('"advanced"', result.stdout)
 
     def test_scoped_host_options(self):
         self.config['roles'] = self.roles[:1]
