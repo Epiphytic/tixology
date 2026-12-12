@@ -482,3 +482,11 @@ tx:rdfSchemaEvaluatorV1 a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes/eval.rs> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes/eval.rs> .
+
+tx:rdfSchemaPreviewV1 a tx:Capability ;
+    rdfs:label "Preview schema impact on one branch" ;
+    rdfs:comment "Bind expiring progress to one actor and schema. Recheck access and the branch head digest before each bounded step. Count subjects and findings by source revision. Replay the latest step. Missing or unready indexes prevent a complete result." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .

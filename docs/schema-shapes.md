@@ -114,3 +114,30 @@ Allow 8192 evaluation units. Charge one per applicable rule and one per
 distinct value it checks. Allow 64 findings and 262144 bytes across their
 text fields before JSON encoding. Exceeding a limit returns 413 without
 partial findings. The evaluator has no storage or activation side effects.
+
+## Preview a branch
+
+Send a signed JSON POST to `/schemas/preview` under the project. Include
+the exact schema `scope`, `name`, `version`, the target `branch`, a new
+`id` and integer `step` zero. Use 1 to 64 ASCII letters, digits or hyphens
+for the ID. The schema scope must equal the branch or an ancestor.
+Each call requires schema management at the branch and READ at the schema
+scope, branch and covered destinations.
+
+The reply contains the ID, schema `digest`, next `step`, `done`, `complete`
+and cumulative `subjects` and `findings` counts. Send the same fields with
+the next step until done. Retry only the latest request for its receipt.
+Each identity can hold 16 previews. They expire 15 minutes after creation.
+Use a fresh ID after expiry or a 409 stale response.
+
+Each request checks a digest of the schema binding and current source heads
+under the branch, including revision IDs and index readiness. Changes in
+sibling branches do not affect the preview. A missing or unready index
+returns a terminal incomplete result. Only `complete: true` confirms that
+all sources were checked. Check the finding count separately.
+
+One step processes one revision at a time, up to 64 whole subjects, 1024
+assertions and 262144 input bytes. Each source must satisfy its own rules.
+The preview accepts up to 128 source heads. A subject that exceeds its
+limits, excess heads or a full preview queue returns 413. This operation
+does not activate rules. Hosts through migration 94 refuse schema 95.
