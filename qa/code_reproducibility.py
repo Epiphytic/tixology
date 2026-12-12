@@ -39,15 +39,15 @@ SETTINGS = {
     "analyzer": ANALYZER,
 }
 
-# Pinned disposable coverage from #301, with CLI counts refreshed by #303 (4cbd90e1).
+# Pinned disposable coverage from #301, CLI measured at b8cf0e27.
 PINNED_PROFILES = (
     ('Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 72),
     ('Cargo.toml {"features":["rdf"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 449),
-    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"aarch64-apple-darwin"}', 25137),
-    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"aarch64-unknown-linux-gnu"}', 25484),
-    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-apple-darwin"}', 25137),
-    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 25484),
-    ('crates/cli/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 28874),
+    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"aarch64-apple-darwin"}', 25551),
+    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"aarch64-unknown-linux-gnu"}', 25898),
+    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-apple-darwin"}', 25551),
+    ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 25898),
+    ('crates/cli/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 29288),
     ('crates/domain/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 28445),
     ('crates/domain/Cargo.toml {"features":["mirror-fixture"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 28452),
     ('crates/domain/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 44272),

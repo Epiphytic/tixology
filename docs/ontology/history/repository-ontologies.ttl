@@ -492,8 +492,20 @@ tx:history tx:includes tx:repositoryCodeWorktreeInvalidationChange .
 tx:repositoryCodeWorktreeInvalidationChange a tx:PullRequest ;
     rdfs:label "feat(plugin): invalidate the local code index on worktree changes" ;
     tx:number 305 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:40291d3c9d0ffd83c14010042673502449b4649d ;
+    tx:mergedAt "2026-12-12T12:24:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/305> ;
     tx:affects tx:repositoryCodeWorktreeInvalidation, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/305/files> ;
     tx:workItem "repository-code-ontology-worktree-invalidation" .
+
+tx:history tx:includes tx:repositoryCodeAtomicRefreshChange .
+tx:repositoryCodeAtomicRefreshChange a tx:PullRequest ;
+    rdfs:label "fix(cli): publish code index generations atomically" ;
+    tx:number 306 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/306> ;
+    tx:affects tx:repositoryCodeAtomicRefresh, tx:repositoryOntologies ;
+    rdfs:comment "Recalibrate five CLI coverage pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/306/files> ;
+    tx:workItem "repository-code-ontology-atomic-refresh" .

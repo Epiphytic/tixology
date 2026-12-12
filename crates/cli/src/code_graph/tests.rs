@@ -763,3 +763,7 @@ fn selective_proof_rejects_symlinked_output_root() {
 
 #[path = "links_tests.rs"]
 mod links;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "atomic_tests.rs"]
+mod atomic_refresh;

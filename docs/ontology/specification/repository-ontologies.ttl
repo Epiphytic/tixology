@@ -255,3 +255,10 @@ tx:repositoryCodeWorktreeInvalidation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/code_index_dirty.py> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_invalidation.py> .
+
+tx:repositoryCodeAtomicRefresh a tx:Capability ;
+    rdfs:label "Refresh the code index atomically" ;
+    rdfs:comment "macOS and Linux refresh locks per worktree, rechecks inputs and output, then publishes atomically. Failure, including incomplete Python parsing, reports stale without a digest. Partial Rust coverage is reported separately." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/atomic.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/atomic_tests.rs> .

@@ -61,6 +61,7 @@ test = false
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 notify = "8.2"
+rustix = { version = "=1.1.6", features = ["fs"] }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]

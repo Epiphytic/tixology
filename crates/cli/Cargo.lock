@@ -2846,6 +2846,7 @@ dependencies = [
  "percent-encoding",
  "prost",
  "pulldown-cmark",
+ "rustix",
  "rustls",
  "secret-service",
  "security-framework",
