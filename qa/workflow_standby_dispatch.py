@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,10 +21,12 @@ def exercise(origin, root, cli, signer):
     seed(api)
     policy(api)
     task, revision, grant, _ = enroll(api, "current")
-    env = dict(PATH=f"{cli.parent}:{os.environ['PATH']}", HOME=str(root),
+    (root / "tix").symlink_to(cli)
+    env = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(root),
                TIXOLOGY_PROJECT=PROJECT.rsplit("/", 1)[-1], TIXOLOGY_ORIGIN=origin,
                TIXOLOGY_SECRET_KEY=f"{3:064x}", XDG_CONFIG_HOME=str(root / "config"),
                XDG_STATE_HOME=str(root / "state"))
+    assert Path(shutil.which("tix", path=env["PATH"])).samefile(cli), "unexpected standby CLI"
     plan = dict(phase="release", age_seconds=60)
     entry = dict(stage="build", signer=subprocess.check_output(
         [cli, "pubkey"], text=True, env=env, cwd=root).strip())
