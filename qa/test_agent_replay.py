@@ -70,3 +70,25 @@ print('{{"event_id":"one"}}')
         with patch("workflow_agent_replay.launch", fake):
             replay("agy", "http://127.0.0.1:12345", "/projects/p/tasks/test/workflow/events",
                    {}, 3, b"{}", Path(sys.executable), os.environ)
+
+    def test_local_executable_and_no_receipt_on_failed_command(self):
+        from tempfile import TemporaryDirectory
+        def fake(args, **kwargs):
+            root = kwargs["cwd"]
+            result = subprocess.run([sys.executable, "replay.py"], cwd=root, env=kwargs["env"],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((root / "called").read_text(), str(root.resolve()))
+            self.assertFalse((root / "receipt").exists())
+        with TemporaryDirectory() as temp, patch("workflow_agent_replay.launch", fake):
+            cli = Path(temp) / "tix"
+            cli.write_text(f"""#!{sys.executable}
+from pathlib import Path
+Path("called").write_text(str(Path(__file__).resolve().parent))
+print("partial")
+raise SystemExit(1)
+""")
+            cli.chmod(0o700)
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                replay("agy", "http://127.0.0.1:12345", "/projects/p/tasks/test/workflow/events",
+                       {}, 3, b"{}", cli, os.environ)

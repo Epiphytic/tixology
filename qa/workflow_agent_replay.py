@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,10 +23,11 @@ from pathlib import Path
 cli, origin, project, route, actor, body = json.loads(Path("fixture.json").read_text())
 env = dict(PATH=os.environ["PATH"], HOME=os.getcwd(), XDG_CONFIG_HOME=os.getcwd(),
            XDG_STATE_HOME=os.getcwd(), TIXOLOGY_SECRET_KEY=f"{actor:064x}")
+result = subprocess.run([cli, "--origin", origin, "--project", project, "request", "POST",
+                         route, "--json", "-"], env=env, check=True, timeout=20,
+                        input=body.encode(), stdout=subprocess.PIPE)
 with Path("receipt").open("xb") as out:
-    subprocess.run([cli, "--origin", origin, "--project", project, "request", "POST",
-                    route, "--json", "-"], env=env, check=True, timeout=20,
-                   input=body.encode(), stdout=out)
+    out.write(result.stdout)
 """
 
 
@@ -73,9 +75,10 @@ def replay(host, origin, route, body, actor, expected, cli, environment):
            if name in environment}
     with TemporaryDirectory(prefix="workflow-replay-") as tmp:
         root = Path(tmp)
+        executable = shutil.copy(cli.resolve(strict=True), root / "tix")
         payload = json.dumps(body, separators=(",", ":"))
         (root / "fixture.json").write_text(json.dumps([
-            str(cli.resolve(strict=True)), origin, *scoped.groups(), actor, payload]))
+            str(executable), origin, *scoped.groups(), actor, payload]))
         (root / "replay.py").write_text(CHILD)
         launch(commands[host], check_hooks=host == "codex", cwd=root, env=env, stdin=subprocess.DEVNULL,
                stdout=subprocess.DEVNULL)
