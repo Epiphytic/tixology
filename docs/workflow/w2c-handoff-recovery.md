@@ -49,3 +49,37 @@ artifact commit, integration and closeout. Hold, rework and changed-head
 continuation have their own signed fixtures. This matrix exercises the
 registered preview paths and local provider evidence. Historical remote
 branch protection and merge-actor provenance require separate evidence.
+
+## Attest a staged phase child's integration
+
+The signed phase coverage route accepts terminal evidence from phased
+coordinator and other registered staged working workflows. The tix must
+have an accepted owning phase recorded at pin time. The migration imports
+the recorded owners of existing phased coordinator pins. An original ownership
+record is required for existing staged pins to qualify for this attestation. A
+child retains its recorded owner when a nested phase is created or accepted later.
+
+The phase reviewer names the exact child revision and the recorded integration
+and closeout event IDs. Use attempt 1 for staged workflows, which record
+rework in the same working ledger. The proof requires both independent
+child approval receipts for the exact integrated artifact. The delegated
+phase coverage signer must be independent of the phase and child
+participants, including earlier rounds, proposal intake and integration
+recovery observations. A coverage receipt records this evidence without
+advancing the child or phase. Legacy and staged child records share the same
+signed manifest, receipt key, phase review epoch and 32-child bound.
+
+```sh
+PYTHONPATH=crates/native/scripts python3 -B qa/workflow_staged_phase_coverage.py \
+  --native-bin "$NATIVE" --worker-config "$WORKER" --signer "$SIGNER"
+```
+
+Build the preview hosts with the staged working role flag and the phased
+coordinator build binding documented in [the phased package guide](phased-coordinator.md).
+
+On schema 88, the disposable signed fixture completed phased coordinator and
+ordinary staged working coverage in 51.86 seconds on native SQLite and 72.69
+seconds on local workerd. Each profile exercised exact receipt replay after
+restart, an unfinished child, a wrong receipt, an obsolete phase epoch, a
+later nested phase, direct and delegated participant refusal, and storage
+guards. The legacy signed coverage fixture also passed on each host.
