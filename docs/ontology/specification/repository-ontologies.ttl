@@ -219,3 +219,10 @@ tx:repositoryCodeCapabilityLinks a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/links.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/links_tests.rs> .
+
+tx:repositoryCodeGraphValidation a tx:Capability ;
+    rdfs:label "Validate repository code graph evidence" ;
+    rdfs:comment "QA checks module reachability, size, symbol endpoints and source ranges. The logical digest ignores storage imports and reconstructs documentation chunks. Bounded traversal follows code links and reverse history affects links. The explicit real-output test checks an independently supplied root digest and validates ranges against tracked HEAD bytes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/support/code_ontology.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

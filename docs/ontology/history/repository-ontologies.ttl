@@ -418,7 +418,9 @@ tx:history tx:includes tx:repositoryCodeCapabilityLinksChange .
 
 tx:repositoryCodeCapabilityLinksChange a tx:PullRequest ;
     tx:number 300 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e2a5ff1119e9902207d7326f137da9c314b91cbb ;
+    tx:mergedAt "2026-12-12T10:46:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/300> ;
     rdfs:label "feat(cli): link capabilities to code symbols" ;
     rdfs:comment "Add reviewed mappings and local coverage evidence. Reconcile PR 299." ;
@@ -426,3 +428,16 @@ tx:repositoryCodeCapabilityLinksChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/300/files> ;
     tx:follows tx:repositoryCodeManifestChange ;
     tx:workItem "repository-code-ontology-capability-links" .
+
+tx:history tx:includes tx:repositoryCodeGraphValidationChange .
+
+tx:repositoryCodeGraphValidationChange a tx:PullRequest ;
+    tx:number 301 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/301> ;
+    rdfs:label "test(qa): validate linked code graph semantics and bounds" ;
+    rdfs:comment "Verify code graph layout, source evidence and logical traversal. Record the merge of PR 300." ;
+    tx:affects tx:repositoryCodeGraphValidation, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/301/files> ;
+    tx:follows tx:repositoryCodeCapabilityLinksChange ;
+    tx:workItem "repository-code-ontology-graph-validation" .
