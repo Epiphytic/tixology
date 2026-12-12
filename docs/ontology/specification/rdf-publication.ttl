@@ -637,3 +637,13 @@ tx:rdfPublicationProfile
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_commit_cost.py> .
 
 tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_commit_cost.py> .
+
+tx:rdfPublicationProfile
+    rdfs:comment "Profile signed publication and replacement of the pinned Geas topic and the union of the current RDF publication history and specification modules. Compare exact outgoing depth-one neighborhoods and independently framed digests with RDFLib before and after a single retraction. Rebuild the second revision from zero assertion rows through signed exact-version backfill in at most two requests beyond its part count. Require an empty queue, stable revision IDs and part checksums, exact indexed statements, adjacency coverage and byte-identical exports of both revisions. Measure HTTP totals separately from first and warm reads after restart." ;
+    rdfs:seeAlso tx:geasProjectionQualification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_graph_profile.py> .
+
+tx:geasProjectionQualification tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
+tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
+tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
