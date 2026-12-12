@@ -1,4 +1,5 @@
--- Remove schema registry state (0094–0097) before rewinding its dependencies.
+-- Remove schema registry state (0094–0099) before rewinding its dependencies.
+DROP TABLE IF EXISTS rdf_proposal_schema;
 DROP TABLE IF EXISTS schema_heads;
 DROP TABLE IF EXISTS schema_activations;
 DROP TABLE IF EXISTS schema_previews;
