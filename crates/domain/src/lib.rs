@@ -228,6 +228,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0093_workflow_dispatch.sql"),
     include_str!("../../../migrations/0094_schema_registry.sql"),
     include_str!("../../../migrations/0095_schema_previews.sql"),
+    include_str!("../../../migrations/0096_schema_activations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1038,7 +1039,16 @@ fn dispatch_with_context(
                 .read_schema()
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["schemas", "authority" | "publish" | "preview"]) if req.route == path => false,
+        ("POST", ["schemas", "effective"]) if req.route == path => {
+            return operation
+                .effective_schema()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["schemas", "authority" | "publish" | "preview" | "activate"])
+            if req.route == path =>
+        {
+            false
+        }
         ("POST", ["imports", "rdf-neighborhood"]) if req.route == path => {
             return operation
                 .rdf_neighborhood()
@@ -1154,6 +1164,7 @@ fn dispatch_with_context(
         ["schemas", "authority"] => operation.set_schema_authority(),
         ["schemas", "publish"] => operation.publish_schema(),
         ["schemas", "preview"] => operation.preview_schema(),
+        ["schemas", "activate"] => operation.activate_schema(),
         ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
         ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
         ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),
