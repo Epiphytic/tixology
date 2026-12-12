@@ -656,3 +656,18 @@ tx:rdfPublicationProfile
 tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .
 tx:stagedRdfProposals tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .
 tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .
+
+tx:rdfCliRecoveryQualification a tx:Capability ;
+    rdfs:label "Interrupted CLI publication and legacy conflict qualification" ;
+    rdfs:comment "Use disposable local hosts by default. Require explicit opt-in for the designated dev target and a fresh QA source. Check preflight and expected version zero. Probe signed status at most twelve times for partial progress, interrupt and reap the importer, then confirm the same stage and a stable nonempty missing suffix on reopen. Require an unchanged version-zero head before one resume attempt and a matching active version-one receipt afterwards. Check source-scoped graph isomorphism before and after the pinned legacy client attempts divergent inline publication with explicit conflict_on_change. Require HTTP 409 import conflict and an unchanged receipt." ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:resumableRdfPublication, tx:explicitRdfSourceVersionPublication, tx:rdfPublicationPolicies, tx:rdfImports ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_dev_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:verification rdfs:seeAlso tx:rdfCliRecoveryQualification .
+tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
+tx:explicitRdfSourceVersionPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
+tx:rdfPublicationPolicies tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
+tx:rdfImports tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
