@@ -1533,7 +1533,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         "Schema 69 uses the task ID and artifact event ID as the primary key of the immutable authorization. The schema 69 insert guard permits only one authorization for each task. Schema 70 permits one authorization for each artifact. A new authorization requires the current artifact and its exact fresh reviews. Live integration selects the authorization for the current artifact. Authorized approval replay selects the historical row by signer and request key. The upgrade keeps the authorization event ID, request ID, request digest, grant lineage, approval digest and receipt bytes. The merge proof still references the exact approval by task ID, approval event ID and approval digest. Closeout still references the exact merge proof.",
         "At schema 71, new approvals use the same maintainer independence checks as changed-head invalidation. The server checks the signer and grant lineage against each recorded integrator lease holder and the grant for that lease. This check also uses revoked historical grants. A conflict returns HTTP 403. The SQLite insert guard rejects a new approval from a recorded integrator lease holder for the same tix. An upgrade from schema 70 keeps the historical receipts for exact replay.",
         "The integrator signs POST /tasks/{id}/workflow/attempts/1/integration-leases with the exact authorization event ID and approval digest. A new claim checks the current revision, phase prerequisites, next sequence and prior generation. It issues a lease for 1 to 300 seconds within the grant deadline and moves the pin from ready-to-push to integrating. Signed workflow status gives eligible callers the claim or reconciliation route and its required witnesses.",
-        "To reconcile, the integrator signs POST /tasks/{id}/workflow/attempts/1/integrations with the same authorization event ID and approval digest, the next sequence, and the exact live claim event and lease generation. The githubSingleParentReviewedTreeAttestation identifies the authorized pull request, repository, target branch, reviewed head, merge commit and target tip. The sole parent must match the reviewed base. The reported merge tree must match the reviewed head tree. The attestation must state that the target tip contains the merge. The reported merge second must start after authorization and at or before the server receipt time. The server checks the signed fields against the stored authorization and claim.",
+        "To reconcile, the integrator signs POST /tasks/{id}/workflow/attempts/1/integrations with the same authorization event ID and approval digest, the next sequence, and the exact live claim event and lease generation. On legacy pins, the githubSingleParentReviewedTreeAttestation identifies the authorized pull request, repository, target branch, reviewed head, merge commit and target tip. The sole parent must match the reviewed base. The reported merge tree must match the reviewed head tree. The attestation must state that the target tip contains the merge. The reported merge second must start after authorization and at or before the server receipt time. The server checks the signed fields against the stored authorization and claim.",
         "The proof, role event, pin move to closeout-ready, lease retirement and one handoff notification commit in one transaction. The tix stays open. An authorized replay by the same signer with the same request key and body returns the original receipt after restart. A changed body under the same key or a fresh key for the recorded result returns HTTP 409. Lease expiry prevents a new proof and can move the pin to integrating-hold-unconfirmed through the working-role expiry route. The historical claim receipt remains available for exact replay.",
         "Schema 72 permits a new claim on the same route after the effective deadline of the latest unretired integration claim. The pin must be in integrating and the latest role event must be that claim. The request must bind the same tix, workflow digest, work revision, artifact and live approval. It must give the next sequence and the predecessor generation. The successor uses a distinct live, nondelegable integrator grant designated for this tix. The server checks the successor actor and grant lineage against the preceding holder and grant lineage, as well as the existing independence checks for the approval and working roles.",
         "The successor stays in integrating and advances the sequence and generation by one. One transaction records the lease, claim event, receipt and handoff notification. Competing claims and explicit working-role expiry use the same next sequence. If explicit expiry wins, the pin moves to integrating-hold-unconfirmed and the successor claim is stale. If a successor wins, explicit expiry for the preceding lease is stale. A live lease, a later role event, retirement, changed-head invalidation, reconciliation or closeout prevents a new successor claim for that predecessor.",
@@ -1547,6 +1547,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliationChange,
         tx:workflowObservedMergeTreeVerification,
+        tx:workflowReviewedMergeRecoveryPreview,
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedTerminalCloseout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
@@ -1933,10 +1934,11 @@ tx:workflowPhasedCoordinatorPreview a tx:Capability ;
 
 tx:workflowFrozenReconciliationPreview a tx:Capability ;
     rdfs:label "Preview reconciliation of a frozen workflow inventory" ;
-    rdfs:comment "Read each inventory tix through the signed workflow projection. Bind a private local SQLite ledger to the origin, project, signer and inventory digest. Record each observation and advance one monotonic checkpoint in the same local transaction. Resume the stored checkpoint after interruption. Compare the exact frozen workflow digest, work revision, state, sequence and receipt event when supplied. Report inaccessible, unpinned, stale and missing-evidence cases.",
+    rdfs:comment "Read each inventory tix through the signed workflow projection. Bind a private local SQLite ledger to the origin, project, signer and inventory digest. Record each observation and advance one monotonic checkpoint in the same local transaction. Resume the stored checkpoint after interruption. Compare the exact frozen workflow digest, work revision, state, sequence and receipt event when supplied. Report inaccessible, unpinned, stale and missing-evidence cases. If the signed read times out, stop without advancing the checkpoint for that entry and report that a rerun can resume.",
         "An identical scan leaves the observations unchanged. The command performs project reads only. Any subsequent workflow change requires the existing authorized operation with its own current revision, state, grant, lease and evidence checks." ;
     rdfs:seeAlso tx:workflowObservedMergeTreeVerification,
         tx:workflowReviewedCoveredBySettlementPreview,
+        tx:workflowReviewedMergeRecoveryChange,
         tx:workflowFrozenReconciliationPreviewChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/workflow-reconcile.py> ;
     tx:partOf tx:workflowRuntimePinning ;
@@ -1946,9 +1948,10 @@ tx:workflowFrozenReconciliationPreview a tx:Capability ;
 tx:workflowObservedMergeTreeVerification a tx:Capability ;
     rdfs:label "Inspect the exact reviewed change in a provider-reported merge" ;
     rdfs:comment "On a supported preview workflow, integration inspect with an explicit local repository reads the authorized pull request and intended target tip. A two-parent proof requires the exact reviewed head as second parent, the approved common ancestor, and reachability from the observed target tip. The verifier reconstructs a clean merge in a disposable Git object database when the target parent advanced and checks that the resulting tree matches the recorded merge.",
-        "The command returns the proof for inspection. A verified two-parent result requires investigation when the staged pin requires a single-parent receipt. Existing integration, independent closeout and covered-by settlement keep their original contracts." ;
+        "The command returns the proof for inspection. A verified two-parent result requires investigation when the staged pin requires a single-parent receipt. The qualified merge recovery pin accepts the new replay proof through its signed integration route." ;
     rdfs:seeAlso tx:workflowFrozenReconciliationPreview,
         tx:workflowFrozenReconciliationPreviewChange,
+        tx:workflowReviewedMergeRecoveryPreview,
         tx:workflowSingleParentIntegrationPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/observation.rs> ;
@@ -1968,3 +1971,22 @@ tx:workflowStagedPhaseCoveragePreview a tx:Capability ;
     tx:partOf tx:workflowPhaseCoveragePreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_staged_phase_coverage.py>,
         <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_phase_coverage_preview.py> .
+
+tx:workflowReviewedMergeRecoveryPreview a tx:Capability ;
+    rdfs:label "Apply a reviewed Git replay proof under a qualified staged pin" ;
+    rdfs:comment "The schema 89 adapter requires the build-qualified 0.6.0-merge-recovery-preview pin and its own signed admission. The integrator binds the request to the exact current work revision, approval, repository, target, approved base and head, and live lease generation.",
+        "Local Git inspection reconstructs a clean two-parent merge, checks the reviewed tree for a single-parent squash, or replays at most 64 linear reviewed commits, matching each tree on the rewritten parent. The provider result must be reachable from the approved target tip. Only exact Git content and ancestry establish proof. The integration transaction records the signed proof and enters closeout-ready. A separate authorized integrator signs terminal closeout.",
+        "A working integrator may sign an investigation for an unverified merge, wrong target or ambiguous merge. The request records an evidence digest and binds the authorization, revision and sequence. A scoped read exposes the record. Project administrators can page through the investigation queue. Loss of authority leaves the current investigation available for reassignment. Superseded authorizations retain their historical records and leave the queue. Verified integration resolves the current investigation atomically.",
+        "The signed fixtures use compact analogue patches. Historical artifacts from PRs 34, 35 and 40 exceed the artifact and signed-envelope limits. Their Git evidence remains readable through inspection. Writable historical replay requires a separately qualified artifact transfer and reviewer readback. Covered-by settlement remains scoped to its existing approved phase-child profile." ;
+    rdfs:seeAlso tx:workflowFrozenReconciliationPreview,
+        tx:workflowObservedMergeTreeVerification,
+        tx:workflowReviewedMergeRecoveryChange,
+        tx:workflowStagedIntegratorHoldRecovery,
+        tx:workflowStagedTerminalCloseout ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/crates/domain/src/workflow_role_preview/staged_working/integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/migrations/0089_workflow_reviewed_merge_recovery.sql> ;
+    tx:partOf tx:workflowStagedIntegrationReconciliation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/e51364f5180174c70000fc0aabdc0ce75aab3eef/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/workflow_merge_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/tests/workflow_transition_coverage.rs> .

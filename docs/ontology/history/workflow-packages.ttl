@@ -4570,7 +4570,9 @@ tx:history tx:includes tx:workflowStagedPhaseCoverageChange .
 
 tx:workflowStagedPhaseCoverageChange a tx:PullRequest ;
     tx:number 277 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:192e79500c8a5a4163db2cc40356434dd26b1540 ;
+    tx:mergedAt "2026-12-12T00:59:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/277> ;
     rdfs:label "feat(workflow): attest staged phase child integration evidence" ;
     rdfs:comment "Extend declared phase coverage to exact staged working child reviews, integration and closeout. Bind each staged child to its accepted owning phase recorded at pin time. Import the recorded owners of existing phased coordinator pins. Keep legacy and staged proof rows under the same signed coverage receipt." ;
@@ -4602,3 +4604,44 @@ tx:bindStagedPhaseCoverageToFrozenChildEvidence a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/migrations/0088_workflow_staged_phase_coverage.sql>,
         <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/crates/domain/src/phase_coverage_preview.rs> ;
     tx:recordedIn tx:workflowStagedPhaseCoverageChange .
+
+tx:history tx:includes tx:workflowReviewedMergeRecoveryChange .
+
+tx:workflowReviewedMergeRecoveryChange a tx:PullRequest ;
+    tx:number 278 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/278> ;
+    rdfs:label "feat(workflow): verify replayed Git merges and preserve investigation receipts" ;
+    rdfs:comment "Add a qualified staged profile for signed replayed merge proofs, bounded integration investigations and independent closeout. Reconcile PR 277 against its merge on main." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowFrozenReconciliationPreview,
+        tx:workflowObservedMergeTreeVerification,
+        tx:workflowReviewedMergeRecoveryPreview,
+        tx:workflowStagedIntegrationReconciliation ;
+    tx:evidence commit:bf3d42b9638ea94142d1fa18758c15e42dbe75d3,
+        commit:e51364f5180174c70000fc0aabdc0ce75aab3eef,
+        <https://github.com/Epiphytic/tixology/pull/278/files>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/docs/workflow/w2d-merge-proofs.md> ;
+    tx:follows tx:workflowFrozenReconciliationPreviewChange,
+        tx:workflowStagedPhaseCoverageChange,
+        tx:workflowStagedIntegrationReconciliationChange ;
+    tx:verification "The signed schema 89 recovery fixture replayed two-parent, rebase and squash proofs on native SQLite in 19.71, 27.06 and 16.23 seconds respectively, and on local workerd in 13.75, 17.01 and 12.95 seconds. Both hosts retained an unresolved investigation after authority loss. The fixture checked lost-response receipt recovery, rejection of stale or incorrect proofs, a rebase successor lease, independent closeout and one proof and closeout row per tix. Native also replayed the original legacy signed receipt after upgrading a predecessor pin.",
+        "Both default and preview workflow suites passed, including the named package conformance path. Six transition inventory checks, fourteen schema rewind and working ledger checks, and seven reconciliation unit checks passed. The staged working SQL profile inventory and foreign keys passed at both schema 88 and schema 89." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/e51364f5180174c70000fc0aabdc0ce75aab3eef/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/workflow_merge_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/tests/workflow_transition_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/workflow_staged_profile_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/test_workflow_reconciliation.py> ;
+    tx:workItem "workflow-handoffs-2d" .
+
+tx:qualifyReviewedReplaysUnderTheirOwnWorkflowPin a tx:Decision ;
+    rdfs:label "Qualify writable reviewed replay proofs under a dedicated staged pin" ;
+    rdfs:comment "Keep grandfathered integration receipts on their original single-parent contract. Qualify the reviewed replay package separately. Require a live scoped integration lease to seal the replayed proof or retain an investigation bound to the reviewed authorization. Resolve a current investigation in the transaction that records verified integration. Leave covered-by settlement within its existing approved phase-child profile." ;
+    tx:affects tx:workflowReviewedMergeRecoveryPreview,
+        tx:workflowStagedIntegrationReconciliation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/migrations/0089_workflow_reviewed_merge_recovery.sql>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/crates/workflow/packages/predetermined-tree-merge-recovery-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/docs/workflow/w2d-merge-proofs.md> ;
+    tx:recordedIn tx:workflowReviewedMergeRecoveryChange .
