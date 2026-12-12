@@ -178,7 +178,7 @@ def measure(host, state, signer, case, samples):
                 raise ValueError("unfiltered read leaked a hidden statement")
             error = post(READ, probe, 429)
             if error["error"] != "visible RDF neighborhood exceeds its work limit":
-                raise ValueError("operator did not hit the 4,097-statement work limit")
+                raise ValueError("operator did not exceed the 4,096-statement work limit")
         upload(post, "over", generate(limit + 1), rejection)
 
     timings, sizes = defaultdict(list), defaultdict(list)
