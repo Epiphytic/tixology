@@ -372,7 +372,9 @@ tx:history tx:includes tx:repositoryCodeGraphModuleBoundsChange .
 
 tx:repositoryCodeGraphModuleBoundsChange a tx:PullRequest ;
     tx:number 297 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:3318696f2b6ba2276dfe3b637bdbcb218e50fe46 ;
+    tx:mergedAt "2026-12-12T10:05:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/297> ;
     rdfs:label "feat(cli): bound generated code ontology modules" ;
     rdfs:comment "Add deterministic module splitting and lossless text chunks. Record the merge of PR 296." ;
@@ -381,3 +383,17 @@ tx:repositoryCodeGraphModuleBoundsChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeIndexCommandChange ;
     tx:verification "Fixtures check inclusive byte and triple caps, import reachability, chunk reconstruction and diagnostics before writes." ;
     tx:workItem "repository-code-ontology-module-bounds" .
+
+tx:history tx:includes tx:repositoryCodeGraphSourceIoChange .
+
+tx:repositoryCodeGraphSourceIoChange a tx:PullRequest ;
+    tx:number 298 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/298> ;
+    rdfs:label "fix(cli): bound checkout reads and match exact Cargo filenames" ;
+    rdfs:comment "Separate source and generated-file reads from repository-code-ontology-sha256-manifest. Record the merge of PR 297." ;
+    tx:affects tx:repositoryCodeGraphModules, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/298/files> ;
+    tx:follows tx:repositoryCodeGraphModuleBoundsChange ;
+    tx:verification "Fixtures check input selection, bounded and unstable reads, stamped-file repair and remote-free checkout root resolution." ;
+    tx:workItem "repository-code-source-io" .
