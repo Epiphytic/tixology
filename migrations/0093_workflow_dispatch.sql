@@ -25,3 +25,17 @@ CREATE TABLE workflow_dispatch_claims (
     adapter_body TEXT NOT NULL CHECK (json_valid(adapter_body)),
     PRIMARY KEY (actor, operation_key)
 ) WITHOUT ROWID;
+
+CREATE TRIGGER workflow_dispatch_schedule_insert AFTER INSERT ON workflow_phase_schedule_policy
+BEGIN
+    INSERT INTO workflow_dispatch_dirty (task_id)
+    SELECT task_id FROM workflow_phase_members WHERE phase_id = NEW.phase_id
+    ON CONFLICT DO NOTHING;
+END;
+
+CREATE TRIGGER workflow_dispatch_schedule_update AFTER UPDATE ON workflow_phase_schedule_policy
+BEGIN
+    INSERT INTO workflow_dispatch_dirty (task_id)
+    SELECT task_id FROM workflow_phase_members WHERE phase_id = NEW.phase_id
+    ON CONFLICT DO NOTHING;
+END;

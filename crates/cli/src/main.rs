@@ -515,6 +515,9 @@ enum Command {
         /// Retry a prior staged dispatch without taking a second lease
         #[arg(long, requires = "stage")]
         operation_key: Option<String>,
+        /// Supply fresh provider evidence for a gated integration task
+        #[arg(long, requires_all = ["stage", "task"])]
+        provider_observation: Option<std::path::PathBuf>,
     },
     #[command(flatten)]
     Ticket(claim_commands::TicketCommand),
@@ -700,7 +703,9 @@ fn workflow_activation_request(
     }
 
     validate_id(idempotency_key)?;
-    let qualification_report = report_file.map(read_qualification_report).transpose()?;
+    let qualification_report = report_file
+        .map(|path| read_bounded_workflow_file(path, "qualification report"))
+        .transpose()?;
     let body = serde_json::to_vec(&ActivationBody {
         workflow,
         digest,
@@ -714,7 +719,7 @@ fn workflow_activation_request(
     Ok(Request::new(Method::POST, WORKFLOW_ACTIVATIONS, Some(body)))
 }
 
-fn read_qualification_report(path: &Path) -> Result<String> {
+fn read_bounded_workflow_file(path: &Path, description: &str) -> Result<String> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -724,12 +729,12 @@ fn read_qualification_report(path: &Path) -> Result<String> {
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err("qualification report must be a regular file".into());
+        return Err(format!("{description} must be a regular file").into());
     }
     let mut report = Vec::new();
     file.take(MAX_BODY as u64 + 1).read_to_end(&mut report)?;
     if report.is_empty() || report.len() > MAX_BODY {
-        return Err("qualification report must contain between 1 and 65536 bytes".into());
+        return Err(format!("{description} must contain between 1 and 65536 bytes").into());
     }
     Ok(String::from_utf8(report)?)
 }
@@ -2069,6 +2074,7 @@ fn run(
             wait,
             lease_seconds,
             operation_key,
+            provider_observation,
             ..
         } if selection.stage.is_some() => {
             return workflow_dispatch::claim(
@@ -2076,6 +2082,7 @@ fn run(
                 *wait,
                 *lease_seconds,
                 operation_key.as_deref(),
+                provider_observation.as_deref(),
                 &origin,
                 &project,
                 &credentials,

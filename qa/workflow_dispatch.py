@@ -1,0 +1,231 @@
+"""Qualify staged phase dispatch, signed wakeups and cursor replay on local hosts."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import json
+import os
+from pathlib import Path
+import select
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from time import monotonic
+import tomllib
+from unittest.mock import patch
+
+from rdf_revision_index import project_db, schema_version
+from run import native, worker
+from workflow_lifecycle_first_event import BRANCH, PROJECT, request
+from workflow_phased_coordinator import PACKAGE, enroll
+from workflow_schedule import policy, seed
+from workflow_staged_integration import approve_and_claim, prepare
+
+QUEUE = PROJECT + "/workflow/dispatch?phase=release&stage=build"
+CLAIM = PROJECT + "/workflow/dispatch/claim"
+REVIEWER = "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13"
+
+
+def call_body(key, task="visible", stage="build"):
+    return {
+        "phase": "release", "stage": stage, "task": task, "lease_seconds": 180,
+        "operation_key": key,
+    }
+
+
+@contextmanager
+def cli_watch(cli, origin, root):
+    environment = {
+        "PATH": os.environ["PATH"],
+        "XDG_CONFIG_HOME": str(root),
+        "XDG_STATE_HOME": str(root),
+        "TIXOLOGY_SECRET_KEY": f"{4:064x}",
+    }
+    process = subprocess.Popen(
+        [cli, "--origin", origin, "--project", PROJECT.rsplit("/", 1)[-1],
+         "watch", "--stage", "build", "--phase", "release"],
+        cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.communicate(timeout=10)
+
+
+def next_frame(process):
+    readable, _, _ = select.select([process.stdout, process.stderr], [], [], 10)
+    assert readable, "dispatch watch did not respond to a committed workflow handoff"
+    if process.stdout not in readable:
+        raise AssertionError(process.stderr.readline().decode())
+    frame = process.stdout.readline()
+    assert frame, f"watch exited with status {process.poll()}"
+    return json.loads(frame)
+
+
+def exercise(host, root, signer, cli):
+    state = root / "state"
+    with host(state, crash_on_exit=True) as origin:
+        api = request(origin, signer)
+        seed(api)
+        policy(api)
+        enroll(api, "visible")
+        api("POST", PROJECT + "/grants", {
+            "id": "visible-only", "parent_id": "root-task", "recipient": REVIEWER,
+            "branch": BRANCH + "visible/", "actions": ["read"], "delegable": False,
+        }, status=201)
+        assert api("GET", QUEUE, actor=4)["tasks"] == []
+        with cli_watch(cli, origin, root) as listener:
+            initial = next_frame(listener)
+            assert initial["type"] == "snapshot" and initial["tasks"] == []
+            assert initial["live"] == []
+            cursor = initial["cursor"]
+            enroll(api, "hidden")
+            assert {row["task_id"] for row in api("GET", QUEUE, actor=3)["tasks"]} == {"hidden", "visible"}
+            api("GET", QUEUE + "&cursor=" + cursor, actor=3, status=400)
+
+            barrier = Barrier(2)
+
+            def contend(key):
+                barrier.wait(timeout=5)
+                return key, api("POST", CLAIM, call_body(key), actor=3)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(contend, ["eligible-claim-a", "eligible-claim-b"]))
+            assert sorted(reply["resumed"] for _, reply in results) == [False, True], results
+            key, claimed = next((key, reply) for key, reply in results if not reply["resumed"])
+            assert claimed["task_id"] == "visible"
+            assert claimed["lease"]["generation"] == 1
+            assert all(reply["lease"]["event_id"] == claimed["lease"]["event_id"] for _, reply in results)
+
+            while True:
+                frame = next_frame(listener)
+                assert frame["type"] == "replay", frame
+                if frame["events"]:
+                    break
+            assert len(frame["events"]) == 1, frame
+            event, = frame["events"]
+            assert event["task_id"] == "visible" and event["event_id"] == claimed["lease"]["event_id"]
+            assert api("GET", QUEUE + "&cursor=" + frame["cursor"], actor=4)["events"] == []
+            assert api("GET", QUEUE, actor=3)["live"][0]["event_id"] == claimed["lease"]["event_id"]
+            assert api("GET", QUEUE, actor=3)["tasks"] == []
+            api("POST", CLAIM, {**call_body(key), "lease_seconds": 2}, actor=3, status=409)
+            api("POST", CLAIM, call_body("outside"), actor=4, status=200)
+
+    with host(state) as origin:
+        api = request(origin, signer)
+        assert api("POST", CLAIM, call_body(key), actor=3) == claimed
+        replay = api("GET", QUEUE + "&cursor=" + cursor, actor=4)
+        assert replay["events"] == [event]
+        api("POST", PROJECT + "/grants/visible-only/revoke")
+        api("GET", QUEUE + "&cursor=" + cursor, actor=4, status=403)
+        builder_cursor = api("GET", QUEUE, actor=3)["cursor"]
+
+    # Advance the journal in disposable storage without thousands of fixture
+    # requests. The inserted row copies an already validated handoff shape.
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        assert schema_version(db) >= 89
+        assert db.execute("SELECT COUNT(*) FROM workflow_working_role_leases").fetchone() == (1,)
+        db.execute("""
+            INSERT INTO workflow_handoff_notifications (
+                sequence, task_id, workflow_digest, attempt, work_revision, kind, transition,
+                from_state, to_state, actor, request_id, event_id, recorded_at, lease_role, lease_generation
+            )
+            SELECT sequence + 2049, task_id, workflow_digest, attempt, work_revision, kind, transition,
+                from_state, to_state, actor, 'fixture-old-cursor', 'fixture-old-cursor',
+                recorded_at, lease_role, lease_generation
+            FROM workflow_handoff_notifications ORDER BY sequence DESC LIMIT 1
+        """)
+
+    with host(state) as origin:
+        api = request(origin, signer)
+        renewed = api("GET", QUEUE + "&cursor=" + builder_cursor, actor=3)
+        assert renewed["type"] == "resync_required"
+        assert renewed["cursor"] != builder_cursor
+        assert renewed["live"][0]["event_id"] == claimed["lease"]["event_id"]
+
+
+def other_roles(host, root, signer):
+    with host(root / "roles") as origin:
+        api = request(origin, signer)
+        seed(api)
+        policy(api)
+        claims = []
+
+        def send(method, route, body=None, *, actor=1, status=200, raw=False):
+            if method == "POST" and route.endswith("/dispatch") and actor == 2:
+                body, actor = {**body, "dispatch_grant_id": "root-task"}, 1
+            stage = next((
+                name for name in ("review", "integration") if route.endswith(f"/{name}-leases")
+            ), None)
+            if method != "POST" or status != 200 or stage is None:
+                return api(method, route, body, actor=actor, status=status, raw=raw)
+            task = route.split("/tasks/", 1)[1].split("/", 1)[0]
+            before = api("GET", QUEUE.removesuffix("build") + stage + "&task=" + task, actor=actor)
+            planned, = before["tasks"]
+            assert planned["step"]["route"] == route.removeprefix(PROJECT)
+            input = call_body(f"dispatch-{body['idempotency_key']}", task, stage)
+            claimed = api("POST", CLAIM, input, actor=actor)
+            assert claimed["task_id"] == task and claimed["stage"] == stage
+            assert claimed["role"] == planned["claim_role"]
+            assert claimed["resumed"] is False
+            assert api("POST", CLAIM, input, actor=actor, raw=True) == api(
+                "POST", CLAIM, input, actor=actor, raw=True,
+            )
+            claims.append((stage, claimed["role"]))
+            return json.dumps(claimed["lease"], separators=(",", ":")).encode() if raw else claimed["lease"]
+
+        case = prepare(send, package=PACKAGE, intake_setup=lambda client, _: enroll(client, "other-roles"))
+        approve_and_claim(send, case, root / "roles")
+        assert claims == [
+            ("review", "https://tixology.dev/workflows/reviewed-build#ontology-reviewer"),
+            ("review", "https://tixology.dev/workflows/reviewed-build#technical-reviewer"),
+            ("integration", "https://tixology.dev/workflows/reviewed-build#integrator"),
+        ], claims
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-bin", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--signer", type=Path, required=True)
+    args = parser.parse_args()
+    if not (args.native_bin or args.worker_config):
+        parser.error("provide a prebuilt preview host")
+    cli = args.cli.resolve(strict=True)
+    signer = args.signer.resolve(strict=True)
+    hosts = {}
+    if args.native_bin:
+        hosts["sqlite"] = lambda state, **options: native(
+            state, executable=args.native_bin.resolve(strict=True), **options,
+        )
+    if args.worker_config:
+        config = args.worker_config.resolve(strict=True)
+        settings = tomllib.loads(config.read_text())
+        if "build" in settings or not (config.parent / settings["main"]).is_file():
+            parser.error("Worker config must reference a prebuilt local shim and omit [build]")
+        hosts["workerd"] = lambda state, **options: worker(state, config=config, **options)
+    for label, host in hosts.items():
+        started = monotonic()
+        with TemporaryDirectory(prefix=f"workflow-dispatch-{label}-") as directory:
+            root = Path(directory)
+            with patch.dict(os.environ, {
+                "PATH": os.environ["PATH"],
+                "XDG_CONFIG_HOME": directory,
+                "XDG_STATE_HOME": directory,
+                "CLOUDFLARE_CF_FETCH_ENABLED": "false",
+                "CLOUDFLARE_DEV_REGISTRY_PATH": str(root / "registry"),
+                "npm_config_cache": os.environ.get("npm_config_cache", str(Path.home() / ".npm")),
+                "npm_config_offline": "true",
+            }, clear=True):
+                exercise(host, root, signer, cli)
+                other_roles(host, root, signer)
+        print(f"{label}: dispatch, retained claim, wake, scoped replay and resync passed in {monotonic() - started:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Failure, Operation,
     watch::{DispatchScope, DispatchStage, task_readable},
+    workflow_registry::{StagedProfile, hex_digest},
 };
 
 const REPLAY_WINDOW: i64 = 2_048;
@@ -30,7 +31,7 @@ impl CursorScope {
     }
 
     fn cursor(&self, sequence: i64) -> String {
-        format!("v1.{sequence}.{}", hex::encode(self.0))
+        format!("v1.{sequence}.{}", hex_digest(&self.0))
     }
 
     fn sequence(&self, cursor: &str) -> Result<i64, Failure> {
@@ -41,7 +42,7 @@ impl CursorScope {
         else {
             return Err(invalid());
         };
-        if key != hex::encode(self.0) {
+        if key != hex_digest(&self.0) {
             return Err(invalid());
         }
         let sequence = raw.parse::<i64>().map_err(|_| invalid())?;
@@ -90,6 +91,7 @@ fn state_matches(stage: DispatchStage, state: &str) -> bool {
 
 impl Operation<'_> {
     pub(super) fn read_workflow_dispatch(&self) -> Result<Value, Failure> {
+        self.require_preview_signed_body()?;
         let query = self
             .req
             .route
@@ -119,17 +121,20 @@ impl Operation<'_> {
             let rows = self.query(
                 "SELECT event.sequence, event.task_id, event.workflow_digest, event.work_revision,
                         event.transition, event.from_state, event.to_state, event.event_id,
-                        event.recorded_at, n.path
+                        event.recorded_at, n.path,
+                        EXISTS (SELECT 1 FROM workflow_phase_members member
+                                WHERE member.task_id = n.id AND member.phase_id = ?4) AS phase_member
                    FROM workflow_handoff_notifications event JOIN nodes n ON n.id = event.task_id
                   WHERE event.sequence > ?1 AND event.sequence <= ?2
                   ORDER BY event.sequence LIMIT ?3",
-                &[json!(previous), json!(current), json!(PAGE_SIZE)],
+                &[json!(previous), json!(current), json!(PAGE_SIZE), json!(scope.phase)],
             )?;
             let more = rows.len() == PAGE_SIZE as usize;
             for mut row in rows {
                 position = row["sequence"].as_i64().ok_or_else(Failure::internal)?;
                 let path = row["path"].as_str().ok_or_else(Failure::internal)?;
-                if !path.starts_with(&phase_path)
+                if row["phase_member"] != 1
+                    || !path.starts_with(&phase_path)
                     || scope.task.as_ref().is_some_and(|id| row["task_id"] != *id)
                     || !["from_state", "to_state"].iter().any(|key| {
                         row[key]
@@ -148,6 +153,7 @@ impl Operation<'_> {
                 }
                 let fields = row.as_object_mut().ok_or_else(Failure::internal)?;
                 fields.remove("path");
+                fields.remove("phase_member");
                 fields.remove("sequence");
                 events.push(row);
             }
@@ -157,27 +163,46 @@ impl Operation<'_> {
             }));
         }
 
-        let tasks = self.dispatch_tasks(&scope)?;
+        let (tasks, expiry_alerts) = self.dispatch_snapshot(&scope)?;
         let live = self.dispatch_live(&scope)?;
         Ok(json!({
             "type": if previous.is_none() { "snapshot" } else { "resync_required" },
             "cursor": binding.cursor(current), "tasks": tasks, "live": live,
+            "expiry_alerts": expiry_alerts,
         }))
     }
 
-    fn dispatch_tasks(&self, scope: &DispatchScope) -> Result<Vec<Value>, Failure> {
+    fn dispatch_snapshot(
+        &self,
+        scope: &DispatchScope,
+    ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
         let mut schedule = self.read_scoped_phase_schedule(&scope.phase, scope.task.as_deref())?;
-        let tasks = schedule
-            .get_mut("ready")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(Failure::internal)?;
-        Ok(std::mem::take(tasks)
-            .into_iter()
-            .filter(|row| {
-                row["stage"] == scope.stage.name()
-                    && scope.task.as_ref().is_none_or(|id| row["task_id"] == *id)
-            })
-            .collect())
+        let scoped = |snapshot: &mut Value, key: &str| -> Result<Vec<Value>, Failure> {
+            let rows = snapshot
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+                .ok_or_else(Failure::internal)?;
+            Ok(std::mem::take(rows)
+                .into_iter()
+                .filter(|row| {
+                    row["stage"] == scope.stage.name()
+                        && scope.task.as_ref().is_none_or(|id| row["task_id"] == *id)
+                })
+                .collect())
+        };
+        let mut tasks = scoped(&mut schedule, "ready")?;
+        for row in &mut tasks {
+            if matches!(scope.stage, DispatchStage::Integration)
+                && row["workflow_digest"]
+                    .as_str()
+                    .and_then(StagedProfile::recognize)
+                    .and_then(StagedProfile::working_approval_gate)
+                    == Some(true)
+            {
+                row["requires_provider_observation"] = json!(true);
+            }
+        }
+        Ok((tasks, scoped(&mut schedule, "expiry_alerts")?))
     }
 }
 
@@ -194,10 +219,13 @@ struct ClaimRequest {
 
 fn claim_payload(row: &Value, input: &ClaimRequest) -> Value {
     let step = &row["step"];
-    let key = hex::encode(Sha256::digest(format!(
-        "tixology-workflow-dispatch-claim-v1\0{}",
-        input.operation_key
-    )));
+    let key = hex_digest(
+        &Sha256::digest(format!(
+            "tixology-workflow-dispatch-claim-v1\0{}",
+            input.operation_key
+        ))
+        .into(),
+    );
     let mut body = json!({
         "workflow_digest": row["workflow_digest"],
         "expected_revision": row["work_revision"],
@@ -336,7 +364,7 @@ impl Operation<'_> {
             stage: input.stage,
         };
         scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence)?;
-        let digest = hex::encode(Sha256::digest(&self.req.body));
+        let digest = hex_digest(&Sha256::digest(&self.req.body).into());
         if let Some(entry) = self
             .query(
                 "SELECT request_digest, task_id, role, adapter_body FROM workflow_dispatch_claims
@@ -351,6 +379,14 @@ impl Operation<'_> {
                     "workflow dispatch operation key already used",
                 ));
             }
+            let mut exact_scope = scope.clone();
+            exact_scope.task = Some(
+                entry["task_id"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?
+                    .to_owned(),
+            );
+            exact_scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence)?;
             let body = entry["adapter_body"]
                 .as_str()
                 .ok_or_else(Failure::internal)?;
@@ -364,7 +400,23 @@ impl Operation<'_> {
                 "lease": live, "resumed": true,
             }));
         }
-        let Some(row) = self.dispatch_tasks(&scope)?.into_iter().next() else {
+        let (tasks, _) = self.dispatch_snapshot(&scope)?;
+        let mut requires_provider = false;
+        let candidate = tasks.into_iter().find(|row| {
+            if row["requires_provider_observation"] == true && input.provider_observation.is_none()
+            {
+                requires_provider = true;
+                return false;
+            }
+            true
+        });
+        let Some(row) = candidate else {
+            if requires_provider && input.task.is_some() {
+                return Err(Failure::new(
+                    409,
+                    "the selected integration task requires fresh provider observation",
+                ));
+            }
             return Ok(json!({"task_id": null, "lease": null}));
         };
         let body = claim_payload(&row, &input);
@@ -420,5 +472,60 @@ impl Operation<'_> {
             "workflow_digest": body["workflow_digest"], "work_revision": body["expected_revision"],
             "lease": lease, "resumed": false,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_cursor_is_canonical_and_bound_to_project_actor_and_selector() {
+        let (scope, _) =
+            DispatchScope::parse("phase=release&stage=build&task=parser", false).unwrap();
+        let binding = CursorScope::new("release-tools", "actor-one", &scope);
+        let cursor = binding.cursor(49);
+        assert_eq!(binding.sequence(&cursor).unwrap(), 49);
+        for (project, actor) in [("different", "actor-one"), ("release-tools", "actor-two")] {
+            assert!(
+                CursorScope::new(project, actor, &scope)
+                    .sequence(&cursor)
+                    .is_err()
+            );
+        }
+        let (other, _) =
+            DispatchScope::parse("phase=release&stage=review&task=parser", false).unwrap();
+        assert!(
+            CursorScope::new("release-tools", "actor-one", &other)
+                .sequence(&cursor)
+                .is_err()
+        );
+        assert!(binding.sequence(&cursor.replace(".49.", ".049.")).is_err());
+        assert!(binding.sequence(&cursor.replace(".49.", ".-49.")).is_err());
+    }
+
+    #[test]
+    fn gated_integration_dispatch_preserves_provider_witness_as_an_exact_adapter_field() {
+        let witness = json!({"observed_at": 123, "observation": {"kind": "open"}});
+        let scope = ClaimRequest {
+            phase: "release".into(),
+            stage: DispatchStage::Integration,
+            task: Some("parser".into()),
+            lease_seconds: 30,
+            operation_key: "fixture".into(),
+            provider_observation: Some(witness.clone()),
+        };
+        let row = json!({
+            "workflow_digest": "incoming-digest", "work_revision": 42,
+            "step": {"expected_sequence": 12, "expected_generation": 3, "grant_id": "scoped-integrator",
+                     "authorization_event_id": "verified-authorization", "approval_digest": "approval-digest",
+                     "route": "/ignored-route"},
+        });
+        let body = claim_payload(&row, &scope);
+        assert_eq!(body["provider_observation"], witness);
+        assert_eq!(body["approval_digest"], "approval-digest");
+        assert_eq!(body["expected_revision"], 42);
+        assert!(body.get("route").is_none());
+        assert!(body.get("task").is_none());
     }
 }

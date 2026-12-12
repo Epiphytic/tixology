@@ -25,3 +25,55 @@ Creating a tix emits an `open` event. If a matching change arrives after the rea
 The native host permits 64 simultaneous watchers per project and returns HTTP 429 at capacity. Disconnecting frees a slot.
 
 Queue workers subscribe to `/watch?queue=tasks` and reviewers subscribe to `/watch?queue=approvals`. Use `tix next-task --wait` or `tix approvals list --wait` for a single result. Each client checks again after subscribing and reconnecting. Approval notifications contain only `{"status":"approvals"}`. Fetch the pending queue to see what the current signer can review. Each decision runs a fresh authorization and version check. Inspect an outcome by proposal ID, or query `GET /history/proposals/outcomes` for the scoped audit.
+
+## Staged phase dispatch
+
+On a workflow preview host with a phase schedule, use the same stage, phase,
+and optional task selector for listing, claiming, and watching.
+
+```sh
+tix ready --stage build --phase release
+tix claim-next --stage build --phase release --task parser --wait --operation-key release-parser
+tix watch --stage review --phase release --cursor "$CURSOR"
+```
+
+The stages are `build`, `review`, and `integration`. A review item gives its
+exact ontology or technical role in `claim_role`. A signed ready request returns
+the phase scheduler's ranked and scoped `tasks`, the signer's live matching
+leases in `live`, and scoped `expiry_alerts`. Work revisions, digests, and
+operation witnesses come from signed workflow status. Lease expiration times are
+UTC epoch microseconds.
+
+A staged claim selects and reserves from that same queue in one project
+transaction. The result gives `task_id`, `stage`, `role`, `workflow_digest`,
+`work_revision`, `lease`, and `resumed`. If an eligible matching lease for this
+signer is already live, dispatch returns it without extending it. Without
+`--wait`, an empty queue returns a null task ID and lease. Reuse the operation key
+and exact parameters after an uncertain result. Use an independent role signer.
+Staged claim receipts use role leases and do not produce a generic task turn
+binding. Gated integration requires an exact task and fresh
+`--provider-observation FILE` in the existing integration claim JSON format.
+
+The CLI uses a live WebSocket as a wake signal and signed HTTP to retrieve
+durable updates. Watch stdout carries one JSON object per line.
+
+| Frame type | Fields |
+| --- | --- |
+| `snapshot` | `cursor`, `tasks`, `live`, and `expiry_alerts` |
+| `replay` | `cursor`, ordered `events`, and `more` |
+| `resync_required` | A replacement `cursor`, `tasks`, `live`, and `expiry_alerts` |
+
+Keep the last cursor for each origin, project, signer and selector. Retry with
+`--cursor` after restarting a listener. The host checks the signer's current
+authority and task membership for every page. A page examines at most 64
+journal positions and omits events outside the selected stage or current
+read scope. Empty pages can advance the cursor. Replay is available from the
+latest 2,048 journal positions. Older positions and positions ahead of the
+stored journal receive an explicit resync snapshot. Recovery does not delete
+the durable workflow receipt journal.
+
+Workflow notifications wake listeners only after commit. The CLI also
+refreshes periodically for changes in eligibility, such as a lease expiring
+without a new role event. Read ready again before acting on a wake. The
+legacy task and branch watches keep their existing format and reconnect
+behavior.

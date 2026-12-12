@@ -150,6 +150,7 @@ pub(super) fn watch(
         credentials,
     };
     let mut stdout = io::stdout().lock();
+    let mut previous_snapshot = None;
     connection.wait(&scope, true, false, |deadline| {
         loop {
             let route = cursor.as_ref().map_or_else(
@@ -177,8 +178,31 @@ pub(super) fn watch(
                 }
                 _ => return Err(failure("invalid workflow dispatch page").into()),
             }
-            if !unchanged || response["type"] != "replay" {
-                writeln!(stdout, "{response}").map_err(failure)?;
+            let mut emit = !unchanged || response["type"] != "replay";
+            let frame = if response["type"] != "replay" {
+                previous_snapshot = Some(snapshot_contents(&response));
+                response.clone()
+            } else if unchanged {
+                // Eligibility can change without a role receipt, such as at an
+                // expiry deadline or when a prerequisite changes.
+                let snapshot = connection.request(
+                    &Request::new(Method::GET, format!("/workflow/dispatch?{query}"), None),
+                    deadline,
+                )?;
+                if snapshot["cursor"] != next {
+                    // A journal entry arrived during refresh. Replay it using
+                    // the old cursor before moving the watch position.
+                    continue;
+                }
+                let contents = snapshot_contents(&snapshot);
+                emit = previous_snapshot.as_ref() != Some(&contents);
+                previous_snapshot = Some(contents);
+                snapshot
+            } else {
+                response.clone()
+            };
+            if emit {
+                writeln!(stdout, "{frame}").map_err(failure)?;
                 stdout.flush().map_err(failure)?;
             }
             cursor = Some(next.to_owned());
@@ -190,11 +214,16 @@ pub(super) fn watch(
     Ok(())
 }
 
+fn snapshot_contents(frame: &Value) -> Value {
+    json!([frame["tasks"], frame["live"], frame["expiry_alerts"]])
+}
+
 pub(super) fn claim(
     selection: &Selection,
     wait: bool,
     lease_seconds: u64,
     operation_key: Option<&str>,
+    provider_observation: Option<&Path>,
     origin: &str,
     project: &str,
     credentials: &Credentials,
@@ -225,13 +254,22 @@ pub(super) fn claim(
         project,
         credentials,
     };
-    let request = Request::post(
-        "/workflow/dispatch/claim",
-        json!({
-            "phase": scope.phase, "stage": scope.stage.name(), "task": scope.task,
-            "lease_seconds": lease_seconds, "operation_key": operation_key,
-        }),
-    );
+    let mut body = json!({
+        "phase": scope.phase, "stage": scope.stage.name(), "task": scope.task,
+        "lease_seconds": lease_seconds, "operation_key": operation_key,
+    });
+    if let Some(path) = provider_observation {
+        if !matches!(scope.stage, Stage::Integration) || scope.task.is_none() {
+            return Err(input_error(
+                "--provider-observation requires a specific integration task",
+            ));
+        }
+        let source =
+            read_bounded_workflow_file(path, "provider observation").map_err(input_error)?;
+        body["provider_observation"] =
+            serde_json::from_str::<Value>(&source).map_err(input_error)?;
+    }
+    let request = Request::post("/workflow/dispatch/claim", body);
     let output = connection
         .wait(&scope, wait, true, |deadline| {
             let response = connection.request(&request, deadline)?;

@@ -371,8 +371,18 @@ pub fn authorize_federated_watch_event(
     }
     if let Scope::Dispatch(scope) = &filter.scope {
         let phase = scope.authorize(db, principal, now, evidence)?;
-        return Ok(event.path.starts_with(&phase)
-            && task_readable(db, principal, &event.path, now, evidence)?);
+        if !event.path.starts_with(&phase)
+            || !task_readable(db, principal, &event.path, now, evidence)?
+        {
+            return Ok(false);
+        }
+        return Ok(!db
+            .query(
+                "SELECT 1 FROM workflow_phase_members WHERE phase_id = ?1 AND task_id = ?2",
+                &[json!(scope.phase), json!(event.id)],
+            )
+            .map_err(|_| Failure::internal())?
+            .is_empty());
     }
     if matches!(filter.scope, Scope::Approvals) {
         authorize_federated_watch(db, principal, filter, now, evidence)?;
@@ -436,7 +446,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -496,13 +506,9 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         db.query("DELETE FROM task_queue_dirty", &[])
             .map_err(|_| Failure::internal())?;
     }
-    if !db
-        .query(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'workflow_dispatch_dirty'",
-            &[],
-        )
-        .map_err(|_| Failure::internal())?
-        .is_empty()
+    if queue_schema
+        .iter()
+        .any(|row| row["name"] == "workflow_dispatch_dirty")
     {
         rows.extend(
             db.query(
