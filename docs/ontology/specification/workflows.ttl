@@ -299,7 +299,8 @@ tx:agentWorkflows a tx:Capability ;
         tx:workflowProcedureInventory,
         tx:workflowProjectActivation,
         tx:workflowProjectPackageAdmission,
-        tx:workflowRuntimePinning ;
+        tx:workflowRuntimePinning,
+        tx:workflowScopedRoleStandby ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
@@ -314,3 +315,22 @@ tx:agentWorkflows a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
+
+tx:workflowScopedRoleStandby a tx:Capability ;
+    rdfs:label "Scoped workflow and proposal standby listeners" ;
+    rdfs:comment "An operator gives each enabled build, review, integration, or proposal listener its own enrolled workspace and expected signer in a private plan. The supervisor validates the plan and starts separate signing sessions. Each role checks its signer before reading queues. It can run continuously, for one pass, or in recovery-only mode. Local locks prevent two processes from running the same slot. A session watchdog stops the child process group after the supervisor closes its control stream.",
+        "On a preview host with phase scheduling and scoped dispatch, role listeners register their availability and recheck signed phase readiness after wake or disconnect. They request the selected task with the server's role lease and retain the exact signer, digest, revision, generation and event ID. A restart checks the retained claim or recovers the signer's current lease without granting new work on its own. A confirmed submit receipt moves a build to artifact dispatch. Where claims and grant evidence still match, the listener records a task-scoped repair receipt and reports stalled, expired or unrecoverable work. An integration step that requires provider evidence waits for a verified observation.",
+        "A separate proposal reviewer rereads the authorized backlog on wake and verifies the signed outcome before clearing a pending marker. The reviewer retains unresolved proposals, reviews the exact semantic change and current revision, and acts with independent approval authority. Wakeups and local status records carry no write authority.",
+        "The staged listeners require a compatible Tixology CLI and host that implement scoped phase ready, watch, claim and repair. The plugin fixture qualifies signed dispatch and recovery with those preview builds on SQLite and local workerd. The Claude child invocation is simulated in that fixture." ;
+    rdfs:seeAlso tx:agentWorkflows,
+        tx:hostTurnHooks,
+        tx:workflowPluginQualification,
+        tx:workflowRuntimePinning,
+        tx:workflowScopedRoleStandbyChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/integrations/agent-turn/README.md#standby-roles>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/integrations/agent-turn/scripts/role_standby.py> ;
+    tx:partOf tx:agentWorkflows ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_proposals.py> .

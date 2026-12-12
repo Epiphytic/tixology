@@ -4730,3 +4730,37 @@ tx:sealVerifiedArtifactPartsWithBuilderHandoff a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/migrations/0091_workflow_large_artifacts.sql>,
         <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/qa/workflow_large_artifact.py> ;
     tx:recordedIn tx:workflowLargeArtifactAttachmentsChange .
+
+tx:history tx:includes tx:workflowScopedRoleStandbyChange .
+
+tx:workflowScopedRoleStandbyChange a tx:PullRequest ;
+    tx:number 275 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/275> ;
+    rdfs:label "feat(plugin): supervise scoped workflow and proposal listeners" ;
+    rdfs:comment "Add operator-launched listeners for build, review, integration and proposal approval. Reconcile the recorded state of PR 274 against the main-branch merge. Staged dispatch requires the separate scheduling and W4 dispatch preview builds. No live activation is recorded." ;
+    tx:affects tx:agentWorkflows,
+        tx:repositoryOntologies,
+        tx:workflowScopedRoleStandby ;
+    tx:evidence commit:479d5d1dc4ec72e5ce171cadbc08a7cf07946f46,
+        commit:7192d784c06499f53038877a5d485d9b1b2f5722,
+        <https://github.com/Epiphytic/tixology/pull/274>,
+        <https://github.com/Epiphytic/tixology/pull/275/files> ;
+    tx:follows tx:workflowFrozenReconciliationPreviewChange,
+        tx:workflowInterruptedHandoffQualificationChange ;
+    tx:verification "Twenty-two standby tests cover private plan validation, signer and slot checks, retained claims, recovery without acquisition, failure and orphaned process handling, and proposal receipts. The signed standby fixture uses a real CLI, the staged dispatch preview hosts and a simulated Claude child. On both SQLite and local workerd, it verifies the same lease after local marker loss, a repair receipt bound to the exact signer and lease, repeated signed submit with the same receipt, and removal from the build queue. It also exercises generic signed requests for the phased start and submit adapters.",
+        "On both disposable hosts, the proposal fixture uses separate signers for author and reviewer, enqueues three concurrent proposals, reconnects after a waiting reader exits, verifies approved, rejected and stale outcomes, and checks that only the approved edit changes the graph. The plugin regression run passed 120 existing tests, two discovery checks and six hook checks." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_proposals.py> ;
+    tx:workItem "workflow-handoffs-4" .
+
+tx:retainScopedStandbyClaimsAcrossHostExit a tx:Decision ;
+    rdfs:label "Retain scoped role work until signed state confirms the outcome" ;
+    rdfs:comment "Require the signer named in the private operator plan and check the exact claim event and work revision on recovery. Treat listener wakes as prompts for signed readback. Keep a retained claim while delivery is ambiguous, and report a repair against its evidence when the narrower task route authorizes it. Allow the existing scoped role adapters to decide task transitions. Check terminal proposal receipts independently of local model exit." ;
+    tx:affects tx:agentWorkflows,
+        tx:workflowScopedRoleStandby ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/integrations/agent-turn/scripts/role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/479d5d1dc4ec72e5ce171cadbc08a7cf07946f46/qa/workflow_standby_proposals.py> ;
+    tx:recordedIn tx:workflowScopedRoleStandbyChange .
