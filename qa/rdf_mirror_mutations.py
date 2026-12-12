@@ -153,6 +153,7 @@ def exercise(host, state, signer, publisher, enabled):
             ("local", 2, "", None),
             ("sample", 3, None, None),
         ], snapshots(state)
+        return events
     else:
         assert not snapshots(state)
         with closing(sqlite3.connect(project_db(state))) as db:

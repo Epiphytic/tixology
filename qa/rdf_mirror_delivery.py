@@ -3,6 +3,7 @@
 import argparse
 from base64 import b64decode
 from contextlib import closing, contextmanager
+from copy import deepcopy
 from functools import partial
 from hashlib import sha1, sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -180,6 +181,94 @@ def verify_history(github):
             assert revision["sha256"] == sha256(files[path]).hexdigest()
     assert github.mutations == 4
     return parent
+
+
+def verify_mixed_history(commits, events, publisher):
+    payloads = [content(value).encode() for value in
+                ("baseline", "second", "direct", "reviewed", "edit", "addition")] + [b"", None]
+    tree = {}
+    parent = SEED
+    for event, data in zip(events, payloads, strict=True):
+        seq = event["sequence"]
+        snapshot, = event["snapshots"]
+        source = snapshot["source"]
+        version = snapshot["version"]
+        assert len(commits) > seq, ("missing", seq, source, version)
+        (oid, previous, message), files = commits[seq]
+        receipt = json.loads(files[RECEIPT])
+        assert receipt["sequence"] == seq, ("sequence", seq, source, version, receipt["sequence"])
+        assert previous == parent, ("parent", seq)
+        identity = json.dumps([GRAPH["destination"], source], separators=(",", ":")).encode()
+        path = f"tixology/sources/{sha256(identity).hexdigest()}.ttl"
+        revision = {"path": path, "version": version}
+        if data is None:
+            revision["operation"] = "delete"
+            del tree[path]
+        else:
+            revision.update(operation="upsert", destination=GRAPH["destination"], source=source,
+                            sha256=sha256(data).hexdigest())
+            tree[path] = data
+        assert receipt == {
+            "sequence": seq, "event": event["event_id"], "operation": event["operation"],
+            "accepted_by": publisher if seq == 0 else OPERATOR, "revisions": [revision],
+        }, ("receipt", seq, receipt)
+        tree[RECEIPT] = files[RECEIPT]
+        digest = sha256(files[RECEIPT].rstrip()).hexdigest()
+        assert message == f'Tixology RDF mirror {event["event_id"]} {digest}', ("message", seq)
+        assert tree == files, ("tree", seq, source, version)
+        parent = oid
+    assert len(commits) == len(events), ("extra commits", len(commits))
+    return parent
+
+
+def exercise_mixed(start, state, signer, github):
+    from rdf_mirror_mutations import exercise as capture
+
+    publisher = subprocess.check_output(
+        [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": PUBLISHER_SECRET}, text=True,
+    ).strip()
+    capture(start, state / "disabled", signer, publisher, False)
+    assert github.mutations == github.head_reads == 0
+    # Create the delivery schema from the start, while keeping all events pending.
+    with github.lock:
+        github.rate_limit = True
+    active = state / "enabled"
+    events = capture(start, active, signer, publisher, True)
+    assert github.mutations == 0
+    with github.lock:
+        github.rate_limit = False
+    github.release_response.set()
+    db = project_db(active)
+    started = monotonic()
+    with start(active) as origin:
+        post = partial(signed_post, origin, signer, secret=PUBLISHER_SECRET)
+        status = post(MIRROR + "/status", {"scope": SCOPE})
+        post(MIRROR + "/retry", {"scope": SCOPE, "generation": status["generation"]})
+        confirmed = eventually(lambda: checkpoints(db), lambda rows: rows and rows[0][0] == 7, 45)
+        elapsed = monotonic() - started
+        with github.lock:
+            commits = deepcopy(github.commits)
+        head = verify_mixed_history(commits, events, publisher)
+        assert confirmed == [(7, head, 0, None)]
+        # Negative control: a missing staged approval must fail at its own sequence.
+        del commits[3]
+        try:
+            verify_mixed_history(commits, events, publisher)
+        except AssertionError as error:
+            assert error.args == (("sequence", 3, "reviewed", 1, 4),), error
+        else:
+            raise AssertionError("missing staged approval accepted")
+
+    with start(active) as origin:
+        post = partial(signed_post, origin, signer, secret=PUBLISHER_SECRET)
+        current = post(MIRROR + "/status", {"scope": SCOPE})
+        assert current["delivery"] == "current" and current["confirmed_sha"] == head
+        assert current["backlog"] == 0 and current["confirmed_sequence"] == 7
+        assert post(MIRROR + "/pending", {"scope": SCOPE})["events"] == []
+        assert checkpoints(db) == confirmed
+    assert github.mutations == 8 and github.received_commit.is_set()
+    assert verify_mixed_history(github.commits, events, publisher) == head
+    print(f"Eight mixed commits confirmed in {elapsed:.2f}s and unchanged after restart")
 
 
 def exercise(start, state, signer, github):
@@ -512,10 +601,11 @@ def fixture_host(args, url, token=FIXTURE_TOKEN):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "workerd"))
-    parser.add_argument("--native", type=Path)
-    parser.add_argument("--worker-config", type=Path)
-    parser.add_argument("--signer", type=Path)
+    parser.add_argument("--native", type=lambda p: Path(p).resolve())
+    parser.add_argument("--worker-config", type=lambda p: Path(p).resolve())
+    parser.add_argument("--signer", type=lambda p: Path(p).resolve())
     scenario_args = parser.add_mutually_exclusive_group()
+    scenario_args.add_argument("--mixed", action="store_true")
     scenario_args.add_argument("--competition", action="store_true")
     scenario_args.add_argument("--authority", action="store_true")
     scenario_args.add_argument("--profile", action="store_true")
@@ -531,7 +621,9 @@ if __name__ == "__main__":
         parser.error("the two-process case requires a native SQLite database")
     signer = args.signer or build_signer()
     scenario = exercise
-    if args.competition:
+    if args.mixed:
+        scenario = exercise_mixed
+    elif args.competition:
         scenario = exercise_competition
     elif args.authority:
         scenario = exercise_authority
