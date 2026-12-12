@@ -267,6 +267,12 @@ The signed comparison at `4a906d9` used the same node and tix workloads as the p
 
 For signature-verification costs in isolation, run `cargo test --release --locked --manifest-path qa/Cargo.toml --test jwt signed_request_verification_profile -- --ignored --nocapture`. With one pinned issuer key and 500 warmed verifications on the release machine, p50/p95 were 39.0/42.8 µs for NIP-98, 151.1/158.4 µs for a bearer JWT, and 301.8/313.8 µs for a JWT with its per-request DPoP proof. This measures verification and principal derivation in-process. The HTTP measurements include authorization and storage.
 
+## Mixed RDF mirror capture
+
+Run `python3 -B qa/rdf_mirror_mutations.py native` and `python3 -B qa/rdf_mirror_mutations.py workerd` from the repository root. Use `--native PATH` or `--worker-config PATH` for prebuilt hosts.
+
+Each host repeats the same signed mutations with capture disabled and enabled. The fixture checks ordered snapshots through restart, including staged approval, local assertion and retraction, and deletion. A failed queue insert must roll back approval before a single successful retry. This covers RDF capture only. Schema registry publication and remote Git delivery require separate checks.
+
 ## Scoped import profile
 
 The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
