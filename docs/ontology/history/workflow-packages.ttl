@@ -4442,7 +4442,9 @@ tx:history tx:includes tx:workflowPhasedCoordinatorChange .
 
 tx:workflowPhasedCoordinatorChange a tx:PullRequest ;
     tx:number 272 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:5821e15d32224ae2270e02b66d8deb5eacd1b23e ;
+    tx:mergedAt "2026-12-12T00:15:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/272> ;
     rdfs:label "feat(workflow): qualify a phased coordinator package and replay its handoffs" ;
     rdfs:comment "Register the exact phased-coordinator package for implementation tix under an accepted phase. Preserve the scope of the existing staged profiles and reuse the working role engine for signed enrollment, review, integration and closeout. Freeze the owning phase and coordinator in project storage and enforce the one-slot pilot limit through the current builder stage and effective lease expiry. Reconcile the specification and history graphs in the same change." ;
@@ -4475,3 +4477,44 @@ tx:bindPhasedCoordinatorAndCapacityAtPin a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/docs/workflow/phased-coordinator.md>,
         <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/migrations/0087_workflow_phased_coordinator.sql> ;
     tx:recordedIn tx:workflowPhasedCoordinatorChange .
+
+tx:history tx:includes tx:workflowInterruptedHandoffQualificationChange .
+
+tx:workflowInterruptedHandoffQualificationChange a tx:PullRequest ;
+    tx:number 273 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/273> ;
+    rdfs:label "Qualify interrupted role handoffs and replay" ;
+    rdfs:comment "Add a signed recovery fixture for the registered gated and ungated predetermined-tree working paths. Verify partial delivery, loss before reading a committed receipt, interrupted standby readback, persistent claim arbitration, replay after restart and exact delegated-authority refusal. Repair the disposable schema 25 rewind by ordering removal of later working-profile evidence dependents before their parent ledgers. Update both ontology graphs and record the merge of PR 272." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowHandoffNotifications,
+        tx:workflowInterruptedHandoffQualification,
+        tx:workflowPluginQualification,
+        tx:workflowRuntimePinning ;
+    tx:evidence commit:5821e15d32224ae2270e02b66d8deb5eacd1b23e,
+        commit:df5089a5c7e2593759b05df8ce7158bc9a16c302,
+        commit:aecec588e5ad8a3d2035d6ac27e9a0ae3434eb17,
+        commit:ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2,
+        <https://github.com/Epiphytic/tixology/pull/273/files> ;
+    tx:follows tx:workflowHandoffConformanceChange,
+        tx:workflowPhasedCoordinatorChange,
+        tx:workflowStagedWorkingTaskApprovalChange ;
+    tx:verification "On schema 87, the signed native SQLite fixture covered 13 ungated boundaries in 21.39 seconds and 19 gated boundaries in 28.76 seconds. The same workerd runs took 27.98 and 42.98 seconds. Same-signer claim races returned one success and one conflict for distinct operation keys. The gated run checked pending and retired lease fences, independent successor and closeout signers and revocation of exact replay.",
+        "The focused working-role schema and task-approval storage suites passed all 27 checks. The schema 25 rewind test reproduced a foreign-key failure with the earlier fixture on schemas 85 and 86. The current fixture removes staging, qualification and phased ownership dependents and verifies successful replay of migrations from schema 25 through schema 87." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/df5089a5c7e2593759b05df8ce7158bc9a16c302/docs/workflow/w2c-handoff-recovery.md> ;
+    tx:workItem "workflow-handoffs-2c" .
+
+tx:verifyInterruptedHandoffsWithWinningSignedReceipts a tx:Decision ;
+    rdfs:label "Replay committed handoffs using the actual winning operation" ;
+    rdfs:comment "Use the unique winning request from a same-signer race and reopen the same persistent store after a host restart. Compare the signed projection, ready snapshot, working receipts, evidence and notifications after exact replay. Verify controller, successor and closeout authority separately. Keep exceptional paths and provider provenance in their respective fixtures." ;
+    tx:affects tx:workflowHandoffNotifications,
+        tx:workflowInterruptedHandoffQualification,
+        tx:workflowPluginQualification,
+        tx:workflowRuntimePinning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/df5089a5c7e2593759b05df8ce7158bc9a16c302/docs/workflow/w2c-handoff-recovery.md> ;
+    tx:recordedIn tx:workflowInterruptedHandoffQualificationChange .

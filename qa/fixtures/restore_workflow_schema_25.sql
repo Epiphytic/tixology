@@ -23,6 +23,60 @@ DROP TABLE IF EXISTS rdf_mirror_managers;
 DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
 DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 
+-- Drop later qualification and staged selection dependents before the ledgers they reference.
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_pin;
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_builder_capacity;
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_dispatch;
+DROP VIEW IF EXISTS workflow_phased_active_builders;
+DROP VIEW IF EXISTS workflow_phased_current_owners;
+DROP TABLE IF EXISTS workflow_phased_coordinator_owners;
+
+DROP TRIGGER IF EXISTS task_workflow_pins_managed_activation_guard;
+DROP TRIGGER IF EXISTS workflow_pin_migrations_managed_activation_guard;
+DROP TABLE IF EXISTS workflow_activation_qualifications;
+DROP TABLE IF EXISTS workflow_managed_project;
+
+DROP TRIGGER workflow_transition_receipts_guard;
+DROP TRIGGER IF EXISTS workflow_hold_authority_guard;
+DROP TRIGGER IF EXISTS workflow_legacy_task_working_task_approval_guard;
+DROP TRIGGER IF EXISTS workflow_coverage_working_task_approval_guard;
+DROP TRIGGER IF EXISTS workflow_hold_working_task_approval_guard;
+DROP TRIGGER IF EXISTS workflow_phase_working_task_approval_guard;
+DROP TRIGGER IF EXISTS workflow_phase_working_task_approval_update_guard;
+DROP VIEW IF EXISTS workflow_working_task_approval_integration_basis;
+DROP VIEW IF EXISTS workflow_working_task_approval_effects;
+DROP VIEW IF EXISTS workflow_working_task_approval_context;
+DROP TABLE IF EXISTS workflow_working_task_approval_claim_observations;
+DROP TABLE IF EXISTS workflow_working_task_approval_decisions;
+DROP TABLE IF EXISTS workflow_working_task_approval_requests;
+DROP TABLE IF EXISTS workflow_working_task_approval_authority;
+
+DROP TRIGGER IF EXISTS workflow_staged_follow_up_no_legacy_intake;
+DROP TRIGGER IF EXISTS workflow_staged_follow_up_proposal_no_replace;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_acceptance_guard;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_child_no_replace;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_enrollment_guard;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_enrollment_lineage_guard;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_intake_apply;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_intake_guard;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_pin_accept;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_pin_first_transition;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_pin_guard;
+DROP TRIGGER IF EXISTS workflow_staged_suggestion_pin_no_rebind;
+DROP VIEW IF EXISTS workflow_staged_suggestion_unselected;
+DROP TABLE IF EXISTS workflow_staged_suggestion_selections;
+DROP TABLE IF EXISTS workflow_staged_follow_up_approvals;
+
+DROP VIEW IF EXISTS workflow_working_superseded_integrations;
+DROP VIEW IF EXISTS workflow_working_pinned_integration_merges;
+DROP VIEW IF EXISTS workflow_working_explicit_pinned_merges;
+DROP VIEW IF EXISTS workflow_working_integration_hold_resolutions;
+DROP VIEW IF EXISTS workflow_working_integration_hold_edges;
+DROP TABLE IF EXISTS workflow_working_integration_hold_proofs;
+DROP TABLE IF EXISTS workflow_working_integration_hold_observations;
+DROP TABLE IF EXISTS workflow_working_profile_capabilities;
+DROP TABLE IF EXISTS workflow_working_profile_intakes;
+
 DROP TRIGGER IF EXISTS workflow_working_disabled_approval_guard;
 
 -- Remove integrator recovery before its hold, proof and approval ledgers.
@@ -329,7 +383,6 @@ DROP TRIGGER IF EXISTS workflow_transition_receipts_task_authorization_apply;
 DROP TRIGGER IF EXISTS workflow_transition_receipts_task_authorization_key_guard;
 DROP TRIGGER IF EXISTS workflow_role_lease_claims_task_authorization_key_guard;
 DROP TRIGGER IF EXISTS workflow_attempt_receipts_task_authorization_key_guard;
-DROP TRIGGER workflow_transition_receipts_guard;
 DROP VIEW IF EXISTS workflow_task_authorization_intake_context;
 DROP VIEW IF EXISTS workflow_task_authorization_context;
 DROP VIEW IF EXISTS workflow_current_task_authorization;
