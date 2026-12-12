@@ -17,7 +17,7 @@ use crate::{
     forest::{not_found, tree},
 };
 
-use super::validate_binding;
+use super::{rdf_backfill::Stall, validate_binding};
 
 const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
@@ -357,6 +357,7 @@ impl Operation<'_> {
                 )
                 .map(|mut rows| rows.pop())
         };
+        let mut stall = None;
         let revision = status(self)?;
         if let Some(revision) = revision.filter(|row| row["ready"] == 1) {
             if revision["adjacency_ready"] == 0 && revision["adjacency_blocked"] == 0 {
@@ -367,6 +368,7 @@ impl Operation<'_> {
                      ORDER BY subject,predicate,object LIMIT ?2",
                     &[json!(id), json!(STATEMENT_BATCH)],
                 )?;
+                let first = next.first().cloned();
                 let triples = next
                     .into_iter()
                     .map(|row| {
@@ -379,9 +381,26 @@ impl Operation<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 self.assign_rdf_adjacency(id, &triples)?;
+                // Probe the old first key directly instead of scanning the assigned prefix.
+                if let Some(first) = first
+                    && !self
+                        .query(
+                            "SELECT 1 FROM rdf_assertions WHERE revision=?1 AND subject=?2
+                         AND predicate=?3 AND object=?4 AND neighborhood_partition IS NULL",
+                            &[
+                                json!(id),
+                                first["subject"].clone(),
+                                first["predicate"].clone(),
+                                first["object"].clone(),
+                            ],
+                        )?
+                        .is_empty()
+                {
+                    stall = Some(Stall::NoProgress);
+                }
             }
         } else {
-            self.advance_exact_rdf_backfill(&binding)?;
+            stall = self.advance_exact_rdf_backfill(&binding)?;
         }
         let new = status(self)?;
         let state = if new
@@ -394,6 +413,10 @@ impl Operation<'_> {
             .is_some_and(|row| row["adjacency_blocked"] == 1)
         {
             "unavailable"
+        } else if let Some(reason) = stall {
+            return Ok(
+                json!({"state":"unavailable","reason":reason,"destination":destination,"source":source,"version":version}),
+            );
         } else {
             "pending"
         };

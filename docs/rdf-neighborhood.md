@@ -47,9 +47,16 @@ tix request POST /imports/rdf-neighborhood/backfill --json - <<'JSON'
 JSON
 ```
 
-Repeat while its state is `pending`. A changed source version requires a new
-request for the current version. A legacy source outside the adjacency limits
-reports `unavailable`.
+Repeat only while the state is `pending`. Each pending response advances the
+source cursor, completes the assertion index or assigns an adjacency batch.
+Stop on `ready` or `unavailable`. A changed source version requires a new
+request for the current version.
+
+An `unavailable` response can include a `reason`. For `storage_quota`, retry
+after index capacity becomes available. For `source_failed`, check the retained
+source for processing or parity errors. For `no_progress`, inspect the source
+for unassignable references before trying again. A legacy source outside the
+degree limit continues to report `unavailable` without a reason.
 
 The API uses `POST /imports/rdf-neighborhood` and returns an explicit limit
 error when a visible traversal exceeds 256 entities, 4,096 statements or 512

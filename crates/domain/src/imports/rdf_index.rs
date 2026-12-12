@@ -173,20 +173,6 @@ impl Operation<'_> {
         Ok(row["available"] == 1)
     }
 
-    pub(super) fn index_rdf_part(
-        &self,
-        revision: &str,
-        part: usize,
-        content: &str,
-        statements: usize,
-    ) -> Result<(), Failure> {
-        let triples = parse_rdf_part(content, statements)?;
-        if !self.rdf_index_has_capacity(false, content.len(), statements)? {
-            return Err(Failure::new(429, "RDF revision storage quota exhausted"));
-        }
-        self.store_rdf_index_part(revision, part, content, &triples)
-    }
-
     pub(super) fn store_rdf_index_part(
         &self,
         revision: &str,
