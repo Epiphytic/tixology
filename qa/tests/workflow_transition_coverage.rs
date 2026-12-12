@@ -15,6 +15,11 @@ use std::{
 use tixology_workflow::{EventKind, Package};
 
 const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+const PHASED_COORDINATOR_DIGEST: &str =
+    "ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d";
+const COORDINATOR_ROLE: &str = "https://tixology.dev/workflows/phased-coordinator#coordinator";
+const PHASED_COORDINATOR: &str =
+    include_str!("../../crates/workflow/packages/phased-coordinator.ttl");
 const WORKING: &str =
     include_str!("../../crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl");
 const ENABLED: &str = include_str!(
@@ -212,7 +217,7 @@ fn selector_rows(package: &Package) -> SelectorRows {
         let row = json!([
             local(from),
             local(edge.next_state()),
-            local(actor_role),
+            if actor_role == COORDINATOR_ROLE { actor_role } else { local(actor_role) },
             local(event),
             kind,
             true_guards,
@@ -718,12 +723,13 @@ impl HeldSuccessorInventory {
         .unwrap()
     }
 
-    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 4] {
+    fn expected_working_profiles(&self, inventory: &Inventory) -> [(String, u64); 5] {
         [
             (self.qualified_suggestion_successor_digest.clone(), 0),
             (self.qualified_working_successor_digest.clone(), 0),
             (self.package_digest.clone(), 1),
             (inventory.qualified_working_digest.clone(), 0),
+            (PHASED_COORDINATOR_DIGEST.to_owned(), 0),
         ]
     }
 
@@ -776,6 +782,11 @@ fn cold_inventory_covers_exact_held_successor() {
     compare_selectors(&working_rows, &selector_rows(&working)).unwrap();
     assert_eq!(working_rows.len(), 52);
 
+    let phased = Package::parse_turtle(PHASED_COORDINATOR).unwrap();
+    assert_eq!(hex(phased.digest()), PHASED_COORDINATOR_DIGEST);
+    working_rows.get_mut("dispatch-artifact").unwrap()[2] = json!(COORDINATOR_ROLE);
+    compare_selectors(&working_rows, &selector_rows(&phased)).unwrap();
+
     let suggestion = Package::parse_turtle(include_str!(
         "../../crates/workflow/tests/fixtures/suggestion-pool-lifecycle-working-hold-rework-preview.ttl"
     ))
@@ -807,9 +818,19 @@ fn cold_inventory_covers_exact_held_successor() {
             ),
             (
                 expected.package_digest.clone(),
-                "explicit-integration-hold".to_owned()
+                "explicit-integration-hold".to_owned(),
+            ),
+            (
+                PHASED_COORDINATOR_DIGEST.to_owned(),
+                "explicit-integration-hold".to_owned(),
             ),
         ],
+    );
+    assert!(
+        !schema
+            .active_digests
+            .iter()
+            .any(|digest| digest == PHASED_COORDINATOR_DIGEST)
     );
     assert!(!schema.active_digests.contains(&expected.package_digest));
     assert!(

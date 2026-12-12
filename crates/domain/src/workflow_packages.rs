@@ -956,6 +956,10 @@ impl Operation<'_> {
         if recognized_profile.is_some() && staged_profile.is_none() {
             return Err(unknown_digest());
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if staged_profile == Some(StagedProfile::PhasedCoordinator) {
+            self.require_accepted_phased_owner(id)?;
+        }
         let alternate;
         let package = if staged_profile.is_some() {
             alternate = self.pinned_workflow_package(digest)?;

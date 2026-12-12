@@ -157,6 +157,8 @@ fn every_shipped_package_has_a_named_conformance_path() {
             "predetermined-tree-lifecycle-working-preview".to_owned(),
             "suggestion-pool-lifecycle-preview".to_owned(),
         ])
+        // The phased preview uses phased_coordinator_conformance.
+        .chain(["phased-coordinator".to_owned()])
         .collect();
     assert_eq!(shipped, covered);
     for (name, version, digest, _) in PACKAGES {

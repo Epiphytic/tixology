@@ -1782,8 +1782,10 @@ tx:workflowStagedProfileDispatch a tx:Capability ;
         "Earlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The sealed SQL working registry and its migration rules enforce approval policy and intake through the exact pin.",
         "Schema 83 recognizes one additional predetermined-tree successor for the explicit integration hold adapter. The exact staged source, build and sealed capability determine access to that adapter.",
         "Schema 84 recognizes the exact suggestion-pool 0.5.0-working-preview successor separately. Its own build marker, ordinal-1 suggestion intake and sealed hold capability govern admission and working dispatch.",
-        "Schema 85 separately registers the exact approval-enabled predetermined-tree profile. Its build qualifier and sealed gate govern admission and the optional task approval and provider checks." ;
-    rdfs:seeAlso tx:workflowStagedExplicitIntegrationHold,
+        "Schema 85 separately registers the exact approval-enabled predetermined-tree profile. Its build qualifier and sealed gate govern admission and the optional task approval and provider checks.",
+        "The phased coordinator preview binds its own exact profile, owning phase and coordinator at pin time. The profile retains independent review and provider integration controls, and checks the recorded phase capacity at builder claim time." ;
+    rdfs:seeAlso tx:workflowPhasedCoordinatorPreview,
+        tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedProfileDispatchChange,
         tx:workflowStagedSuggestionSelection,
         tx:workflowStagedWorkingProfileStorage,
@@ -1899,3 +1901,21 @@ tx:workflowStagedWorkingTaskApproval a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/3f97b67d38156b7387f5304dce90aadfa240b231/qa/test_working_task_approval_storage.py>,
         <https://github.com/Epiphytic/tixology/blob/3f97b67d38156b7387f5304dce90aadfa240b231/qa/workflow_approval_enabled_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/3f97b67d38156b7387f5304dce90aadfa240b231/qa/tests/workflow_transition_coverage.rs> .
+
+tx:workflowPhasedCoordinatorPreview a tx:Capability ;
+    rdfs:label "Coordinate tix in an accepted phase using an exact staged workflow" ;
+    rdfs:comment "A qualified preview build admits the reviewed phased-coordinator Turtle at digest ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d and version 0.1.0-preview. The project pins this digest explicitly. At pin time, storage requires the closest owning phase to be accepted and freezes that phase and its accepting signer in an ownership row that storage protects from update and deletion. A later nested phase cannot move the pin to a different coordinator or capacity scope. A live scoped approval grant and that recorded coordinator authorize dispatch of the exact committed artifact.",
+        "A recorded phase permits one simultaneously active builder lease across tix pinned to this profile. A sibling claim receives a conflict while the latest builder lease is unexpired in the claimed, in-progress or hold-requested stage. The claim handler and database enforce that limit. Replaying a recorded claim returns its original receipt. Artifact handoff, a retired hold or lease expiry releases capacity. Enrollment binds the task, pin, revision and scoped grant. Separate proposal approval, independent review and maintainer integration authorization retain their exact evidence through restart and replay.",
+        "Phase-local and shared role placements use the same workflow transitions and grant checks. The launcher provides a fresh task-bound worktree and conversation for each assigned implementation tix. Coordinator identity replacement and production queue scheduling belong to the operating procedure." ;
+    rdfs:seeAlso tx:phasedCoordinatorGuidance,
+        tx:workflowPhasedCoordinatorChange,
+        tx:workflowStagedWorkingRolesPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/workflow/packages/phased-coordinator.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/domain/src/workflow_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/domain/src/workflow_role_preview/staged_working/phased.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/migrations/0087_workflow_phased_coordinator.sql> ;
+    tx:partOf tx:workflowStagedProfileDispatch ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/5517e8a13c69ddf1abb1b1e52ffde0af5434e696/crates/workflow/tests/phased_coordinator_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5517e8a13c69ddf1abb1b1e52ffde0af5434e696/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/domain/src/workflow_registry_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/qa/workflow_phased_coordinator.py> .

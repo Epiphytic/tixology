@@ -222,6 +222,12 @@ impl Operation<'_> {
                         .clone(),
                 );
             } else if name == "dispatch-artifact" {
+                if super::phased::has_phased_coordinator(&binding.digest)
+                    && !self.is_phased_coordinator(&binding.task)?
+                {
+                    step["unavailable"] = json!("phase_coordinator_required");
+                    continue;
+                }
                 if let Some(witness) = self.dispatch_step_witness(node, &binding)? {
                     step["artifact_event_id"] = witness["event_id"].clone();
                     step["artifact_sha256"] = witness["sha256"].clone();
@@ -280,6 +286,13 @@ impl Operation<'_> {
                     } else {
                         "lease_expired"
                     });
+                    continue;
+                }
+                if claim
+                    && super::phased::has_phased_coordinator(&binding.digest)
+                    && !self.phased_builder_slot_available(&binding)?
+                {
+                    step["unavailable"] = json!("phase_builder_capacity_occupied");
                     continue;
                 }
                 if self.working_rework_schema()?

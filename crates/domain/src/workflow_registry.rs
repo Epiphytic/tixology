@@ -27,6 +27,7 @@ pub(super) enum StagedProfile {
     WorkingHeldSuccessor,
     SuggestionWorking,
     WorkingGatedSuccessor,
+    PhasedCoordinator,
 }
 
 #[cfg(any(feature = "workflow-role-preview", test))]
@@ -54,13 +55,14 @@ const RECORDED_SUGGESTION: StagedSource = StagedSource {
 };
 
 impl StagedProfile {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Phase,
         Self::BuilderClaim,
         Self::Working,
         Self::WorkingHeldSuccessor,
         Self::SuggestionWorking,
         Self::WorkingGatedSuccessor,
+        Self::PhasedCoordinator,
     ];
 
     pub(super) fn recognize(digest: &str) -> Option<Self> {
@@ -77,6 +79,9 @@ impl StagedProfile {
             }
             Self::SuggestionWorking => SUGGESTION_WORKING_DIGEST,
             Self::WorkingGatedSuccessor => TASK_APPROVAL_SUCCESSOR_DIGEST,
+            Self::PhasedCoordinator => {
+                "ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d"
+            }
             Self::Working => "e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91",
             Self::WorkingHeldSuccessor => {
                 "7ef1b8490f6726a445e257da7fef6a8d12f11d8fb7cea55eb57da4bc824b1805"
@@ -115,6 +120,10 @@ impl StagedProfile {
                 ),
                 "cfbb0fcad82f1d2e20bbf39e8a786b49dac42452492dc31c5c5442071f464490",
             ),
+            Self::PhasedCoordinator => (
+                include_str!("../../workflow/packages/phased-coordinator.ttl"),
+                "8a8f30757b37fac528f8e7a8b4d5a403891a7b9fa22611dce17eb8b3ba4fc449",
+            ),
             Self::WorkingGatedSuccessor => (
                 include_str!(
                     "../../workflow/tests/fixtures/predetermined-tree-lifecycle-approval-enabled-hold-rework-preview.ttl"
@@ -149,6 +158,9 @@ impl StagedProfile {
                 Self::WorkingGatedSuccessor => {
                     option_env!("TIXOLOGY_LIFECYCLE_TASK_APPROVAL_SUCCESSOR") == Some(self.digest())
                 }
+                Self::PhasedCoordinator => {
+                    option_env!("TIXOLOGY_LIFECYCLE_PHASED_COORDINATOR") == Some(self.digest())
+                }
                 _ => true,
             }
     }
@@ -156,7 +168,10 @@ impl StagedProfile {
     pub(super) fn working_approval_gate(self) -> Option<bool> {
         match self {
             Self::Phase | Self::BuilderClaim => None,
-            Self::Working | Self::WorkingHeldSuccessor | Self::SuggestionWorking => Some(false),
+            Self::Working
+            | Self::WorkingHeldSuccessor
+            | Self::SuggestionWorking
+            | Self::PhasedCoordinator => Some(false),
             Self::WorkingGatedSuccessor => Some(true),
         }
     }
@@ -165,7 +180,10 @@ impl StagedProfile {
     pub(super) fn supports_explicit_integration_hold(self) -> bool {
         matches!(
             self,
-            Self::WorkingHeldSuccessor | Self::SuggestionWorking | Self::WorkingGatedSuccessor
+            Self::WorkingHeldSuccessor
+                | Self::SuggestionWorking
+                | Self::WorkingGatedSuccessor
+                | Self::PhasedCoordinator
         )
     }
 
@@ -190,7 +208,8 @@ impl StagedProfile {
             | Self::BuilderClaim
             | Self::Working
             | Self::WorkingHeldSuccessor
-            | Self::WorkingGatedSuccessor => (PHASE_INTAKE, WorkflowAdapter::Phase),
+            | Self::WorkingGatedSuccessor
+            | Self::PhasedCoordinator => (PHASE_INTAKE, WorkflowAdapter::Phase),
         }
     }
 
@@ -204,7 +223,8 @@ impl StagedProfile {
             | Self::BuilderClaim
             | Self::Working
             | Self::WorkingHeldSuccessor
-            | Self::WorkingGatedSuccessor => {
+            | Self::WorkingGatedSuccessor
+            | Self::PhasedCoordinator => {
                 "https://tixology.dev/workflows/reviewed-build#design-scoped"
             }
         }

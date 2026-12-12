@@ -4375,7 +4375,9 @@ tx:history tx:includes tx:w2bManagedActivationAndCatalogUpdatesChange .
 
 tx:w2bManagedActivationAndCatalogUpdatesChange a tx:PullRequest ;
     tx:number 271 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:eef3f80f9e211d3022e05caeb0176a47bacb9c7a ;
+    tx:mergedAt "2026-12-12T00:08:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/271> ;
     rdfs:label "Qualify managed activation and apply consented catalog upgrades" ;
     rdfs:comment "Require an operator-approved qualification report to activate a digest for new pins in an enrolled project. Keep project enrollment durable across host replacement. Apply already approved compatible bundle updates after successful ordinary CLI use, allow exact offline export of local selections, and accept typed adapter arguments in signed transitions. Update both ontology graphs and reconcile the merge of PR 269." ;
@@ -4435,3 +4437,41 @@ tx:applyWorkflowCatalogConsentAfterSuccessfulCliUse a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/src/workflow_catalog/consent.rs>,
         <https://github.com/Epiphytic/tixology/blob/9854ee7341d03735b92caeffcd3e7f55ca4afca4/qa/workflow_cli_pin_upgrade.py> ;
     tx:recordedIn tx:w2bManagedActivationAndCatalogUpdatesChange .
+
+tx:history tx:includes tx:workflowPhasedCoordinatorChange .
+
+tx:workflowPhasedCoordinatorChange a tx:PullRequest ;
+    tx:number 272 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/272> ;
+    rdfs:label "feat(workflow): qualify a phased coordinator package and replay its handoffs" ;
+    rdfs:comment "Register the exact phased-coordinator package for implementation tix under an accepted phase. Preserve the scope of the existing staged profiles and reuse the working role engine for signed enrollment, review, integration and closeout. Freeze the owning phase and coordinator in project storage and enforce the one-slot pilot limit through the current builder stage and effective lease expiry. Reconcile the specification and history graphs in the same change." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowPhasedCoordinatorPreview,
+        tx:workflowStagedProfileDispatch ;
+    tx:evidence commit:0d6a53ff8b8c5bc34fa154ecdde139f9a99cbba4,
+        commit:28a096959552a0aaa4d478bedec2d83b149c2837,
+        commit:5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe,
+        commit:5517e8a13c69ddf1abb1b1e52ffde0af5434e696,
+        <https://github.com/Epiphytic/tixology/pull/46>,
+        <https://github.com/Epiphytic/tixology/pull/47>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/docs/workflow/phased-coordinator.md> ;
+    tx:follows tx:phasedCoordinatorDocumentation,
+        tx:w2bManagedActivationAndCatalogUpdatesChange ;
+    tx:verification "The signed schema 87 fixture used two sibling tix and one nested tix to exercise the one-slot capacity across restart. It replayed 12 byte-identical signed receipts per host, six each for phase-local and shared delivery, and compared semantic transitions across hosts. Native SQLite ran in 45.99 seconds and local workerd in 21.79 seconds. Each fixture directly attempted deletion of the frozen coordinator row, a competing lease with an earlier timestamp, and dispatch by a different actor. The SQLite query plan used indexed phase-slot and task-lease lookups. The locked workflow suites passed 50 default tests and 97 preview tests. The phased selector test followed thirteen signed transitions through terminal closeout and checked stale revisions, duplicate request IDs, incorrect lease generations and dispatch by the phase reviewer. The shipped-package inventory passed, the locked transition inventory passed six checks, and the repository ontology test passed both checks." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/5517e8a13c69ddf1abb1b1e52ffde0af5434e696/crates/workflow/tests/phased_coordinator_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5517e8a13c69ddf1abb1b1e52ffde0af5434e696/crates/workflow/tests/handoff_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/qa/workflow_phased_coordinator.py>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/qa/tests/workflow_transition_coverage.rs> .
+
+tx:bindPhasedCoordinatorAndCapacityAtPin a tx:Decision ;
+    rdfs:label "Bind phased dispatch and builder capacity to the owning phase" ;
+    rdfs:comment "Require the closest owning phase to be accepted when a tix is pinned. Freeze that phase and its accepting signer for dispatch. Use the current builder stage and effective lease expiry to enforce the pilot's one-slot capacity. Reject replacement of the ownership row and check the recorded coordinator and capacity in SQLite as well as the signed handlers. Keep each task's enrollment and review evidence scoped to its own pin and current revision across local and shared placement. Signed dev rdf-publication comments 127 and 128 record the A1 claim and review handoff. Comments 134 and 135 record independent review of fe9f9a81d3b002d40a5e464cb60e75b9da7f4b73. Comments 142, 144 and 145 record the post-merge hold, A1 completion and A2 release, and the stop in dispatch." ;
+    tx:affects tx:workflowPhasedCoordinatorPreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/46>,
+        <https://github.com/Epiphytic/tixology/pull/47>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/docs/workflow/phased-coordinator.md>,
+        <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/migrations/0087_workflow_phased_coordinator.sql> ;
+    tx:recordedIn tx:workflowPhasedCoordinatorChange .

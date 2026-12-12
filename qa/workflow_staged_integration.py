@@ -76,7 +76,7 @@ def prepare(send, *, package=None, intake_setup=None):
     return task, workflow, view, events, legacy
 
 
-def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=DIGEST):
+def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=DIGEST, integrator=INTEGRATOR):
     now = int(time() * 1_000_000)
     with closing(sqlite3.connect(project_db(state))) as db:
         db.execute("PRAGMA foreign_keys = ON")
@@ -87,7 +87,7 @@ def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=
                         (task_id, role, generation, digest, work_revision, holder, grant_id,
                          event_id, recorded_at, expires_at)
                     VALUES (?, ?, 1, ?, ?, ?, ?, 'fixture-unapproved-integrator', ?, ?)
-                    """, (task, BUILD + "integrator", digest, revision, INTEGRATOR, grant, now, now + 30_000_000))
+                    """, (task, BUILD + "integrator", digest, revision, integrator, grant, now, now + 30_000_000))
         except sqlite3.IntegrityError as error:
             assert expected_error in str(error), error
         else:
@@ -96,19 +96,20 @@ def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=
                           (task, BUILD + "integrator")).fetchone() == (0,)
 
 
-def approve_and_claim(send, case, state, *, lease_seconds=300):
+def approve_and_claim(send, case, state, *, lease_seconds=300, integrator_recipient=INTEGRATOR,
+                      integrator_actor=8):
     task, workflow, view, events, _ = case
     attempt = workflow + "/attempts/1"
     maintainer = designate(send, task, "maintainer", MAINTAINER)
-    integrator = designate(send, task, "integrator", INTEGRATOR)
+    integrator = designate(send, task, "integrator", integrator_recipient)
     revision = view["work_revision"]
     workflow_digest = view["workflow"]["digest"]
     reject_orphan_lease(state, task, revision, integrator, "working integration lease requires",
-                        digest=workflow_digest)
+                        digest=workflow_digest, integrator=integrator_recipient)
     send("POST", PROJECT + "/phases/authority", {"grant": integrator}, status=409)
     reviewer = designate(send, task, "integrator", TECHNICAL, "technical-as-integrator")
     shared_actor = designate(send, task, "integrator", MAINTAINER, "maintainer-as-integrator")
-    assert "route" not in step(send, workflow, "claim-integration", 8)
+    assert "route" not in step(send, workflow, "claim-integration", integrator_actor)
     patch = artifact(1)
     common = {"workflow_digest": workflow_digest, "expected_revision": revision}
     evidence = {name + "_event_id": events[BUILD + transition + "-transition"] for name, transition in (
@@ -120,7 +121,7 @@ def approve_and_claim(send, case, state, *, lease_seconds=300):
     approval = {**common, **evidence, "grant_id": maintainer, "idempotency_key": "allow-exact-pr",
                 "integration_target": TARGET, "pull_request": pull}
     approval_route = attempt + "/integration-authorizations"
-    send("POST", approval_route, approval, actor=8, status=403)
+    send("POST", approval_route, approval, actor=integrator_actor, status=403)
     send("POST", approval_route, {**approval, "technical_event_id": evidence["ontology_event_id"]},
          actor=7, status=409)
     send("POST", approval_route, {**approval, "pull_request": {**pull, "target_ref": "refs/heads/other"}},
@@ -135,33 +136,33 @@ def approve_and_claim(send, case, state, *, lease_seconds=300):
     assert approved["integration_target"] == TARGET and approved["pull_request"] == pull
     assert send("POST", approval_route, approval, actor=7, raw=True) == approval_raw
     context = attempt + "/integration-context/integrator/" + integrator
-    assert send("GET", context, actor=8)["authorization"] == approved
+    assert send("GET", context, actor=integrator_actor)["authorization"] == approved
     send("GET", context, actor=7, status=403)
     send("POST", approval_route, {**approval, "idempotency_key": "duplicate-approval"}, actor=7, status=409)
-    reject_orphan_lease(state, task, revision, integrator, "FOREIGN KEY constraint failed", digest=workflow_digest)
+    reject_orphan_lease(state, task, revision, integrator, "FOREIGN KEY constraint failed", digest=workflow_digest, integrator=integrator_recipient)
 
     sequence = view["receipts"][-1]["sequence"] + 1
     witness = {**common, "authorization_event_id": approved["event_id"], "approval_digest": digest}
     claim = {**witness, "grant_id": integrator, "expected_generation": 0, "expected_sequence": sequence,
              "lease_seconds": lease_seconds, "idempotency_key": "observe-merge"}
     lease_route = attempt + "/integration-leases"
-    hint = step(send, workflow, "claim-integration", 8)
+    hint = step(send, workflow, "claim-integration", integrator_actor)
     assert hint["route"] == lease_route.removeprefix(PROJECT)
     assert hint["approval_digest"] == digest and hint["expected_sequence"] == sequence
     assert all(hint[field] == value for field, value in evidence.items()), hint
     assert "route" not in step(send, workflow, "claim-integration", 5)
     send("POST", lease_route, {**claim, "grant_id": reviewer}, actor=5, status=403)
     send("POST", lease_route, {**claim, "grant_id": shared_actor}, actor=7, status=403)
-    send("POST", lease_route, {**claim, "approval_digest": "0" * 64}, actor=8, status=409)
-    send("POST", lease_route, {**claim, "lease_seconds": 301}, actor=8, status=400)
-    send("POST", lease_route, {**claim, "expected_sequence": sequence + 1}, actor=8, status=409)
-    claim_raw = send("POST", lease_route, claim, actor=8, raw=True)
+    send("POST", lease_route, {**claim, "approval_digest": "0" * 64}, actor=integrator_actor, status=409)
+    send("POST", lease_route, {**claim, "lease_seconds": 301}, actor=integrator_actor, status=400)
+    send("POST", lease_route, {**claim, "expected_sequence": sequence + 1}, actor=integrator_actor, status=409)
+    claim_raw = send("POST", lease_route, claim, actor=integrator_actor, raw=True)
     lease = json.loads(claim_raw)
     assert (lease["generation"], lease["sequence"], lease["state"]) == (1, sequence, BUILD + "integrating")
-    send("POST", lease_route, {**claim, "idempotency_key": "competing-claim"}, actor=8, status=409)
+    send("POST", lease_route, {**claim, "idempotency_key": "competing-claim"}, actor=integrator_actor, status=409)
 
     return {
-        "approval": (approval_route, approval, 7, approval_raw), "claim": (lease_route, claim, 8, claim_raw),
+        "approval": (approval_route, approval, 7, approval_raw), "claim": (lease_route, claim, integrator_actor, claim_raw),
         "merge_route": attempt + "/integrations", "integrator": integrator, "maintainer": maintainer,
         "merge": {**witness, "grant_id": integrator, "expected_sequence": sequence + 1,
                   "lease_event_id": lease["event_id"], "lease_generation": lease["generation"],

@@ -554,3 +554,28 @@ fn staged_working_profile_intakes_match_live_host_schema() {
             .unwrap();
     assert_staged_working_sql_intakes(&db);
 }
+
+#[test]
+fn phased_coordinator_requires_its_own_exact_build_qualification() {
+    let source = include_str!("../../workflow/packages/phased-coordinator.ttl");
+    let package = tixology_workflow::ArchivedPackage::parse_turtle(source).unwrap();
+    let digest = hex_digest(&package.digest);
+    let profile = StagedProfile::recognize(&digest).expect("registered phased coordinator digest");
+    assert!(exact_staged_source(&digest, source));
+    assert!(!exact_staged_source(
+        &digest,
+        &format!("# alternate source\n{source}"),
+    ));
+    assert_eq!(
+        profile.qualified_on_build(),
+        cfg!(feature = "workflow-role-preview")
+            && option_env!("TIXOLOGY_LIFECYCLE_WORKING_ROLES") == Some("1")
+            && option_env!("TIXOLOGY_LIFECYCLE_PHASED_COORDINATOR") == Some(digest.as_str()),
+    );
+    assert_eq!(profile.working_approval_gate(), Some(false));
+    assert!(profile.supports_explicit_integration_hold());
+    assert!(matches!(
+        profile.step(PHASE_INTAKE),
+        Some((WorkflowAdapter::Phase, 1))
+    ));
+}
