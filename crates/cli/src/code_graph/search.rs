@@ -1,7 +1,9 @@
-//! Exact graph lookup. Cache hits rely on trusted filesystem identity and change times.
+//! Exact and ranked lookup. Cache hits rely on trusted filesystem identity and change times.
 
 use super::*;
+mod rank;
 use oxrdf::{NamedOrBlankNode, Term};
+pub use rank::Options;
 use serde::{Deserialize, Serialize};
 
 const CACHE: &str = "tix-code-search-v2.cache";
@@ -29,6 +31,8 @@ pub struct Query {
 #[derive(Serialize)]
 pub struct Coverage {
     pub complete: bool,
+    pub skipped_malformed: usize,
+    pub typo_budget_exhausted: bool,
     pub issues: usize,
     pub unverified: [&'static str; 4],
     pub dangling_links: usize,
@@ -40,6 +44,10 @@ pub struct Coverage {
 #[derive(Serialize)]
 pub struct Hit {
     pub label: String,
+    pub name: String,
+    pub language: &'static str,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
     pub iri: String,
     pub kind: String,
     pub path: String,
@@ -67,34 +75,53 @@ fn stale(reason: impl Into<String>) -> Failure {
     Failure(Status::Stale, reason.into())
 }
 
-pub(super) fn execute(label: &str) -> Result<()> {
-    let result = query(Path::new("."), label);
-    println!(
-        "{}",
-        serde_json::to_string(&result).map_err(|e| e.to_string())?
-    );
+pub(super) fn execute(options: &Options) -> Result<()> {
+    let result = request(Path::new("."), &options.query, Some(options), source_bytes);
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string(&result).map_err(|e| e.to_string())?
+        );
+    } else {
+        for h in result.results {
+            let pos = |n: Option<usize>| n.map_or_else(|| "?".into(), |n| n.to_string());
+            println!(
+                "{}:{}:{} [{}] {}",
+                h.path,
+                pos(h.line),
+                pos(h.column),
+                h.language,
+                h.name
+            );
+            if let Some(text) = h.excerpt {
+                println!("{text}");
+            }
+        }
+    }
     result.reason.map_or(Ok(()), Err)
 }
 
-/// Search the current graph without refreshing it.
 pub fn query(checkout: &Path, label: &str) -> Query {
-    query_with(checkout, label, |root, path| {
-        read_stable(root, path, |file| {
-            use io::Read;
-            let mut bytes = Vec::new();
-            let mut source = file;
-            source.read_to_end(&mut bytes)?;
-            Ok(bytes)
-        })
+    request(checkout, label, None, source_bytes)
+}
+
+fn source_bytes(root: &Path, path: &str) -> Result<Vec<u8>> {
+    read_stable(root, path, |file| {
+        use io::Read;
+        let mut bytes = Vec::new();
+        let mut source = file;
+        source.read_to_end(&mut bytes)?;
+        Ok(bytes)
     })
 }
 
-pub(super) fn query_with(
+pub(super) fn request(
     checkout: &Path,
     label: &str,
+    options: Option<&Options>,
     mut source: impl FnMut(&Path, &str) -> Result<Vec<u8>>,
 ) -> Query {
-    let (status, results, coverage, reason) = match search(checkout, label, &mut source) {
+    let (status, results, coverage, reason) = match search(checkout, label, options, &mut source) {
         Ok((results, coverage)) => (Status::Current, results, Some(coverage), None),
         Err(Failure(status, reason)) => (status, Vec::new(), None, Some(reason)),
     };
@@ -194,16 +221,63 @@ fn one<T: Copy + Ord>(values: &BTreeSet<T>) -> Option<T> {
     (values.len() == 1).then(|| *values.first().unwrap())
 }
 
-fn matches(label: &str, shards: &BTreeMap<String, Shard>) -> Result<Vec<Hit>> {
-    let facts = || shards.values().flat_map(|shard| &shard.facts);
-    let mut entities: BTreeMap<_, Entity<'_>> = facts()
-        .filter_map(|(id, fact)| match fact {
-            Fact::Label(v) if v == label && id.starts_with("symbol/") => {
-                Some((id, Entity::default()))
-            }
-            _ => None,
-        })
+fn matches(
+    label: &str,
+    shards: &BTreeMap<String, Shard>,
+    options: Option<&Options>,
+    skipped: &mut usize,
+    budget: &mut usize,
+) -> Result<Vec<Hit>> {
+    use std::collections::HashMap;
+    let keys: Vec<_> = options
+        .into_iter()
+        .flat_map(|_| rank::words(label))
+        .map(str::to_lowercase)
         .collect();
+    let facts = || shards.values().flat_map(|shard| &shard.facts);
+    let mut scores = if options.is_some() {
+        metadata::signals(shards, &keys)
+    } else {
+        HashMap::new()
+    };
+    let mut labels = HashMap::new();
+    let mut aliases = HashMap::new();
+    for (id, fact) in facts() {
+        match fact {
+            Fact::Label(v) if (v == label || options.is_some()) && id.starts_with("symbol/") => {
+                labels.insert(id, v.as_str());
+                *aliases.entry(v.as_str()).or_insert(0usize) += 1;
+                if options.is_some() {
+                    let value = rank::score(&keys, v, 7, budget);
+                    if value != rank::Score::default() {
+                        scores.entry(id).or_default().add(value);
+                    }
+                }
+            }
+            Fact::Path(path) if options.is_some() => {
+                scores.insert(id, rank::score(&keys, path, 3, budget));
+            }
+            _ => {}
+        }
+    }
+    let mut entities = HashMap::new();
+    for (id, fact) in facts() {
+        if let Fact::Owner(owner) = fact
+            && let Some(v) = scores.get(owner.as_str()).copied()
+            && v != rank::Score::default()
+        {
+            scores.entry(id).or_default().add(v);
+        }
+    }
+    for (&id, &v) in &labels {
+        if v == label
+            || scores
+                .get(id.as_str())
+                .is_some_and(|s| s.value(keys.len()) > 0)
+        {
+            entities.insert(id, Entity::default());
+        }
+    }
     let mut paths = BTreeMap::<_, BTreeSet<_>>::new();
     for (id, fact) in facts() {
         if let Fact::Path(path) = fact {
@@ -227,22 +301,66 @@ fn matches(label: &str, shards: &BTreeMap<String, Shard>) -> Result<Vec<Hit>> {
             }
         }
     }
-    let mut hits = Vec::new();
-    let alias = entities.len() > 1;
+    let mut best = BTreeMap::new();
     for (id, mut entity) in entities {
-        if !entity.kind.remove("Symbol") {
-            return Err(format!("missing symbol type for {id}"));
-        }
-        let kind =
-            one(&entity.kind).ok_or_else(|| format!("missing or ambiguous symbol kind {id}"))?;
+        let name = labels[id];
         let path = one(&entity.owner)
             .and_then(|owner| paths.get(owner))
-            .and_then(one)
-            .ok_or_else(|| format!("missing or ambiguous source for {id}"))?;
+            .and_then(one);
+        let symbol = entity.kind.remove("Symbol");
+        let typed = one(&entity.kind).and_then(|k| {
+            Some((
+                k,
+                match k {
+                    "Heading" => "markdown",
+                    "RustSymbol" | "RustModule" => "rust",
+                    "PythonFunction" | "PythonClass" | "PythonMethod" => "python",
+                    _ => return None,
+                },
+            ))
+        });
+        let Some(((kind, language), path)) = typed.zip(path).filter(|_| symbol) else {
+            if name == label {
+                return Err(format!("invalid symbol {id}"));
+            }
+            *skipped += 1;
+            continue;
+        };
+        if options.is_some_and(|o| {
+            o.lang.as_deref().is_some_and(|l| l != language)
+                || o.path.as_ref().is_some_and(|p| !path.starts_with(p))
+        }) {
+            continue;
+        }
         let start_byte = one(&entity.start);
         let end_byte = one(&entity.end);
+        if name != label && start_byte.zip(end_byte).is_none_or(|(a, b)| a > b) {
+            *skipped += 1;
+            continue;
+        }
+        let score = if name == label {
+            1000
+        } else {
+            scores[id.as_str()].value(keys.len())
+        };
+        best.insert(
+            (std::cmp::Reverse(score), path, start_byte, id),
+            (kind, language, end_byte),
+        );
+        if options.is_some_and(|o| best.len() > o.limit as usize) {
+            best.pop_last();
+        }
+    }
+    let mut hits = Vec::new();
+    for ((_, path, start_byte, id), (kind, language, end_byte)) in best {
+        let label = labels[id];
+        let alias = aliases[label] > 1;
         hits.push(Hit {
             label: label.into(),
+            name: label.into(),
+            language,
+            line: None,
+            column: None,
             iri: format!("{NS}{id}"),
             kind: kind.into(),
             path: path.into(),
@@ -258,7 +376,7 @@ fn matches(label: &str, shards: &BTreeMap<String, Shard>) -> Result<Vec<Hit>> {
             metadata_truncated: false,
         });
     }
-    hits.sort_by(|a, b| (&a.path, a.start_byte, &a.iri).cmp(&(&b.path, b.start_byte, &b.iri)));
+
     Ok(hits)
 }
 
@@ -385,6 +503,7 @@ fn index(root: &Path) -> std::result::Result<BTreeSet<String>, Failure> {
 fn search(
     checkout: &Path,
     label: &str,
+    options: Option<&Options>,
     read: &mut impl FnMut(&Path, &str) -> Result<Vec<u8>>,
 ) -> std::result::Result<(Vec<Hit>, Coverage), Failure> {
     let overrides = [
@@ -429,7 +548,14 @@ fn search(
             reparsed_modules += 1;
         }
     }
-    let mut hits = matches(label, &cache.shards)?;
+    let mut skipped = 0;
+    let mut budget = 500_000;
+    let mut hits = matches(label, &cache.shards, options, &mut skipped, &mut budget)?;
+    hits.retain(|h| {
+        let skip = h.label != label && !paths.contains(&h.path);
+        skipped += usize::from(skip);
+        !skip
+    });
     let requested: BTreeSet<_> = hits.iter().map(|hit| hit.path.clone()).collect();
     if !requested.is_subset(&paths) {
         return Err("symbol source is not in the code manifest"
@@ -461,7 +587,13 @@ fn search(
         if let (Some(start), Some(end)) = (hit.start_byte, hit.end_byte) {
             let text = std::str::from_utf8(&captured[&hit.path])
                 .ok()
-                .and_then(|text| text.get(start..end));
+                .and_then(|text| {
+                    let excerpt = text.get(start..end)?;
+                    let (line, column) = rank::position(&text[..start]);
+                    hit.line = Some(line);
+                    hit.column = Some(column);
+                    Some(excerpt)
+                });
             hit.excerpt =
                 text.map(|text| text[..text.floor_char_boundary(text.len().min(2048))].into());
             hit.reason = hit
@@ -470,6 +602,11 @@ fn search(
                 .then_some("byte range is outside the UTF-8 source");
         }
     }
+    hits.retain(|h| {
+        let skip = h.label != label && h.excerpt.is_none();
+        skipped += usize::from(skip);
+        !skip
+    });
     let (dangling_links, metadata_truncated) = metadata::enrich(&cache.shards, &mut hits);
     if index(&root)? != paths {
         return Err(stale("source index changed during search"));
@@ -500,7 +637,14 @@ fn search(
     Ok((
         hits,
         Coverage {
-            complete: !incomplete && issues == 0 && dangling_links == 0 && !metadata_truncated,
+            skipped_malformed: skipped,
+            typo_budget_exhausted: budget == 0,
+            complete: skipped == 0
+                && budget > 0
+                && !incomplete
+                && issues == 0
+                && dangling_links == 0
+                && !metadata_truncated,
             issues,
             dangling_links,
             metadata_truncated,
