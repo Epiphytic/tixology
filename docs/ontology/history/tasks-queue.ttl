@@ -405,3 +405,41 @@ tx:workflowHandoffPlan a tx:PullRequest ;
     tx:number 31 ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/31> .
+
+tx:history tx:includes tx:boundedPhaseSchedulingChange .
+
+tx:boundedPhaseSchedulingChange a tx:PullRequest ;
+    tx:number 276 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/276> ;
+    rdfs:label "feat(workflow): enforce bounded phase and stage scheduling" ;
+    rdfs:comment "Add server-side phase and stage lease limits, signed policies, scoped readiness, idle counts and expiry retry fencing. Keep manual claims subject to capacity and retain the priority ordering of ordinary eligible tasks. Reconcile PR 282 against its merge on main." ;
+    tx:affects tx:agentWorkflows,
+        tx:boundedPhaseScheduling,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies ;
+    tx:evidence commit:06ad4e89d59a1d0f9c6ec8c4494fc1f831277089,
+        commit:bd8fd8a53b1bac7795467f69d0f487da738bdd7e,
+        <https://github.com/Epiphytic/tixology/pull/276/files>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/docs/workflow/phase-schedule.md> ;
+    tx:follows tx:workflowHandoffPlan,
+        tx:workflowLargeArtifactAttachmentsChange ;
+    tx:verification "The signed fixture runs four scenarios on each local host across three staged profiles. The phased coordinator and reviewed merge recovery pins exercise two one-slot sibling phases under a two-slot parent. They check occupancy, idle listeners, expiry alerts, stale retry refusal, restart replay, and ordinary claim-next skipping a capacity-blocked queue head. The phased coordinator and ordinary staged working pins exercise one slot shared by ordinary build, both review roles and integration, a race for the last slot and merge receipt replay.",
+        "The fake-clock ranking test covers continued build arrivals while review and integration wait and checks oldest-first ordering after the aging threshold. The storage test covers the exact lease expiry boundary and enclosing versus sibling occupancy. The final schema 92 signed run took 82.50 seconds on native SQLite and 49.75 seconds on local workerd, including startup, expiry and restart. Fourteen working-ledger tests passed, including the shared schema 25 rewind and replay." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/tests/workflow_schedule_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/workflow_schedule.py> ;
+    tx:workItem "workflow-handoffs-3" .
+
+tx:reserveEveryEnclosingPhaseSlot a tx:Decision ;
+    rdfs:label "Check every enclosing phase and stage in the claim transaction" ;
+    rdfs:comment "Use effective ordinary and staged leases for occupancy, with signed stage eligibility projected from workflow status. Filter out capacity-blocked candidates before ranking. Prefer downstream stages among younger work and switch aged candidates to oldest first. Keep idle listeners separate and enforce the strictest applicable expiry retry bound before issuing a new staged lease." ;
+    tx:affects tx:boundedPhaseScheduling,
+        tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/migrations/0092_workflow_phase_schedule.sql>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/workflow_schedule.py> ;
+    tx:recordedIn tx:boundedPhaseSchedulingChange ;
+    tx:supersedes tx:proposeBoundedPhaseScheduling .
