@@ -444,6 +444,20 @@ tx:repositoryCodeGraphValidationChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeCapabilityLinksChange ;
     tx:workItem "repository-code-ontology-graph-validation" .
 
+tx:history tx:includes tx:repositoryCodeStagedCheckChange .
+
+tx:repositoryCodeStagedCheckChange a tx:PullRequest ;
+    tx:number 303 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/303> ;
+    rdfs:label "feat(cli): check code ontology against the staged Git index" ;
+    rdfs:comment "Refresh five CLI profile coverage pins. Reconcile PR 302." ;
+    tx:affects tx:repositoryCodeStagedCheck, tx:repositoryCodeGraphReproducibility, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/303/files> ;
+    tx:follows tx:repositoryCodeGraphReproducibilityChange ;
+    tx:verification "Fixtures check staged bytes, alternate indexes and hook composition." ;
+    tx:workItem "repository-code-ontology-staged-check" .
+
 tx:history tx:includes tx:repositoryCodeGraphReproducibilityChange .
 
 tx:repositoryCodeGraphReproducibilityChange a tx:PullRequest ;
@@ -458,17 +472,3 @@ tx:repositoryCodeGraphReproducibilityChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/302/files> ;
     tx:follows tx:repositoryCodeGraphValidationChange ;
     tx:workItem "repository-code-ontology-reproducibility" .
-
-tx:history tx:includes tx:repositoryCodeStagedCheckChange .
-
-tx:repositoryCodeStagedCheckChange a tx:PullRequest ;
-    tx:number 303 ;
-    tx:state "open" ;
-    tx:url <https://github.com/Epiphytic/tixology/pull/303> ;
-    rdfs:label "feat(cli): check code ontology against the staged Git index" ;
-    rdfs:comment "Check code artifacts and source from the effective Git index. Reconcile the merge of PR 302." ;
-    tx:affects tx:repositoryCodeStagedCheck, tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/303/files> ;
-    tx:follows tx:repositoryCodeGraphReproducibilityChange ;
-    tx:verification "Fixtures check staged drift, alternate indexes, unsafe inputs, checkout preservation and the opt-in hook." ;
-    tx:workItem "repository-code-ontology-staged-check" .
