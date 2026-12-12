@@ -82,3 +82,35 @@ digits, dots, underscores or hyphens. The registry does not activate rules.
 
 Migration 94 preserves existing imports. Hosts supporting only migration
 93 refuse the upgraded database. Use an updated host after migration.
+
+## Evaluate one subject
+
+Call `Schema::check_subject(subject, terms)` with all outgoing assertions
+for one subject in **one source revision**. Keep blank node identifiers
+local to that revision. Pass a slice of `(String, String)` pairs. Use the
+stored `rdf_assertions` format.
+
+- Give the subject as an IRI in angle brackets or a blank node identifier.
+- Give each predicate as a raw IRI, for example `urn:research:evidence`.
+- Give each object as an indexed RDF term, for example `<urn:file>`,
+  `_:b`, `"text"` or `"text"@en`. The subject and objects must round-trip
+  through the oxrdf term parser and formatter. Invalid rows return 400.
+
+Only explicit `rdf:type` assertions with an IRI object select target classes.
+No matching class yields an empty result. For each selected class, apply
+all its rules to distinct values on each path. Allow extra predicates.
+Datatype compares the literal's datatype IRI. Enumeration compares the
+full RDF term, including its language or datatype.
+
+The call returns findings in class IRI order, then in the rule order used
+by the digest. Each finding identifies the subject, class and path.
+A `min` or `max` failure has no term. For each value in indexed term order,
+report each failed constraint with that term, in `datatype`, `kind`, `enum`
+order. Separate rules can report the same failure.
+
+Each call accepts up to 1024 pairs and 262144 UTF-8 bytes before removing
+duplicates. Count the subject once and every predicate and object.
+Allow 8192 evaluation units. Charge one per applicable rule and one per
+distinct value it checks. Allow 64 findings and 262144 bytes across their
+text fields before JSON encoding. Exceeding a limit returns 413 without
+partial findings. The evaluator has no storage or activation side effects.

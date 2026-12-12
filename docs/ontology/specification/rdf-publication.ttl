@@ -475,3 +475,10 @@ tx:rdfSchemaRegistryV1 a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:rdfSchemaEvaluatorV1 a tx:Capability ;
+    rdfs:label "Evaluate RDF schema rules for one subject" ;
+    rdfs:comment "Use one source revision. Apply all rules for explicit rdf:type classes. Count distinct values and check datatype, node kind and enumeration. Allow extra predicates. Return ordered findings, 400 for malformed rows or 413 without partial findings if input, output or work exceeds its limit." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes/eval.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes/eval.rs> .

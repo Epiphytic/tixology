@@ -1542,10 +1542,23 @@ tx:rdfSchemaShapesV1Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfSchemaRegistryV1Change .
 tx:rdfSchemaRegistryV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): publish immutable scoped schema versions" ;
-    tx:number 314 ; tx:state "open" ;
+    tx:number 314 ; tx:state "merged" ;
+    tx:mergeCommit commit:4d8dbb2165ddac71813804a32626d7507231d880 ;
+    tx:mergedAt "2026-12-12T15:25:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/314> ;
     tx:affects tx:rdfSchemaRegistryV1, tx:repositoryOntologies ;
     tx:verification "Signed registry, schema 94 upgrade, older-host refusal and mirror regressions passed on SQLite and local workerd." ;
     rdfs:comment "Refresh two root and three domain coverage pins." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/314/files> ;
     tx:workItem "schema-v1-registry" .
+
+tx:history tx:includes tx:rdfSchemaEvaluatorV1Change .
+tx:rdfSchemaEvaluatorV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): evaluate bounded RDF subject constraints" ;
+    tx:number 315 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/315> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/315/files> ;
+    tx:verification "Six evaluator tests passed, covering multiple targets, RDF identity, malformed rows and bounded work." ;
+    tx:affects tx:rdfSchemaEvaluatorV1, tx:repositoryOntologies ;
+    rdfs:comment "Refresh the three measured domain coverage pins." ;
+    tx:workItem "schema-v1-evaluator" .

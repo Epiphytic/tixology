@@ -1,4 +1,6 @@
 //! Compile the bounded schema profile in docs/schema-shapes.md.
+mod eval;
+pub use eval::Finding;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use oxrdf::{NamedOrBlankNode, Term};
