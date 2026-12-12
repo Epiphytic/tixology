@@ -4609,7 +4609,9 @@ tx:history tx:includes tx:workflowReviewedMergeRecoveryChange .
 
 tx:workflowReviewedMergeRecoveryChange a tx:PullRequest ;
     tx:number 278 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e71a6ced6b4f831f46a61ab2df6123984efdb606 ;
+    tx:mergedAt "2026-12-12T01:06:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/278> ;
     rdfs:label "feat(workflow): verify replayed Git merges and preserve investigation receipts" ;
     rdfs:comment "Add a qualified staged profile for signed replayed merge proofs, bounded integration investigations and independent closeout. Reconcile PR 277 against its merge on main." ;
