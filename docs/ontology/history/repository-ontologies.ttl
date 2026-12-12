@@ -480,8 +480,20 @@ tx:history tx:includes tx:repositoryCodeGraphPrCheckChange .
 tx:repositoryCodeGraphPrCheckChange a tx:PullRequest ;
     rdfs:label "test(qa): gate local PR code ontology reproducibility" ;
     tx:number 304 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d7a29b7af6b43bec4fd669eabc084a2869642e14 ;
+    tx:mergedAt "2026-12-12T12:01:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/304> ;
     tx:affects tx:repositoryCodeGraphPrCheck, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/304/files> ;
     tx:workItem "repository-code-ontology-pr-check" .
+
+tx:history tx:includes tx:repositoryCodeWorktreeInvalidationChange .
+tx:repositoryCodeWorktreeInvalidationChange a tx:PullRequest ;
+    rdfs:label "feat(plugin): invalidate the local code index on worktree changes" ;
+    tx:number 305 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/305> ;
+    tx:affects tx:repositoryCodeWorktreeInvalidation, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/305/files> ;
+    tx:workItem "repository-code-ontology-worktree-invalidation" .
