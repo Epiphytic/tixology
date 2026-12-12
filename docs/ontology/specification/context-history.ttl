@@ -163,13 +163,16 @@ tx:claimContext a tx:Capability ;
         tx:proposeExternalRecordReferences ;
     rdfs:comment "When assembling claim context or bound intake, the CLI appends external_references and schema arrays in page order, even if they first appear on a later page. Groups absent throughout remain absent. Each traversal allows 4096 pages including the first. Null or non-array groups, repeated cursors and requests for more pages beyond the limit fail without printing partial context." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
-        <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
+    rdfs:comment "Active claim context adds external_references after the regular groups when readable links exist. Use the holder’s acknowledged tix revision and the first claim snapshots for specifications, rules and recorded decisions. Recheck current read access on each page. Include origin_id and origin_revision. Never fetch targets.",
+        "Sort by origin ID, relation, target and reference ID. The ID combines a SHA-256 digest of the origin and link fields excluding the label with a duplicate occurrence suffix in document order. Set external_references_truncated when more than 256 links or 256 KiB of serialized entries would be needed." ;
     tx:partOf tx:context ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/claim_references.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
 
 tx:cliApprovalRecovery a tx:Capability ;

@@ -1035,9 +1035,23 @@ tx:history tx:includes tx:claimContextPagesChange .
 tx:claimContextPagesChange a tx:PullRequest ;
     rdfs:label "fix(cli): retain reference and schema groups across claim pages" ;
     rdfs:comment "Preserve optional arrays that first appear on continuation pages. Limit each CLI traversal even when every cursor is new. The server response format stays unchanged." ;
-    tx:number 332 ; tx:state "open" ;
+    tx:number 332 ; tx:state "merged" ;
+    tx:mergeCommit commit:06b5ec72338a45b7010c032ee9a0af2dfcfecb5b ;
+    tx:mergedAt "2026-12-12T20:07:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/332> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/332/files> ;
     tx:verification "Six CLI tests passed. Signed requests to a local fixture covered claim-next, bound resume, changed identity fields and a null group. Unit tests covered intake, legacy omissions, malformed groups, repeated cursors and the page limit." ;
     tx:affects tx:claimContext, tx:claimResume, tx:repositoryOntologies ;
     tx:workItem "q18-pages" .
+
+tx:history tx:includes tx:claimContextReferencesChange .
+tx:claimContextReferencesChange a tx:PullRequest ;
+    rdfs:label "feat(context): pin readable external references across ticket revisions" ;
+    rdfs:comment "Derive references from existing revisions and snapshots so a tix edit can change its own links while preserving the original project and decision links. Keep live intake unchanged. Filter before applying limits so unreadable origins do not consume the reference budget." ;
+    tx:number 333 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/333> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/333/files> ;
+    tx:verification "Signed claim_references.py runs with the CLI checked acknowledgment, revocation, hidden siblings, distinct IDs for duplicates, label edits, byte truncation and zero target requests. For 28 references on two pages, SQLite took 76 ms and local workerd 22 ms. Continuation at the 256-reference cap across 13 pages took 596 ms and 161 ms respectively." ;
+    tx:follows tx:claimContextPagesChange ;
+    tx:affects tx:claimContext, tx:externalRecordReferences, tx:repositoryOntologies ;
+    tx:workItem "q18-refs" .
