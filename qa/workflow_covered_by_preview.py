@@ -101,8 +101,8 @@ def advance_persisted_revision(state, task):
 
 
 @contextmanager
-def completion_watch(origin, signer):
-    route = PROJECT + "/watch?branch=" + BRANCH + "&status=completed"
+def completion_watch(origin, signer, *, project=PROJECT, branch=BRANCH):
+    route = project + "/watch?branch=" + branch + "&status=completed"
     destination = urlsplit(origin)
     authorization = authorize(signer, origin, "GET", route, None)
     key = b64encode(os.urandom(16)).decode("ascii")

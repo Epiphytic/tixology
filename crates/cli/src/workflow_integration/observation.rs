@@ -36,6 +36,15 @@ pub(crate) struct Scope {
     authorization_event: String,
 }
 
+#[derive(Args)]
+pub(crate) struct Inspect {
+    #[command(flatten)]
+    scope: Scope,
+    /// Verify the observed merge using exact commit objects in this local repository
+    #[arg(long)]
+    repo: Option<std::path::PathBuf>,
+}
+
 impl Scope {
     fn route(&self) -> Output<String> {
         validate_id(&self.task).map_err(input_error)?;
@@ -50,8 +59,9 @@ impl Scope {
         &self,
         route: &str,
         kind: &str,
+        with_tip: bool,
         query: &impl Fn(Request) -> Output<Value>,
-    ) -> Output<(Context, PullObservation)> {
+    ) -> Output<(Context, PullObservation, Option<String>)> {
         let context = Context::read(route, kind, &self.grant, query)?;
         if !supports_observation(&context.workflow_digest) {
             return Err(failure(
@@ -64,7 +74,9 @@ impl Scope {
             .authorization(&self.authorization_event, &self.pr)
             .map_err(failure)?;
         let github = GitHub::from_environment().map_err(input_error)?;
-        let (pull, _) = github.observe(target, &self.pr, false).map_err(failure)?;
+        let (pull, tip) = github
+            .observe(target, &self.pr, with_tip)
+            .map_err(failure)?;
         let observation = pull
             .inspect(
                 target,
@@ -72,19 +84,23 @@ impl Scope {
                 authorization.recorded_at,
             )
             .map_err(failure)?;
-        Ok((context, observation))
+        Ok((context, observation, tip))
     }
+}
 
+impl Inspect {
     pub(super) fn inspect(self, query: impl Fn(Request) -> Output<Value>) -> Output<Value> {
-        let route = self.route()?;
-        let (context, observation) = self.observe(&route, "integrator", &query)?;
+        let scope = self.scope;
+        let route = scope.route()?;
+        let (context, observation, tip) =
+            scope.observe(&route, "integrator", self.repo.is_some(), &query)?;
         let mut report = json!({
-            "task": self.task,
-            "attempt": self.attempt,
+            "task": scope.task,
+            "attempt": scope.attempt,
             "workflow_digest": context.workflow_digest,
             "work_revision": context.work_revision,
-            "authorization_event_id": self.authorization_event,
-            "pull_request_number": self.pr,
+            "authorization_event_id": scope.authorization_event,
+            "pull_request_number": scope.pr,
             "expected_head": context.head,
         });
         match observation {
@@ -100,6 +116,38 @@ impl Scope {
                 report["status"] = json!("merged_record_required");
                 report["observed_head"] = json!(context.head);
                 report["merge_commit"] = json!(pull.merge_commit);
+                if let Some(repo) = self.repo {
+                    let tip = tip.ok_or_else(|| failure("missing observed GitHub target tip"))?;
+                    match super::git::LocalGit::open(&repo).and_then(|git| {
+                        git.verify_reconciliation(
+                            &context.base,
+                            &context.head,
+                            &pull.merge_commit,
+                            &tip,
+                        )
+                    }) {
+                        Ok(proof) => {
+                            report["verification"] = json!({
+                                "repository_id": context.integration_target.repository_id,
+                                "target_ref": context.integration_target.target_ref,
+                                "reviewed_base": context.base,
+                                "reviewed_head": context.head,
+                                "first_parent": proof.first_parent,
+                                "second_parent": proof.second_parent,
+                                "merged_tree": proof.merge_tree,
+                                "reviewed_head_tree": proof.reviewed_head_tree,
+                                "target_tip": tip,
+                            });
+                            if proof.second_parent.is_some() {
+                                report["status"] = json!("investigate_incompatible_merge_method");
+                            }
+                        }
+                        Err(error) => {
+                            report["status"] = json!("investigate_unverified_merge");
+                            report["verification_error"] = json!(error.to_string());
+                        }
+                    }
+                }
             }
         }
         Ok(report)
@@ -170,7 +218,7 @@ impl Invalidation {
             return Ok(receipt);
         }
 
-        let (context, observation) = self.scope.observe(&route, "maintainer", &query)?;
+        let (context, observation, _) = self.scope.observe(&route, "maintainer", false, &query)?;
         let PullObservation::Open(pull) = observation else {
             return Err(failure("invalidation requires an open pull request"));
         };

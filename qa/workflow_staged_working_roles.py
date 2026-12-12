@@ -207,7 +207,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                                     prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False, pause_builder=False, builder_lease_seconds=None,
                                     pause_technical=False, package=WORKING_ROLE_PACKAGE,
                                     technical_lease_seconds=None, pause_ontology=False,
-                                    ontology_lease_seconds=None, intake_setup=None):
+                                    ontology_lease_seconds=None, intake_setup=None, artifact_override=None, after_commit=None):
     # Only the common path through the technical lease is shared by the
     # separate approval-enabled qualification fixture.
     if package.technical_transition != WORKING_ROLE_PACKAGE.technical_transition and not (reviews and pause_technical):
@@ -335,7 +335,7 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     if hints:
         submit_step = check_route("submit", 3, attempt + "/events", start_sequence + 1)
         assert submit_step["start_event_id"] == started["event_id"]
-    patch = artifact(1)
+    patch = artifact(1) if artifact_override is None else artifact_override
     submit = {**commit_body(digest, revision, grant, lease, patch, "commit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
               "lease_event_id": lease["event_id"], "start_event_id": started["event_id"]}
@@ -353,6 +353,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     committed_raw = send("POST", attempt + "/events", submit, actor=3, raw=True)
     committed = json.loads(committed_raw)
     assert send("GET", workflow)["workflow"]["state"] == BUILD + "committed"
+    if after_commit is not None:
+        after_commit(workflow, committed, grant)
     if hints:
         step = check_route("dispatch-artifact", 2, attempt + "/dispatch", start_sequence + 2)
         assert step["artifact_event_id"] == committed["event_id"] and step["artifact_sha256"] == patch["sha256"]
