@@ -226,3 +226,10 @@ tx:repositoryCodeGraphValidation a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/support/code_ontology.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:repositoryCodeGraphReproducibility a tx:Capability ;
+    rdfs:label "Qualify reproducible repository code graphs" ;
+    rdfs:comment "Run the same pinned CLI and analyzer on two disposable checkouts of one commit. Check the CLI SHA-256, analyzer version, expected profiles and coverage. Compare root digests, file membership and all file SHA-256 values. Use the first root to verify Turtle in the second checkout and run the real-output validation. Report missing tools and remove temporary checkouts after success or failure." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_reproducibility.py> ;
+    tx:partOf tx:repositoryCodeGraphValidation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_reproducibility.py> .
