@@ -956,6 +956,16 @@ impl Operation<'_> {
         if recognized_profile.is_some() && staged_profile.is_none() {
             return Err(unknown_digest());
         }
+        if !staged_profile.is_some_and(StagedProfile::supports_working_roles)
+            && !self.query(
+                "SELECT 1 FROM workflow_phase_members member
+                 JOIN workflow_phase_schedule_policy policy USING (phase_id)
+                 WHERE member.task_id = ?1 LIMIT 1",
+                &[json!(id)],
+            )?.is_empty()
+        {
+            return Err(conflict("phase schedule requires a staged working workflow"));
+        }
         #[cfg(feature = "workflow-role-preview")]
         if staged_profile == Some(StagedProfile::PhasedCoordinator) {
             self.require_accepted_phased_owner(id)?;

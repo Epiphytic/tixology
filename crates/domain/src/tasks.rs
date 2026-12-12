@@ -697,6 +697,7 @@ impl Operation<'_> {
                 return Err(not_ready());
             }
         }
+        self.require_schedule_capacity(id, crate::workflow_schedule::ScheduleStage::Build)?;
         let lease = self
             .query(
                 "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at, generation, claim_grant_id, claim_lineage)
