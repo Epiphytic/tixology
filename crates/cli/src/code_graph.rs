@@ -226,9 +226,13 @@ fn tracked(root: &Path) -> Result<Files> {
             return Err(format!("non-regular tracked source {path}"));
         }
         symbols::SourceFile::new(path, Some(b"")).map_err(|e| format!("{path}: {e:?}"))?;
-        let actual =
-            safe_path(root, path, true)?.ok_or_else(|| format!("missing tracked source {path}"))?;
-        let bytes = fs::read(&actual).map_err(|e| contextual(e, path))?;
+        let bytes = if path == REVIEWED_LINKS {
+            read_limited(root, path, links::INPUT_BYTES)?
+        } else {
+            let actual = safe_path(root, path, true)?
+                .ok_or_else(|| format!("missing tracked source {path}"))?;
+            fs::read(&actual).map_err(|e| contextual(e, path))?
+        };
         symbols::SourceFile::new(path, Some(&bytes)).map_err(|e| format!("{path}: {e:?}"))?;
         files.insert(path.into(), bytes);
     }
@@ -447,6 +451,7 @@ fn captures(
 }
 
 fn generate(
+    root: &Path,
     files: &Files,
     analyzer: &Path,
     limits: bounds::Limits,
@@ -578,8 +583,8 @@ fn generate(
             }
         }
     }
-    for edge in inventory.edges {
-        if let (Some(source), symbols::Endpoint::Symbol(target)) = (edge.source, edge.endpoint)
+    for edge in &inventory.edges {
+        if let (Some(source), symbols::Endpoint::Symbol(target)) = (&edge.source, &edge.endpoint)
             && edge.kind == symbols::EdgeKind::Parent
         {
             writeln!(
@@ -590,6 +595,9 @@ fn generate(
             )
             .unwrap();
         }
+    }
+    if let Some(raw) = files.get(REVIEWED_LINKS) {
+        links::add(root, raw, &inventory, &mut output)?;
     }
     bounds::partition(output, limits)
 }
@@ -604,7 +612,7 @@ fn hex_id(value: &str) -> bool {
 fn turtle_path(path: &str) -> bool {
     path == "index.ttl"
         || path.split_once('/').is_some_and(|(dir, file)| {
-            LANGUAGES.contains(&dir)
+            (LANGUAGES.contains(&dir) || dir == links::DIR)
                 && (file == "index.ttl" || file.strip_suffix(".ttl").is_some_and(hex_id))
         })
 }
@@ -631,7 +639,9 @@ fn existing(root: &Path) -> Result<Modules> {
                 .unwrap()
                 .to_str()
                 .ok_or("invalid UTF-8 in code output")?;
-            if kind.is_dir() && (LANGUAGES.contains(&rel) || rel == manifest::DIR) {
+            if kind.is_dir()
+                && (LANGUAGES.contains(&rel) || rel == manifest::DIR || rel == links::DIR)
+            {
                 pending.push(path);
                 continue;
             }
@@ -703,7 +713,7 @@ fn run_with_limits(
         analyzer: ANALYZER.into(),
         profiles: Vec::new(),
     };
-    let mut new = generate(&files, analyzer, limits, &mut settings)?;
+    let mut new = generate(root, &files, analyzer, limits, &mut settings)?;
     let digest = manifest::build(&mut new, &files, &settings)?;
     let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let drift: Vec<_> = paths
@@ -742,6 +752,7 @@ fn run_with_limits(
 }
 
 mod bounds;
+mod links;
 mod manifest;
 
 #[cfg(test)]

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "mappings": [
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyModules",
+      "path": "qa/support/repository_ontology.rs",
+      "scheme": "tix-symbol-v1", "relationship": "implementation",
+      "target": "7f24039966ff9d1e62a65e25292283fa8fbb779ea33fce69101478ee3ec36ecc",
+      "contract": "Load linked specification and history modules for conformance tests.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/172"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyModules",
+      "path": "qa/tests/repository_ontology.rs",
+      "scheme": "tix-symbol-v1", "relationship": "test",
+      "target": "4a98478043341e009959075781ea4029531b2be51f8c1571a56eee5bb1c21b29",
+      "contract": "Check deduplicated imports and distinct blank-node scopes.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/172"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyModules",
+      "path": "integrations/agent-turn/scripts/repository_ontology.py",
+      "scheme": "tix-symbol-v1", "relationship": "implementation",
+      "target": "e7787f59b6766647e9b72bef45ff314bf593c9b63c0f5d0518deadc653d05afe",
+      "contract": "Read linked topic modules from a pinned revision.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/172"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyModules",
+      "path": "qa/test_ontology_merge_preview.py",
+      "scheme": "tix-symbol-v1", "relationship": "test",
+      "target": "ef27de9e2413736ca5d904644c38dadc61cb45c414eb5510c83416c8b0c7eb70",
+      "contract": "Check disjoint merges across linked modules.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/172"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyModules",
+      "path": "integrations/agent-turn/README.md",
+      "scheme": "tix-symbol-v1", "relationship": "documentation",
+      "target": "f164bf5f313aa1da3cda8dca4aa8a6e5c50c9dc774b2f30ee9ff5ded08a8c903",
+      "contract": "Describe staged ontology inspection.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/172"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryOntologyChecksumPublication",
+      "path": "deploy/cloudflare/publish_ontology.py",
+      "scheme": "tix-symbol-v1", "relationship": "implementation",
+      "target": "f57d41b34782a428c45dec80763f1a5b7b02ea4da00c5efffb4bfe05455a5980",
+      "contract": "Reconcile signed source versions and checksums.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/221"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryCodeGraphModules",
+      "path": "crates/cli/src/code_graph.rs",
+      "scheme": "tix-symbol-v1", "relationship": "implementation",
+      "target": "008e0c60cdbcddaa592da01678c987218d7f416d48ae5cdb2f6c53aa38c252ee",
+      "contract": "Generate linked code modules.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/295"
+    },
+    {
+      "capability": "urn:tixology:repo:repositoryCodeGraphModules",
+      "path": "crates/cli/src/code_graph/tests.rs",
+      "scheme": "tix-symbol-v1", "relationship": "test",
+      "target": "b159b93e6b53bce3bb90bf5538ffe45fd27a0149ad718abab52dffa8da250631",
+      "contract": "Check tracked source links and read-only check mode.",
+      "reviewer_evidence": "https://github.com/Epiphytic/tixology/pull/295"
+    }
+  ]
+}
