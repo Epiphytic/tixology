@@ -46,6 +46,8 @@ mod tasks;
 mod watch;
 mod workflow_activations;
 mod workflow_artifacts;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_dispatch;
 mod workflow_enrollment;
 mod workflow_events;
 #[cfg(feature = "workflow-role-preview")]
@@ -63,7 +65,6 @@ mod workflow_managed_activation;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
-mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_review_role_preview;
 mod workflow_reviews;
@@ -71,6 +72,7 @@ mod workflow_reviews;
 mod workflow_rework_preview;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_role_preview;
+mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_task_authorization_preview;
 
@@ -223,6 +225,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0090_workflow_staged_task_coverage.sql"),
     include_str!("../../../migrations/0091_workflow_large_artifacts.sql"),
     include_str!("../../../migrations/0092_workflow_phase_schedule.sql"),
+    include_str!("../../../migrations/0093_workflow_dispatch.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -451,6 +454,18 @@ fn dispatch_with_context(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "dispatch"]) => {
+            return operation
+                .read_workflow_dispatch()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "workflow", "dispatch-repair"]) if req.route == path => {
+            return operation
+                .read_dispatch_repairs(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
             return operation
                 .list_proposals(parts[0] == "history")
@@ -822,6 +837,11 @@ fn dispatch_with_context(
                 "decision",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "dispatch", "claim"] | ["tasks", _, "workflow", "dispatch-repair"],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -959,11 +979,16 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["phases", id, "schedule"]) if req.route == path => {
-            return operation.read_phase_schedule(id).map(|body| Reply { status: 200, body });
+            return operation
+                .read_phase_schedule(id)
+                .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "schedule"] | ["phases", _, "schedule", "listeners"])
-            if req.route == path => false,
+            if req.route == path =>
+        {
+            false
+        }
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
@@ -1361,6 +1386,10 @@ fn dispatch_with_context(
             operation.acquire_claim_review(id, turn_id)
         }
         ["tasks", id, "review-readiness", turn_id] => operation.record_claim_review(id, turn_id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "dispatch", "claim"] => operation.claim_workflow_dispatch(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "dispatch-repair"] => operation.record_dispatch_repair(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),

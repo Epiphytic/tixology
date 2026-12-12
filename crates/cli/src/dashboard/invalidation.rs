@@ -66,6 +66,9 @@ impl Invalidation {
             task: (!branch).then(|| selector.clone()),
             branch: branch.then(|| selector.clone()),
             status: None,
+            stage: None,
+            phase: None,
+            cursor: None,
         };
         let connection = request.request(credentials).ok().and_then(|request| {
             let url = read_url(&request, origin, project).ok()?;

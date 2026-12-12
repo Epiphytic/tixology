@@ -464,7 +464,7 @@ fn refresh_queue(
     }
 }
 
-fn wait_queue<R>(
+pub(super) fn wait_queue<R>(
     wait: bool,
     mutation: bool,
     mut check: impl FnMut(Instant) -> std::result::Result<Option<Value>, AttemptFailure>,
@@ -597,6 +597,7 @@ pub(crate) fn dispatch(
             turn_binding,
             capabilities: _,
             linked_intake,
+            ..
         } => {
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
                 if turn_binding.is_some() || path == "-" || path.is_empty() {

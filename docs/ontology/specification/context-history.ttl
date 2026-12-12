@@ -231,7 +231,8 @@ tx:watches a tx:Capability ;
     rdfs:label "Filtered WebSocket watches" ;
     rdfs:comment "GET /tasks/{id}/status requires read access to the tix. The response includes the claimant, claim generation and lease expiry only when the lease has not expired and the claimant still has claim authority. The response omits lease secrets.",
         "GET /watch authenticates the HTTP upgrade and selects one scope, either a tix ID, a canonical tix branch, the tix queue or the approvals queue. Tix and branch subscriptions support open, claimed and completed status filters. Branch subscriptions require read authority over the entire branch. The live stream sends ID, path and status for matching committed changes. A failed transaction publishes no event. Creation emits open and lease expiry can emit open without incoming traffic." ;
-    rdfs:seeAlso tx:localAgentActivityDashboard ;
+    rdfs:seeAlso tx:scopedWorkflowDispatch,
+        tx:localAgentActivityDashboard ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,

@@ -410,7 +410,9 @@ tx:history tx:includes tx:boundedPhaseSchedulingChange .
 
 tx:boundedPhaseSchedulingChange a tx:PullRequest ;
     tx:number 276 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:74ef3e194534c1094899d258ab9e9c1bdbabdd56 ;
+    tx:mergedAt "2026-12-12T01:29:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/276> ;
     rdfs:label "feat(workflow): enforce bounded phase and stage scheduling" ;
     rdfs:comment "Add server-side phase and stage lease limits, signed policies, scoped readiness, idle counts and expiry retry fencing. Keep manual claims subject to capacity and retain the priority ordering of ordinary eligible tasks. Reconcile PR 282 against its merge on main." ;
@@ -443,3 +445,44 @@ tx:reserveEveryEnclosingPhaseSlot a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/workflow_schedule.py> ;
     tx:recordedIn tx:boundedPhaseSchedulingChange ;
     tx:supersedes tx:proposeBoundedPhaseScheduling .
+
+tx:history tx:includes tx:scopedWorkflowDispatchChange .
+
+tx:scopedWorkflowDispatchChange a tx:PullRequest ;
+    tx:number 280 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/280> ;
+    rdfs:label "feat(workflow): dispatch scoped role queues with signed replay and repair receipts" ;
+    rdfs:comment "Add signed staged readiness, bounded watch replay, exact claim and repair receipts, and shared-slot arbitration across independent stage pollers. Wake the covered task queue for signed coverage changes and reconcile PR 276 against its merge on main." ;
+    tx:affects tx:boundedPhaseScheduling,
+        tx:migrations,
+        tx:queue,
+        tx:repositoryOntologies,
+        tx:scopedWorkflowDispatch,
+        tx:watches,
+        tx:workflowReviewedCoveredBySettlementPreview ;
+    tx:evidence commit:d3dd0aaf17a310d284ae598c0fcce63d088204f5,
+        commit:74ef3e194534c1094899d258ab9e9c1bdbabdd56,
+        <https://github.com/Epiphytic/tixology/pull/280/files>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/docs/watches.md#staged-phase-dispatch> ;
+    tx:follows tx:boundedPhaseSchedulingChange,
+        tx:workflowPhasedTaskCoverageChange ;
+    tx:verification "The signed schema 93 fixture covers one persisted lease under contention, retained lease and repair replay after expiry or replacement, stale or out-of-scope cursor handling, current grant revocation, scoped watch wake, and explicit resync. It claims both reviewer roles and integration. Under one shared slot it verifies that named and stage-only builder polling yields to older review or integration demand, with matching ready output. It verifies independent same-signer demand in enclosing and nested phases, and that capacity becomes available when valid demand expires.",
+        "The SQLite coverage-wake storage test isolates the transaction triggers. Approval and reopening, changes to either task's effective or pending revision, and the covering closeout wake the covered task. A rejection alone and unrelated changes leave the queue untouched. The shared schema 25 rewind and fourteen working-ledger tests passed. Scoped cursor and gated-provider witness unit tests passed, alongside the existing twelve build-dispatch tests.",
+        "The paired signed schema 93 run took 64.82 seconds on native SQLite and 35.36 seconds on local workerd. The legacy covered-by regression passed in 32.65 and 12.41 seconds, and staged covered-by in 26.90 and 7.70 seconds, respectively." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/test_workflow_dispatch_coverage_storage.py>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py> ;
+    tx:workItem "workflow-handoffs-4" .
+
+tx:arbitrateScopedDispatchWithCurrentDemand a tx:Decision ;
+    rdfs:label "Revalidate older stage demand before giving away the last shared slot" ;
+    rdfs:comment "Keep queue reads and atomic selection on the same scoped eligibility. Recheck an older waiting actor under its own authority and unchanged step witness when allocating the last shared slot. Treat notifications as wake signals and recover durable progress through scoped HTTP replay. Record repair separately from workflow state so a role holder can report an exact claim outcome within its existing authority." ;
+    tx:affects tx:boundedPhaseScheduling,
+        tx:scopedWorkflowDispatch,
+        tx:watches ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/migrations/0093_workflow_dispatch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py> ;
+    tx:recordedIn tx:scopedWorkflowDispatchChange ;
+    tx:supersedes tx:proposeStageDispatch .

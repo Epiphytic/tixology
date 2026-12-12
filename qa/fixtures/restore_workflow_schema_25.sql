@@ -1,3 +1,16 @@
+-- Remove staged dispatch before restoring its workflow and task dependencies.
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_closeout;
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_revision;
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_decision;
+DROP TRIGGER IF EXISTS workflow_dispatch_notification;
+DROP TRIGGER IF EXISTS workflow_dispatch_schedule_insert;
+DROP TRIGGER IF EXISTS workflow_dispatch_schedule_update;
+DROP INDEX IF EXISTS workflow_dispatch_live_holder;
+DROP TABLE IF EXISTS workflow_dispatch_waiters;
+DROP TABLE IF EXISTS workflow_dispatch_repairs;
+DROP TABLE IF EXISTS workflow_dispatch_claims;
+DROP TABLE IF EXISTS workflow_dispatch_dirty;
+
 -- Remove phase scheduling before the task and role lease ledgers.
 DROP TRIGGER IF EXISTS workflow_schedule_role_capacity;
 DROP TRIGGER IF EXISTS workflow_schedule_staged_started;
