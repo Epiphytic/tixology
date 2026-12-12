@@ -118,6 +118,33 @@ class SearchBenchmark(unittest.TestCase):
             (metadata / "METADATA").write_text("Name: semble\nVersion: 1.2\n")
             self.assertEqual(b.package_version(binary), "1.2")
 
+    def test_semble_search_argv(self):
+        binary = Path("/fixture/semble")
+        env = {"HF_HUB_OFFLINE": "1", "HOME": "/tmp/isolated"}
+        query = "delegated authority"
+        with patch.object(b, "timed", return_value=(
+                json.dumps(dict(query=query, results=[])), {"wall_ms": 2})) as invoke:
+            b.sample("semble", query, [binary], env, cold=True)
+            invoke.assert_called_once_with(
+                [binary, "search", query, ".", "-k", "5", "--max-snippet-lines", "0",
+                 "--content", "code", "docs"], env, timeout=300)
+
+    def test_semble_preflight_before_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / "semble"
+            launcher.write_text("#!/bin/sh\nexit 3\n")
+            launcher.chmod(0o700)
+            args = b.argparse.Namespace(semble=launcher, cli="tix", cli_sha256="",
+                                        rustc=None, rust_analyzer=None, commit="a"*40)
+            with patch.dict(b.os.environ, TMPDIR=tmp, HF_HOME=tmp), \
+                    patch.object(b, "guard"), patch.object(b, "package_version"), \
+                    patch.object(b.repro, "pin_toolchain", return_value=(None, None, {})), \
+                    patch.object(b.repro, "pin_cli"), patch.object(b, "generate", side_effect=AssertionError("premature generation")) as gen:
+                with self.assertRaises(b.subprocess.CalledProcessError) as exc:
+                    b.measure(args, {})
+                self.assertEqual(exc.exception.cmd, [launcher.resolve(), "search", "--help"])
+                gen.assert_not_called()
+
     def test_abort_first_error(self):
         with patch.object(b, "timed", side_effect=ValueError("tool")) as call:
             with self.assertRaisesRegex(ValueError, "tool"):

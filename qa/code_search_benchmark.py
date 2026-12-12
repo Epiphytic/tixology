@@ -119,7 +119,7 @@ def decode(tool, query, reply, cold=False):
 
 def sample(tool, query, command, env, cold=False):
     if tool == "semble":
-        args = [query, ".", "-k", "5", "--max-snippet-lines", "0", "--content", "code", "docs"]
+        args = ["search", query, ".", "-k", "5", "--max-snippet-lines", "0", "--content", "code", "docs"]
     else:
         args = [query, "--limit", "5", "--json"]
     out, duration = timed([*command, *args], env, timeout=300 if cold else 60)
@@ -203,6 +203,8 @@ def measure(args, report):
                   scoring="Pooled expected locations across warm runs. Recall counts inclusive "
                           "range overlap, exact requires start line. Tix ranges are single lines. "
                           "Timings include process startup.")
+    # Reject broken launchers before paying for graph generation. Help never indexes.
+    timed([semble, "search", "--help"], isolated)
     print("Generating code ontology", file=sys.stderr, flush=True)
     report["generation"] = generate([cli, "code", "index", "refresh", "--rust-analyzer", analyzer], env)
     spec = report["cases"] = cases()
