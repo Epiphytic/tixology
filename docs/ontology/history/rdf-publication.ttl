@@ -1639,10 +1639,24 @@ tx:rdfBackfillProgressChange a tx:PullRequest ;
 tx:history tx:includes tx:rdfIntakeReserveChange .
 tx:rdfIntakeReserveChange a tx:PullRequest ;
     rdfs:label "fix(domain): reserve bounded indexing capacity for live claim intake" ;
-    tx:number 321 ; tx:state "open" ;
+    tx:number 321 ; tx:state "merged" ;
+    tx:mergeCommit commit:0ae0bdbc3e14c9527b289f0c659bae76c7b30236 ;
+    tx:mergedAt "2026-12-12T17:15:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/321> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/321/files> ;
     tx:workItem "rdf-intake-reserve" ;
     tx:verification "SQLite and local workerd passed all three quota tests. Both returned the same depth 2 digest after restart for 6787 triples in 32 parts." ;
     rdfs:comment "Keep ordinary staging and background work at their current limits so archive growth cannot use the intake reserve." ;
     tx:affects tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:linkedOntologyIntake, tx:repositoryOntologies .
+
+tx:history tx:includes tx:rdfE1RoundTripChange .
+tx:rdfE1RoundTripChange a tx:PullRequest ;
+    rdfs:label "test(qa): verify signed repository and Geas graph round trips" ;
+    tx:number 322 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/322> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/322/files>,
+        commit:0ae0bdbc3e14c9527b289f0c659bae76c7b30236 ;
+    tx:verification "On SQLite and local workerd, replay kept source version 1 for the two history shards and manifest, specification, vocabulary, Geas and blank node fixture. The base graphs contained 15354 history, 6792 specification, 94 vocabulary and 549 Geas triples." ;
+    tx:follows tx:rdfPublicationE1Change ;
+    tx:affects tx:rdfImports, tx:repositoryHistorySnapshots, tx:geasProjectionQualification, tx:repositoryOntologies ;
+    tx:workItem "rdf-e1-roundtrip" .

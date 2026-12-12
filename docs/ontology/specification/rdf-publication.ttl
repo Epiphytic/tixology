@@ -524,3 +524,9 @@ tx:rdfNeighborhood
     rdfs:comment "Reserve capacity covers /spec/ itself and the project, repository and rules subtrees. On each step, supply task and verify task READ and CLAIM, live lease ownership, source READ and current version." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_backfill.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_intake_reserve.py> .
+
+tx:rdfImports
+    rdfs:comment "Compare full signed exports of the specification, vocabulary, reconstructed history and pinned Geas fixture by RDF graph isomorphism. Preserve literal spelling. Replaying exact or reordered statements and renaming blank nodes under the default policy must preserve source versions and checksums." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
+tx:repositoryHistorySnapshots tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
+tx:geasProjectionQualification tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
