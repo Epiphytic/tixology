@@ -250,19 +250,18 @@ impl Watches {
             self.rebuild();
             return;
         }
-        if let Some((wd, dir)) = &self.marker {
-            if event.wd == *wd {
-                if mask.contains(EventMask::CREATE)
-                    && let Some(name) = event.name
-                    && dir.still_at_path()
-                {
-                    self.queue.observe_marker(
-                        &Event::new(EventKind::Create(CreateKind::File))
-                            .add_path(dir.path.join(name)),
-                    );
-                }
-                return;
+        if let Some((wd, dir)) = &self.marker
+            && event.wd == *wd
+        {
+            if mask.contains(EventMask::CREATE)
+                && let Some(name) = event.name
+                && dir.still_at_path()
+            {
+                self.queue.observe_marker(
+                    &Event::new(EventKind::Create(CreateKind::File)).add_path(dir.path.join(name)),
+                );
             }
+            return;
         }
         let Some(dir) = self.paths.get(&event.wd) else {
             return;

@@ -1779,7 +1779,9 @@ tx:history tx:includes tx:rdfMirrorMutationsChange .
 tx:rdfMirrorMutationsChange a tx:PullRequest ;
     rdfs:label "test(mirror): verify mixed approval capture and restart" ;
     rdfs:comment "Run the same signed mutations with capture disabled and enabled. Compare the ordered queue and retained snapshots across restart. Inject a queue failure during local patch approval to verify atomic rollback and a single successful retry. Schema registry publication and remote Git delivery require separate checks." ;
-    tx:number 336 ; tx:state "open" ;
+    tx:number 336 ; tx:state "merged" ;
+    tx:mergeCommit commit:56dac505a6ad73f057d5034d6e266b17753e3c31 ;
+    tx:mergedAt "2026-12-12T21:07:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/336> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/336/files> ;
     tx:verification "SQLite and local workerd both detected omission of the staged approval at sequence 3. All four complete runs passed. Disabled capture retained zero events and enabled capture retained eight distinct events. With capture off and on respectively, SQLite took 2.92 and 3.23 seconds and workerd took 5.60 and 7.43 seconds." ;

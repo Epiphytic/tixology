@@ -73,7 +73,7 @@ tx:boundFileActivity a tx:Capability ;
     rdfs:seeAlso tx:boundFileActivityChange,
         tx:taskActionEvidence ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
-        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/activity_watch_files/linux.rs>,
         <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#record-file-activity>,
@@ -81,7 +81,7 @@ tx:boundFileActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py> ;
     tx:partOf tx:boundHostActivity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>,
-        <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/activity_watch_files/linux.rs>,
         <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
         <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
