@@ -493,7 +493,9 @@ tx:history tx:includes tx:workflowPilotBuildGuardChange .
 
 tx:workflowPilotBuildGuardChange a tx:PullRequest ;
     tx:number 285 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:df5317aa4228cfdd8f65749201235221b3f2d929 ;
+    tx:mergedAt "2026-12-12T07:41:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/285> ;
     rdfs:label "fix(workflow): fence repeat pilot builds before claiming a lease" ;
     rdfs:comment "Add a one-shot pilot guard and operator procedure for obtaining an initial build lease. Reconcile PR 284 against its merge on main." ;

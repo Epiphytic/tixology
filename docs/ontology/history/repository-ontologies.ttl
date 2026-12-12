@@ -204,3 +204,27 @@ tx:bindRepositoryOntologyAgreement a tx:Decision ;
     tx:affects tx:repositoryOntologySyncClient ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/sync_repository_ontology.py> ;
     tx:recordedIn tx:repositoryOntologySyncClientChange .
+
+tx:history tx:includes tx:repositorySourceRangesChange .
+
+tx:repositorySourceRangesChange a tx:PullRequest ;
+    tx:number 286 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/286> ;
+    rdfs:label "fix(cli): validate UTF-8 source ranges for code definitions" ;
+    rdfs:comment "Add a local Rust library for source-coordinate conversion. Record the verified merge of PR 285." ;
+    tx:affects tx:repositoryOntologies,
+        tx:repositorySourceRanges ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/286/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs>,
+        commit:df5317aa4228cfdd8f65749201235221b3f2d929 ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> ;
+    tx:verification "The unit tests check literal offsets in Rust, Python and Markdown fixtures with non-ASCII text and CRLF. They also check empty text, end of input, lone CR, other scalar values, and the order of errors." ;
+    tx:workItem "repository-code-ontology-ranges" .
+
+tx:countSourceColumnsByUnicodeScalar a tx:Decision ;
+    rdfs:label "Count source columns by Unicode scalar" ;
+    rdfs:comment "Keep byte offsets as input. Give one-based line and column positions at both ends. Count LF and CRLF as line breaks, and reject an offset between CR and LF." ;
+    tx:affects tx:repositorySourceRanges ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> ;
+    tx:recordedIn tx:repositorySourceRangesChange .
