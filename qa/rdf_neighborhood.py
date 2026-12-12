@@ -13,7 +13,7 @@ import tempfile
 from time import monotonic
 
 from rdf_revision_index import (
-    OPERATOR, build_signer, manifest, pack, project_db, schema_version, signed_post, validate,
+    OPERATOR, build_signer, latest_schema_version, manifest, pack, project_db, schema_version, signed_post, validate,
 )
 from run import native, worker
 
@@ -164,7 +164,7 @@ def exercise(cli, host, label, state, fixture, old_host=None, combined=False):
         post(1, "/grants/fixture-read/revoke", {})
         command(2, "neighborhood", *continuation, error="snapshot unavailable")
         command(2, "neighborhood", *options, "--hash-only", error="node not found")
-    check_schema(state, 59)
+    check_schema(state, latest_schema_version())
     print(json.dumps({"host": label, "upgraded_from": 58 if old_host else None,
                       "combined": combined, "sha256": full["sha256"],
                       "entities": len(full["entities"]), "p50_ms": round(median(measures), 2)}),
@@ -264,7 +264,7 @@ def check_legacy_oversize(label, previous, current, state, signer):
         assert stage(origin, replacement, 1)["version"] == 2
         verified = signed_post(origin, signer, ROUTE, query)
         assert set(verified) == {"sha256"} and len(verified["sha256"]) == 64
-    check_schema(state, 59)
+    check_schema(state, latest_schema_version())
     print(json.dumps({"host":label, "legacy_stage_preserved_rows":4097,
                       "legacy_backfill_advances":advances, "replacement_version":2,
                       "replacement_sha256":verified["sha256"]}), flush=True)
