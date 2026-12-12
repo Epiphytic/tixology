@@ -17,6 +17,7 @@ mod expiry;
 mod integration;
 mod integration_hold;
 mod invalidation;
+mod phased;
 pub(crate) use invalidation::MAINTAINER as STAGED_INVALIDATING_ROLE;
 mod integrator_recovery;
 mod readback;
@@ -450,6 +451,11 @@ impl Operation<'_> {
         {
             return Err(conflict("working workflow builder lease is still active"));
         }
+        if phased::has_phased_coordinator(&binding.digest)
+            && !self.phased_builder_slot_available(&binding)?
+        {
+            return Err(conflict("phased coordinator builder capacity is occupied"));
+        }
         let expires_at = self
             .now_micros
             .checked_add(input.lease_seconds * MICROS_PER_SECOND)
@@ -755,7 +761,14 @@ impl Operation<'_> {
             artifact["actor"].as_str().ok_or_else(Failure::internal)?,
             Some(stored_lineage(&artifact, "authority_lineage")?),
         )?;
-        let role = format!("{NS}phase-reviewer");
+        let role = if phased::has_phased_coordinator(&binding.digest) {
+            if !self.is_phased_coordinator(&binding.task)? {
+                return Err(Failure::forbidden());
+            }
+            phased::COORDINATOR.to_owned()
+        } else {
+            format!("{NS}phase-reviewer")
+        };
         let to = format!("{NS}ontology-ready");
         let event = WorkingEvent {
             name: "dispatch-artifact",
