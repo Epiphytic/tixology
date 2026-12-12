@@ -1,5 +1,10 @@
 -- Share the legacy decision ledger with the phased profile. A staged sibling
 -- must have both frozen owner records. The live phase hierarchy is mutable.
+ALTER TABLE workflow_task_coverage_decisions ADD COLUMN workflow_digest TEXT
+    CHECK (workflow_digest IS NULL OR (length(workflow_digest) = 64 AND workflow_digest NOT GLOB '*[^0-9a-f]*'));
+ALTER TABLE workflow_task_coverage_decisions ADD COLUMN owning_phase_id TEXT
+    CHECK ((workflow_digest IS NULL) = (owning_phase_id IS NULL));
+
 DROP VIEW workflow_task_coverage_scope;
 CREATE VIEW workflow_task_coverage_scope AS
 SELECT node.id AS task_id, node.path, node.task_open, pin.digest, pin.state,
@@ -39,7 +44,8 @@ JOIN nodes node ON node.id = pin.task_id
 JOIN task_work_state work ON work.task_id = pin.task_id
 JOIN task_work_revisions revision
     ON revision.task_id = work.task_id AND revision.revision = work.effective_revision
-WHERE pin.digest = 'ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d';
+WHERE pin.digest = 'ec201a6de1ef4eeecb3c574f26aa5eadb865d65320e1f6d43181126fec346a7d'
+  AND node.accepted_at IS NOT NULL;
 
 DROP VIEW workflow_task_coverage_current_approval;
 CREATE VIEW workflow_task_coverage_current_approval AS
@@ -53,7 +59,10 @@ JOIN workflow_task_coverage_scope covered
 JOIN workflow_task_coverage_scope covering
     ON covering.task_id = decision.covering_task_id AND covering.revision = decision.covering_revision
     AND covering.phase_id = covered.phase_id AND covering.digest = covered.digest
-WHERE decision.decision = 'approve';
+WHERE decision.decision = 'approve'
+  AND ((covered.staged = 0 AND decision.workflow_digest IS NULL)
+       OR (covered.staged = 1 AND decision.workflow_digest = covered.digest
+           AND decision.owning_phase_id = covered.phase_id));
 
 DROP TRIGGER workflow_task_coverage_decisions_guard;
 CREATE TRIGGER workflow_task_coverage_decisions_guard
@@ -75,6 +84,9 @@ BEGIN
         WHERE covered.task_id = NEW.covered_task_id AND covered.revision = NEW.covered_revision
           AND covered.task_open = 1 AND covered.pending_revision IS NULL
           AND covered.coverage_ready = 1
+          AND ((covered.staged = 0 AND NEW.workflow_digest IS NULL)
+               OR (covered.staged = 1 AND NEW.workflow_digest = covered.digest
+                   AND NEW.owning_phase_id = covered.phase_id))
           AND covered.requirements = NEW.requirements
           AND json_type(NEW.requirements) = 'array' AND json_array_length(NEW.requirements) BETWEEN 1 AND 64
     ) THEN RAISE(ABORT, 'task coverage requires the exact current tasks and authority') END;

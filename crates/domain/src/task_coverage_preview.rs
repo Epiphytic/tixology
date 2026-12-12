@@ -12,7 +12,7 @@ use crate::{
 const COVERAGE_PAGE_SIZE: usize = 32;
 const PUBLIC_DECISION: &str = "event_id, covered_task_id, covering_task_id, covered_revision,
     covering_revision, requirements, decision, previous_event_id, actor, grant_id,
-    idempotency_key, recorded_at";
+    idempotency_key, recorded_at, workflow_digest, owning_phase_id";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +26,8 @@ struct Decision {
     covering_task_id: String,
     covered_revision: i64,
     covering_revision: i64,
+    workflow_digest: Option<String>,
+    owning_phase_id: Option<String>,
     requirements: Vec<String>,
     decision: DecisionKind,
     previous_event_id: Option<String>,
@@ -69,9 +71,12 @@ fn text<'a>(row: &'a Value, name: &str) -> Result<&'a str, Failure> {
 fn public_decision(mut row: Value) -> Result<Value, Failure> {
     row["requirements"] =
         serde_json::from_str(text(&row, "requirements")?).map_err(|_| Failure::internal())?;
-    row.as_object_mut()
-        .ok_or_else(Failure::internal)?
-        .remove("request_digest");
+    let fields = row.as_object_mut().ok_or_else(Failure::internal)?;
+    fields.remove("request_digest");
+    if fields.get("workflow_digest").is_some_and(Value::is_null) {
+        fields.remove("workflow_digest");
+        fields.remove("owning_phase_id");
+    }
     Ok(row)
 }
 
@@ -86,14 +91,21 @@ impl Operation<'_> {
     }
 
     fn coverage_scope(&self, id: &str) -> Result<Value, Failure> {
-        let scope = self.query(
-            "SELECT * FROM workflow_task_coverage_scope WHERE task_id = ?1",
-            &[json!(id)],
-        )?
-        .pop()
-        .ok_or_else(|| conflict("task has no current phase child coverage scope"))?;
-        if scope["staged"] == 1 && self.qualified_staged_profile(text(&scope, "digest")?)?.is_none() {
-            return Err(conflict("staged task coverage requires a qualified profile"));
+        let scope = self
+            .query(
+                "SELECT * FROM workflow_task_coverage_scope WHERE task_id = ?1",
+                &[json!(id)],
+            )?
+            .pop()
+            .ok_or_else(|| conflict("task has no current phase child coverage scope"))?;
+        if scope["staged"] == 1
+            && self
+                .qualified_staged_profile(text(&scope, "digest")?)?
+                .is_none()
+        {
+            return Err(conflict(
+                "staged task coverage requires a qualified profile",
+            ));
         }
         Ok(scope)
     }
@@ -271,12 +283,15 @@ impl Operation<'_> {
         };
         for participant in participants {
             let historical = stored_lineage(&participant, "authority_lineage")?;
-            let historical = historical.as_array().filter(|rows| !rows.is_empty());
+            let empty = historical
+                .as_array()
+                .ok_or_else(Failure::internal)?
+                .is_empty();
             independent_of(
                 &self.req.principal,
                 lineage,
                 text(&participant, "actor")?,
-                historical.map(|rows| json!(rows)),
+                (!empty || scope["staged"] != 1).then_some(historical),
             )?;
         }
         Ok(())
@@ -330,6 +345,19 @@ impl Operation<'_> {
         if covered["phase_id"] != covering["phase_id"] || covered["digest"] != covering["digest"] {
             return Err(not_found());
         }
+        if covered["staged"] == 1 {
+            if input.workflow_digest.as_deref() != covered["digest"].as_str()
+                || input.owning_phase_id.as_deref() != covered["phase_id"].as_str()
+            {
+                return Err(conflict(
+                    "staged task coverage pin or owning phase is stale",
+                ));
+            }
+        } else if input.workflow_digest.is_some() || input.owning_phase_id.is_some() {
+            return Err(Failure::bad_request(
+                "legacy task coverage does not accept staged scope fields",
+            ));
+        }
         if id == covering_node.id {
             return Err(conflict("task coverage creates a cycle"));
         }
@@ -377,13 +405,14 @@ impl Operation<'_> {
             &format!("INSERT INTO workflow_task_coverage_decisions
                    (event_id, covered_task_id, covering_task_id, covered_revision, covering_revision,
                     requirements, decision, previous_event_id, actor, grant_id, lineage, idempotency_key,
-                    request_digest, recorded_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+                    request_digest, recorded_at, workflow_digest, owning_phase_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
                  RETURNING {PUBLIC_DECISION}"),
             &[json!(self.req.event_id), json!(id), json!(input.covering_task_id), json!(input.covered_revision),
               json!(input.covering_revision), json!(requirements), json!(input.decision.name()),
               json!(input.previous_event_id), json!(self.req.principal), json!(grant.id), json!(lineage.to_string()),
-              json!(input.idempotency_key), json!(request), json!(self.now_micros)],
+              json!(input.idempotency_key), json!(request), json!(self.now_micros),
+              json!(input.workflow_digest), json!(input.owning_phase_id)],
         )?.pop().ok_or_else(Failure::internal)?;
         public_decision(row)
     }

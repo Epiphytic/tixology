@@ -14,14 +14,16 @@ The existing signed routes accept the designation and decision.
 - `POST /tasks/{covered}/coverage-authority` accepts `grant_id`.
 - `POST /tasks/{covered}/coverage` accepts `grant_id`, `covering_task_id`,
   `covered_revision`, `covering_revision`, `requirements`, `decision`,
-  `previous_event_id`, and `idempotency_key`.
+  `previous_event_id`, `idempotency_key`, `workflow_digest`, and
+  `owning_phase_id`. The last two bind the exact staged scope.
 - `GET /tasks/{covered}/coverage` shows decisions, current status, and any
   settlement to a reader authorized for the related task.
 
 Use `approve` or `reject` for the first decision and `reopen` with the
 previous event ID before a new decision. Reusing the same key and exact
 request recovers the original receipt under current read and approval
-authority. The decision remains auditable after a grant is revoked. The
+authority. Revoking the grant fences new decisions and replay. The recorded decision
+continues to apply while its task scope and evidence remain current. The
 reviewer and their grant lineage must be independent of the work on both
 tasks. Coverage blocks the builder claim while the approval is active.
 Partial requirements, dependency cycles, and coverage chains are rejected.

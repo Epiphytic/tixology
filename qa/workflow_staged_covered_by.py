@@ -10,17 +10,23 @@ from time import monotonic, sleep, time
 from unittest.mock import patch
 
 from run import native, worker
-from workflow_covered_by_preview import decision, discard_closeout_response
+from workflow_covered_by_preview import decision as legacy_decision, discard_closeout_response
 from workflow_hold_preview import DELEGATOR
 from workflow_lifecycle_first_event import BRANCH, BUILD, PROJECT, request
 from workflow_phased_coordinator import (
     CLOSER, INTEGRATOR, PACKAGE, TARGET, claim_request, designate, enroll, seed,
 )
 from workflow_rework_profile import signed
+from workflow_staged_closeout import advance_current_revision
 from workflow_staged_integration import approve_and_claim, prepare
 
 COVERED = PROJECT + "/tasks/covered"
 COVERAGE = COVERED + "/coverage"
+
+
+
+def decision(*args, **kwargs):
+    return {**legacy_decision(*args, **kwargs), "workflow_digest": PACKAGE.digest, "owning_phase_id": "release"}
 
 
 def exercise(host, options, state, signer):
@@ -58,6 +64,8 @@ def exercise(host, options, state, signer):
         assert no_read == missing
         grant("coverage-reader", BRANCH + "covering/", DELEGATOR, ["read"])
         api("POST", COVERAGE, {**approval, "covering_revision": covering_revision + 1}, actor=9, status=409)
+        api("POST", COVERAGE, {**approval, "workflow_digest": "0" * 64}, actor=9, status=409)
+        api("POST", COVERAGE, {**approval, "owning_phase_id": "other"}, actor=9, status=409)
         api("POST", COVERAGE, {**approval, "requirements": requirements[:1]}, actor=9, status=409)
         rejected = api("POST", COVERAGE, {**approval, "decision": "reject", "idempotency_key": "reject"}, actor=9)
         reopened = api("POST", COVERAGE, {
@@ -76,6 +84,17 @@ def exercise(host, options, state, signer):
         api("POST", PROJECT + "/edges", {
             "from_id": "covering", "to_id": "covered", "kind": "depends_on",
         }, status=409)
+        api("POST", PROJECT + "/nodes", {
+            "id": "after-covered", "path": "/task/after-covered/", "title": "Follow-up",
+        }, status=201)
+        api("POST", PROJECT + "/edges", {
+            "from_id": "after-covered", "to_id": "covered", "kind": "depends_on",
+        }, status=201)
+        assert "after-covered" not in {row["id"] for row in api("GET", PROJECT + "/tasks/ready")}
+        with advance_current_revision(state, "covered", covered[1]):
+            view = api("GET", COVERAGE, actor=9)
+            assert view["status"] == "stale" and view["settlement"] is None
+        assert api("GET", COVERAGE, actor=9)["status"] == "active"
 
         later = "later-dependent"
         later_context = enroll(send, later, document={"coverage_requirements": requirements})
@@ -122,6 +141,8 @@ def exercise(host, options, state, signer):
         settled = api("GET", COVERAGE, actor=9)
         assert settled["status"] == "settled", settled
         assert settled["settlement"]["decision_event_id"] == json.loads(receipt)["event_id"]
+        assert settled["decisions"][-1]["workflow_digest"] == PACKAGE.digest
+        assert settled["decisions"][-1]["owning_phase_id"] == "release"
         assert settled["settlement"]["covering_closeout_event_id"] == terminal_event
         assert api("GET", later_route, actor=12)["status"] == "stale"
         assert api("GET", PROJECT + f"/tasks/{later}/status")["status"] == "open"
@@ -134,6 +155,7 @@ def exercise(host, options, state, signer):
         assert api("POST", COVERAGE, approval, actor=9, raw=True) == receipt
         assert api("GET", COVERAGE, actor=9) == settled
         assert api("GET", COVERED + "/status")["status"] == "completed"
+        assert "after-covered" in {row["id"] for row in api("GET", PROJECT + "/tasks/ready")}
 
 
 def main():
