@@ -278,10 +278,25 @@ tx:history tx:includes tx:repositoryRustExtractionChange .
 
 tx:repositoryRustExtractionChange a tx:PullRequest ;
     tx:number 291 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7b3f115de073b888af3f5f023ab2139d79d2d24f ;
+    tx:mergedAt "2026-12-12T08:54:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/291> ;
     rdfs:label "feat(cli): extract Rust source evidence from SCIP" ;
     rdfs:comment "Verify two profiles with rust-analyzer 1.96.1. Reconcile PR 290." ;
     tx:affects tx:repositoryOntologies, tx:repositoryRustExtraction ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/291/files> ;
     tx:workItem "repository-code-ontology-rust-extraction" .
+
+tx:history tx:includes tx:repositoryCodeSymbolModelChange .
+
+tx:repositoryCodeSymbolModelChange a tx:PullRequest ;
+    tx:number 292 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/292> ;
+    rdfs:label "feat(cli): model Python and Markdown symbols and reviewed links" ;
+    rdfs:comment "Define shared symbol IDs, source evidence and reviewed mapping checks. Record the merge of PR 291." ;
+    tx:affects tx:repositoryOntologies, tx:repositoryCodeSymbolModel ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/292/files> ;
+    tx:verification "Fixtures check line shifts, literal links, duplicate keys, moved targets and invalid spans." ;
+    tx:workItem "repository-symbol-model-core" .

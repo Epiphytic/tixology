@@ -2,3 +2,4 @@ pub mod markdown;
 pub mod python;
 pub mod rust_source;
 pub mod source_range;
+pub mod symbols;
