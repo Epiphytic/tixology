@@ -11,13 +11,13 @@ const MAX_PINNED_BYTES: i64 = 64 * 1024 * 1024;
 const MAX_REFERENCES_BYTES: usize = 128 * 1024;
 
 #[derive(Deserialize)]
-struct Pin {
-    destination: String,
-    source: String,
+pub(super) struct Pin {
+    pub(super) destination: String,
+    pub(super) source: String,
     base_version: i64,
     before_revision: Option<String>,
-    after_revision: String,
-    manifest: String,
+    pub(super) after_revision: String,
+    pub(super) manifest: String,
     references_by_id: String,
     checksum_references: Option<String>,
     links: String,
@@ -150,7 +150,7 @@ impl Operation<'_> {
         Ok(json!({"proposal":proposal["id"],"expires_at":expires}))
     }
 
-    fn staged_proposal_pin(&self, id: &str) -> Result<Pin, Failure> {
+    pub(super) fn staged_proposal_pin(&self, id: &str) -> Result<Pin, Failure> {
         self.query(
             "SELECT pin.* FROM rdf_proposal_revisions pin JOIN proposals p ON p.id=pin.proposal_id
              WHERE p.id=?1 AND p.outcome='pending' AND p.expires_at>?2",
@@ -208,6 +208,7 @@ impl Operation<'_> {
         let expected = manifest(&pin.manifest)?;
         let links: BTreeSet<(String, String)> =
             serde_json::from_str(&pin.links).map_err(|_| Failure::internal())?;
+        self.check_proposal_schema(id, false)?;
         self.apply_validated_rdf(
             Import {
                 destination: pin.destination.clone(),
@@ -219,7 +220,7 @@ impl Operation<'_> {
             false,
             pin.before_revision.as_ref().map(|_| None),
             None,
-            None,
+            Some(CheckedPublication(())),
         )?;
         let version = self.import_version(&pin.destination, &pin.source)?;
         let checksum_references = pin

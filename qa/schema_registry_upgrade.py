@@ -1,10 +1,12 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 97, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 98, default 93."""
 
 import sys
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from rdf_revision_index import ROUTE, manifest, validate_signed
+from schema_proposal import reviewer, submit
 from schema_registry import COMPANY, KEY, OPERATOR, PUBLISH, READ, build_signer, native, signed_post, worker
 
 
@@ -40,6 +42,9 @@ def exercise(open_host, old, new, state, signer, previous_version):
         else:
             signed_post(origin, signer, READ, lookup, 404)
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
+        if previous_version == 98:
+            user = reviewer(partial(signed_post, origin, signer), signer, 2)
+            pending = submit(user, "pending", graph)
     with open_host(state, new) as origin:
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
         receipt = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
@@ -54,7 +59,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
                 assert pin == original
             assert pin == {**lookup, "mode": "enforce", "generation": 1, "digest": saved["digest"]}
         publish(origin, "unconfigured")
-        if previous_version == 97:
+        if previous_version >= 97:
             for step in range(2):
                 report = signed_post(origin, signer, "/schemas/preview", {**preview, "step": step, "id": "gate"})
                 if report["done"]:
@@ -80,13 +85,19 @@ def exercise(open_host, old, new, state, signer, previous_version):
             assert signed_post(origin, signer, "/schemas/effective", {"branch": KEY["scope"]}) == {"pin": pin}
         if previous_version >= 96:
             assert signed_post(origin, signer, "/schemas/activate", activation) == original
+        if previous_version == 98:
+            post = partial(signed_post, origin, signer)
+            post(pending + "/approve", {}, 428)
+            assert not post(pending + "/advance", {})["validated"]
+            assert post(pending + "/advance", {})["validated"]
+            assert post(pending + "/approve", {})["outcome"] == "approved"
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"], ["96"], ["97"])
+    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:

@@ -543,10 +543,18 @@ tx:rdfSchemaDryRunV1 a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_dry_run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> .
 
+tx:stagedRdfProposals rdfs:seeAlso tx:rdfSchemaWritesV1 ;
+    rdfs:comment "Under write enforcement, an eligible reviewer sends signed POST /proposals/{id}/advance with an empty object until validated is true. Each step checks one subject page or verifies one pinned part against the manifest and index. Progress survives restart and expires with the revision pins.",
+        "Approval checks the verdict against the proposal, revision, manifest and current pin without rescanning. Missing or stale results return 428. Failed validation or a hidden enforcing pin returns 422. Both leave the proposal pending. Declining requires no scan." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/schema.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0099_proposal_schema.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_proposal.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
 tx:rdfSchemaWritesV1 a tx:Capability ;
     rdfs:label "Enforce scoped schema rules on RDF writes" ;
     rdfs:comment "Resolve the nearest pin inside the write transaction. A nearer record-only pin overrides ancestor enforcement. Under write enforcement, check each changed inline import and each ontology edit at approval separately. Skip imports the policy leaves unchanged. Findings return 422, leave every edit unapplied and keep the proposal pending. An unreadable pin still applies and hides rejection details.",
-        "Under enforcement, staged approval returns 422. Scan up to 64 whole subjects, 1024 assertions and 256 KiB per advance with 65536 checks per upload. Verify duplicates by part. Commit returns 422 for rejection or an unreadable pin and 409 without a verdict for the revision and pin generation." ;
+        "For staged writes under enforcement, scan up to 64 whole subjects, 1024 assertions and 256 KiB per advance with 65536 checks per upload. Verify duplicates by part. Commit returns 422 for rejection or an unreadable pin and 409 without a verdict for the revision and pin generation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/schema.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_stage_enforce.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_stage_upgrade.py> ;

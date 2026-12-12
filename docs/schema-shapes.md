@@ -247,5 +247,16 @@ the index. An unavailable index returns 429.
 `validated: true` means the scan finished. Commit returns 422 for a
 rejected graph. Repeated advances reuse the verdict for that revision
 and pin generation. Commit returns 409 if a new enforcing pin requires
-another scan. Advance again before retrying. Staged proposal approval
-still returns 422 under write enforcement.
+another scan. Advance again before retrying.
+
+A staged proposal can be submitted before a schema is active. If approval
+returns 428, an eligible reviewer must send signed `POST /proposals/{id}/advance`
+requests with `{}` until `validated` is true, then approve again. Each call
+checks one page as above or verifies one pinned part against the manifest
+and indexed assertions, including duplicate statements. Progress survives
+restart and is released when the proposal leaves pending.
+
+Approval rechecks the current schema and the proposal revision without
+rescanning the graph. A changed enforcing pin needs a fresh scan. A rejected
+graph or a hidden enforcing pin yields a generic 422 on approval. Both 428
+and 422 leave the proposal pending, and rejection requires no scan.

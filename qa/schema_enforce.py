@@ -62,7 +62,7 @@ def exercise(host, state, signer):
         post(approval, {}, 422)
         post(staged, {}, 409)
         assert user(hidden, {}, 422) == {"error": "graph write rejected"}
-        post(f"/proposals/{pending}/approve", {}, 422)
+        post(f"/proposals/{pending}/approve", {}, 428)
     assert snapshot(state) == before
     with host(state) as origin:
         post = partial(signed_post, origin, signer)
@@ -96,7 +96,7 @@ def exercise(host, state, signer):
         signed_post(origin, signer, "/imports", {**body, "destination": other, "content": cited}, 422)
 
 
-if __name__ == "__main__":
+def run(check):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "workerd"))
     parser.add_argument("--native", type=lambda p: Path(p).resolve())
@@ -105,5 +105,9 @@ if __name__ == "__main__":
     host = (partial(native, executable=args.native) if args.host == "native"
             else partial(worker, config=args.worker_config))
     with TemporaryDirectory() as folder:
-        exercise(host, Path(folder) / "state", build_signer())
+        check(host, Path(folder) / "state", build_signer())
     print(args.host, "schema enforcement passed")
+
+
+if __name__ == "__main__":
+    run(exercise)
