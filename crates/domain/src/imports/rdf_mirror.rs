@@ -174,39 +174,12 @@ fn validate_target(repository: &str, branch: &str) -> Result<(), Failure> {
 }
 
 impl Operation<'_> {
-    fn mirror_root(&self, principal: &str, tree: &str) -> Result<Option<String>, Failure> {
-        let branch = format!("/{tree}/");
-        self.query(
-            "SELECT g.id FROM grants g WHERE g.recipient=?1 AND g.tree=?2 AND g.branch=?3
-             AND g.parent_id IS NULL AND coalesce(g.deployment_depth,g.depth)=1 AND g.delegable=1
-             AND (g.actions & 1)=1
-             AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>?4)
-             AND NOT EXISTS (SELECT 1 FROM projected_grant_parents p WHERE p.grant_id=g.id)
-             AND NOT EXISTS (SELECT 1 FROM revoked_keys r WHERE r.principal=g.recipient)
-             ORDER BY g.id LIMIT 1",
-            &[
-                json!(principal),
-                json!(tree),
-                json!(branch),
-                json!(self.req.now),
-            ],
-        )?
-        .pop()
-        .map(|row| {
-            row["id"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(Failure::internal)
-        })
-        .transpose()
-    }
-
     fn mirror_manage(&self, principal: &str, scope: &str) -> Result<bool, Failure> {
         if scope == "/" {
-            return Ok(self.mirror_root(principal, "spec")?.is_some()
-                && self.mirror_root(principal, "history")?.is_some());
+            return Ok(self.management_root(principal, "spec")?.is_some()
+                && self.management_root(principal, "history")?.is_some());
         }
-        if self.mirror_root(principal, tree(scope))?.is_some() {
+        if self.management_root(principal, tree(scope))?.is_some() {
             return Ok(true);
         }
         Ok(!self.query(
@@ -237,7 +210,7 @@ impl Operation<'_> {
         validate_scope(&input.scope)?;
         validate_principal(&input.publishing_actor)?;
         let root = self
-            .mirror_root(&self.req.principal, tree(&input.scope))?
+            .management_root(&self.req.principal, tree(&input.scope))?
             .ok_or_else(Failure::forbidden)?;
         if input.enabled {
             self.query(

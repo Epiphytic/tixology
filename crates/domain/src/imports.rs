@@ -20,6 +20,7 @@ mod rdf_mirror;
 pub use rdf_mirror::delivery as mirror_delivery;
 
 mod rdf_neighborhood;
+mod schema_registry;
 pub mod schema_shapes;
 mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};
