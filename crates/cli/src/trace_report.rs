@@ -761,6 +761,7 @@ fn command(event: &TraceEvent) -> &'static str {
         (Some("authority"), Some("epoch"), None, _) => "authority epoch",
         (Some("authority"), Some("grant"), None, _) => "authority grant",
         (Some("authority"), Some("revoke"), None, _) => "authority revoke",
+        (Some("approvals"), Some("advance"), None, _) => "approvals advance",
         (Some("approvals"), Some("list"), None, _) => "approvals list",
         (Some("approvals"), Some("show"), None, _) => "approvals show",
         (Some("subagent"), Some("new"), None, _) => "subagent new",
@@ -800,6 +801,13 @@ mod tests {
     use super::*;
     use crate::trace_store::TraceKind;
     use serde_json::json;
+
+    #[test]
+    fn schema_recheck_command_label() {
+        let mut start = event(TraceKind::InvocationStart, 1, "success");
+        start.command = vec!["approvals".into(), "advance".into()];
+        assert_eq!(command(&start), "approvals advance");
+    }
 
     fn event(kind: TraceKind, time: u64, outcome: &str) -> TraceEvent {
         TraceEvent {

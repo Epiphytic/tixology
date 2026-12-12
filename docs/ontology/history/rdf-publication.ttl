@@ -1737,10 +1737,24 @@ tx:history tx:includes tx:rdfSchemaProposalChange .
 tx:rdfSchemaProposalChange a tx:PullRequest ;
     rdfs:label "feat(schema): validate pending staged proposals before approval" ;
     rdfs:comment "Replace blanket refusal with a resumable review of the pinned revision. Recheck every part even when counts match so existing proposals can proceed without resubmission. Migration 99 ties progress to the proposal revision pins and the schema reset fixture removes the new table." ;
-    tx:number 329 ; tx:state "open" ;
+    tx:number 329 ; tx:state "merged" ;
+    tx:mergeCommit commit:29396103e45c78fb3b4b29778b0df1dc6a663d28 ;
+    tx:mergedAt "2026-12-12T19:33:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/329> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/329/files> ;
     tx:verification "Signed SQLite and workerd tests covered restart, changed pins, duplicate statements, replay and cleanup. Pending proposals survived upgrade from schema 98 to 99. Older hosts refused the upgraded database. All 14 workflow schema tests passed. Both schema 58 fixtures passed unchanged assertions after adding empty migration 96 pin tables for import and dropping them before upgrade to 59." ;
     tx:follows tx:rdfSchemaStageChange ;
     tx:affects tx:rdfNeighborhood, tx:rdfSchemaWritesV1, tx:stagedRdfProposals, tx:migrations, tx:repositoryOntologies ;
     tx:workItem "q18-proposals" .
+
+tx:history tx:includes tx:rdfSchemaDecisionChange .
+tx:rdfSchemaDecisionChange a tx:PullRequest ;
+    rdfs:label "feat(cli): advance proposal checks without replaying approvals" ;
+    rdfs:comment "Keep reviewer decisions explicit when the server requests a schema recheck. Document the one-step command and limit automatic revalidation to a matching staged upload conflict. Trace reports label the command and hide the proposal ID." ;
+    tx:number 330 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/330> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/330/files> ;
+    tx:verification "Seven targeted CLI tests passed. The upload test exhausted the budget after 511 advances before commit and one after conflict. A mutation failed at step 513. Signed HTTP tests covered retry success, refusals, explicit advance and approval guidance. Other tests checked retained work recovery, route redaction and command labels." ;
+    tx:follows tx:rdfSchemaProposalChange ;
+    tx:affects tx:stagedRdfProposals, tx:stagedRdfValidation, tx:executionTraceReports, tx:repositoryOntologies ;
+    tx:workItem "q18-decision" .

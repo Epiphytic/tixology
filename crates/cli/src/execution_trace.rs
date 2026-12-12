@@ -713,6 +713,7 @@ fn route_template(route: &str) -> &'static str {
         (Some("nodes"), Some(_), None, None) => "/nodes/{id}",
         (Some("proposals"), None, None, None) => "/proposals",
         (Some("proposals"), Some(_), None, None) => "/proposals/{id}",
+        (Some("proposals"), Some(_), Some("advance"), None) => "/proposals/{id}/advance",
         (Some("proposals"), Some(_), Some("approve"), None) => "/proposals/{id}/approve",
         (Some("proposals"), Some(_), Some("reject"), None) => "/proposals/{id}/reject",
         (Some("secrets"), _, _, _) => "/secrets/{operation}",
@@ -870,6 +871,14 @@ pub(crate) fn parse_exit(clock: Clock, error: &clap::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_recheck_route_redacts_proposal() {
+        assert_eq!(
+            route_template("/proposals/sensitive/advance"),
+            "/proposals/{id}/advance"
+        );
+    }
 
     #[test]
     fn workflow_migration_trace_redacts_ticket_on_exact_route() {

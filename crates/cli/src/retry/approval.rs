@@ -49,6 +49,7 @@ pub(super) fn recover(
         route: format!("/proposals/{id}"),
         principal,
         waiting: false,
+        recheck: None,
     };
     let reason = match cause {
         Cause::RetainedWork => "retained_work",
@@ -65,7 +66,9 @@ pub(super) fn recover(
         },
     );
     Some(observed.ok_or_else(|| {
-        if flow.waiting && (interrupted() || Instant::now() >= flow.recovery.deadline()) {
+        if let Some(error) = flow.recheck {
+            error
+        } else if flow.waiting && (interrupted() || Instant::now() >= flow.recovery.deadline()) {
             pending(id)
         } else {
             unresolved(id)
@@ -113,6 +116,7 @@ struct Approval<'a, 'transport> {
     route: String,
     principal: String,
     waiting: bool,
+    recheck: Option<CliError>,
 }
 
 impl Approval<'_, '_> {
@@ -219,7 +223,14 @@ impl Approval<'_, '_> {
             return None;
         }
         self.waiting = false;
-        let _ = (self.exchange)(self.request, self.url, Some(deadline), true);
+        if let Ok(response) = (self.exchange)(self.request, self.url, Some(deadline), true)
+            && response.status() == 428
+            && let Err(super::AttemptFailure::Terminal { error, .. }) =
+                super::http_result(self.request, response, self.credentials)
+            && error.1.is::<super::SchemaRecheck>()
+        {
+            self.recheck = Some(error);
+        }
         let receipt = self.proposal()?;
         if intent_digest(&receipt)? != digest {
             return None;

@@ -477,10 +477,23 @@ The [agent workflow guide](../../docs/task-loop.md#predetermined-workflow) cover
 | `subagent new`, `subagent revoke KEY` | `POST /tasks/provision`, `POST /tasks/provision/KEY/revoke` |
 | `suggest FILE` | `POST /proposals` |
 | `approvals list`, `approvals show ID` | `GET /proposals`, `GET /proposals/ID` |
+| `approvals advance ID` | `POST /proposals/ID/advance` |
 | `approve ID`, `reject ID` | `POST /proposals/ID/approve`, `POST /proposals/ID/reject` |
 | `turn-update --stdin` | `POST /tasks/ID/turn` |
 
 A proposal may edit a tix's title or description, create a direct child, or replace scoped RDF bindings using Turtle. Provide an expected version for every target. An RDF edit uses `{"kind":"ontology_edit","edits":[{"destination":"/spec/project/","source":"rules","expected_version":0,"content":"<urn:a> <urn:b> <urn:c> ."}]}`; version zero proposes a new binding. Review the result's outcome (`approved`, `rejected`, `stale` or `ineligible`). The proposal audit retains both signer identities.
+
+When approval returns HTTP 428 asking for a schema recheck, run
+`tix approvals advance ID` to scan one page or verify one part. Repeat while
+`validated` is false. A true value means the scan finished, including when it
+found a violation. Review the proposal again before deciding. A separate
+`tix approve ID` can still return HTTP 422. You can decline without advancing.
+
+During a staged upload, if the server identifies a schema change at commit
+for that source, the CLI revalidates once and tries one more commit. The two
+passes share a budget of 512 validation steps. Transport retries have their
+own recovery deadline. If the pin changes again or the budget runs out, resume
+with the same destination, source, input bytes and options once the pin is stable.
 
 Managed subagent profiles remember the issuing origin and project. From a fresh directory, `tix --profile NAME claim-next` uses those defaults. `tix approvals list --after ID` fetches the next queue page. A proposal ID from the last response's `next` field is a valid cursor. Use `tix request GET /history/proposals/outcomes` for settled outcomes.
 

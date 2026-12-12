@@ -151,6 +151,7 @@ fn exchange_with_auth(
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
         if request_line == WORKFLOW_STATUS_GET
+            || request_line.starts_with("POST /projects/sample/proposals/p1/")
             || response.is_empty()
                 && matches!(
                     request_line,
@@ -2644,5 +2645,52 @@ fn workflow_phase_coverage_signs_the_exact_scope_designation_attestation_and_rec
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
             receipt
         );
+    }
+}
+
+#[test]
+fn schema_recheck_approval_hint_requires_exact_signal_and_explicit_decision() {
+    for (status, error, hint) in [
+        (428, "schema recheck required; advance the proposal", true),
+        (428, "schema recheck required", false),
+        (422, "schema recheck required; advance the proposal", false),
+    ] {
+        let body = serde_json::json!({"error":error}).to_string();
+        let output = exchange(
+            &["approve", "p1"],
+            b"",
+            "POST /projects/sample/proposals/p1/approve HTTP/1.1",
+            b"",
+            &format!(
+                "HTTP/1.1 {status} Error\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.contains("tix approvals advance p1"),
+            hint,
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn schema_recheck_advance_sends_one_empty_signed_post() {
+    for complete in [false, true] {
+        let body = serde_json::json!({"validated":complete}).to_string();
+        let output = exchange(
+            &["approvals", "advance", "p1"],
+            b"",
+            "POST /projects/sample/proposals/p1/advance HTTP/1.1",
+            b"",
+            &format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), body);
     }
 }

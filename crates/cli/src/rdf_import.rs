@@ -258,32 +258,71 @@ impl StagedImport {
                 return Err(unknown_outcome("staged RDF part was not acknowledged"));
             }
         }
-        if validate && let Some(receipt) = advance_validation(client, &id, version, count)? {
+        publish_stage(
+            &id,
+            version,
+            count,
+            &self.metadata["source"],
+            validate,
+            |request| client.query(request),
+        )
+    }
+}
+
+fn publish_stage(
+    id: &str,
+    version: u64,
+    count: usize,
+    source: &Value,
+    validate: bool,
+    mut query: impl FnMut(Request) -> std::result::Result<Value, CliError>,
+) -> std::result::Result<Value, CliError> {
+    let mut remaining = 0..MAX_VALIDATION_ADVANCES;
+    let mut rechecked = false;
+    loop {
+        if validate
+            && let Some(receipt) =
+                advance_validation(&mut query, id, version, count, &mut remaining)?
+        {
             return Ok(receipt);
         }
-        let reply = client.query(Request::new(
+        let reply = match query(Request::new(
             Method::POST,
             format!("{ROUTE}/{id}/commit"),
             None,
-        ))?;
-        if Status::verify(&reply, Some(&id), count)?.state != State::Committed {
+        )) {
+            Err((1, error))
+                if validate
+                    && !rechecked
+                    && error
+                        .downcast_ref::<crate::retry::SchemaRecheck>()
+                        .and_then(|signal| signal.upload_source.as_deref())
+                        .is_some_and(|name| source == name) =>
+            {
+                rechecked = true;
+                continue;
+            }
+            result => result?,
+        };
+        if Status::verify(&reply, Some(id), count)?.state != State::Committed {
             return Err(unknown_outcome(
                 "staged RDF publication was not acknowledged",
             ));
         }
-        Ok(reply)
+        return Ok(reply);
     }
 }
 
 fn advance_validation(
-    client: &Client<'_>,
+    query: &mut impl FnMut(Request) -> std::result::Result<Value, CliError>,
     id: &str,
     version: u64,
     part_count: usize,
+    remaining: &mut std::ops::Range<usize>,
 ) -> std::result::Result<Option<Value>, CliError> {
     let route = format!("{ROUTE}/{id}/advance");
-    for _ in 0..MAX_VALIDATION_ADVANCES {
-        let reply = client.query(Request::new(Method::POST, &route, None))?;
+    for _ in remaining {
+        let reply = query(Request::new(Method::POST, &route, None))?;
         let status = Status::verify(&reply, Some(id), part_count)?;
         if status.state == State::Committed {
             return Ok(Some(reply));
@@ -300,4 +339,28 @@ fn advance_validation(
     Err(unknown_outcome(
         "staged RDF validation advance limit reached",
     ))
+}
+
+#[test]
+fn schema_recheck_shares_512_logical_steps_across_commit_attempts() {
+    let id = "a".repeat(64);
+    let mut steps = 0;
+    let mut commits = 0;
+    let error = publish_stage(&id, 4, 1, &json!("name"), true, |request| {
+        if request.route.ends_with("/commit") {
+            commits += 1;
+            assert_eq!(steps, 511);
+            return Err(failure(crate::retry::SchemaRecheck {
+                upload_source: Some("name".into()),
+                diagnostic: String::new(),
+            }));
+        }
+        assert_eq!(request.route, format!("{ROUTE}/{id}/advance"));
+        steps += 1;
+        assert!(steps <= 512);
+        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":steps==511}))
+    })
+    .unwrap_err();
+    assert_eq!((commits, steps, error.0), (1, 512, 3));
+    assert!(error.1.to_string().contains("advance limit"));
 }

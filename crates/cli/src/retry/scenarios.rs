@@ -399,3 +399,57 @@ fn staged_rdf_recovery_stops_on_denial_and_keeps_the_uncertain_outcome() {
     .unwrap_err();
     assert_eq!(error.0, 3);
 }
+
+#[test]
+fn schema_recheck_retained_work_retry_stops_on_428() {
+    let route = "/proposals/proposal/approve";
+    let pending = json!({"id":"proposal","proposer":"other","proposed_at":100,
+        "change":{"kind":"ticket_edit","target_id":"task","expected_version":1,"title":"reviewed"},
+        "before":{"title":"original"},"outcome":"pending"})
+    .to_string();
+    let read = || {
+        (
+            "GET",
+            "/proposals/proposal",
+            Ok(response(200, pending.clone())),
+        )
+    };
+    let retained =
+        r#"{"error":"task has retained work; use an explicit ticket revision","revision":2}"#;
+    for (reply, code) in [
+        (
+            r#"{"error":"schema recheck required; advance the proposal"}"#,
+            1,
+        ),
+        (r#"{"error":"another reason"}"#, 3),
+        ("not JSON", 3),
+    ] {
+        let err = run_script(
+            Request::new(Method::POST, route, None),
+            &credentials(),
+            vec![
+                ("POST", route, Ok(response(409, retained))),
+                read(),
+                (
+                    "GET",
+                    "/tasks/task/status",
+                    Ok(response(200, r#"{"id":"task","status":"completed"}"#)),
+                ),
+                (
+                    "GET",
+                    "/nodes/task",
+                    Ok(response(200, r#"{"id":"task","version":1}"#)),
+                ),
+                read(),
+                ("POST", route, Ok(response(428, reply))),
+                read(),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.0, code);
+        assert_eq!(
+            err.1.to_string().contains("tix approvals advance proposal"),
+            code == 1
+        );
+    }
+}
