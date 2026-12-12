@@ -243,6 +243,7 @@ def other_roles(host, root, signer):
                 waiting = api("POST", CLAIM, {**input, "task": None}, actor=actor)
                 assert waiting == {"task_id": None, "lease": None}, waiting
                 wait_until(first["lease"]["expires_at"])
+                assert api("GET", QUEUE, actor=3)["tasks"] == []
                 attempt = api("POST", CLAIM, call_body(f"arriving-{serial}", task=None), actor=3)
                 assert attempt == {"task_id": None, "lease": None}, attempt
                 named = api("POST", CLAIM, call_body(f"named-arrival-{serial}", task=f"newer-{serial}"), actor=3)

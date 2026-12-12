@@ -1,4 +1,7 @@
 -- Remove staged dispatch before restoring its workflow and task dependencies.
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_closeout;
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_revision;
+DROP TRIGGER IF EXISTS workflow_dispatch_coverage_decision;
 DROP TRIGGER IF EXISTS workflow_dispatch_notification;
 DROP TRIGGER IF EXISTS workflow_dispatch_schedule_insert;
 DROP TRIGGER IF EXISTS workflow_dispatch_schedule_update;

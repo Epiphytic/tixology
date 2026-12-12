@@ -177,7 +177,14 @@ impl Operation<'_> {
         scope: &DispatchScope,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
         self.require_preview_signed_body()?;
-        self.dispatch_candidates(scope, true)
+        let (candidates, alerts) = self.dispatch_candidates(scope, true)?;
+        let mut ready = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !self.yield_dispatch_slot(scope, &candidate)? {
+                ready.push(candidate);
+            }
+        }
+        Ok((ready, alerts))
     }
 
     fn dispatch_candidates(
@@ -451,10 +458,6 @@ impl Operation<'_> {
             self.record_dispatch_waiter(&scope)?;
             return Ok(json!({"task_id": null, "lease": null}));
         };
-        if self.yield_dispatch_slot(&scope, &row)? {
-            self.record_dispatch_waiter(&scope)?;
-            return Ok(json!({"task_id": null, "lease": null}));
-        }
         let body = claim_payload(&row, &input);
         let bytes = serde_json::to_string(&body).map_err(|_| Failure::internal())?;
         let entry = json!({"task_id": row["task_id"], "role": row["claim_role"]});
