@@ -418,6 +418,8 @@ impl Operation<'_> {
              WHERE true ON CONFLICT(partition,node_id) DO NOTHING",
             &args,
         )?;
+        // Materialize the batch so SQLite can probe assertions by the full
+        // primary key. Duplicate triples always resolve to the same partition.
         self.query(
             "WITH assignments AS MATERIALIZED (
                  SELECT item.value->>0 AS subject,item.value->>1 AS predicate,
@@ -426,14 +428,12 @@ impl Operation<'_> {
                  CROSS JOIN rdf_neighborhood_partitions AS partition
                    ON partition.revision=?1 AND partition.fingerprint=item.value->>3
              )
-             UPDATE rdf_assertions AS assertion SET neighborhood_partition=(
-                 SELECT id FROM assignments WHERE subject=assertion.subject
-                   AND predicate=assertion.predicate AND object=assertion.object
-             )
+             UPDATE rdf_assertions AS assertion SET neighborhood_partition=assignments.id
+             FROM assignments
              WHERE assertion.revision=?1 AND assertion.neighborhood_partition IS NULL
-               AND (assertion.subject,assertion.predicate,assertion.object) IN (
-                   SELECT subject,predicate,object FROM assignments
-               )",
+               AND assertion.subject=assignments.subject
+               AND assertion.predicate=assignments.predicate
+               AND assertion.object=assignments.object",
             &args,
         )?;
         self.query(
