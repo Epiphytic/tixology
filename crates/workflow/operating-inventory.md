@@ -33,6 +33,7 @@ applicable transition. The package supplies the selection rules.
 
 | Key | Type | Procedure |
 | --- | --- | --- |
+| `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
 | `skill/worktree-setup` | Adapter | Use the authorized enrollment command to configure the worktree for `enrollWorktree`. |
 
