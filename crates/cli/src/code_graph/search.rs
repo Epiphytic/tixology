@@ -4,7 +4,8 @@ use super::*;
 use oxrdf::{NamedOrBlankNode, Term};
 use serde::{Deserialize, Serialize};
 
-const CACHE: &str = "tix-code-search-v1.cache";
+const CACHE: &str = "tix-code-search-v2.cache";
+const VERSION: u8 = 2;
 const CACHE_LIMIT: usize = 48 * 1024 * 1024;
 const CODE_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
@@ -29,7 +30,11 @@ pub struct Query {
 pub struct Coverage {
     pub complete: bool,
     pub issues: usize,
-    pub unverified: [&'static str; 3],
+    pub unverified: [&'static str; 4],
+    pub dangling_links: usize,
+    pub metadata_truncated: bool,
+    pub reparsed_modules: usize,
+    pub cache_persisted: bool,
 }
 
 #[derive(Serialize)]
@@ -43,6 +48,11 @@ pub struct Hit {
     pub excerpt: Option<String>,
     pub ambiguous: bool,
     pub reason: Option<&'static str>,
+    pub signatures: Vec<String>,
+    pub terms: Vec<String>,
+    pub capabilities: Vec<metadata::Capability>,
+    pub tests: Vec<String>,
+    pub metadata_truncated: bool,
 }
 
 struct Failure(Status, String);
@@ -89,7 +99,7 @@ pub(super) fn query_with(
         Err(Failure(status, reason)) => (status, Vec::new(), None, Some(reason)),
     };
     Query {
-        version: 1,
+        version: VERSION,
         status,
         results,
         coverage,
@@ -109,6 +119,7 @@ enum Fact {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Shard {
+    metadata: metadata::Metadata,
     facts: Vec<(String, Fact)>,
     incomplete: bool,
     issues: usize,
@@ -116,15 +127,23 @@ struct Shard {
 
 fn parse(raw: &str) -> Result<Shard> {
     let mut shard = Shard::default();
+    let mut budget = metadata::SHARD_BUDGET;
     for triple in oxttl::TurtleParser::new().for_slice(raw.as_bytes()) {
         let row = triple.map_err(|e| e.to_string())?;
         let NamedOrBlankNode::NamedNode(subject) = row.subject else {
             continue;
         };
-        let Some(subject) = subject.as_str().strip_prefix(NS) else {
+        let subject = subject.as_str();
+        let Some(subject) = subject
+            .strip_prefix(NS)
+            .or_else(|| subject.starts_with(metadata::TX).then_some(subject))
+        else {
             continue;
         };
         let predicate = row.predicate.as_str();
+        shard
+            .metadata
+            .read(subject, predicate, &row.object, &mut budget);
         let fact = match (predicate.strip_prefix(NS), row.object) {
             (None, Term::NamedNode(value)) if predicate == CODE_TYPE => value
                 .as_str()
@@ -232,6 +251,11 @@ fn matches(label: &str, shards: &BTreeMap<String, Shard>) -> Result<Vec<Hit>> {
             excerpt: None,
             ambiguous: alias || start_byte.is_none() || end_byte.is_none(),
             reason: Some("ambiguous or missing byte range"),
+            signatures: Vec::new(),
+            terms: Vec::new(),
+            capabilities: Vec::new(),
+            tests: Vec::new(),
+            metadata_truncated: false,
         });
     }
     hits.sort_by(|a, b| (&a.path, a.start_byte, &a.iri).cmp(&(&b.path, b.start_byte, &b.iri)));
@@ -295,10 +319,10 @@ impl Cache {
             return None;
         }
         let cache: Self = serde_json::from_slice(data).ok()?;
-        (cache.version == 1).then_some(cache)
+        (cache.version == VERSION).then_some(cache)
     }
 
-    fn save(&self, root: &Path) -> io::Result<()> {
+    fn save(&self, root: &Path) -> io::Result<bool> {
         use io::Write;
         let raw = serde_json::to_vec(self)?;
         if raw.len() + 65 <= CACHE_LIMIT {
@@ -306,8 +330,9 @@ impl Cache {
             writeln!(stage, "{}", manifest::file_digest(&raw))?;
             stage.write_all(&raw)?;
             stage.persist(root.join(CACHE))?;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -388,20 +413,20 @@ fn search(
     }
 
     let mut cache = Cache::load(private).unwrap_or_else(|| Cache {
-        version: 1,
+        version: VERSION,
         ..Cache::default()
     });
-    let mut dirty = false;
+    let mut reparsed_modules = 0;
     let live: BTreeSet<_> = manifest.graphs.values().collect();
     let previous_shards = cache.shards.len();
     cache.shards.retain(|digest, _| live.contains(digest));
-    dirty |= cache.shards.len() != previous_shards;
+    let evicted = cache.shards.len() != previous_shards;
     for (path, digest) in &manifest.graphs {
         if let std::collections::btree_map::Entry::Vacant(entry) =
             cache.shards.entry(digest.clone())
         {
             entry.insert(parse(&files[path]).map_err(|e| contextual(e, path))?);
-            dirty = true;
+            reparsed_modules += 1;
         }
     }
     let mut hits = matches(label, &cache.shards)?;
@@ -445,6 +470,7 @@ fn search(
                 .then_some("byte range is outside the UTF-8 source");
         }
     }
+    let (dangling_links, metadata_truncated) = metadata::enrich(&cache.shards, &mut hits);
     if index(&root)? != paths {
         return Err(stale("source index changed during search"));
     }
@@ -460,10 +486,12 @@ fn search(
     if final_root.as_deref() != Some(files[manifest::ROOT].as_bytes()) {
         return Err(stale("code manifest root changed"));
     }
-    if dirty || cache.sources != source_stamps {
+    let cache_persisted = if evicted || reparsed_modules != 0 || cache.sources != source_stamps {
         cache.sources = source_stamps;
-        let _ = cache.save(private);
-    }
+        cache.save(private).unwrap_or(false)
+    } else {
+        true
+    };
     let issues = cache
         .shards
         .values()
@@ -472,13 +500,21 @@ fn search(
     Ok((
         hits,
         Coverage {
-            complete: !incomplete && issues == 0,
+            complete: !incomplete && issues == 0 && dangling_links == 0 && !metadata_truncated,
             issues,
+            dangling_links,
+            metadata_truncated,
+            reparsed_modules,
+            cache_persisted,
             unverified: [
                 "config inputs",
                 "derived build profiles",
                 "unchanged inputs rely on trusted filesystem metadata",
+                "capability labels reflect generation time",
             ],
         },
     ))
 }
+
+pub use metadata::{Capability, Relationship};
+mod metadata;

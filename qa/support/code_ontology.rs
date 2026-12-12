@@ -338,6 +338,11 @@ fn validate(rows: &[Triple], mut source: impl FnMut(&str) -> Result<String>) -> 
         .filter(|r| capability_edge(r.predicate.as_str()))
         .filter_map(object)
         .collect();
+    let capabilities: BTreeSet<_> = rows
+        .iter()
+        .filter(|r| capability_edge(r.predicate.as_str()))
+        .filter_map(subject)
+        .collect();
     let mut contents = BTreeMap::new();
     for (id, record) in &index {
         if !has_type(record, symbol) {
@@ -401,6 +406,41 @@ fn validate(rows: &[Triple], mut source: impl FnMut(&str) -> Result<String>) -> 
     }
     for row in rows {
         let p = row.predicate.as_str().strip_prefix(CODE);
+        if matches!(
+            p,
+            Some("signature" | "signatureTruncated" | "capabilityLabel")
+        ) {
+            let owner = subject(row).unwrap_or("");
+            let symbol_owner = index
+                .get(owner)
+                .is_some_and(|record| has_type(record, symbol));
+            let valid = match p {
+                Some("signature") => {
+                    symbol_owner
+                        && values(&index[owner], "signature").len() <= 4
+                        && text(&row.object).is_some_and(|text| text.len() <= 512)
+                }
+                Some("signatureTruncated") => {
+                    symbol_owner
+                        && literal(&row.object, "http://www.w3.org/2001/XMLSchema#boolean")
+                            == Some("true")
+                }
+                _ => {
+                    owner.starts_with(TX)
+                        && capabilities.contains(owner)
+                        && text(&row.object)
+                            .is_some_and(|text| !text.is_empty() && text.len() <= 512)
+                }
+            };
+            if !valid {
+                return Err(match p {
+                    Some("signature") => "invalid symbol signature",
+                    Some("signatureTruncated") => "invalid signature truncation",
+                    _ => "invalid capability label",
+                }
+                .into());
+            }
+        }
         if matches!(p, Some("parent" | "referencesSymbol"))
             || capability_edge(row.predicate.as_str())
         {
@@ -646,6 +686,9 @@ fn malformed_symbol_and_documentation_records_fail_specifically() {
         ("endByte 7", "endByte 77", "range bounds"),
         ("code:PythonFunction", "code:Heading", "symbol kind"),
         (r#"label "inner""#, r#"label "inner", "other""#, "symbol label"),
+        ("endByte 7", "endByte 7 ; code:signature 1", "symbol signature"),
+        ("endByte 7", "endByte 7 ; code:signatureTruncated false", "signature truncation"),
+        ("endByte 7", "endByte 7 ; code:capabilityLabel \"wrong subject\"", "capability label"),
         (&reference, "referencesSymbol <urn:missing>", "missing endpoint"),
     ];
     for (old, new, expected) in cases {
