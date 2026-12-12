@@ -319,6 +319,7 @@ pub fn prepare(
         match operation.mirror_snapshot_readable(
             &binding.publishing_actor,
             &snapshot.destination,
+            &snapshot.source,
             &document,
         ) {
             Ok(true) => {}

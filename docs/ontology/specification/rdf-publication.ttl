@@ -438,8 +438,8 @@ tx:rdfMirrorDelivery a tx:Capability ;
     tx:partOf tx:rdfMirrorCapture ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_delivery.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_mutations.py> ;
+        <https://github.com/Epiphytic/tixology/blob/2759ef1544c543316167d97bb7548ad1a25d3281/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2759ef1544c543316167d97bb7548ad1a25d3281/qa/rdf_mirror_mutations.py> ;
     rdfs:comment "Preserve the parent chain and accepted event order through retries and restarts. The mixed delivery fixture checks that retracting the last local assertion leaves an empty Turtle file and that deleting a source removes its file." .
 
 tx:rdfMirrorOperations a tx:Capability ;
@@ -585,3 +585,17 @@ tx:stagedRdfProposals rdfs:comment "Run tix approvals advance ID for one signed 
 tx:stagedRdfValidation rdfs:comment "When staged validation is enabled, only an exact HTTP 409 schema change conflict for the same source at commit triggers one revalidation and at most one more commit. Both passes share 512 advance steps. Stop on a second conflict or an exhausted budget. Transport recovery has a separate deadline." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs> .
+
+tx:rdfSchemaRegistryV1 rdfs:seeAlso tx:rdfMirrorCapture ;
+    rdfs:comment "First publication of a readable vocabulary or shape version captures its original Turtle in each applicable active mirror. Equivalent replays, conflicting publications, branch activation and rollback add no schema events." .
+
+tx:rdfMirrorCapture rdfs:seeAlso tx:rdfSchemaRegistryV1 ;
+    rdfs:comment "Include readable schema versions in new baselines under the same source and byte limits as imports. Use the schema scope as destination and revision 1. The mirror source starts with U+001F and schema: followed by the compact JSON array [name,version]. No import graph is created. Check local node visibility at capture, pending inspection and delivery.",
+        "Existing bindings retain queued events and capture new publications after upgrade. To include earlier versions, drain and unbind, then bind to a fresh target. Drain and unbind before downgrade. Rebind on a compatible build for a new baseline. Gaps in earlier history remain." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_mirror.py> .
+
+tx:rdfMirrorDelivery rdfs:comment "Hash the original Turtle bytes for the schema file receipt. The registry digest identifies the compiled schema." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror/delivery.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_mirror_upgrade.py> .
