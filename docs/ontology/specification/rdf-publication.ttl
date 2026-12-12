@@ -531,3 +531,14 @@ tx:rdfImports
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
 tx:repositoryHistorySnapshots tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
 tx:geasProjectionQualification tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/repository_graph_roundtrip.py> .
+
+tx:rdfSchemaDryRunV1 a tx:Capability ;
+    rdfs:label "Check an inline RDF candidate against a scoped schema" ;
+    rdfs:comment "Signed POST /imports/validate requires READ at the destination. Parse only the supplied Turtle without remote fetches or project writes. An absent or unreadable nearest pin returns applied false without ancestor fallback. Verify the visible pin digest or return 409. Only enforce mode with findings sets would_reject to true.",
+        "Order subjects by RDF term text. Use report-local blank node labels. Allow 1024 distinct assertions per subject, 8192 checks and 64 findings across the graph, and 256 KiB per report. Return 413 on overflow." ;
+    rdfs:seeAlso tx:rdfSchemaEvaluatorV1, tx:rdfSchemaActivationV1 ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation/dry_run.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_dry_run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> .

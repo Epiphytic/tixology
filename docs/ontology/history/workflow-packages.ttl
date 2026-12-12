@@ -4773,7 +4773,9 @@ tx:history tx:includes tx:rdfE1NativeUpgradeChange .
 tx:rdfE1NativeUpgradeChange a tx:PullRequest ;
     rdfs:label "test(native): preserve historical activation replay through upgrade" ;
     rdfs:comment "Seed the schema 23 receipt directly because the current handler reads a table introduced in schema 86. Replay the request after migration. The shared schema 25 fixture drops five registry tables from migrations 94 through 97 before replay. This update also adds the schema suite to make unit, simplifies the ontology filter and raises three native coverage counts by six each." ;
-    tx:number 325 ; tx:state "open" ;
+    tx:number 325 ; tx:state "merged" ;
+    tx:mergeCommit commit:094556b49961310cca01eb0d200ce7b49b5d1de8 ;
+    tx:mergedAt "2026-12-12T18:29:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/325> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/325/files> ;
     tx:verification "65 native tests and six repository ontology tests passed. Each suite ignored one test. All 14 workflow schema tests passed after the fixture reset fix. All 27 coverage counts matched the updated pins." ;
