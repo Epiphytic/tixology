@@ -1765,7 +1765,9 @@ tx:history tx:includes tx:rdfSchemaWarnChange .
 tx:rdfSchemaWarnChange a tx:PullRequest ;
     rdfs:label "feat(schema): report bounded warnings on opted-in inline imports" ;
     rdfs:comment "Keep inline warnings out of receipts. Migration 100 prevents older hosts from treating warning pins as enforcement." ;
-    tx:number 331 ; tx:state "open" ;
+    tx:number 331 ; tx:state "merged" ;
+    tx:mergeCommit commit:949f718b5fb671460304313ff1a0cbd833ca9e8d ;
+    tx:mergedAt "2026-12-12T19:58:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/331> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/331/files> ;
     tx:verification "Signed SQLite and workerd tests covered inbox warnings, enforced rejection, cited publication and retrieval, activation races, rollback and hidden pins. Both hosts passed the schema 99 to 100 upgrade and refused downgrade. All 14 rewind tests passed. Domain unit tests had 52 passes and two ignored." ;

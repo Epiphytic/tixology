@@ -495,6 +495,17 @@ passes share a budget of 512 validation steps. Transport retries have their
 own recovery deadline. If the pin changes again or the budget runs out, resume
 with the same destination, source, input bytes and options once the pin is stable.
 
+When assembling claim context or resuming a bound claim, the CLI appends
+`external_references` and `schema` arrays in page order when the server supplies
+them. Either group can first appear on a continuation page. Older hosts can
+omit them entirely. Null and non-array groups fail the read.
+
+Each automatically assembled context or intake allows up to 4,096 pages,
+including the first. This client limit applies even when every cursor is
+different. It is separate from the server’s per-page item and byte limits.
+Repeated cursors and requests for further pages beyond the limit fail
+without printing partial context.
+
 Managed subagent profiles remember the issuing origin and project. From a fresh directory, `tix --profile NAME claim-next` uses those defaults. `tix approvals list --after ID` fetches the next queue page. A proposal ID from the last response's `next` field is a valid cursor. Use `tix request GET /history/proposals/outcomes` for settled outcomes.
 
 ## Secret custody

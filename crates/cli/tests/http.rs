@@ -2694,3 +2694,182 @@ fn schema_recheck_advance_sends_one_empty_signed_post() {
         assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), body);
     }
 }
+
+fn signed_context_pages(
+    binding: Option<serde_json::Value>,
+    script: &[(&str, &str, serde_json::Value)],
+) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = cli();
+    command.env_remove("TIXOLOGY_TURN_BINDING");
+    if let Some(binding) = binding {
+        let path = dir.path().join("binding.json");
+        fs::write(&path, binding.to_string()).unwrap();
+        command.env("TIXOLOGY_TURN_BINDING", path);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let child = command
+        .env("TIXOLOGY_ORIGIN", &origin)
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args(["claim-next", "--lease-seconds", "20"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for &(method, path, ref response) in script {
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("expected {path}: {e}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let route = format!("/projects/sample/{path}");
+        let mut input = BufReader::new(&mut socket);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(input.read_line(&mut headers).unwrap(), 0);
+        }
+        assert_eq!(
+            headers.lines().next().unwrap(),
+            format!("{method} {route} HTTP/1.1")
+        );
+        let auth = headers
+            .lines()
+            .filter_map(|s| s.split_once(':'))
+            .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+            .unwrap()
+            .1
+            .trim();
+        let body = if method == "POST" {
+            br#"{"lease_seconds":20}"#.as_slice()
+        } else {
+            b""
+        };
+        let mut received = vec![0; body.len()];
+        input.read_exact(&mut received).unwrap();
+        assert_eq!(received, body);
+        WireAuth::Nostr.check(auth, None, &format!("{origin}{route}"), method, body);
+        let data = response.to_string();
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",
+                    data.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn context_pages_resume_checks_identity_before_merging() {
+    use serde_json::json;
+    let claim = "a".repeat(64);
+    let binding = json!({"project":"sample","ticket":"job","claim":claim});
+    let status = json!({"id":"job","status":"claimed","claimant":PUBKEY,"generation":"b".repeat(64),"expires_at":900});
+    let first = json!({"project":"sample","revision":2,"scope_digest":"scope","next_cursor":"a"});
+    let intake = json!({"project":"sample","revision":2,"scope_digest":"scope","ticket":"job","claim_id":claim,"next_cursor":null});
+    for changed in [
+        None,
+        Some("revision"),
+        Some("scope_digest"),
+        Some("project"),
+    ] {
+        let mut last = json!({"project":"sample","revision":2,"scope_digest":"scope","next_cursor":null,"external_references":[1],"schema":[2]});
+        let mut script = vec![
+            ("GET", "tasks/job/status", status.clone()),
+            ("GET", "tasks/job/context", first.clone()),
+            ("GET", "tasks/job/intake", intake.clone()),
+            ("GET", "nodes/job", json!({"id":"job"})),
+        ];
+        if let Some(field) = changed {
+            last[field] = json!("changed");
+        }
+        script.push(("GET", "tasks/job/context?cursor=a", last));
+        if changed.is_none() {
+            script.push(("GET", "tasks/job/intake", intake.clone()));
+            script.push(("GET", "tasks/job/status", status.clone()));
+        }
+        let output = signed_context_pages(Some(binding.clone()), &script);
+        if changed.is_some() {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("claim or scope changed"),
+                "{output:?}"
+            );
+            assert!(output.stdout.is_empty());
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            let view: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(view["context"]["external_references"], json!([1]));
+            assert_eq!(view["context"]["schema"], json!([2]));
+            assert_eq!(view["view"], "bound");
+        }
+    }
+}
+
+#[test]
+fn context_pages_claim_next_assembles_signed_pages() {
+    use serde_json::json;
+    let output = signed_context_pages(
+        None,
+        &[
+            (
+                "POST",
+                "tasks/claim-next",
+                json!({"task":{"id":"job"},"context":{"external_references":[1],"next_cursor":"a"}}),
+            ),
+            (
+                "GET",
+                "tasks/job/context?cursor=a",
+                json!({"schema":[2],"next_cursor":"b"}),
+            ),
+            (
+                "GET",
+                "tasks/job/context?cursor=b",
+                json!({"external_references":[3],"schema":[4],"next_cursor":null}),
+            ),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let claim: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        claim["context"],
+        json!({"external_references":[1,3],"schema":[2,4],"next_cursor":null})
+    );
+}
+
+#[test]
+fn context_pages_reject_single_page_null_group() {
+    let body = r#"{"task":{"id":"job"},"context":{"next_cursor":null,"schema":null}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut command = cli();
+    command.env_remove("TIXOLOGY_TURN_BINDING");
+    let result = exchange_with(
+        command,
+        &["claim-next", "--lease-seconds", "20"],
+        b"",
+        "POST /projects/sample/tasks/claim-next HTTP/1.1",
+        br#"{"lease_seconds":20}"#,
+        &response,
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(result.stdout.is_empty());
+}

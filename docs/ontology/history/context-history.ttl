@@ -1030,3 +1030,14 @@ tx:agentTicketWorkflowImplementation a tx:PullRequest ;
         "tixology-7o6.6",
         "tixology-7o6.7",
         "tixology-7o6.8" .
+
+tx:history tx:includes tx:claimContextPagesChange .
+tx:claimContextPagesChange a tx:PullRequest ;
+    rdfs:label "fix(cli): retain reference and schema groups across claim pages" ;
+    rdfs:comment "Preserve optional arrays that first appear on continuation pages. Limit each CLI traversal even when every cursor is new. The server response format stays unchanged." ;
+    tx:number 332 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/332> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/332/files> ;
+    tx:verification "Six CLI tests passed. Signed requests to a local fixture covered claim-next, bound resume, changed identity fields and a null group. Unit tests covered intake, legacy omissions, malformed groups, repeated cursors and the page limit." ;
+    tx:affects tx:claimContext, tx:claimResume, tx:repositoryOntologies ;
+    tx:workItem "q18-pages" .

@@ -233,7 +233,7 @@ impl Client<'_> {
 
     fn finish_context(&self, claim: &mut Value) -> Output<()> {
         if claim["context"]["next_cursor"].is_null() {
-            return Ok(());
+            return validate_optional_groups(&claim["context"]);
         }
         let id = field(&claim["task"], "id")?.to_owned();
         validate_id(&id).map_err(failure)?;
@@ -836,12 +836,29 @@ pub(crate) fn dispatch(
     Ok(None)
 }
 
+const OPTIONAL_CONTEXT_GROUPS: [&str; 2] = ["external_references", "schema"];
+const MAX_CONTEXT_PAGES: usize = 4096;
+
+fn validate_optional_groups(page: &Value) -> Output<()> {
+    for group in OPTIONAL_CONTEXT_GROUPS {
+        if page.get(group).is_some_and(|items| !items.is_array()) {
+            return Err(failure("invalid context page"));
+        }
+    }
+    Ok(())
+}
+
 fn paginate_context(
     context: &mut Value,
     mut next_page: impl FnMut(&str) -> Output<Value>,
 ) -> Output<()> {
+    validate_optional_groups(context)?;
     let mut seen = std::collections::BTreeSet::new();
     while !context["next_cursor"].is_null() {
+        // The initial page counts too. Fresh cursors must not allow unbounded reads.
+        if seen.len() >= MAX_CONTEXT_PAGES - 1 {
+            return Err(failure("context page limit reached"));
+        }
         let cursor = field(context, "next_cursor")?;
         if cursor.is_empty()
             || !cursor
@@ -852,6 +869,12 @@ fn paginate_context(
             return Err(failure("invalid or repeated context cursor"));
         }
         let mut page = next_page(cursor)?;
+        validate_optional_groups(&page)?;
+        for group in OPTIONAL_CONTEXT_GROUPS {
+            if page.get(group).is_some() && context.get(group).is_none() {
+                context[group] = json!([]);
+            }
+        }
         for group in [
             "project_ontologies",
             "specifications",
@@ -859,7 +882,10 @@ fn paginate_context(
             "decisions",
             "notes",
             "effective_grants",
-        ] {
+        ]
+        .into_iter()
+        .chain(OPTIONAL_CONTEXT_GROUPS)
+        {
             if let Some(items) = page[group].as_array_mut() {
                 let prior = context[group]
                     .as_array_mut()
@@ -1436,7 +1462,7 @@ mod bound_claim_tests {
     use super::*;
 
     #[test]
-    fn bound_claim_reads_exact_paginated_context_and_never_returns_a_token() {
+    fn context_pages_bound_claim_reads_exact_paginated_context_and_never_returns_a_token() {
         let identity = "scope";
         let claim = "a".repeat(64);
         let generation = "b".repeat(64);
@@ -1451,17 +1477,22 @@ mod bound_claim_tests {
                 "/tasks/job/context" => json!({"project":"fixture","revision":2,"scope_digest":"scope",
                     "project_ontologies":[1],"next_cursor":"page.two"}),
                 "/tasks/job/context?cursor=page.two" => json!({"project":"fixture","revision":2,"scope_digest":"scope",
-                    "project_ontologies":[2],"next_cursor":null}),
+                    "project_ontologies":[2],"schema":[{"version":4}],"next_cursor":null}),
                 "/tasks/job/intake" => json!({"project":"fixture","ticket":"job","claim_id":claim,
                     "revision":2,"scope_digest":"scope","project_ontologies":[3],"next_cursor":"page.next"}),
                 "/tasks/job/intake?cursor=page.next" => json!({"project":"fixture","ticket":"job","claim_id":claim,
-                    "revision":2,"scope_digest":"scope","project_ontologies":[4],"next_cursor":null}),
+                    "revision":2,"scope_digest":"scope","project_ontologies":[4],"external_references":[{"id":"ref"}],"next_cursor":null}),
                 _ => panic!("unexpected route: {route}"),
             };
             Ok(value)
         }).unwrap();
         assert_eq!(result["context"]["project_ontologies"], json!([1, 2]));
         assert_eq!(result["intake"]["project_ontologies"], json!([3, 4]));
+        assert_eq!(result["context"]["schema"], json!([{"version":4}]));
+        assert_eq!(
+            result["intake"]["external_references"],
+            json!([{"id":"ref"}])
+        );
         assert_eq!(result["expires_at"], 900);
         assert_eq!(result["claim_id"], claim);
         assert_eq!(result["generation"], generation);
@@ -1486,5 +1517,40 @@ mod bound_claim_tests {
             },
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn context_pages_preserve_legacy_omissions_and_reject_bad_shapes() {
+        let mut old = json!({"rules":[1],"next_cursor":"a"});
+        paginate_context(&mut old, |_| Ok(json!({"rules":[2],"next_cursor":null}))).unwrap();
+        assert_eq!(old, json!({"rules":[1,2],"next_cursor":null}));
+        for key in ["schema", "external_references"] {
+            for value in [Value::Null, json!({}), json!(1)] {
+                let mut first = json!({key:value,"next_cursor":null});
+                assert!(paginate_context(&mut first, |_| unreachable!()).is_err());
+                let mut initial = json!({"next_cursor":"a"});
+                assert!(paginate_context(&mut initial, |_| Ok(first.clone())).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn context_pages_stop_fresh_and_repeated_cursor_loops() {
+        let mut context = json!({"next_cursor":"a"});
+        assert!(paginate_context(&mut context, |_| Ok(json!({"next_cursor":"a"}))).is_err());
+        let mut count = 1;
+        let result = paginate_context(&mut context, |_| {
+            count += 1;
+            assert!(count <= 4096);
+            Ok(json!({"next_cursor":count.to_string()}))
+        });
+        assert_eq!(count, 4096);
+        assert!(
+            result
+                .unwrap_err()
+                .1
+                .to_string()
+                .contains("context page limit")
+        );
     }
 }
