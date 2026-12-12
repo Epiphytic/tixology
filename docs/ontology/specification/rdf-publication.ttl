@@ -467,3 +467,11 @@ tx:rdfSchemaShapesV1 a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes.rs> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_shapes.rs> .
+
+tx:rdfSchemaRegistryV1 a tx:Capability ;
+    rdfs:label "Publish and read scoped RDF schema versions" ;
+    rdfs:comment "Tree roots delegate and revoke schema managers under spec and history. Publishing requires live authority and READ. Semantic replay preserves the immutable document. A different digest at the same scope, name and version conflicts. Exact ancestor lookup requires READ at both scopes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .

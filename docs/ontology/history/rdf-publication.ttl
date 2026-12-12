@@ -1530,9 +1530,22 @@ tx:retainLinkedIntakeSourceRevisions a tx:Decision ;
 tx:history tx:includes tx:rdfSchemaShapesV1Change .
 tx:rdfSchemaShapesV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): compile bounded versioned RDF schema shapes" ;
-    tx:number 313 ; tx:state "open" ;
+    tx:number 313 ; tx:state "merged" ;
+    tx:mergeCommit commit:16e07cd9a88a6c1e03103bac9951fd4839f18749 ;
+    tx:mergedAt "2026-12-12T15:10:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/313> ;
     tx:affects tx:rdfSchemaShapesV1, tx:repositoryOntologies ;
     rdfs:comment "Update three domain coverage pins." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/313/files> ;
     tx:workItem "schema-v1-shapes" .
+
+tx:history tx:includes tx:rdfSchemaRegistryV1Change .
+tx:rdfSchemaRegistryV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): publish immutable scoped schema versions" ;
+    tx:number 314 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/314> ;
+    tx:affects tx:rdfSchemaRegistryV1, tx:repositoryOntologies ;
+    tx:verification "Signed registry, schema 94 upgrade, older-host refusal and mirror regressions passed on SQLite and local workerd." ;
+    rdfs:comment "Refresh two root and three domain coverage pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/314/files> ;
+    tx:workItem "schema-v1-registry" .
