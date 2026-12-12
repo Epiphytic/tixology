@@ -1,4 +1,4 @@
-"""Run with host, schema 93 predecessor and candidate executable or prebuilt TOML."""
+"""Run with host, predecessor and current binaries or TOMLs. Append 94 for registry upgrades."""
 
 import sys
 from pathlib import Path
@@ -8,10 +8,11 @@ from rdf_revision_index import ROUTE, manifest, validate_signed
 from schema_registry import COMPANY, KEY, OPERATOR, PUBLISH, READ, build_signer, native, signed_post, worker
 
 
-def exercise(open_host, old, new, state, signer):
+def exercise(open_host, old, new, state, signer, previous_version):
     binding = {"destination": KEY["scope"], "source": "legacy"}
     graph = b"<urn:original> <urn:p> <urn:o> .\n"
     lookup = {**KEY, "branch": KEY["scope"]}
+    preview = {**lookup, "id": "upgrade", "step": 0}
     export = {**binding, "mode": "import"}
 
     def publish(origin, source):
@@ -27,24 +28,36 @@ def exercise(open_host, old, new, state, signer):
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
         publish(origin, binding["source"])
-        signed_post(origin, signer, READ, lookup, 404)
+        if previous_version == 94:
+            saved = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
+            signed_post(origin, signer, "/schemas/preview", preview, 404)
+        else:
+            signed_post(origin, signer, READ, lookup, 404)
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
     with open_host(state, new) as origin:
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
         receipt = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
+        if previous_version == 94:
+            assert receipt == saved
+            report = signed_post(origin, signer, "/schemas/preview", preview)
+            assert report["digest"] == saved["digest"] and report["done"] and report["complete"]
+            assert report["subjects"] == 1 and report["findings"] == 0
         publish(origin, "unconfigured")
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/exports/turtle", export, 500)
     with open_host(state, new) as origin:
         assert signed_post(origin, signer, READ, lookup) == {**receipt, "turtle": COMPANY}
+        if previous_version == 94:
+            signed_post(origin, signer, "/schemas/preview", preview, 409)
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
-    host, previous, current = sys.argv[1:]
+    host, previous, current, *version = sys.argv[1:]
+    assert version in ([], ["94"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:
-        exercise(start, Path(previous).resolve(), Path(current).resolve(), Path(temp), build_signer())
+        exercise(start, Path(previous).resolve(), Path(current).resolve(), Path(temp), build_signer(), 94 if version else 93)
     print(host, "schema upgrade passed")
