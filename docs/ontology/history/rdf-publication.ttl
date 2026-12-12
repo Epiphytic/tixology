@@ -1906,7 +1906,9 @@ tx:history tx:includes tx:rdfDevQualificationChange .
 tx:rdfDevQualificationChange a tx:PullRequest ;
     rdfs:label "test(qa): verify signed RDF upload recovery and legacy conflict handling" ;
     rdfs:comment "Interrupt the real importer after observing acknowledged progress. Reopen the same operation to prove the stage survives client termination. Compare the published export and receipt across a divergent inline import. Scope the refusal to the explicit conflict policy because other write policies can permit replacement. Document server-first rollout and retained exports for rollback. Reconcile PR 346." ;
-    tx:number 347 ; tx:state "open" ;
+    tx:number 347 ; tx:state "merged" ;
+    tx:mergeCommit commit:ace74c2d1eeed16d5c896957c58ae90052550e11 ;
+    tx:mergedAt "2026-12-12T22:44:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/347> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/347/files> ;
     tx:verification "Eight offline tests passed. Signed native SQLite, local workerd and a separate approved dev scratch run retained one, two and one of ten parts respectively before resume. All three published 2,560 statements at version one. The pinned tix 0.8.0 client received HTTP 409 import conflict under explicit conflict_on_change and each source retained its receipt and an export isomorphic to the input." ;

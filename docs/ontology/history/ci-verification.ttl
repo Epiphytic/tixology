@@ -731,3 +731,15 @@ tx:linuxCliLintChange a tx:PullRequest ;
     tx:verification "Linux CLI Clippy passed after reproducing the nested conditional and test module ordering failures. The CLI suite passed 473 tests and ignored 24. The creation reservation test then passed in an isolated D-Bus session." ;
     tx:affects tx:boundFileActivity, tx:signingProfiles, tx:verification, tx:repositoryOntologies ;
     tx:workItem "e1-linux" .
+
+tx:history tx:includes tx:phaseVExecutionReviewChange .
+tx:phaseVExecutionReviewChange a tx:PullRequest ;
+    rdfs:label "test(qa): measure reviewed builds and CLI trace coverage" ;
+    rdfs:comment "Separate the completed reviewed-build cohort from the shorter CLI sample because the collections lack a reliable join. Count a successor integration claim separately from a build start. Publish aggregate timings and coverage gaps, recommend recording integration before publication, retaining bounded counters across eviction and checking launch labels. Reconcile PR 347." ;
+    tx:number 348 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/348> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/348/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md> ;
+    tx:verification "Five synthetic tests passed after the initial HTTP class and metric checks failed. Two aggregate outputs were byte-identical. The 62 completed histories contained 807 transitions, 61 standard paths and one integration successor. Elapsed claim to close had median 844.010 seconds and p95 1,484.717 seconds. The separate CLI sample contained 774 calls and 1,069 HTTP attempts with zero recorded retries. Missing host and phase attribution, known drops and evictions limit inference." ;
+    tx:affects tx:executionTraceReports, tx:verification, tx:repositoryOntologies ;
+    tx:workItem "phase-v-execution-report" .

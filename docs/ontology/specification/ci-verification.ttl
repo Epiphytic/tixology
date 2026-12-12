@@ -385,3 +385,9 @@ tx:disposableVerificationCheckouts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/disposable_checkout.py> ;
     tx:partOf tx:verification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_disposable_checkout.py> .
+
+tx:executionTraceReports
+    rdfs:comment "The Phase V review consumes one sanitized CLI aggregate and 62 reviewed-build histories whose provenance is verified during collection. Check the workflow digest, work revision, unique event and task identities, ordered states and monotonic timestamps. Accept the standard 13 transitions or 14 transitions with a repeated integration claim before integration. Emit sorted compact JSON with the canonical input SHA-256, fixed categories, observed CLI outcomes, retries and coverage losses. Report nearest-rank median and p95 over five elapsed intervals in microseconds overall and by task prefix. Elapsed time includes waits. Leave active time, full queue time and unseen attempts unknown. Keep CLI and build observations separate." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_v_report.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_phase_v_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md> .
