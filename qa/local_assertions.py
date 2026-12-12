@@ -54,7 +54,10 @@ def exercise(host, state, signer):
         assert receipt == approve(first) and receipt["outcome"] == "approved"
         assert receipt["proposer"] == first["proposer"] != receipt["reviewer"]
         assert approve(stale)["outcome"] == approve(replacement)["outcome"] == "stale"
-        post(commit, {}, 404)
+        # An obsolete upload conflicts until the host reaps it.
+        stale_stage = post(commit, {}, (404, 409))
+        if "conflicts" in stale_stage:
+            assert stale_stage["conflicts"] == [{"id": "a", "reason": "RDF source version changed"}]
         staged = upload(post, "a", b"<urn:b> <urn:p> <urn:o> .\n", 1)
         validate(post, staged)
         post(staged, {}, 409)
