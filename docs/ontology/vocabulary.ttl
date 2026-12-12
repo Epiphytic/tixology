@@ -2,6 +2,7 @@
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix code: <https://tixology.dev/ontology/code/> .
 
 tx:Specification a rdfs:Class ; rdfs:label "As-built specification" .
 tx:Capability a rdfs:Class ; rdfs:label "Independently described behavior or constraint" .
@@ -28,3 +29,9 @@ tx:includes a rdf:Property ; rdfs:label "includes entry" .
 tx:committedAt a rdf:Property ; rdfs:domain tx:Commit ; rdfs:range xsd:dateTime ; rdfs:label "Git committer timestamp" .
 tx:state a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:label "pull request state at last reconciliation" .
 tx:workItem a rdf:Property ; rdfs:label "Beads issue tracking the delivery milestone" .
+
+code:documentation a rdf:Property ; rdfs:label "Extracted documentation text" .
+code:documentationChunks a rdf:Property ; rdfs:label "Documentation chunk series" .
+code:chunk a rdf:Property ; rdfs:label "Chunk in a documentation series" .
+code:chunkIndex a rdf:Property ; rdfs:range xsd:integer ; rdfs:label "Position of a documentation chunk" .
+code:chunkText a rdf:Property ; rdfs:label "Text of a documentation chunk" .

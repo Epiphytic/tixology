@@ -355,7 +355,9 @@ tx:history tx:includes tx:repositoryOntologyValidationContinuationChange .
 
 tx:repositoryOntologyValidationContinuationChange a tx:PullRequest ;
     tx:number 296 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:c80cdc326083debaac2531c197cd5f8d62b0f2cb ;
+    tx:mergedAt "2026-12-12T09:49:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/296> ;
     rdfs:label "fix(deploy): continue bounded ontology validation once" ;
     rdfs:comment "Allow one identical continuation after CLI validation advance exhaustion and an unchanged signed source read. Record the merge of PR 295." ;
@@ -365,3 +367,17 @@ tx:repositoryOntologyValidationContinuationChange a tx:PullRequest ;
     tx:verification "Mocked publication tests check identical arguments and payload, signed readback, diagnostic matching, stale main, missing or changed source and the two-write limit." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> ;
     tx:workItem "repository-ontology-validation-continuation" .
+
+tx:history tx:includes tx:repositoryCodeGraphModuleBoundsChange .
+
+tx:repositoryCodeGraphModuleBoundsChange a tx:PullRequest ;
+    tx:number 297 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/297> ;
+    rdfs:label "feat(cli): bound generated code ontology modules" ;
+    rdfs:comment "Add deterministic module splitting and lossless text chunks. Record the merge of PR 296." ;
+    tx:affects tx:repositoryCodeGraphModuleBounds, tx:repositoryCodeGraphModules, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/297/files> ;
+    tx:follows tx:repositoryCodeIndexCommandChange ;
+    tx:verification "Fixtures check inclusive byte and triple caps, import reachability, chunk reconstruction and diagnostics before writes." ;
+    tx:workItem "repository-code-ontology-module-bounds" .

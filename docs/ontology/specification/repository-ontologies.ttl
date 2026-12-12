@@ -195,3 +195,10 @@ tx:repositoryCodeGraphModules a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
+
+tx:repositoryCodeGraphModuleBounds a tx:Capability ;
+    rdfs:label "Bound linked code graph modules" ;
+    rdfs:comment "Each local code Turtle file permits up to 256 KiB and 2,048 distinct triples, including its header and imports. Files within both limits keep their bytes. Split oversized files into deterministic linked modules and keep original destinations reachable through imports. For each code:documentationChunks series, follow code:chunk and concatenate code:chunkText in code:chunkIndex order to recover the original literal. Partition diagnostics stop the operation before graph writes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/bounds.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
