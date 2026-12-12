@@ -1,4 +1,4 @@
-"""Exercise signed schema pins on disposable hosts."""
+"""Signed schema rollback."""
 
 import argparse
 from contextlib import closing
@@ -12,24 +12,22 @@ from schema_preview import BRANCH, PREVIEW, START, put
 from schema_registry import (
     AUTH, COMPANY, KEY, OPERATOR, PUBLISH, build_signer, native, project_db, signed_post, worker,
 )
-
-ACT = "/schemas/activate"
-GET = "/schemas/effective"
+from schema_activation import ACT, GET
 
 
 def exercise(host, state, signer):
     secret = f"{2:064x}"
-    principal = subprocess.check_output([signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": secret}, text=True).strip()
+    key = subprocess.check_output([signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": secret}, text=True).strip()
     child = BRANCH + "child/"
     target = {"branch": child}
-    rollback, clear, history = "/schemas/rollback", "/schemas/clear", "/schemas/history"
-    grant = {"scope": child, "principal": principal, "enabled": True}
+    back, clear, history = "/schemas/rollback", "/schemas/clear", "/schemas/history"
+    grant = {"scope": child, "principal": key, "enabled": True}
     with host(state) as origin:
         root = partial(signed_post, origin, signer)
         user = partial(root, secret=secret)
         root("/bootstrap", {"recipient": OPERATOR}, 201)
         root(PUBLISH, {**KEY, "turtle": COMPANY})
-        reader = {"parent_id": "root-spec", "recipient": principal, "branch": KEY["scope"],
+        reader = {"parent_id": "root-spec", "recipient": key, "branch": KEY["scope"],
                   "id": "reader", "actions": ["read"], "delegable": False}
         root("/grants", reader, 201)
         root(AUTH, grant)
@@ -42,12 +40,12 @@ def exercise(host, state, signer):
         first = user(ACT, local)
         user(ACT, {**local, "expected_generation": 1, "mode": "enforce", "id": "second"})
         restore = {**target, "expected_generation": 2, "id": "back", "source_generation": 1, "preview": "run"}
-        user(rollback, {**restore, "preview": "absent"}, 409)
-        restored = user(rollback, restore)
+        user(back, {**restore, "preview": "absent"}, 409)
+        restored = user(back, restore)
         assert restored == {**first, "generation": 3}
         assert user(GET, target)["pin"] == restored
-        user(rollback, {**restore, "id": "race"}, 409)
-        root(rollback, {**restore, "branch": BRANCH, "expected_generation": 1, "source_generation": 2}, 409)
+        user(back, {**restore, "id": "race"}, 409)
+        root(back, {**restore, "branch": BRANCH, "expected_generation": 1, "source_generation": 2}, 409)
         drop = {**target, "expected_generation": 3, "id": "drop"}
         user(clear, drop, 409)
         drop = {**drop, "preview": "run"}
@@ -57,7 +55,9 @@ def exercise(host, state, signer):
         assert user(GET, target)["pin"] == parent
         user(clear, {**drop, "id": "empty", "expected_generation": 4}, 409)
         user(ACT, {**local, "id": "again", "expected_generation": 4})
-        user(rollback, {**restore, "id": "bad", "expected_generation": 5, "source_generation": 4}, 409)
+        user(back, {**restore, "id": "bad", "expected_generation": 5, "source_generation": 4}, 409)
+        assert user(history, target)["entries"][0]["generation"] == 5
+        user(history, {**target, "before": 2**53}, 400)
         page = user(history, {**target, "before": 5})
         assert page["entries"][:2] == [tomb, {"kind": "rollback", "generation": 3,
                                            "source_generation": 1, "pin": restored}]
@@ -74,14 +74,14 @@ def exercise(host, state, signer):
         root = partial(signed_post, origin, signer)
         user = partial(root, secret=secret)
         assert user(clear, drop) == tomb
-        assert user(rollback, restore) == restored
+        assert user(back, restore) == restored
         root(AUTH, {**grant, "enabled": False})
         user(history, target, 403)
         user(clear, drop, 403)
         root(AUTH, grant)
         root("/grants/reader/revoke", {})
         root("/grants", {**reader, **target, "id": "local"}, 201)
-        user(rollback, restore, 403)
+        user(back, restore, 403)
         user(clear, drop, 403)
         user(clear, dirty, 409)
         assert user(history, target) == {"entries": [tomb], "next": None}
@@ -90,7 +90,7 @@ def exercise(host, state, signer):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("host", choices=("native", "workerd"))
     parser.add_argument("--native", type=lambda p: Path(p).resolve())
     parser.add_argument("--worker-config", type=lambda p: Path(p).resolve())

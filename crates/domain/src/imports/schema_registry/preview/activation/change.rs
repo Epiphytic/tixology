@@ -38,27 +38,23 @@ impl Operation<'_> {
         let History { branch, before } = self.parse()?;
         path(&branch)?;
         self.schema_manager(&branch)?;
+        if before.is_some_and(|n| !(1..1 << 53).contains(&n)) {
+            return Err(Failure::bad_request("invalid generation"));
+        }
         let rows = self.query(
             "SELECT generation,COALESCE(kind,'activate') AS kind,pin,source_generation
-             FROM schema_activations WHERE branch=?1 AND generation<=?2
+             FROM schema_activations WHERE branch=?1 AND generation<COALESCE(?2,
+                 (SELECT generation+1 FROM schema_heads WHERE branch=?1))
              ORDER BY generation DESC LIMIT 64",
-            &[
-                json!(branch),
-                json!(before.map_or(i64::MAX, |n| n.saturating_sub(1))),
-            ],
+            &[json!(branch), json!(before)],
         )?;
         let mut entries = Vec::new();
-        let mut next = Value::Null;
-        for row in rows {
+        let next = rows.last().map(|r| &r["generation"]).filter(|n| *n != 1);
+        for row in &rows {
             let generation = &row["generation"];
-            next = if generation == 1 {
-                Value::Null
-            } else {
-                generation.clone()
-            };
             let mut entry = json!({"generation":generation,"kind":row["kind"]});
             if !row["pin"].is_null() {
-                let value = pin(&row)?;
+                let value = pin(row)?;
                 if !self.visible(&value)? {
                     continue;
                 }
