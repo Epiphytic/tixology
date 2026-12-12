@@ -616,3 +616,11 @@ tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/
 tx:stagedRdfValidation tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
 tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
 tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
+
+tx:rdfPublicationProfile
+    rdfs:comment "Select --rdf-edges separately from --rdf-publication. Check a dense component at 256 blank labels and HTTP 400 at 257, then a private predicate partition at 4,096 distinct targets and HTTP 413 at 4,097. Two public sources contribute duplicate evidence. The scoped reader must retain its two visible statements and digest, including unchanged visibility on an unfiltered root probe. The operator exceeds the visible work limit and receives HTTP 429. After restart check each page against expected entities and the terminal SHA-256 against independent framing. Report first, warm and continuation timings and body sizes, ready index counts and Python SQLite query plans on each host database." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_edge_profile.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_edge_profile.py> .
+
+tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_edge_profile.py> .
+tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_edge_profile.py> .
