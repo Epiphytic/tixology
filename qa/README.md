@@ -311,7 +311,7 @@ with no attempt to evict OS caches. A depth-two query reads three entities in
 two pages. The profile follows every cursor and checks the terminal digest.
 The reader can hold eight sessions, so at most seven warm first pages follow
 the cold one. With `--samples 10`, the profile measures eleven continuations,
-including three replays of the last cursor.
+including three replays of the eighth first-page cursor.
 
 ### Measured publication and resume
 
@@ -319,7 +319,8 @@ On 2026-12-12, macOS 26.6 arm64, Rust 1.96.1, release builds at
 `be18db6f`, local Wrangler 4.170.0. Use the commands above with
 `--sizes 1000 10000 100000 --samples 100`. The workerd run split
 the smoke case into a separate invocation. The two hosts ran in sequence.
-An independent Linux QA guest was active. The measurements describe this local workload. Each row used a fresh project, resumed its first
+An independent Linux QA guest was active. Each row used a fresh project,
+resumed its first
 source after process interruption, and verified every indexed assertion.
 
 Times in ms are p50 / p95 except the single cold first page. The warm
@@ -370,6 +371,23 @@ timing conventions and reader session cap match the staged publication profile.
 Both cases verify full pages and a separately computed terminal digest after
 restart. The plans come from Python SQLite on the retained host database and
 identify that SQLite version. They do not measure internal workerd row reads.
+
+On 2026-12-12 both local hosts returned matching SHA-256 digests for each
+case. The commands above used macOS 26.6 arm64 and Rust 1.96.1 release
+builds with local Wrangler 4.170.0. An independent Linux QA guest was active.
+Times below are milliseconds for one first page after restart, then p50 / p95
+for seven warm first pages and eleven continuations including three replays.
+Body sizes are the first and continuation page byte counts.
+
+| Host | Case | Indexed rows | Cold | Warm | Continuation | Bytes |
+|---|---|---:|---:|---:|---:|---:|
+| native | blank | 2041 | 45.67 | 16.93 / 17.70 | 17.47 / 41.84 | 232 / 20436 |
+| native | hidden | 4100 | 45.55 | 18.49 / 19.58 | 17.79 / 18.70 | 236 / 235 |
+| workerd | blank | 2041 | 36.48 | 6.34 / 7.01 | 6.51 / 8.54 | 232 / 20436 |
+| workerd | hidden | 4100 | 42.76 | 7.30 / 10.51 | 7.03 / 7.68 | 236 / 235 |
+
+SQLite 3.51.0 used the degree primary key and the covering index
+`rdf_assertions_neighborhood_partition` in all four inspections.
 
 ## Scoped import profile
 
