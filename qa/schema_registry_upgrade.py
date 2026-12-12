@@ -1,4 +1,4 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 98, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 99, default 93."""
 
 import sys
 from functools import partial
@@ -75,6 +75,10 @@ def exercise(open_host, old, new, state, signer, previous_version):
                 **back, "expected_generation": 3, "source_generation": 2, "id": "restore",
             })
             assert pin == {**active, "generation": 4}
+            if previous_version == 99:
+                warn = {**gate, "mode": "warn", "id": "inbox", "expected_generation": 4}
+                pin = signed_post(origin, signer, "/schemas/activate", warn)
+                assert pin == {**active, "mode": "warn", "generation": 5}
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/exports/turtle", export, 500)
     with open_host(state, new) as origin:
@@ -91,13 +95,15 @@ def exercise(open_host, old, new, state, signer, previous_version):
             assert not post(pending + "/advance", {})["validated"]
             assert post(pending + "/advance", {})["validated"]
             assert post(pending + "/approve", {})["outcome"] == "approved"
+        if previous_version == 99:
+            assert signed_post(origin, signer, "/schemas/activate", warn) == pin
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"])
+    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"], ["99"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:
