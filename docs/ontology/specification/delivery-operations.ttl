@@ -641,6 +641,7 @@ tx:signingProfiles a tx:Capability ;
     tx:partOf tx:cli ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#release-footprint>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/linux.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#linux-signing-keys>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
