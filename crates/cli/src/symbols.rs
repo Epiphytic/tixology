@@ -730,10 +730,8 @@ fn scip_key(input: &str) -> Result<Key, Error> {
             if byte.is_ascii_control() {
                 return None;
             }
-            if byte == b' ' {
-                if bytes.next_if(|&(_, next)| next == b' ').is_none() {
-                    return (i != 0).then(|| (&input[..i], &input[i + 1..]));
-                }
+            if byte == b' ' && bytes.next_if(|&(_, next)| next == b' ').is_none() {
+                return (i != 0).then(|| (&input[..i], &input[i + 1..]));
             }
         }
         None
