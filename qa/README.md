@@ -937,3 +937,25 @@ cannot estimate deployed Worker invocation billing. `peak_rss_kib` is the larges
 summed resident set observed at both boundaries and between them with a 50 ms
 poll delay. Samples can miss transient peaks and shared pages can count twice.
 `indexed_rows` counts persisted assertions after reopening the database.
+
+#### Local process measurements at 77589017
+
+Apple Silicon, macOS 26.6, ten requested samples per size. Each cell gives
+observed CPU in ms / sampled peak RSS in KiB for one host lifetime.
+
+| Host | Indexed rows | Interrupt | Publish | Read |
+| --- | ---: | ---: | ---: | ---: |
+| native | 1,000 | 600 / 22,976 | 390 / 21,008 | 290 / 19,184 |
+| native | 10,000 | 1,230 / 23,200 | 2,730 / 21,680 | 330 / 19,136 |
+| native | 100,000 | 1,210 / 23,104 | 29,860 / 22,160 | 310 / 19,376 |
+| workerd | 1,000 | 680 / 289,216 | 400 / 389,360 | 400 / 397,632 |
+| workerd | 10,000 | 1,370 / 515,280 | 1,630 / 512,992 | 470 / 395,472 |
+| workerd | 100,000 | 1,220 / 511,744 | 10,130 / 565,968 | 420 / 396,336 |
+
+With Rust 1.96.1 and the same locked release build command in both trees
+(`worker-build --release --out-dir build/qualified --locked`), the summed
+gzip size rose from 962,795 bytes at the RDF plan revision `9d029c7f` to
+1,664,499 bytes at `b095d14c` (+701,704 bytes). This covers all intervening
+changes. The measured Worker sources remained unchanged through this run.
+Python 3.14.5 compressed each of `index.js`, `index_bg.wasm` and
+`worker/shim.mjs` separately with `gzip.compress(data, mtime=0)`.
