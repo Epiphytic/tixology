@@ -58,6 +58,7 @@ tx:workflowReviewedCoveredBySettlementPreview a tx:Capability ;
         tx:workflowBuilderScopeWakePreview,
         tx:workflowPhaseChildPreview,
         tx:workflowPhaseCoveragePreview,
+        tx:workflowFrozenReconciliationPreview,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_coverage_preview.rs>,
@@ -67,7 +68,8 @@ tx:workflowReviewedCoveredBySettlementPreview a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_builder_direct_wake_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_covered_by_preview.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_phase_coverage_preview.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_phase_coverage_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py> .
 
 tx:workflowRoleHoldQualification a tx:Capability ;
     rdfs:label "Hold qualification for review and integration roles" ;
@@ -1543,6 +1545,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliationChange,
+        tx:workflowObservedMergeTreeVerification,
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedTerminalCloseout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
@@ -1560,6 +1563,7 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/cabfbea6821109c01ce717f81648f2440073d19c/migrations/0069_workflow_staged_approval_attempts.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/9a31245eb4b7f2d979ed77753e30fa17c8540c14/qa/workflow_staged_integration_independence.py>,
         <https://github.com/Epiphytic/tixology/blob/18a20904911cbff796bd96b8cd8044e504e7d006/qa/workflow_staged_integration_independence.py>,
@@ -1924,3 +1928,28 @@ tx:workflowPhasedCoordinatorPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/5517e8a13c69ddf1abb1b1e52ffde0af5434e696/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/domain/src/workflow_registry_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/qa/workflow_phased_coordinator.py> .
+
+tx:workflowFrozenReconciliationPreview a tx:Capability ;
+    rdfs:label "Preview reconciliation of a frozen workflow inventory" ;
+    rdfs:comment "Read each inventory tix through the signed workflow projection. Bind a private local SQLite ledger to the origin, project, signer and inventory digest. Record each observation and advance one monotonic checkpoint in the same local transaction. Resume the stored checkpoint after interruption. Compare the exact frozen workflow digest, work revision, state, sequence and receipt event when supplied. Report inaccessible, unpinned, stale and missing-evidence cases.",
+        "An identical scan leaves the observations unchanged. The command performs project reads only. Any subsequent workflow change requires the existing authorized operation with its own current revision, state, grant, lease and evidence checks." ;
+    rdfs:seeAlso tx:workflowObservedMergeTreeVerification,
+        tx:workflowReviewedCoveredBySettlementPreview,
+        tx:workflowFrozenReconciliationPreviewChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/workflow-reconcile.py> ;
+    tx:partOf tx:workflowRuntimePinning ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_reconciliation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py> .
+
+tx:workflowObservedMergeTreeVerification a tx:Capability ;
+    rdfs:label "Inspect the exact reviewed change in a provider-reported merge" ;
+    rdfs:comment "On a supported preview workflow, integration inspect with an explicit local repository reads the authorized pull request and intended target tip. A two-parent proof requires the exact reviewed head as second parent, the approved common ancestor, and reachability from the observed target tip. The verifier reconstructs a clean merge in a disposable Git object database when the target parent advanced and checks that the resulting tree matches the recorded merge.",
+        "The command returns the proof for inspection. A verified two-parent result requires investigation when the staged pin requires a single-parent receipt. Existing integration, independent closeout and covered-by settlement keep their original contracts." ;
+    rdfs:seeAlso tx:workflowFrozenReconciliationPreview,
+        tx:workflowFrozenReconciliationPreviewChange,
+        tx:workflowSingleParentIntegrationPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/observation.rs> ;
+    tx:partOf tx:workflowStagedIntegrationReconciliation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py> .
