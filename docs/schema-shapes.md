@@ -299,7 +299,9 @@ Follow the usual context cursor for subsequent pages. A new activation
 does not replace an existing snapshot. Earlier revisions without these
 rows stay unchanged. If read access is revoked, the affected rows disappear
 before pagination. A stale or invalid schema is omitted at snapshot time.
-Snapshot construction rejects more than 16 visible pins, 32 class entries,
-256 KiB of serialized entries or any entry over the context page byte
-budget with HTTP 422. Older hosts refuse schema 101 so they cannot read
+Schema help stops at 16 visible pins, 32 class entries or 256 KiB of
+serialized entries, and before any entry over the context page byte
+budget. A final `{"truncated":true}` entry marks the omitted suffix and
+requires access to the first omitted pin's scope. Claims and edits can
+still proceed. Older hosts refuse schema 101 so they cannot read
 unrecognized context entries.

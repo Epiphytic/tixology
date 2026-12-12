@@ -33,14 +33,10 @@ impl Operation<'_> {
         revision: i64,
         branches: &str,
     ) -> Result<(), Failure> {
-        let limit = || Failure::new(422, "claim schema help exceeds limits");
         let pins = self.query(PINS, &[json!(id), json!(revision), json!(branches)])?;
-        if pins.len() > 16 {
-            return Err(limit());
-        }
         let mut remaining = 256_usize * 1024;
         let mut rows = 0;
-        for row in pins {
+        for (index, row) in pins.into_iter().enumerate() {
             let pin: Value =
                 serde_json::from_str(row["pin"].as_str().ok_or_else(Failure::internal)?)
                     .map_err(|_| Failure::internal())?;
@@ -53,6 +49,22 @@ impl Operation<'_> {
                 || !field("branch")?.starts_with(field("scope")?)
             {
                 return Err(Failure::internal());
+            }
+            let truncate = || {
+                self.query(
+                    "INSERT INTO task_revision_context(task_id,revision,kind,item_id,path,content)
+                     VALUES(?1,?2,'schema','~',?3,?4)",
+                    &[
+                        json!(id),
+                        json!(revision),
+                        pin["scope"].clone(),
+                        json!(json!({"truncated":true}).to_string()),
+                    ],
+                )?;
+                Ok(())
+            };
+            if index == 16 {
+                return truncate();
             }
             let schema = match self.pinned_schema(&pin) {
                 Ok(schema) => schema,
@@ -68,11 +80,11 @@ impl Operation<'_> {
                     item["reason"] = json!("no_validated_example");
                 }
                 let text = item.to_string();
-                rows += 1;
-                if rows > 32 || text.len() > crate::MAX_BODY_BYTES {
-                    return Err(limit());
+                if !fits(rows, remaining, text.len()) {
+                    return truncate();
                 }
-                remaining = remaining.checked_sub(text.len()).ok_or_else(limit)?;
+                rows += 1;
+                remaining -= text.len();
                 self.query(
                     "INSERT INTO task_revision_context (task_id,revision,kind,item_id,path,content)
                      VALUES (?1,?2,'schema',?3,?4,?5)",
@@ -130,4 +142,17 @@ fn example(schema: &Schema, class: &str) -> Option<String> {
             .map(|(p, o)| format!("{SUBJECT} <{p}> {o} .\n"))
             .collect(),
     )
+}
+
+fn fits(rows: usize, remaining: usize, size: usize) -> bool {
+    rows < 32 && size <= remaining && size <= crate::MAX_BODY_BYTES
+}
+
+#[test]
+fn schema_help_respects_all_entry_limits() {
+    let page = crate::MAX_BODY_BYTES;
+    assert!(fits(31, page, page));
+    assert!(!fits(32, page, 1));
+    assert!(!fits(1, 7, 8));
+    assert!(!fits(1, page + 1, page + 1));
 }

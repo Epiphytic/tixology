@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from rdf_revision_index import PROJECT, authorize
 from schema_enforce import run
-from schema_registry import COMPANY, PUBLISH
+from schema_registry import AUTH, COMPANY, PUBLISH
 from schema_stage_enforce import ACT, BRANCH, KEY, PREVIEW, START, setup, signed_post
 
 
@@ -54,11 +54,13 @@ def exercise(host, state, signer):
         for name, path in [("holder", "/task/"), ("schema", KEY["scope"]), ("narrow", BRANCH)]:
             post("/grants", {"id": name, "recipient": principal, "branch": path,
                              "parent_id": "root-" + path.split("/")[1],
-                             "actions": ["read", "claim"] if name == "holder" else ["read"]}, 201)
+                             "actions": ["read", "claim", "write"] if name == "holder" else ["read"]}, 201)
+
+        ticket = "work"
 
         def page(cursor="", status=200, archive=False):
             suffix = "revision/effective" if archive else "context"
-            route = PROJECT + "/tasks/work/" + suffix + ("?cursor=" + cursor if cursor else "")
+            route = PROJECT + f"/tasks/{ticket}/" + suffix + ("?cursor=" + cursor if cursor else "")
             headers = {"Authorization": authorize(signer, origin, "GET", route, b"", secret)}
             conn = HTTPConnection(urlsplit(origin).netloc, timeout=10)
             try:
@@ -105,6 +107,28 @@ def exercise(host, state, signer):
         assert not collect(page())
         assert not collect(page(archive=True), archive=True)
         assert page()["specifications"]
+        post("/tasks/work/complete", {"token": claim["token"], "revision": claim["revision"]}, secret=secret)
+        ticket = "many"
+        node(ticket, "/task/many/")
+        post("/grants", {"id": "again", "recipient": principal, "branch": KEY["scope"],
+                         "parent_id": "root-spec", "actions": ["read"], "delegable": False}, 201)
+        post(AUTH, {"scope": BRANCH, "principal": principal, "enabled": True})
+        for i in range(17):
+            name = f"spec{i}"
+            path = BRANCH + name + "/"
+            manager = post if i < 8 else partial(post, secret=secret)
+            manager(PREVIEW, {**START, "id": name, "branch": path})
+            manager(ACT, {**activation, **KEY, "id": name, "branch": path, "preview": name})
+            post("/edges", {"from_id": ticket, "to_id": name, "kind": "references"}, 201)
+        claim = post("/tasks/claim-next", {"lease_seconds": 300}, secret=secret)
+        rows = collect(claim["context"])
+        assert len(rows) == 17 and rows[-1] == {"truncated": True}
+        assert collect(page()) == rows
+        post("/nodes/many/external-references", {"revision": claim["revision"], "leaseToken": claim["token"],
+             "reference": {"relation": "references", "label": "edit", "target": "urn:new"}}, secret=secret)
+        assert collect(page()) == rows
+        post("/grants/again/revoke", {})
+        assert not collect(page())
         print("claim schema checks passed")
 
 
