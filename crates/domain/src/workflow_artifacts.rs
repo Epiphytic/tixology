@@ -36,7 +36,7 @@ pub(super) struct Artifact {
 }
 
 impl Artifact {
-    pub(super) fn validate(&self) -> Result<(), Failure> {
+    pub(super) fn validate_coordinates(&self) -> Result<(), Failure> {
         validate_revision(&self.base)?;
         validate_revision(&self.head)?;
         if self.base.len() != self.head.len() || self.base == self.head {
@@ -49,6 +49,11 @@ impl Artifact {
                 "artifact SHA-256 must be lowercase hexadecimal",
             ));
         }
+        Ok(())
+    }
+
+    pub(super) fn validate(&self) -> Result<(), Failure> {
+        self.validate_coordinates()?;
         if self.patch.len() > MAX_PATCH_BYTES {
             return Err(Failure::new(
                 413,

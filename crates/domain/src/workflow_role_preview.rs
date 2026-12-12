@@ -1020,7 +1020,7 @@ impl Operation<'_> {
             if attempt != 1 {
                 return Err(not_found());
             }
-            return self.query(
+            let mut artifact = self.query(
                 "SELECT a.task_id, 1 AS attempt, a.event_id, a.sha256, a.base, a.head, a.bytes, a.patch,
                         e.digest AS workflow_digest, e.work_revision
                  FROM workflow_working_artifacts a JOIN workflow_working_role_events e
@@ -1029,7 +1029,9 @@ impl Operation<'_> {
                  WHERE a.task_id = ?1 AND a.sha256 = ?2 AND e.transition = ?3
                  ORDER BY e.sequence DESC LIMIT 1",
                 &[json!(id), json!(sha), json!(SUBMIT_TRANSITION)],
-            )?.pop().ok_or_else(not_found);
+            )?.pop().ok_or_else(not_found)?;
+            self.project_working_artifact_attachment(&mut artifact)?;
+            return Ok(artifact);
         }
         let digest = self.preview_pin_digest(id)?.ok_or_else(not_found)?;
         self.query(

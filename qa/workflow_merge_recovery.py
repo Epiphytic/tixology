@@ -67,8 +67,8 @@ def provider_merge(repo, base, method):
     return {"merge_commit": merge, "target_tip": merge}, onto
 
 
-def signed_inspect(cli, origin, state, repo, task, grant, auth, artifact, objects, method, observed):
-    stub = fixture_provider(state, artifact, objects, merged_at=observed)
+def signed_inspect(cli, origin, state, repo, task, grant, auth, artifact, objects, method, observed, *, pr_number=7):
+    stub = fixture_provider(state, artifact, objects, merged_at=observed, pr_number=pr_number)
     pull = stub / "pr.json"
     pull.write_text(json.dumps({**json.loads(pull.read_text()), "draft": False}))
     environment = {key: os.environ[key] for key in ("PATH", "TMPDIR") if key in os.environ}
@@ -79,7 +79,7 @@ def signed_inspect(cli, origin, state, repo, task, grant, auth, artifact, object
     })
     command = [str(cli.resolve()), "--origin", origin, "--project", PROJECT.rsplit("/", 1)[-1],
                "workflow", "integration", "inspect", task, "--attempt", "1", "--grant", grant,
-               "--pr", "7", "--authorization-event", auth, "--repo", str(repo),
+               "--pr", str(pr_number), "--authorization-event", auth, "--repo", str(repo),
                "--replay-method", method]
     result = subprocess.run(command, cwd=repo, env=environment, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr

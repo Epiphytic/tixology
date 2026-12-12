@@ -1,3 +1,6 @@
+DROP TABLE IF EXISTS workflow_working_artifact_attachments;
+DROP TABLE IF EXISTS workflow_working_artifact_parts;
+
 DROP TRIGGER IF EXISTS workflow_task_coverage_staged_covering_closed;
 DROP TRIGGER IF EXISTS workflow_task_coverage_settlements_guard;
 DROP TRIGGER IF EXISTS workflow_task_coverage_staged_claim_event_guard;

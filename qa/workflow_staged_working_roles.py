@@ -207,7 +207,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
                                     prepare=None, previous_pin=None, rework_stage=None, pause_rework=False, resume_hold=False, pause_builder=False, builder_lease_seconds=None,
                                     pause_technical=False, package=WORKING_ROLE_PACKAGE,
                                     technical_lease_seconds=None, pause_ontology=False,
-                                    ontology_lease_seconds=None, intake_setup=None, artifact_override=None, after_commit=None):
+                                    ontology_lease_seconds=None, intake_setup=None, artifact_override=None, after_commit=None,
+                                    before_submit=None):
     # Only the common path through the technical lease is shared by the
     # separate approval-enabled qualification fixture.
     if package.technical_transition != WORKING_ROLE_PACKAGE.technical_transition and not (reviews and pause_technical):
@@ -339,6 +340,8 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
     submit = {**commit_body(digest, revision, grant, lease, patch, "commit"),
               "expected_state": BUILD + "in-progress", "expected_sequence": start_sequence + 1,
               "lease_event_id": lease["event_id"], "start_event_id": started["event_id"]}
+    if before_submit is not None:
+        before_submit(attempt, submit)
     send("POST", attempt + "/events", {**submit, "start_event_id": "another-start"}, actor=3, status=409)
     send("POST", attempt + "/events", {**submit, "expected_sequence": start_sequence + 2}, actor=3, status=409)
     send("POST", attempt + "/events", submit, actor=2, status=403)
@@ -383,7 +386,13 @@ def builder_to_independent_dispatch(send, *, reviews=False, reclaim=False, renew
             }, status=201)
             send("POST", PROJECT + "/workflow/review-authority", {"grant": grant_id, "stage": stage}, status=201)
         stored_artifact = send("GET", attempt + "/artifact/" + patch["sha256"], actor=4)
-        assert {name: stored_artifact[name] for name in patch} == patch
+        if submit.get("artifact_attachment"):
+            assert stored_artifact["attachment"] == json.loads(patch["patch"])
+            assert {name: stored_artifact[name] for name in ("base", "head", "sha256")} == {
+                name: patch[name] for name in ("base", "head", "sha256")
+            }
+        else:
+            assert {name: stored_artifact[name] for name in patch} == patch
         assert stored_artifact["event_id"] == committed["event_id"]
         send("GET", attempt + "/artifact/" + "0" * 64, actor=4, status=404)
         previous = None

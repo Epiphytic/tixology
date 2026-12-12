@@ -11,6 +11,7 @@ use crate::{
 
 use super::build_dispatch::BuildStart;
 
+mod artifacts;
 mod builder_hold;
 mod closeout;
 mod expiry;
@@ -52,6 +53,8 @@ pub(super) struct WorkingSubmit {
     start_event_id: String,
     enrollment_grant_id: String,
     artifact: Artifact,
+    #[serde(default)]
+    artifact_attachment: bool,
     idempotency_key: String,
 }
 
@@ -628,7 +631,12 @@ impl Operation<'_> {
             &input.idempotency_key,
         )?;
         let grant = self.enrollment_grant(&binding, node, &input.enrollment_grant_id)?;
-        input.artifact.validate()?;
+        let attachment = if input.artifact_attachment {
+            Some(self.attachment_manifest(&binding, &input.artifact)?)
+        } else {
+            input.artifact.validate()?;
+            None
+        };
         if let Some(prior) =
             self.working_receipt(&binding.task, &input.idempotency_key, false, "submit")?
         {
@@ -699,6 +707,9 @@ impl Operation<'_> {
             &[Evidence::Artifact, Evidence::BuilderStart],
             Facts::new(true, true, false),
         )?;
+        if let Some(manifest) = &attachment {
+            self.verify_attachment(&binding, &input.start_event_id, &input.artifact, manifest)?;
+        }
         self.query(
             "INSERT INTO workflow_working_artifacts
              (task_id, event_id, start_event_id, work_revision, actor, base, head, sha256, bytes, patch, recorded_at)
@@ -707,6 +718,13 @@ impl Operation<'_> {
               json!(self.req.principal), json!(input.artifact.base), json!(input.artifact.head), json!(input.artifact.sha256),
               json!(input.artifact.patch.len()), json!(input.artifact.patch), json!(self.now_micros)],
         )?;
+        if attachment.is_some() {
+            self.query(
+                "INSERT INTO workflow_working_artifact_attachments (task_id, event_id, start_event_id)
+                 VALUES (?1, ?2, ?3)",
+                &[json!(binding.task), json!(self.req.event_id), json!(input.start_event_id)],
+            )?;
+        }
         self.record_working(&binding, &event, false)
     }
 }

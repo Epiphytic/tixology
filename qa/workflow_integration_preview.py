@@ -258,7 +258,7 @@ def exercise(host, options, signer):
 
 
 
-def fixture_provider(state, artifact, objects, merged_at=None):
+def fixture_provider(state, artifact, objects, merged_at=None, *, pr_number=7):
     fixture = Path(state) / "provider"
     fixture.mkdir(exist_ok=True)
     executable = fixture / "gh"
@@ -276,11 +276,13 @@ case "$last" in
 esac
 exec cat "$HOME/$name.json"
 """)
+    if pr_number != 7:
+        executable.write_text(executable.read_text().replace("/pulls/7)", f"/pulls/{pr_number})"))
     executable.chmod(0o755)
     repo = {"id": int(TARGET["repository_id"]), "full_name": "integration-fixtures/classic"}
     merged = merged_at is not None
     timestamp = datetime.fromtimestamp(merged_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if merged else None
-    pull = {"id": 9007199254740995, "number": 7, "state": "closed" if merged else "open",
+    pull = {"id": 9007199254740995, "number": pr_number, "state": "closed" if merged else "open",
             "merged": merged, "merged_at": timestamp, "merge_commit_sha": objects["merge_commit"],
             "base": {"ref": "main", "sha": objects["target_tip"] if merged else artifact["base"], "repo": repo},
             "head": {"ref": "reviewed", "sha": artifact["head"], "repo": repo}}

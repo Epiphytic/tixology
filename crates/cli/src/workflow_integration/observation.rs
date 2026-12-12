@@ -1,6 +1,6 @@
 use super::{
     CHANGED_HEAD_PREVIEW_DIGEST, Context, GitHub, INVALIDATION_RECEIPT_MISSING,
-    PHASE_CHILD_PREVIEW_DIGEST,
+    MERGE_RECOVERY_DIGEST, PHASE_CHILD_PREVIEW_DIGEST,
     github::{AuthorizedPull, Decimal, PullObservation},
 };
 use crate::workflow_hold::WORKING_DIGEST;
@@ -12,9 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 type Output<T> = std::result::Result<T, CliError>;
-
-const MERGE_RECOVERY_DIGEST: &str =
-    "5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca";
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum ReplayMethod {
