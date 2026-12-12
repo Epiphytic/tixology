@@ -1190,3 +1190,5 @@ The driver emits fixed categories, folds unfamiliar labels into `other`,
 and counts phase tag presence without disclosing tags. No CLI-to-ticket
 join is available. Unknown queue time, active time and unobserved attempts
 remain null. Known eviction and drop counters limit coverage.
+
+Use the [repository RDF profiler](rdf-profile.md) to compare the packed sizes of complete graphs and individual files at a Git revision.
