@@ -3,10 +3,12 @@
 
 tx:workflowProcedureInventory a tx:Capability ;
     rdfs:label "Workflow procedure inventory" ;
+    rdfs:comment "The inventory classifies skill/code-search as an adapter. Semble is the default. Local search requires an explicit request, a trusted bound checkout, opt-in edit hooks and passing search receipts." ;
     rdfs:comment "Each entry identifies a package operation, an adapter procedure, or a human decision. The inventory supplies information for operators. The server checks permissions and workflow state.",
         "The inventory lists the procedure for each transition and operation in the two official workflow packages. It also lists the agent-turn skills, the command bindings in the hook manifests, and the tix loop procedures." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/127/files>,
         tx:hostTurnHooks,
+        tx:repositoryCodeSearchGuidance,
         tx:officialWorkflowSourceInventory,
         tx:workflowProcedureInventoryChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md> ;
