@@ -1816,3 +1816,14 @@ tx:schemaMirrorCaptureChange a tx:PullRequest ;
     tx:follows tx:rdfMirrorMixedDeliveryChange ;
     tx:affects tx:rdfSchemaRegistryV1, tx:rdfMirrorCapture, tx:rdfMirrorDelivery, tx:repositoryOntologies ;
     tx:workItem "phase-j-schema-mirror" .
+
+tx:history tx:includes tx:rdfPublicationProfileChange .
+tx:rdfPublicationProfileChange a tx:PullRequest ;
+    rdfs:label "test(profile): measure indexed RDF publication and interrupted uploads" ;
+    rdfs:comment "Hold query size constant as the chain grows. Separate the first read after process restart from warm reads and cursor replays. Inspect persisted revisions to ensure timings reflect indexed publication. Record the six measurements in the QA guide and reconcile the merge of PR 340." ;
+    tx:number 341 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/341> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/341/files> ;
+    tx:verification "Five offline tests passed after the initial missing module failure. Signed SQLite and local workerd runs indexed exactly 1,000, 10,000 and 100,000 assertions each. At 100,000 both reused 16 parts after interruption and completed 391 parts and 417 advances across 13 sources. Each run measured one process-cold first page, seven warm first pages and 101 continuations including 93 cursor replays." ;
+    tx:affects tx:rdfPublicationProfile, tx:verification, tx:resumableRdfPublication, tx:stagedRdfValidation, tx:immutableRdfRevisionIndex, tx:rdfNeighborhood, tx:repositoryOntologies ;
+    tx:workItem "phase-j-rdf-profile" .
