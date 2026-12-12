@@ -551,10 +551,23 @@ tx:repositoryCodeSearchRankingChange a tx:PullRequest ;
 tx:history tx:includes tx:repositoryCodePerformanceChange .
 tx:repositoryCodePerformanceChange a tx:PullRequest ;
     rdfs:label "test(qa): measure code index and installed hook budgets" ;
-    tx:number 310 ; tx:state "open" ;
+    tx:number 310 ; tx:state "merged" ;
+    tx:mergeCommit commit:81e473ec393d4490e8d262cc496677ccac10a303 ;
+    tx:mergedAt "2026-12-12T14:22:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/310> ;
     tx:affects tx:repositoryCodePerformance, tx:repositoryOntologies ;
-    tx:verification "The macOS ARM64 baseline recorded 40 warm queries at 221.65 ms p95 and 40 installed hooks at 98.82 ms p95 with offline comments (2 stub polls, 38 throttled). The post-edit query reused 777 of 778 parsed modules." ;
+    tx:verification "Baseline p95 was 221.65 ms for warm search and 98.82 ms for installed hooks. Final p95 was 227.50 ms warm and 101.62 ms for hooks (2 stub polls, 38 throttled), missing the 100 ms hook target with no regressions." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/310/files>,
         <https://github.com/Epiphytic/tixology/blob/7ed663623f08c133f678dc53229d1211b37a8abd/qa/code_performance_baseline.json> ;
     tx:workItem "repository-code-ontology-performance-budgets" .
+
+tx:history tx:includes tx:repositoryCodeSearchBenchmarkChange .
+tx:repositoryCodeSearchBenchmarkChange a tx:PullRequest ;
+    rdfs:label "test(qa): benchmark ranked code search against Semble" ;
+    tx:number 311 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/311> ;
+    tx:affects tx:repositoryCodeSearchBenchmark, tx:repositoryOntologies ;
+    tx:verification "64 warm samples. Tested identifiers, headings and typos qualified. Concept and capability cases missed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/311/files>,
+        <https://github.com/Epiphytic/tixology/blob/f2afeb17c513b2fc55aef5289a21d77f0de3c8ac/qa/code_search_results.json> ;
+    tx:workItem "repository-code-ontology-search-benchmark" .
