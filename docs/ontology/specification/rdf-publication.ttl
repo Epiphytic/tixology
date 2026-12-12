@@ -647,3 +647,12 @@ tx:rdfPublicationProfile
 tx:geasProjectionQualification tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
 tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
 tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_graph_profile.py> .
+
+tx:rdfPublicationProfile
+    rdfs:comment "Verify signed publication at 64 parts, 2 MiB and 8,192 statements together, reaching 48 KiB and 256 statements on separate parts. For each aggregate excess of one, expect HTTP 413 at proposal begin and at ordinary transfer advance and commit after upload. Reject oversized descriptors with 400, a 49,153-byte upload with 413 and 257 statements declared as 256 with 400. Read back exact bytes and traverse 65 entities at depth two in pages of 64 and one. Require 400 for depth three or page size 65. Check that each rejection preserves stage rows, reservations, receipts, published heads and traversal sessions. After aborting open transfers verify the original receipt, bytes and digest again." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_staging_bounds.py> .
+
+tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .
+tx:stagedRdfProposals tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .
+tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_bounds.py> .

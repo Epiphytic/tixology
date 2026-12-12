@@ -1876,7 +1876,9 @@ tx:history tx:includes tx:rdfGraphFixtureChange .
 tx:rdfGraphFixtureChange a tx:PullRequest ;
     rdfs:label "test(profile): verify Geas and repository graph replacements and rebuilds" ;
     rdfs:comment "Remove a stance or a decision label in memory so the expected visible digest changes while the traversal edge survives. Stop the disposable fixture before removing only the new assertion rows. Test recovery against both retained revisions. Pin the two measured modules to the merge of PR 344 because recording these results changes the next input." ;
-    tx:number 345 ; tx:state "open" ;
+    tx:number 345 ; tx:state "merged" ;
+    tx:mergeCommit commit:644e05df7034ee9498633b6dfc415d5afe8cb7df ;
+    tx:mergedAt "2026-12-12T22:27:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/345> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/345/files>,
         <https://github.com/Epiphytic/tixology/blob/6b7db02c7ddabb3ed3bc1f13ad7ba4a59bbd2790/docs/ontology/history/rdf-publication.ttl>,
@@ -1885,3 +1887,15 @@ tx:rdfGraphFixtureChange a tx:PullRequest ;
     tx:follows tx:rdfCommitCostChange ;
     tx:affects tx:rdfPublicationProfile, tx:geasProjectionQualification, tx:immutableRdfRevisionIndex, tx:rdfNeighborhood, tx:repositoryOntologies ;
     tx:workItem "phase-j-graph-fixtures" .
+
+tx:history tx:includes tx:rdfStagingBoundsChange .
+tx:rdfStagingBoundsChange a tx:PullRequest ;
+    rdfs:label "test(profile): exercise combined RDF staging and traversal limits" ;
+    rdfs:comment "Hold two publication totals exactly at their limits while increasing the third by one. Compare stored rows before and after each rejection. Defer aborts until those comparisons finish so collection of earlier aborted transfers cannot interfere. Document signed request timings and separate reservation checks and reconcile PR 345." ;
+    tx:number 346 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/346> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/346/files> ;
+    tx:verification "Five offline tests passed. Native SQLite and local workerd each completed 64 uploads, 66 advances, one commit and 64 signed part reads. Both returned publication SHA-256 bba718a37363dab90cbf1a65760ccd0d885b03e399c559d99a26978cfa22d89e and neighborhood SHA-256 410724f661fe7da6bdcf03f9f8dc4e471d47552d3234dc27ab4602f403d78429. Separate mixed and legacy-only accounting fixtures on both hosts reached 128 MiB and 262,144 reserved assertions with one readable fallback part each." ;
+    tx:follows tx:rdfGraphFixtureChange ;
+    tx:affects tx:rdfPublicationProfile, tx:resumableRdfPublication, tx:stagedRdfProposals, tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:repositoryOntologies ;
+    tx:workItem "phase-j-staging-bounds" .
