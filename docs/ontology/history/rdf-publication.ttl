@@ -1793,10 +1793,24 @@ tx:history tx:includes tx:rdfMirrorMixedDeliveryChange .
 tx:rdfMirrorMixedDeliveryChange a tx:PullRequest ;
     rdfs:label "test(mirror): verify mixed commit delivery across restarts" ;
     rdfs:comment "Replay the mixed capture fixture against a loopback GitHub recorder. Match each accepted event to its commit parent, receipt, accepting principal, message digest and complete file tree. Keep schema registry publication outside this test." ;
-    tx:number 338 ; tx:state "open" ;
+    tx:number 338 ; tx:state "merged" ;
+    tx:mergeCommit commit:2759ef1544c543316167d97bb7548ad1a25d3281 ;
+    tx:mergedAt "2026-12-12T21:21:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/338> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/338/files> ;
     tx:verification "Both hosts detected removal of the staged approval at sequence 3. With rate limiting and a lost first commit response, the signed mixed scenario confirmed eight commits in 3.83 seconds on SQLite and 4.54 seconds on local workerd. A second restart preserved the confirmed head with no backlog or duplicate commits. Disabled capture produced no commits." ;
     tx:follows tx:rdfMirrorMutationsChange ;
     tx:affects tx:rdfMirrorDelivery, tx:rdfMirrorCapture, tx:rdfMirrorOperations, tx:repositoryOntologies ;
     tx:workItem "phase-j-mixed-delivery" .
+
+tx:history tx:includes tx:schemaMirrorCaptureChange .
+tx:schemaMirrorCaptureChange a tx:PullRequest ;
+    rdfs:label "feat(mirror): capture published schema versions" ;
+    rdfs:comment "Add immutable registry publications to the mirror queue in the publication transaction. Use a reserved source prefix so a schema cannot collide with an import. Preserve prior queues and history on upgrade. Pin the mixed delivery evidence to the merge of PR 338." ;
+    tx:number 339 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/339> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/339/files> ;
+    tx:verification "The initial fixture missed a newly published schema. Signed SQLite and local workerd runs then covered baseline capture, source separation, replay, conflict, rollback, quota interruption, rebind and revocation. On both hosts the loopback GitHub fixture preserved the previous head through upgrade and appended one commit with the exact new Turtle bytes. All 27 coverage counts matched the updated pins." ;
+    tx:follows tx:rdfMirrorMixedDeliveryChange ;
+    tx:affects tx:rdfSchemaRegistryV1, tx:rdfMirrorCapture, tx:rdfMirrorDelivery, tx:repositoryOntologies ;
+    tx:workItem "phase-j-schema-mirror" .
