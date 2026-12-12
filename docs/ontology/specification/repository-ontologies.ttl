@@ -247,3 +247,11 @@ tx:repositoryCodeGraphPrCheck a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_reproducibility.py> ;
     tx:partOf tx:repositoryCodeGraphReproducibility ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_reproducibility.py> .
+
+tx:repositoryCodeWorktreeInvalidation a tx:Capability ;
+    rdfs:label "Check worktree-local code cache freshness" ;
+    rdfs:comment "Bound Codex and Claude post-edit hooks can record advisory paths with TIX_CODE_INDEX_DIRTY=1. Plugin lookup checks Git inputs, bytes and graph artifacts. Lookup rechecks inputs before serving bytes and requires a successful rebuild on change. Verified dependencies allow a scoped rebuild, otherwise lookup requests a full rebuild." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/code_index_cache.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/code_index_dirty.py> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_invalidation.py> .

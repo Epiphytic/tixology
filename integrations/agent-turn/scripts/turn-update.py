@@ -561,6 +561,12 @@ def run(mode, comment, evidence=None):
             print("{}")
             return 0
     binding = read_binding(path, activity=mode in ("review-ready", "review-status"))
+    marked = mode == "comments" and os.environ.get("TIX_CODE_INDEX_DIRTY") == "1"
+    if marked:
+        from code_index_dirty import record
+
+        event = json.load(sys.stdin)
+        record(event)
     # Stop must still verify the local signer and enqueue after the delivery
     # window expires. Comments are optional and need no durable enqueue.
     try:
@@ -588,7 +594,8 @@ def run(mode, comment, evidence=None):
             print(json.dumps(reconcile_status(database, path, binding, selection, mismatch)))
             return 0
         if mode == "comments":
-            event = json.load(sys.stdin)
+            if not marked:
+                event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))
             return 0
         if mode in ("prepare-review-handoff", "prepare-hold-handoff"):
