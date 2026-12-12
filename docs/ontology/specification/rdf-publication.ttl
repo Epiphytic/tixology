@@ -499,3 +499,11 @@ tx:rdfSchemaActivationV1 a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_activation.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:rdfSchemaRollbackV1 a tx:Capability ;
+    rdfs:label "Roll back branch schema pins" ;
+    rdfs:comment "Append a generation to restore an earlier local pin or clear the override. Require a current preview for any resulting pin. Recheck access on replay. Scan up to 64 generations per page and omit unreadable pins. A rejected clear can reveal that an ancestor has a pin." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation/change.rs> ;
+    tx:partOf tx:rdfSchemaActivationV1 ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_rollback.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .

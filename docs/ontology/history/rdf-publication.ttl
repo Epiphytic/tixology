@@ -1594,7 +1594,9 @@ tx:rdfSchemaActivationV1Change a tx:PullRequest ;
 tx:history tx:includes tx:signingExchangeChange .
 tx:signingExchangeChange a tx:PullRequest ;
     rdfs:label "fix(cli): bound recovery of dropped signing exchanges" ;
-    tx:number 318 ; tx:state "open" ;
+    tx:number 318 ; tx:state "merged" ;
+    tx:mergeCommit commit:bb65e58596ad45d0cf9f7849c5e7a1e0a209b19b ;
+    tx:mergedAt "2026-12-12T16:21:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/318> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/318/files> ;
     tx:affects tx:signingSession, tx:repositoryOntologies ;
@@ -1608,3 +1610,13 @@ tx:signingExchangeRetry a tx:Decision ;
     tx:supersedes tx:boundCliLocalRecovery ;
     tx:affects tx:signingSession ;
     tx:recordedIn tx:signingExchangeChange .
+
+tx:history tx:includes tx:rdfSchemaRollbackV1Change .
+tx:rdfSchemaRollbackV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): restore schema pins and resume inheritance" ;
+    tx:number 319 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/319> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/319/files> ;
+    tx:verification "Signed rollback and migration 97 tests passed on SQLite and local workerd." ;
+    tx:affects tx:rdfSchemaRollbackV1, tx:rdfSchemaActivationV1, tx:repositoryOntologies ;
+    tx:workItem "schema-v1-rollback" .
