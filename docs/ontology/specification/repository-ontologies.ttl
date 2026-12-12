@@ -171,3 +171,10 @@ tx:repositoryRustExtraction a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rust_source.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rust_source/tests.rs> .
+
+tx:repositoryCodeSymbolModel a tx:Capability ;
+    rdfs:label "Normalize source symbols and review mappings" ;
+    rdfs:comment "The library checks Python and Markdown paths and spans against the source bytes. It records symbols, typed edges and extracted documentation. Versioned IDs use semantic keys, kinds and repository paths. Line shifts preserve IDs. Duplicate keys are ambiguous. Markdown links retain literal destinations. Reviewed contracts stay separate. An outdated scheme or ambiguous target needs review. A missing target is unindexed." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols/tests.rs> .
