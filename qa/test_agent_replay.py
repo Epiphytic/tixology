@@ -60,3 +60,13 @@ print('{{"event_id":"one"}}')
                 with self.assertRaisesRegex(ValueError, "receipt"):
                     replay("codex", "http://127.0.0.1:12345", "/projects/p/tasks/test/workflow/events",
                            {"expected_sequence": 2}, 3, b'{"event_id":"other"}', cli, os.environ)
+
+    def test_agy_has_only_the_fixture_command(self):
+        import json
+        def fake(args, **kwargs):
+            settings = json.loads(args[args.index("--settings") + 1])
+            self.assertEqual(settings, {"permissions": {"allow": ["command(python3 replay.py)"]}})
+            (kwargs["cwd"] / "receipt").write_bytes(b"{}")
+        with patch("workflow_agent_replay.launch", fake):
+            replay("agy", "http://127.0.0.1:12345", "/projects/p/tasks/test/workflow/events",
+                   {}, 3, b"{}", Path(sys.executable), os.environ)

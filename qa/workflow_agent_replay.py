@@ -65,7 +65,9 @@ def replay(host, origin, route, body, actor, expected, cli, environment):
         "claude": ["claude", "--plugin-dir", str(PLUGIN), "--setting-sources", "",
                    "--strict-mcp-config", "--no-session-persistence", "--tools", "Bash",
                    "--allowedTools", "Bash(python3 replay.py)", "--permission-mode", "auto", "-p", PROMPT],
-        "agy": ["agy", "--print", PROMPT, "--print-timeout", "120s"],
+        "agy": ["agy", "--settings", json.dumps({
+                    "permissions": {"allow": ["command(python3 replay.py)"]}}),
+                "--print", PROMPT, "--print-timeout", "120s"],
     }
     env = {name: environment[name] for name in ("PATH", "HOME", "LANG", "TMPDIR", "USER")
            if name in environment}
