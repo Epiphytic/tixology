@@ -18,7 +18,7 @@ import traceback
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from rdf_revision_index import project_db
+from rdf_revision_index import project_db, schema_version
 from run import native, worker
 from signing import authorize
 from test_lifecycle_admission_rollback import project_snapshot
@@ -317,6 +317,8 @@ def run(host, state, signer, mode):
         snapshot = project_snapshot(state)
         for table in ("workflow_working_task_approval_requests", "workflow_working_task_approval_decisions"):
             assert not snapshot[table], table
+    with closing(sqlite3.connect(project_db(state))) as database:
+        return schema_version(database)
 
 
 def main():
@@ -356,9 +358,9 @@ def main():
                     "npm_config_offline": "true",
                 }
                 with patch.dict(os.environ, env, clear=True):
-                    run(host, root / "projects", signer, mode)
-            print(f"{host_name} {mode}: {len(EXPECTED[mode])} boundaries ({monotonic() - started:.2f}s)",
-                  flush=True)
+                    schema = run(host, root / "projects", signer, mode)
+            print(f"{host_name} schema {schema} {mode}: {len(EXPECTED[mode])} boundaries "
+                  f"({monotonic() - started:.2f}s)", flush=True)
 
 
 if __name__ == "__main__":

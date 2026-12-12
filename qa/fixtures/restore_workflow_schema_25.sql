@@ -24,6 +24,13 @@ DROP TABLE IF EXISTS rdf_mirror_previous_coverage;
 DROP TABLE IF EXISTS rdf_mirror_deleted_heads;
 
 -- Drop later qualification and staged selection dependents before the ledgers they reference.
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_pin;
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_builder_capacity;
+DROP TRIGGER IF EXISTS workflow_phased_coordinator_dispatch;
+DROP VIEW IF EXISTS workflow_phased_active_builders;
+DROP VIEW IF EXISTS workflow_phased_current_owners;
+DROP TABLE IF EXISTS workflow_phased_coordinator_owners;
+
 DROP TRIGGER IF EXISTS task_workflow_pins_managed_activation_guard;
 DROP TRIGGER IF EXISTS workflow_pin_migrations_managed_activation_guard;
 DROP TABLE IF EXISTS workflow_activation_qualifications;
