@@ -1695,10 +1695,24 @@ tx:history tx:includes tx:rdfSchemaDryRunV1Change .
 tx:rdfSchemaDryRunV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): validate RDF candidates against visible schema pins" ;
     rdfs:comment "Reuse the Turtle parser and share one evaluation budget across candidate subjects. Number blank nodes in encounter order for repeatable findings. Keep import and activation behavior unchanged." ;
-    tx:number 326 ; tx:state "open" ;
+    tx:number 326 ; tx:state "merged" ;
+    tx:mergeCommit commit:32c4e07c58fc8fd5c8f561a8cd3558774fa23bd0 ;
+    tx:mergedAt "2026-12-12T18:43:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/326> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/326/files> ;
     tx:verification "Signed requests first returned 404 on SQLite and local workerd. Both hosts then passed checks for access, isolation, warning and enforcement, replay, limits, digest mismatch and unchanged project state. The route test and 12 schema tests passed. All 27 coverage counts matched the revised pins." ;
     tx:follows tx:rdfSchemaRollbackV1Change ;
     tx:affects tx:rdfSchemaDryRunV1, tx:rdfSchemaEvaluatorV1, tx:repositoryOntologies ;
     tx:workItem "q18-schema-dry-run" .
+
+tx:history tx:includes tx:rdfSchemaWritesV1Change .
+tx:rdfSchemaWritesV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): enforce schema rules on opt-in RDF writes" ;
+    rdfs:comment "Share the dry run evaluator with inline imports and ontology edit approval. Block changed staged writes under enforcement until bounded staged validation is available. Migration 98 prevents older hosts from ignoring the new policy." ;
+    tx:number 327 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/327> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/327/files> ;
+    tx:verification "SQLite and local workerd first rejected the writes field. Both then passed signed enforcement, atomic rejection, schema 97 to 98 upgrade, receipt replay, rollback and downgrade refusal checks. All 14 workflow schema tests passed. Twelve Rust schema tests passed and two were ignored. All 27 coverage counts matched the revised pins." ;
+    tx:follows tx:rdfSchemaDryRunV1Change ;
+    tx:affects tx:rdfSchemaWritesV1, tx:rdfSchemaActivationV1, tx:rdfSchemaRollbackV1, tx:rdfImports, tx:stagedRdfProposals, tx:migrations, tx:repositoryOntologies ;
+    tx:workItem "q18-schema-enforce" .
