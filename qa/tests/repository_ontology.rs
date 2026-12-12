@@ -154,3 +154,6 @@ fn parse(data: &[u8]) -> Result<Vec<Triple>, oxrdfio::RdfSyntaxError> {
         .map(|quad| quad.map(Triple::from))
         .collect()
 }
+
+#[path = "../support/code_ontology.rs"]
+mod code_ontology;
