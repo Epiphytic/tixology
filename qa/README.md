@@ -905,3 +905,35 @@ It checks inputs before publication and prints no digest on failure.
 Inspect any retained `docs/ontology/.tix-code-refresh` directory before
 retrying. `code index verify` proves file membership against a trusted
 digest.
+
+### Local publication resource sampling
+
+Use Python 3.11+ and macOS or Linux with procps. Run the ordinary latency
+profile separately without sampling to avoid observer overhead.
+
+```sh
+python3 -B qa/test_host_resources.py
+python3 -B qa/profile.py --rdf-publication --host-resources --samples 10 --sizes 1000 10000 100000 \
+  --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml --baseline-worker "$BASELINE_BUNDLE"
+```
+
+Set `BASELINE_BUNDLE` to the earlier worker-build output directory or omit
+`--baseline-worker` and its argument. The workerd report includes the sum of
+individually gzipped index.js, index_bg.wasm and worker/shim.mjs beside the
+configured entry point, plus baseline and current minus baseline bytes if supplied.
+
+Each `host_resources` record covers three separate processes or process trees.
+`interrupt` includes bootstrap and partial upload. `publish` includes resume,
+remaining uploads, validation and commits. `read` covers paged reads after restart.
+Each window starts after host readiness and ends before shutdown. A sequential
+fixture must launch one new subtree with a stable set of matching tixology-native
+or workerd processes. Missing samples or changed PID and start-time pairs fail the run.
+
+`observed_process_cpu_ms` sums local process user and system time deltas from
+ps at 10 ms resolution on macOS and 1000 ms on Linux, where short runs can
+round to zero. These measurements include background activity in the host and
+cannot estimate deployed Worker invocation billing. `peak_rss_kib` is the largest
+summed resident set observed at both boundaries and between them with a 50 ms
+poll delay. Samples can miss transient peaks and shared pages can count twice.
+`indexed_rows` counts persisted assertions after reopening the database.

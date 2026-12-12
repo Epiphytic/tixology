@@ -1,6 +1,5 @@
 """Compare signed HTTP reads and writes on fresh local native and Worker hosts."""
 import argparse
-import gzip
 import http.client
 import json
 import math
@@ -244,9 +243,7 @@ def profile_artifact_sizes(baseline_cli, baseline_worker):
     cli = manifest.parent / "target/release/tixology"
     worker_bundle = ROOT / "crates/worker/build"
 
-    def worker_gzip(bundle):
-        modules = ("index.js", "index_bg.wasm", "worker/shim.mjs")
-        return sum(len(gzip.compress((bundle / module).read_bytes(), mtime=0)) for module in modules)
+    from host_resources import worker_gzip
 
     metrics = [
         ("CLI executable", cli.stat().st_size, baseline_cli.stat().st_size if baseline_cli else None),
@@ -277,7 +274,10 @@ if __name__ == "__main__":
     parser.add_argument("--native", type=lambda p: Path(p).resolve(), help="release native executable")
     parser.add_argument("--worker-config", type=lambda p: Path(p).resolve(), help="prebuilt Wrangler config")
     parser.add_argument("--sizes", type=int, nargs="+", choices=(1000, 10000, 100000))
+    parser.add_argument("--host-resources", action="store_true", help="sample local RDF publication host CPU and RSS")
     args = parser.parse_args()
+    if args.host_resources and not args.rdf_publication:
+        parser.error("--host-resources requires --rdf-publication")
     if args.samples < 1:
         parser.error("--samples must be positive")
     if args.rdf_edges:

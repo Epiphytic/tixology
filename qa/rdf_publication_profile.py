@@ -66,7 +66,7 @@ def check_index(db, counts):
     return sum(actual.values())
 
 
-def measure(host, state, signer, count, samples):
+def measure(host, state, signer, count, samples, resource_host=None):
     batches = shards(count)
     wire_bytes = sum(len(part) for parts in batches for part in parts)
     if 8 * wire_bytes + 512 * count > 128 * 1024**2:
@@ -74,6 +74,14 @@ def measure(host, state, signer, count, samples):
     ms = defaultdict(list)
     sizes = defaultdict(list)
     advances = []
+    resources = {}
+
+    def fixture(phase, **kwargs):
+        instance = host(state, **kwargs)
+        if resource_host is None:
+            return instance
+        from host_resources import observed
+        return observed(instance, resource_host, resources, phase)
 
     def send(route, body, metric, **kwargs):
         return signed_post(origin, signer, route, body, samples=ms[metric],
@@ -90,13 +98,13 @@ def measure(host, state, signer, count, samples):
 
     # Kill the first process halfway through the first stage, then send only missing parts.
     sent = len(batches[0]) // 2
-    with host(state, crash_on_exit=True) as origin:
+    with fixture("interrupt", crash_on_exit=True) as origin:
         signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
         original = begin(0)
         for i in range(sent):
             part(original, i, batches[0][i])
 
-    with host(state) as origin:
+    with fixture("publish") as origin:
         for index, parts in enumerate(batches):
             stage = begin(index)
             if index == 0:
@@ -113,7 +121,7 @@ def measure(host, state, signer, count, samples):
             if send(commit, {}, "commit")["version"] != 1:
                 raise ValueError("unexpected revision after commit")
 
-    with host(state) as origin:
+    with fixture("read") as origin:
         query = {"root": "urn:s:0", "direction": "outgoing", "depth": 2,
                  "predicates": ["urn:p"], "page_size": 2}
         route = "/imports/rdf-neighborhood"
@@ -132,7 +140,8 @@ def measure(host, state, signer, count, samples):
     counts = [sum(part.count(b"\n") for part in parts) for parts in batches]
     with closing(sqlite3.connect(project_db(state))) as db:
         indexed = check_index(db, counts)
-    return {"wire_statements": count, "wire_bytes": wire_bytes, "indexed_rows": indexed,
+    return {**({"host_resources": resources} if resource_host else {}),
+            "wire_statements": count, "wire_bytes": wire_bytes, "indexed_rows": indexed,
             "sources": len(batches), "resumed_parts": sent, "advances_per_source": advances,
             "ms": {name: summarize(values) for name, values in ms.items()},
             "response_bytes": {name: summarize(values) for name, values in sizes.items()}}
@@ -145,5 +154,9 @@ def run(args):
     for label in [args.host] if args.host else hosts:
         for count in args.sizes or [1000, 10000, 100000]:
             with TemporaryDirectory(prefix="tix-rdf-profile-") as directory:
-                report = measure(hosts[label], Path(directory) / "state", signer, count, args.samples)
+                report = measure(hosts[label], Path(directory) / "state", signer, count, args.samples,
+                                 label if args.host_resources else None)
+            if args.host_resources and label == "workerd":
+                from host_resources import bundle_sizes
+                report.update(bundle_sizes(args.worker_config, args.baseline_worker))
             print(json.dumps({"host": label, **report}, sort_keys=True), flush=True)
