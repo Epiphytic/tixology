@@ -103,6 +103,13 @@ def matches_signed_claim(rows, binding, now):
                 and type(expiry := row.get("lease_expires_at")) is int and expiry > now)
 
 
+def bound_host_receipt(receipt, binding):
+    """Return a host receipt if it refers to this binding."""
+    if isinstance(receipt, dict) and ("binding" not in receipt or receipt["binding"] == binding):
+        return receipt
+    return None
+
+
 def status_row(row, ticket):
     if (not isinstance(row, dict) or row.get("id") != ticket
             or not isinstance(row.get("status"), str) or row["status"] not in TASK_STATES

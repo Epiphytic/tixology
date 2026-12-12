@@ -1,16 +1,14 @@
 --- a/observe.py
 +++ b/observe.py
-@@ -2,6 +2,9 @@
+@@ -2,6 +2,7 @@
  import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
  from threading import Event, Thread
  from health_signals import handoff_signal
-+from observer_sweep import (
-+    READ_ERRORS, READS_DEGRADED, ReadOutages, classify, read_tickets, signed_claim_identity,
-+)
++from observer_sweep import classify, read_tickets, ReadOutages, READ_ERRORS, READS_DEGRADED, signed_claim_identity
  from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
 
  D=pathlib.Path(__file__).resolve().parent
-@@ -22,9 +25,9 @@
+@@ -22,9 +23,9 @@
      tmp=D/'latest.tmp'
      tmp.write_text(json.dumps({'at':stamp(),**value},indent=2)+'\n')
      tmp.replace(D/'latest.json')
@@ -23,7 +21,7 @@
      return json.loads(p.stdout)
  def watch():
      while active.is_set():
-@@ -82,6 +85,8 @@
+@@ -73,6 +74,8 @@
  (D/'observer.pid').write_text(str(os.getpid()))
  Thread(target=watch,daemon=True).start()
  since={};previous={};last_alert={};last_activity={};cursors={};review_wait={}
@@ -32,7 +30,7 @@
  while active.is_set():
      now=time.time()
      try:
-@@ -95,20 +100,32 @@
+@@ -86,20 +89,30 @@
                  claims.setdefault(b.get('ticket'),set()).add(b.get('claim'))
          for role in ['implementation','operations']:
              reviewer_keys.add(json.loads((POOL/'review'/role/'identity.json').read_text())['public_key'])
@@ -67,14 +65,12 @@
 +            states[tid]['comments_complete'] = sample.get('comments_complete', False)
 +            if 'comments_error' in sample:
 +                states[tid]['comments_error'] = sample['comments_error']
-+            if state == 'claimed':
-+                states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'])
-+                states[tid].update(signed_claim_identity(row))
++            if state=='claimed':states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'], **signed_claim_identity(row))
 +            for update in sample.get('comments', []):
                  cursors[tid]=max(cursors.get(tid,0),update['sequence'])
                  signal_kind=handoff_signal(row,update,claims.get(tid,set()),reviewer_keys)
                  if signal_kind=='submitted':
-@@ -117,7 +134,7 @@
+@@ -108,7 +121,7 @@
                  if signal_kind=='answered':
                      review_wait.pop(tid,None)
              if state=='completed':review_wait.pop(tid,None)
@@ -83,7 +79,7 @@
                  wait_s=int(now-review_wait[tid]);states[tid]['review_wait_s']=wait_s
                  if wait_s>=900:alerts.append((tid,'review_handoff_pending_15min'))
              if state=='claimed' and ttl<=60:alerts.append((tid,'lease_near_expiry'))
-@@ -125,9 +142,12 @@
+@@ -116,9 +129,12 @@
              if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
              previous[tid]=row
          slots = observe_slots(POOL, guardian, queue_candidates(states))
@@ -98,7 +94,7 @@
                  alerts.append((slot, 'lease_near_expiry'))
          r=roles()
          for role,info in r.items():
-@@ -137,5 +157,8 @@
+@@ -128,5 +144,8 @@
                  record('alerts.ndjson',{'id':tid,'reason':why});last_alert[(tid,why)]=now
          snap={'tix':states,'roles':r,'alerts':alerts,'slot_capacity':slots}
          snapshot(snap);record('health.ndjson',snap)
@@ -110,19 +106,17 @@
      wake.wait(60);wake.clear()
 --- a/sentry.py
 +++ b/sentry.py
-@@ -2,7 +2,10 @@
+@@ -2,7 +2,8 @@
  from pathlib import Path
  from datetime import datetime,timezone
  import fcntl,json,os,shutil,subprocess,sys,time
 -from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
-+from observer_sweep import (
-+    READS_DEGRADED, SNAPSHOT_MAX_AGE, READ_OUTAGE_REASONS, SWEEP_DEFERRED, matches_signed_claim,
-+)
++from observer_sweep import READS_DEGRADED, SNAPSHOT_MAX_AGE, READ_OUTAGE_REASONS, SWEEP_DEFERRED, matches_signed_claim, bound_host_receipt
 +from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots, queue_candidates
 
  D=Path(__file__).resolve().parent
  pool=D.parent
-@@ -14,19 +17,42 @@
+@@ -14,19 +15,42 @@
      if not isinstance(pid,int) or pid<2:return False
      r=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
      return r.returncode==0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith('Z')
@@ -169,25 +163,24 @@
      rows={}
      for s in sorted(pool.glob('slot-*')):
          p=s/'supervisor.pid'
-@@ -38,12 +64,14 @@
+@@ -38,10 +62,12 @@
              if binding_path:
                  b = json.loads(binding_path.read_text())
                  evidence = capacity.get(s.name, {})
 -                claimed = (evidence.get('state') == 'occupied'
-+                claimed = (evidence.get('state') == 'occupied' and evidence['expires_at'] > now
-                            or (evidence.get('state') in {None, 'unknown'}
++                state = evidence.get('state')
++                claimed = (state == 'occupied' and evidence['expires_at'] > now
+-                           or (evidence.get('state') in {None, 'unknown'}
++                           or (state in {None, 'unknown'}
 -                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
-+                               and matches_signed_claim(snapshot['tix'], b, now)))
++                               and matches_signed_claim(
++                                   snapshot['tix'], b, now)))
                  receipt = binding_path.with_suffix('.json.exit.json')
                  if receipt.exists():
 -                    host = host_alive(json.loads(receipt.read_text()))
-+                    value = json.loads(receipt.read_text())
-+                    if isinstance(value, dict) and ('binding' not in value or value['binding'] == b):
-+                        host = host_alive(value)
++                    host = host_alive(bound_host_receipt(json.loads(receipt.read_text()), b))
          except (OSError, ValueError):
-             pass
-         activity=max((f.stat().st_mtime for f in (s/'events.jsonl',s/'worker.err') if f.exists()),default=time.time())
-@@ -54,7 +82,9 @@
+@@ -54,7 +80,9 @@
      assert problems(1000,snap,999,{})==set()
      assert problems(1000,snap,800,{})=={'observer_silent'}
      assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
@@ -198,7 +191,7 @@
      idle = {'state': 'idle', 'sampled_at': 1000}
      occupied = {'state': 'occupied', 'expires_at': 1050}
      assert problems(1000,snap,999,{},[occupied]*3) == {'lease_near_expiry slot-1'}
-@@ -64,6 +94,8 @@
+@@ -64,6 +92,8 @@
      idle['ready'] = ['open-task']
      assert problems(1000,snap,999,{},[idle,occupied,{'state':'unknown'}]) == {
          QUEUE_ALERT+' open-task', 'lease_near_expiry slot-1'}
@@ -207,29 +200,24 @@
      assert problems(1061,snap,1060,{},[idle]) == {'lease_near_expiry slot-1'}
 
      from tempfile import TemporaryDirectory
-@@ -73,13 +105,18 @@
-         fixture_pool = Path(directory)
-         binding = fixture_pool / 'slot-2/loop/claim-fixture/binding.json'
+@@ -75,11 +105,12 @@
          binding.parent.mkdir(parents=True)
 -        binding.write_text(json.dumps({'ticket': 'claimed-task'}))
-+        identity = {'ticket': 'claimed-task', 'signer': 'a' * 64, 'generation': 'b' * 64}
-+        binding.write_text(json.dumps(identity))
++        binding.write_text(json.dumps(dict(ticket='claimed-task', signer='a' * 64, generation='b' * 64)))
          (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
 -        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
-+        snapshot = {'tix': {'claimed-task': {'status': 'claimed', 'age_s': 0, 'status_sampled_at': 1000,
-+                         'id': 'claimed-task', 'claimant': 'a' * 64, 'generation': 'b' * 64,
-+                         'path': '/task/claimed-task/', 'lease_expires_at': 1060}}, 'alerts': []}
-+        stale_identity = dict(identity, generation='c' * 64)
-+        assert not matches_signed_claim(snapshot['tix'], stale_identity, 1000)
++        snapshot = {'tix': {'claimed-task': dict(id='claimed-task', status='claimed', path='/task/claimed-task/',
++                         claimant='a' * 64, generation='b' * 64, lease_expires_at=1060)}, 'alerts': []}
          with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
              sys.modules[__name__], 'alive', lambda pid: pid == 42
          ):
 -            rows = details(snapshot, {'slot-2': {'state': 'unknown'}})
 +            rows = details(snapshot, {'slot-2': {'state': 'unknown'}}, 1000)
-         assert rows['slot-2']['claimed'], rows
+-        assert rows['slot-2']['claimed'], rows
++        assert rows['slot-2']['claimed'] and not matches_signed_claim(snapshot['tix'], {'ticket': 'claimed-task'}, 1000), rows
          assert problems(1000, snapshot, 999, rows) == set(), rows
          assert rows['slot-2']['host_alive'] is None, rows
-@@ -99,39 +136,81 @@
+@@ -99,39 +130,81 @@
                  sys.modules[__name__], 'host_alive',
                  lambda value: classifier(value, lambda pid: start),
              ):
@@ -323,7 +311,7 @@
          if investigation and investigation.poll() is not None:
              append('investigations.ndjson',{'event':'finished','exit':investigation.returncode})
              investigation=None
-@@ -140,8 +219,14 @@
+@@ -140,8 +213,14 @@
              log=(D/('incident-'+str(int(now))+'.log')).open('w')
              investigation=subprocess.Popen([shutil.which('codex') or '/opt/homebrew/bin/codex','exec','-m','gpt-6.2-sol','-s','danger-full-access','-C','/Users/newuser/repos/tixology','-'],stdin=subprocess.PIPE,stdout=log,stderr=log,start_new_session=True,text=True)
              investigation.stdin.write(prompt);investigation.stdin.close();log.close()
