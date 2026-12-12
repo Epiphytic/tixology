@@ -54,9 +54,11 @@ def step(send, workflow, transition, actor):
                 if row["transition"] == BUILD + transition + "-transition")
 
 
-def prepare(send, *, package=None, intake_setup=None):
+def prepare(send, *, package=None, intake_setup=None, artifact_override=None, after_commit=None):
     if package is None and intake_setup is None:
-        state, _ = builder_to_independent_dispatch(send, reviews=True)
+        state, _ = builder_to_independent_dispatch(
+            send, reviews=True, artifact_override=artifact_override, after_commit=after_commit,
+        )
         assert state == BUILD + "ready-to-push"
         task = "working-role-admission-candidate"
         workflow = PROJECT + "/tasks/" + task + "/workflow"
@@ -97,7 +99,7 @@ def reject_orphan_lease(state, task, revision, grant, expected_error, *, digest=
 
 
 def approve_and_claim(send, case, state, *, lease_seconds=300, integrator_recipient=INTEGRATOR,
-                      integrator_actor=8):
+                      integrator_actor=8, artifact_override=None, pr_number="7"):
     task, workflow, view, events, _ = case
     attempt = workflow + "/attempts/1"
     maintainer = designate(send, task, "maintainer", MAINTAINER)
@@ -110,12 +112,12 @@ def approve_and_claim(send, case, state, *, lease_seconds=300, integrator_recipi
     reviewer = designate(send, task, "integrator", TECHNICAL, "technical-as-integrator")
     shared_actor = designate(send, task, "integrator", MAINTAINER, "maintainer-as-integrator")
     assert "route" not in step(send, workflow, "claim-integration", integrator_actor)
-    patch = artifact(1)
+    patch = artifact(1) if artifact_override is None else artifact_override
     common = {"workflow_digest": workflow_digest, "expected_revision": revision}
     evidence = {name + "_event_id": events[BUILD + transition + "-transition"] for name, transition in (
         ("artifact", "submit"), ("ontology", "approve-ontology"), ("technical", "approve-technical"),
     )}
-    pull = {"id": "9007199254740995", "number": "7", "base_repository_id": TARGET["repository_id"],
+    pull = {"id": "9007199254740995", "number": pr_number, "base_repository_id": TARGET["repository_id"],
             "head_repository_id": TARGET["repository_id"], "target_ref": TARGET["ref"],
             "base": patch["base"], "head": patch["head"], "state": "open"}
     approval = {**common, **evidence, "grant_id": maintainer, "idempotency_key": "allow-exact-pr",

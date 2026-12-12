@@ -1,6 +1,7 @@
 use super::{IntegrationMethod, checked_oid, process_output};
 use std::{
     fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -187,6 +188,99 @@ impl<'a> LocalGit<'a> {
         Ok(())
     }
 
+    /// Recreate a reviewed two-parent merge in a disposable object database.
+    /// The trusted checkout supplies objects, but its config and hooks are not run.
+    fn recreate_merge_tree(&self, first_parent: &str, head: &str) -> Result<String> {
+        let source = fs::canonicalize(self.git_path("objects")?)?;
+        let mut alternate = source.as_os_str().as_bytes().to_vec();
+        if alternate.contains(&b'\n') || alternate.contains(&b'\r') {
+            return Err("Git object directory must be representable as an alternate".into());
+        }
+        alternate.push(b'\n');
+        let scratch = tempfile::tempdir()?;
+        let mut init = crate::workflow_review::git(scratch.path());
+        let (status, _) = process_output(
+            init.args([
+                "init",
+                "--bare",
+                "--quiet",
+                "--template=",
+                "--object-format=sha1",
+            ]),
+            MAX_METADATA,
+            self.deadline,
+        )?;
+        if !status.success() {
+            return Err("could not initialize the disposable Git object database".into());
+        }
+        fs::write(scratch.path().join("objects/info/alternates"), alternate)?;
+        let mut git = crate::workflow_review::git(scratch.path());
+        let (status, bytes) = process_output(
+            git.args(["merge-tree", "--write-tree", first_parent, head]),
+            MAX_METADATA,
+            self.deadline,
+        )?;
+        if !status.success() {
+            return Err("local Git could not recreate a clean merge of the reviewed change and the target parent".into());
+        }
+        let output = String::from_utf8(bytes)?;
+        let tree = output
+            .strip_suffix('\n')
+            .ok_or("invalid recreated merge tree")?;
+        checked_oid(tree)?;
+        Ok(tree.to_owned())
+    }
+
+    pub(super) fn verify_reconciliation(
+        &self,
+        base: &str,
+        head: &str,
+        merge: &str,
+        tip: &str,
+    ) -> Result<MergeProof> {
+        let merge_commit = self.commit(merge)?;
+        let [first, second] = merge_commit.parents.as_slice() else {
+            return self.verify_merge(
+                IntegrationMethod::SingleParent(super::SINGLE_PARENT_PREVIEW_DIGEST),
+                base,
+                head,
+                merge,
+                tip,
+            );
+        };
+        let base_commit = self.commit(base)?;
+        let head_commit = self.commit(head)?;
+        let _ = self.commit(first)?;
+        let _ = self.commit(tip)?;
+        self.require_review_base(base, head)?;
+        if second != head
+            || first == head
+            || self.line(&["merge-base", "--all", first, head])? != base
+            || !self.ancestor(merge, tip)?
+        {
+            return Err(
+                "merge does not match the exact reviewed base, head and observed target".into(),
+            );
+        }
+        let expected = if first == base {
+            head_commit.tree.clone()
+        } else {
+            self.recreate_merge_tree(first, head)?
+        };
+        if merge_commit.tree != expected
+            || self.line(&["cat-file", "-t", &head_commit.tree])? != "tree"
+            || self.line(&["cat-file", "-t", &base_commit.tree])? != "tree"
+        {
+            return Err("observed merge tree does not match the reapplied reviewed change".into());
+        }
+        Ok(MergeProof {
+            first_parent: first.clone(),
+            second_parent: Some(second.clone()),
+            merge_tree: expected,
+            reviewed_head_tree: head_commit.tree,
+        })
+    }
+
     pub(super) fn verify_merge(
         &self,
         method: IntegrationMethod,
@@ -248,5 +342,191 @@ impl<'a> LocalGit<'a> {
             merge_tree: merge_commit.tree,
             reviewed_head_tree: head_commit.tree,
         })
+    }
+}
+
+#[cfg(test)]
+mod reconciliation_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = crate::workflow_review::git(dir)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "fixture Git command failed: {args:?}"
+        );
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    #[test]
+    fn recomputes_only_the_exact_reviewed_change_on_an_advanced_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        git(
+            path,
+            &[
+                "init",
+                "--quiet",
+                "--initial-branch=main",
+                "--object-format=sha1",
+            ],
+        );
+        fs::write(path.join("source"), "base\n").unwrap();
+        git(path, &["add", "source"]);
+        git(path, &["commit", "--quiet", "-m", "base"]);
+        let base = git(path, &["rev-parse", "HEAD"]);
+        git(path, &["switch", "--quiet", "-c", "reviewed"]);
+        fs::write(path.join("source"), "reviewed\n").unwrap();
+        git(path, &["commit", "--quiet", "-am", "reviewed"]);
+        let head = git(path, &["rev-parse", "HEAD"]);
+        let head_tree = git(path, &["rev-parse", "HEAD^{tree}"]);
+        git(path, &["switch", "--quiet", "main"]);
+        fs::write(path.join("unrelated"), "unrelated target change\n").unwrap();
+        git(path, &["add", "unrelated"]);
+        git(path, &["commit", "--quiet", "-m", "advance target"]);
+        let first = git(path, &["rev-parse", "HEAD"]);
+        git(
+            path,
+            &["merge", "--quiet", "--no-ff", "--no-edit", "reviewed"],
+        );
+        let merge = git(path, &["rev-parse", "HEAD"]);
+        let tree = git(path, &["rev-parse", "HEAD^{tree}"]);
+
+        let local = LocalGit::open(path).unwrap();
+        let proof = local
+            .verify_reconciliation(&base, &head, &merge, &merge)
+            .unwrap();
+        assert_eq!(proof.first_parent, first);
+        assert_eq!(proof.merge_tree, tree);
+        assert_ne!(proof.merge_tree, head_tree);
+        assert!(
+            local
+                .verify_reconciliation(&base, &head, &merge, &first)
+                .is_err()
+        );
+        assert!(
+            local
+                .verify_reconciliation(&base, &first, &merge, &merge)
+                .is_err()
+        );
+
+        let tampered = git(
+            path,
+            &[
+                "commit-tree",
+                &head_tree,
+                "-p",
+                &first,
+                "-p",
+                &head,
+                "-m",
+                "lost target tree",
+            ],
+        );
+        assert!(
+            local
+                .verify_reconciliation(&base, &head, &tampered, &tampered)
+                .is_err()
+        );
+        let no_change = git(
+            path,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &merge,
+                "-p",
+                &head,
+                "-m",
+                "no reviewed change",
+            ],
+        );
+        assert!(
+            local
+                .verify_reconciliation(&head, &head, &no_change, &no_change)
+                .is_err()
+        );
+
+        git(path, &["switch", "--quiet", "--detach", &base]);
+        fs::write(path.join("source"), "conflicting target change\n").unwrap();
+        git(path, &["commit", "--quiet", "-am", "conflict"]);
+        let conflicting = git(path, &["rev-parse", "HEAD"]);
+        let resolved = git(
+            path,
+            &[
+                "commit-tree",
+                &head_tree,
+                "-p",
+                &conflicting,
+                "-p",
+                &head,
+                "-m",
+                "manual resolution",
+            ],
+        );
+        assert!(
+            local
+                .verify_reconciliation(&base, &head, &resolved, &resolved)
+                .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires complete historical Git objects for pull requests 34, 35 and 40"]
+    fn verifies_historical_shifted_and_stacked_reviewed_merges() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let cases = [
+            (
+                "345c141bb8945f35504bfd7faffca33a8fbab0dc",
+                "d1d71d60999df0b7f265e379b054b26c2bbb3e23",
+                "c82e604d497a379e36d9d49d2b2709cb5f161cea",
+                "af2adca13c1c1488c0d458a404017c1ae3b6ff2d",
+                "ed70c2384c2a683c1a909dcc15112f828d8895cd",
+            ),
+            (
+                "c82e604d497a379e36d9d49d2b2709cb5f161cea",
+                "f65fff088930352ced4b3e6a2d2ac43cf5ccdae5",
+                "88c3c35f8ebb7683d8de187892e5a3e19726de42",
+                "c82e604d497a379e36d9d49d2b2709cb5f161cea",
+                "d95053c87c6a208f97800b5230080e00743e2a1b",
+            ),
+            (
+                "7228f69642e09366bb828d96d509abffc9f4c6f3",
+                "6326ea19eb38834167efa2dc50aef70dbdd37e30",
+                "9fb40f77b8d6fd3547ee559a1c186f4e17fbdeac",
+                "d9f44c976e299540f6bda68ce30ceb4de5ef3d5c",
+                "0b52c2ff310a8010e5912eac2595d9108b2a6da0",
+            ),
+        ];
+        let tip = cases[1].2;
+        for (base, head, merge, first_parent, tree) in cases {
+            let local = LocalGit::open(&root).unwrap();
+            let proof = local.verify_reconciliation(base, head, merge, tip).unwrap();
+            assert_eq!(proof.first_parent, first_parent);
+            assert_eq!(proof.second_parent.as_deref(), Some(head));
+            assert_eq!(proof.merge_tree, tree);
+        }
+        let (base, head, merge, first_parent, _) = cases[1];
+        assert!(
+            LocalGit::open(&root)
+                .unwrap()
+                .verify_reconciliation(base, head, merge, first_parent)
+                .is_err()
+        );
+        assert!(
+            LocalGit::open(&root)
+                .unwrap()
+                .verify_reconciliation(cases[2].0, head, merge, tip)
+                .is_err()
+        );
     }
 }

@@ -4482,7 +4482,9 @@ tx:history tx:includes tx:workflowInterruptedHandoffQualificationChange .
 
 tx:workflowInterruptedHandoffQualificationChange a tx:PullRequest ;
     tx:number 273 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:1e7283afbcee5c0474c8d9e8d8b236d0f55f31cd ;
+    tx:mergedAt "2026-12-12T00:21:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/273> ;
     rdfs:label "Qualify interrupted role handoffs and replay" ;
     rdfs:comment "Add a signed recovery fixture for the registered gated and ungated predetermined-tree working paths. Verify partial delivery, loss before reading a committed receipt, interrupted standby readback, persistent claim arbitration, replay after restart and exact delegated-authority refusal. Repair the disposable schema 25 rewind by ordering removal of later working-profile evidence dependents before their parent ledgers. Update both ontology graphs and record the merge of PR 272." ;
@@ -4518,3 +4520,46 @@ tx:verifyInterruptedHandoffsWithWinningSignedReceipts a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ba9727534de3fd1b27f9ebdcceebc0a0aa1a6bb2/qa/workflow_handoff_recovery_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/df5089a5c7e2593759b05df8ce7158bc9a16c302/docs/workflow/w2c-handoff-recovery.md> ;
     tx:recordedIn tx:workflowInterruptedHandoffQualificationChange .
+
+tx:history tx:includes tx:workflowFrozenReconciliationPreviewChange .
+
+tx:workflowFrozenReconciliationPreviewChange a tx:PullRequest ;
+    tx:number 274 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/274> ;
+    rdfs:label "feat(workflow): inspect merged artifacts and reconcile frozen task inventories" ;
+    rdfs:comment "Inspect exact provider and Git merge evidence for a scoped workflow. Add a resumable local reconciliation preview and signed SQLite and workerd fixtures for interrupted integration and covered-task closeout. Reconcile PR 273 against its merge on main." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowFrozenReconciliationPreview,
+        tx:workflowObservedMergeTreeVerification,
+        tx:workflowReviewedCoveredBySettlementPreview,
+        tx:workflowRuntimePinning,
+        tx:workflowStagedIntegrationReconciliation ;
+    tx:evidence commit:5c066a9c931326b45141cb548f8c657de0a6401b,
+        commit:1e7283afbcee5c0474c8d9e8d8b236d0f55f31cd,
+        <https://github.com/Epiphytic/tixology/pull/34>,
+        <https://github.com/Epiphytic/tixology/pull/35>,
+        <https://github.com/Epiphytic/tixology/pull/40>,
+        <https://github.com/Epiphytic/tixology/pull/274/files>,
+        <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/docs/workflow/w2d-reconciliation.md> ;
+    tx:follows tx:workflowInterruptedHandoffQualificationChange,
+        tx:workflowStagedIntegrationReconciliationChange,
+        tx:w2dReviewedCoveredBySettlementChange ;
+    tx:verification "The real Git test verified historical commits from PRs 34, 35 and 40, including an advanced target for PR 34 and the stacked target for PR 35. The exact historical patches exceed the signed artifact request limit. Disposable signed fixtures used smaller single-parent analogues for merge, independent closeout and covered-by settlement. On both SQLite and local workerd, they verified restart after builder handoff, zero successful second builder claims, wrong-target and stale revision rejections, one applied merge and final closeout, and covered-task settlement from the covering closeout. On the rebased head, the two signed merge cases took 15.71 and 17.46 seconds on SQLite and 12.89 and 15.40 seconds on local workerd. The combined run including covered-by took 92.70 seconds.",
+        "The frozen recovery inventory f70669b79a54c453ac324ade76254f2d has SHA-256 72b09629ecb7fe8222fcf9184039731997f6c3a8f29b77cad7fa04f9b558b5b7. Each signed preview read all 136 rows in nine pages and reported every tix unpinned. The first pass added 136 local observations. The second changed zero observations. Both reached cursor zero and performed no live mutations." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/qa/test_workflow_reconciliation.py>,
+        <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/qa/workflow_reconciliation_hosts.py> ;
+    tx:workItem "workflow-handoffs-2d" .
+
+tx:verifyObservedMergeWithoutChangingStagedPinContract a tx:Decision ;
+    rdfs:label "Separate observed merge verification from workflow write authority" ;
+    rdfs:comment "Check the approved common ancestor, exact reviewed head and target ancestry against local Git objects. Reconstruct advanced-target merge trees in disposable storage. Surface verified two-parent merges through inspection when the existing staged pin requires single-parent evidence. Preserve the signed write path and independent proof checks. Use a dedicated qualified adapter for writable two-parent reconciliation." ;
+    tx:affects tx:workflowFrozenReconciliationPreview,
+        tx:workflowObservedMergeTreeVerification,
+        tx:workflowStagedIntegrationReconciliation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5c066a9c931326b45141cb548f8c657de0a6401b/docs/workflow/w2d-reconciliation.md>,
+        <https://github.com/Epiphytic/tixology/pull/34>,
+        <https://github.com/Epiphytic/tixology/pull/35> ;
+    tx:recordedIn tx:workflowFrozenReconciliationPreviewChange .

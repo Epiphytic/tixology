@@ -91,7 +91,7 @@ pub(super) enum IntegrationCommand {
     /// Close an exact attempt using its applied integration receipt
     Closeout(CloseoutScope),
     /// Inspect the authorized pull request without writing evidence
-    Inspect(observation::Scope),
+    Inspect(observation::Inspect),
     /// Invalidate an authorization after witnessing its exact changed open pull request head
     InvalidateHead(observation::Invalidation),
     /// Record an already merged pull request after verifying local Git commits
