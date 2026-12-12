@@ -45,9 +45,9 @@ pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
 mod workflow_activations;
+mod workflow_artifacts;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_dispatch;
-mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 #[cfg(feature = "workflow-role-preview")]
@@ -65,7 +65,6 @@ mod workflow_managed_activation;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
-mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_review_role_preview;
 mod workflow_reviews;
@@ -73,6 +72,7 @@ mod workflow_reviews;
 mod workflow_rework_preview;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_role_preview;
+mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_task_authorization_preview;
 
@@ -979,11 +979,16 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["phases", id, "schedule"]) if req.route == path => {
-            return operation.read_phase_schedule(id).map(|body| Reply { status: 200, body });
+            return operation
+                .read_phase_schedule(id)
+                .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "schedule"] | ["phases", _, "schedule", "listeners"])
-            if req.route == path => false,
+            if req.route == path =>
+        {
+            false
+        }
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
