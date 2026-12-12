@@ -490,3 +490,12 @@ tx:rdfSchemaPreviewV1 a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:rdfSchemaPreviewV1 rdfs:comment "Exclude sources under nested pins and bind pin generations." .
+tx:rdfSchemaActivationV1 a tx:Capability ;
+    rdfs:label "Activate scoped schema pins" ;
+    rdfs:comment "Check authority, generation and a complete current preview. Enforce mode requires zero findings. Replay exact receipts. Resolve the nearest pin and hide it if unreadable. Imports remain unchanged." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation.rs> ;
+    tx:partOf tx:imports ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_activation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .

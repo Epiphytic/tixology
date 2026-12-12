@@ -1568,10 +1568,23 @@ tx:rdfSchemaEvaluatorV1Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfSchemaPreviewV1Change .
 tx:rdfSchemaPreviewV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): preview schemas against scoped revisions" ;
-    tx:number 316 ; tx:state "open" ;
+    tx:number 316 ; tx:state "merged" ;
+    tx:mergeCommit commit:b12c2019a550660d9d34be27e569f9d89ea45ded ;
+    tx:mergedAt "2026-12-12T15:51:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/316> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/316/files> ;
     tx:verification "Signed preview and migration 95 upgrade tests passed on SQLite and local workerd." ;
     tx:affects tx:rdfSchemaPreviewV1, tx:repositoryOntologies ;
     rdfs:comment "Refresh three domain coverage pins." ;
     tx:workItem "schema-v1-preview" .
+
+tx:history tx:includes tx:rdfSchemaActivationV1Change .
+tx:rdfSchemaActivationV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): activate authorized branch schema pins" ;
+    tx:number 317 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/317> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/317/files> ;
+    tx:verification "Signed activation and upgrade to schema 96 passed on SQLite and local workerd." ;
+    tx:affects tx:rdfSchemaActivationV1, tx:rdfSchemaPreviewV1, tx:repositoryOntologies ;
+    rdfs:comment "Refresh two root and three domain coverage pins." ;
+    tx:workItem "schema-v1-activation" .
