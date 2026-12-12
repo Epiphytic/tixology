@@ -3291,15 +3291,13 @@ tx:nativePoolObserverExactClaimJoinChange a tx:PullRequest ;
     tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/288> ;
     rdfs:label "fix(pool): match host exits to the signed claim generation" ;
-    rdfs:comment "In both observer layouts, include signed claim identity in the snapshot and compare it with the local binding before the sentry treats unknown capacity as a live claim. Record the verified merge of PR 287." ;
+    rdfs:comment "Match signed claim identity to the local binding in both observer layouts. Record the verified merge of PR 287." ;
     tx:affects tx:observeNativeBoundHostLiveness,
         tx:observeNativePoolSignedReads,
         tx:observeSignedNativeSlotCapacity,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
-        commit:60f5768f36a883778d6e37af5b35fcbab7ad8068 ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/288/files> ;
     tx:follows tx:nativePoolSignedSweepChange ;
-    tx:verification "The disposable legacy and roster sentry tests exercise matching and expired claims, stale signer or generation, old or invalid evidence, a mismatched receipt, and independent alerts." ;
+    tx:verification "Legacy and roster fixtures check claim identity, expiry, old snapshots, receipt mismatch and independent alerts." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> ;
     tx:workItem "pool-observer-slot4-cross-generation-alert" .

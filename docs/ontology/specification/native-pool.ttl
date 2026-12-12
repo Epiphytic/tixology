@@ -682,7 +682,7 @@ tx:observeNativePoolSignedReads a tx:Capability ;
         "The observer records status sample times independently of the health snapshot time. The watch and periodic observation continue after a read failure.",
         "The sentry uses a snapshot that is no more than 180 seconds old. A stable snapshot with a read outage can start an investigation once per outage while that sentry runs. The general signed_ticket_reads_degraded signal is diagnostic.",
         "Two successive successful reads clear the record and any outage for that tix and operation. A read failure between successful reads resets the count of successful reads. A sweep that does not try the read does not change the record. The observer removes the records for a tix when it removes the tix from the sweep.",
-        "When slot capacity is unknown, the sentry can use a fresh snapshot for bound host exit and no-output alerts. The signed status row must match the bound tix ID, signer and generation. It must show a valid task path and an unexpired integer lease deadline. If the local binding includes a task path, the paths must match. Missing or invalid claim evidence prevents this fallback." ;
+        "When capacity is unknown, host exit and no-output alerts require a fresh signed status row with the bound tix ID, signer, generation, a valid task path and an unexpired integer lease. Match the path if the binding has one. A receipt with a different binding gives unknown liveness." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/143/files>,
         tx:nativePoolObserverExactClaimJoinChange,
         tx:nativePoolObserverSweepRollback,
@@ -905,10 +905,9 @@ tx:observeNativeBoundHostLiveness a tx:Capability ;
     rdfs:comment "Apply the coordinator reservation rules to the reserved checkout.",
         "On the first receipt write, the launcher reads the child process user ID and start time. The plugin and monitor normalize this identity with LC_ALL=C and TZ=UTC. Process matching uses the one-second resolution of lstart. Later running receipts, including lease renewals, and the terminal receipt keep the same process_start value. An unavailable initial identity keeps the value null.",
         "The observer and sentry classify a review_required receipt as exited without checking the PID. For a running receipt, an absent or zombie process is exited. A live process with a different identity is exited. A live process with the recorded identity is running. A missing or unreadable receipt, an unavailable process read, or a live PID with no recorded identity gives unknown liveness.",
-        "Use liveness for process alerts. For a sentry check, a receipt that gives a different binding provides no host liveness evidence. The sentry also accepts receipts that omit the binding." ;
+        "Use liveness for process alerts. Signed claim occupancy, lease alerts and scoped queue eligibility still use their existing evidence." ;
     rdfs:seeAlso tx:exclusiveBoundHostLaunch,
         tx:nativeBoundHostReceiptIdentityChange,
-        tx:nativePoolObserverExactClaimJoinChange,
         tx:observeCoordinatorReservedNativeSlot,
         tx:observeRetainedNativeCheckoutHost,
         tx:observeScopedNativeQueueEligibility,
@@ -921,7 +920,6 @@ tx:observeNativeBoundHostLiveness a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py> .
 
 tx:observeSignedNativeSlotCapacity a tx:Capability ;
@@ -932,7 +930,7 @@ tx:observeSignedNativeSlotCapacity a tx:Capability ;
         "On the registered roster, a detached reassignment reservation gives unknown capacity. The observer and sentry report the reservation for the coordinator and continue periodic checks.",
         "Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.",
         "The operator patch checks each native slot in the configured roster with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.",
-        "The periodic observation also checks for signed read outages for each tix and read operation. When capacity is unknown, process alerts that require a current claim use the exact signed claim evidence in the snapshot." ;
+        "The periodic observation also checks for signed read outages for each tix and read operation." ;
     rdfs:seeAlso tx:detachedReviewRoleEnrollmentChange,
         tx:hourlyHeldProviderAliasActivity,
         tx:nativePoolObserverSweepRollback,
