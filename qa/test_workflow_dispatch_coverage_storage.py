@@ -50,7 +50,11 @@ class DispatchCoverageWake(unittest.TestCase):
                 return db.execute("DELETE FROM workflow_dispatch_dirty RETURNING task_id").fetchall()
 
             self.assertEqual(drain(), [])
-            decide("approve", "approve", None)
+            decide("reject", "reject", None)
+            self.assertEqual(drain(), [])
+            decide("reconsider", "reopen", "reject")
+            self.assertEqual(drain(), [("covered",)])
+            decide("approve", "approve", "reconsider")
             self.assertEqual(drain(), [("covered",)])
             decide("reopen", "reopen", "approve")
             self.assertEqual(drain(), [("covered",)])

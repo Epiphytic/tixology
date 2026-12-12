@@ -236,7 +236,7 @@ def other_roles(host, root, signer):
                     stage_builders.append(enroll(api, f"{prefix}-{serial}")[2])
                 first = api("POST", CLAIM, {
                     **call_body(f"take-before-wait-{serial}", task=f"blocker-{serial}"),
-                    "lease_seconds": 4,
+                    "lease_seconds": 6,
                 }, actor=3)
                 assert first["task_id"] == f"blocker-{serial}", first
                 if not claims:
@@ -248,21 +248,31 @@ def other_roles(host, root, signer):
                 # even though the live build lease currently occupies the slot.
                 waiting = api("POST", CLAIM, {**input, "task": None}, actor=actor)
                 assert waiting == {"task_id": None, "lease": None}, waiting
+                if not claims:
+                    # The exact same worker can express demand through a
+                    # nested scope without overwriting the enclosing scope.
+                    nested_wait = api("POST", CLAIM, {**input, "phase": "nested", "task": None}, actor=actor)
+                    assert nested_wait == waiting
+                    with closing(sqlite3.connect(project_db(state))) as db:
+                        assert db.execute(
+                            "SELECT phase_id FROM workflow_dispatch_waiters ORDER BY phase_id",
+                        ).fetchall() == [("nested",), ("release",)]
                 wait_until(first["lease"]["expires_at"])
                 assert api("GET", QUEUE, actor=3)["tasks"] == []
                 if not claims:
                     # Simulate the stored demand deadline passing while the
                     # role and task remain eligible. GET must release the slot.
                     with closing(sqlite3.connect(project_db(state))) as db:
-                        expires_at, = db.execute(
-                            "SELECT expires_at FROM workflow_dispatch_waiters WHERE task_id = ?", (task,),
-                        ).fetchone()
+                        deadlines = db.execute(
+                            "SELECT expires_at, phase_id FROM workflow_dispatch_waiters WHERE task_id = ?", (task,),
+                        ).fetchall()
                         with db:
                             db.execute("UPDATE workflow_dispatch_waiters SET expires_at = 0 WHERE task_id = ?", (task,))
                         assert api("GET", QUEUE, actor=3)["tasks"]
                         with db:
-                            db.execute(
-                                "UPDATE workflow_dispatch_waiters SET expires_at = ? WHERE task_id = ?", (expires_at, task),
+                            db.executemany(
+                                "UPDATE workflow_dispatch_waiters SET expires_at = ? WHERE phase_id = ? AND task_id = ?",
+                                [(deadline, phase, task) for deadline, phase in deadlines],
                             )
                 attempt = api("POST", CLAIM, call_body(f"arriving-{serial}", task=None), actor=3)
                 assert attempt == {"task_id": None, "lease": None}, attempt
@@ -280,6 +290,9 @@ def other_roles(host, root, signer):
             claims.append((stage, claimed["role"]))
             return json.dumps(claimed["lease"], separators=(",", ":")).encode() if raw else claimed["lease"]
 
+        api("POST", PROJECT + "/phases", {"id": "nested", "path": BRANCH + "other-roles/"}, status=201)
+        api("POST", PROJECT + "/phases/nested/accept", {"tasks": []})
+        policy(api, PROJECT + "/phases/nested/schedule")
         case = prepare(send, package=PACKAGE, intake_setup=lambda client, _: enroll(client, "other-roles"))
         approve_and_claim(send, case, state)
         assert claims == [
