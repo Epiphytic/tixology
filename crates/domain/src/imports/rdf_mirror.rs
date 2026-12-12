@@ -788,6 +788,7 @@ impl Operation<'_> {
         let head = self
             .load_import_graph(&input.destination, &input.source)?
             .ok_or_else(not_found)?;
+        self.require_unowned(&input.destination, &input.source)?;
         if head.version != input.expected_version {
             return Err(Failure::new(409, "RDF source version conflict"));
         }

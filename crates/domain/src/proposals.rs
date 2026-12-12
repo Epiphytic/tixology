@@ -46,6 +46,7 @@ enum Change {
     OntologyEdit {
         edits: Vec<RdfEdit>,
     },
+    OntologyPatch(Patch),
     StagedOntologyEdit {
         destination: String,
         source: String,
@@ -54,7 +55,17 @@ enum Change {
     },
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    destination: String,
+    source: String,
+    expected_version: i64,
+    add: String,
+    retract: String,
+}
+
+#[derive(Default, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Scopes {
     pub(crate) change: BTreeSet<String>,
     pub(crate) read: BTreeSet<String>,
@@ -101,7 +112,8 @@ impl Proposal {
         decode(&self.scopes)
     }
 
-    fn response(&self, now: i64) -> Result<Value, Failure> {
+    fn response(&self, op: &Operation) -> Result<Value, Failure> {
+        let now = op.req.now;
         let expired = self.outcome == "pending" && self.expires_at.is_some_and(|at| at <= now);
         let mut response = json!({
             "id": self.id,
@@ -116,6 +128,10 @@ impl Proposal {
         });
         if let Some(expires_at) = self.expires_at {
             response["expires_at"] = json!(expires_at);
+        }
+        let pin = &response["resulting_revisions"][0]["schema"];
+        if !pin.is_null() && !op.visible(pin)? {
+            response["resulting_revisions"][0]["schema"] = Value::Null;
         }
         Ok(response)
     }
@@ -216,7 +232,7 @@ impl Operation<'_> {
         if !self.visible_proposal(&proposal)? {
             return Err(proposal_not_found());
         }
-        proposal.response(self.req.now)
+        proposal.response(self)
     }
 
     pub(super) fn list_proposals(&self, history: bool) -> Result<Value, Failure> {
@@ -320,13 +336,28 @@ impl Operation<'_> {
                 return Ok(json!({"proposals":visible,"next":visible.last().unwrap()["id"]}));
             }
             bytes += size;
-            visible.push(proposal.response(self.req.now)?);
+            visible.push(proposal.response(self)?);
         }
         Ok(json!({"proposals":visible,"next":null}))
     }
 
     pub(super) fn propose(&self) -> Result<Value, Failure> {
         let change: Change = self.parse()?;
+        if let Change::OntologyPatch(patch) = &change {
+            let (edit, graph, scopes) = self.resolve_patch(patch, true)?;
+            self.require_suggestion(&scopes)?;
+            let warning = self.check_rdf_write(&edit.destination, Some(&edit.content), true)?;
+            let snapshot = |content: &str| json!([{"destination":edit.destination,"source":edit.source,"content":content}]);
+            if snapshot(&edit.content).to_string().len() > MAX_BEFORE_BYTES {
+                return Err(Failure::new(413, "patch result exceeds review limits"));
+            }
+            let before = snapshot(&graph.before);
+            let mut response = self.insert_proposal(&json!(change), &scopes, &before, None)?;
+            if let Some(warning) = warning {
+                response["warnings"] = warning;
+            }
+            return Ok(response);
+        }
         let (scopes, before) = self.prepare_proposal(&change)?;
         self.insert_proposal(&json!(change), &scopes, &before, None)
     }
@@ -358,7 +389,7 @@ impl Operation<'_> {
             ],
         )?;
         self.mark_proposal_dirty(id)?;
-        self.load_proposal(id)?.response(self.req.now)
+        self.load_proposal(id)?.response(self)
     }
 
     fn task_for_proposal(&self, id: &str) -> Result<StoredNode, Failure> {
@@ -369,8 +400,40 @@ impl Operation<'_> {
         Ok(node)
     }
 
+    fn resolve_patch(
+        &self,
+        p: &Patch,
+        submit: bool,
+    ) -> Result<(RdfEdit, PreparedRdf, Scopes), Failure> {
+        validate_binding(&p.destination, &p.source)?;
+        if tree(&p.destination) != "spec" {
+            return Err(Failure::bad_request("patch requires specification binding"));
+        }
+        if !self.permitted("spec", &p.destination, READ)? {
+            return Err(proposal_not_found());
+        }
+        if submit && !self.permitted("spec", &p.destination, SUGGEST)? {
+            return Err(Failure::forbidden());
+        }
+        let mut edit = RdfEdit {
+            destination: p.destination.clone(),
+            source: p.source.clone(),
+            expected_version: p.expected_version,
+            content: String::new(),
+        };
+        check_base(edit.expected_version, self.rdf_version(&edit)?)?;
+        edit.content = self.patch_content(&edit, &p.add, &p.retract)?;
+        let mut graph = self.prepare_rdf_edit(&edit)?;
+        let scopes = Scopes {
+            change: std::mem::take(&mut graph.review_paths),
+            read: std::mem::take(&mut graph.read_paths),
+        };
+        Ok((edit, graph, scopes))
+    }
+
     fn prepare_proposal(&self, change: &Change) -> Result<(Scopes, Value), Failure> {
         match change {
+            Change::OntologyPatch(_) => unreachable!(),
             Change::StagedOntologyEdit { .. } => Err(Failure::bad_request(
                 "staged ontology proposals must be submitted through an RDF upload",
             )),
@@ -447,6 +510,7 @@ impl Operation<'_> {
                         return Err(Failure::forbidden());
                     }
                     check_base(edit.expected_version, self.rdf_version(edit)?)?;
+                    self.require_unowned(&edit.destination, &edit.source)?;
                     let prepared = self.prepare_rdf_edit(edit)?;
                     before_bytes += prepared.before.len();
                     if before_bytes > MAX_BEFORE_BYTES {
@@ -512,7 +576,7 @@ impl Operation<'_> {
         if proposal.outcome != "pending" {
             let same_decision = (proposal.outcome == "rejected") != approve;
             if same_decision && proposal.reviewer.as_ref() == Some(&self.req.principal) {
-                return proposal.response(self.req.now);
+                return proposal.response(self);
             }
             return Err(Failure::new(409, "proposal already reviewed"));
         }
@@ -533,7 +597,7 @@ impl Operation<'_> {
         };
         let reviewed = self.save_proposal_review(id, outcome, revisions)?;
         self.mark_proposal_dirty(id)?;
-        parse_row(reviewed)?.response(self.req.now)
+        parse_row(reviewed)?.response(self)
     }
 
     fn save_proposal_review(
@@ -561,6 +625,14 @@ impl Operation<'_> {
 
     fn plan_approval(&self, id: &str, change: Change) -> Result<Approval, Failure> {
         match change {
+            Change::OntologyPatch(patch) => {
+                let (edit, graph, current) = self.resolve_patch(&patch, false)?;
+                if current != self.load_proposal(id)?.scopes()? {
+                    return Err(Failure::new(409, "proposal scope changed"));
+                }
+                self.check_rdf_write(&edit.destination, Some(&edit.content), false)?;
+                Ok(Approval::Patch(edit, graph))
+            }
             Change::StagedOntologyEdit { .. } => {
                 self.check_staged_proposal_base(id)?;
                 Ok(Approval::StagedRdf(id.to_owned()))
@@ -615,6 +687,7 @@ impl Operation<'_> {
                     .into_iter()
                     .map(|edit| {
                         check_base(edit.expected_version, self.rdf_version(&edit)?)?;
+                        self.require_unowned(&edit.destination, &edit.source)?;
                         let graph = self.prepare_rdf_edit(&edit)?;
                         self.check_rdf_write(&edit.destination, Some(&edit.content), false)?;
                         Ok((edit, graph))
@@ -638,6 +711,22 @@ impl Operation<'_> {
                 Ok(vec![json!({"id":id,"version":result["version"]})])
             }
             Approval::StagedRdf(id) => Ok(vec![self.apply_staged_proposal(&id)?]),
+            Approval::Patch(edit, graph) => {
+                let mut output = self.apply_rdf_edit(&edit, graph)?;
+                if edit.expected_version == 0 {
+                    self.query(
+                        "INSERT INTO rdf_local_sources VALUES (?1,?2)",
+                        &[json!(edit.destination), json!(edit.source)],
+                    )?;
+                }
+                output["sha256"] = json!(format!("{:x}", Sha256::digest(&edit.content)));
+                output["schema"] = json!(
+                    self.nearest(&edit.destination, false)?
+                        .filter(|p| p["writes"] == true)
+                );
+                self.capture_rdf_mirror_revisions(&[(edit.destination, edit.source)])?;
+                Ok(vec![output])
+            }
             Approval::Rdf(graphs) => {
                 let mut outputs = Vec::with_capacity(graphs.len());
                 let mut changed = Vec::new();
@@ -659,6 +748,7 @@ enum Approval {
     StagedRdf(String),
     Create(Node, Value),
     Edit(StoredNode, UpdateNode),
+    Patch(RdfEdit, PreparedRdf),
     Rdf(Vec<(RdfEdit, PreparedRdf)>),
 }
 
