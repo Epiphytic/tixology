@@ -1862,10 +1862,26 @@ tx:history tx:includes tx:rdfCommitCostChange .
 tx:rdfCommitCostChange a tx:PullRequest ;
     rdfs:label "test(profile): bound final RDF publication work across graph sizes" ;
     rdfs:comment "Hold source count, authorization and the new stage fixed while varying prior assertions. Replay the final commit with an instrumented SQLite build isolated from shipping binaries. Bound application visits separately so catalog work cannot mask growth. Record the replay measurements in the QA guide and reconcile PR 343." ;
-    tx:number 344 ; tx:state "open" ;
+    tx:number 344 ; tx:state "merged" ;
+    tx:mergeCommit commit:6b7db02c7ddabb3ed3bc1f13ad7ba4a59bbd2790 ;
+    tx:mergedAt "2026-12-12T22:19:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/344> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/344/files> ;
     tx:verification "After the initial gate missed VM step growth, four offline tests passed. All six replays matched signed receipts and persisted effects at 1,000, 10,000 and 100,000 prior assertions. Native snapshots yielded 6,046 visits including 5,995 catalog visits and 20,226 VM steps. Local workerd snapshots yielded 6,061 visits including 6,010 catalog visits and 20,271 VM steps. Each replay recorded 51 visits outside the catalog and 13 changes." ;
     tx:follows tx:rdfResourceProfileChange ;
     tx:affects tx:rdfPublicationProfile, tx:verification, tx:resumableRdfPublication, tx:repositoryOntologies ;
     tx:workItem "phase-j-commit-cost" .
+
+tx:history tx:includes tx:rdfGraphFixtureChange .
+tx:rdfGraphFixtureChange a tx:PullRequest ;
+    rdfs:label "test(profile): verify Geas and repository graph replacements and rebuilds" ;
+    rdfs:comment "Remove a stance or a decision label in memory so the expected visible digest changes while the traversal edge survives. Stop the disposable fixture before removing only the new assertion rows. Test recovery against both retained revisions. Pin the two measured modules to the merge of PR 344 because recording these results changes the next input." ;
+    tx:number 345 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/345> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/345/files>,
+        <https://github.com/Epiphytic/tixology/blob/6b7db02c7ddabb3ed3bc1f13ad7ba4a59bbd2790/docs/ontology/history/rdf-publication.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/6b7db02c7ddabb3ed3bc1f13ad7ba4a59bbd2790/docs/ontology/specification/rdf-publication.ttl> ;
+    tx:verification "Six offline tests passed after the initial missing module failure. Signed native SQLite and local workerd both replaced 549 Geas assertions with 548 and 2,447 module assertions with 2,446. Rebuilds took three and ten requests respectively. Both hosts agreed on each original and replacement neighborhood digest. The QA guide records import, replacement and rebuild totals, one process-cold read and ten warm reads per run." ;
+    tx:follows tx:rdfCommitCostChange ;
+    tx:affects tx:rdfPublicationProfile, tx:geasProjectionQualification, tx:immutableRdfRevisionIndex, tx:rdfNeighborhood, tx:repositoryOntologies ;
+    tx:workItem "phase-j-graph-fixtures" .
