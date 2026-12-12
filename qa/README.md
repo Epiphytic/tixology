@@ -341,6 +341,36 @@ with 16 parts reused after restart. Each query traversed only two edges
 from the first subject. These results do not measure high-degree subjects,
 private branches or a single 100,000-statement upload.
 
+## RDF neighborhood boundary profile
+
+Run the offline checks and the signed profiles on both prebuilt hosts.
+
+```sh
+python3 -B qa/test_rdf_edge_profile.py
+python3 -B qa/profile.py --rdf-edges --host native --native "$NATIVE" --samples 10
+python3 -B qa/profile.py --rdf-edges --host workerd --worker-config "$WORKER_CONFIG" --samples 10
+```
+
+The blank case stages one connected component of 256 sequentially labelled
+blank nodes with 2,041 statements. The 257th label fails canonical transport
+validation with HTTP 400. A depth-one query reaches the hub and returns 256
+statements across two entities.
+
+The hidden case stages 4,096 outgoing edges from one root to distinct objects
+using a private node as the predicate. One additional edge in that partition
+fails with HTTP 413. Two other sources both publish the same two visible
+statements. The scoped reader's depth-one result and digest must remain
+unchanged. A separate unfiltered depth-zero probe checks the same redaction.
+The operator sees one public root statement before these edges arrive and
+exceeds the 4,096-statement work limit with HTTP 429 afterwards.
+
+Each JSON record reports the boundary pair, response body sizes, timed pages
+and plans for the production partition and outgoing statement queries. The
+timing conventions and reader session cap match the staged publication profile.
+Both cases verify full pages and a separately computed terminal digest after
+restart. The plans come from Python SQLite on the retained host database and
+identify that SQLite version. They do not measure internal workerd row reads.
+
 ## Scoped import profile
 
 The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
