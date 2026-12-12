@@ -4768,3 +4768,15 @@ tx:retainScopedStandbyClaimsAcrossHostExit a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_proposals.py> ;
     tx:recordedIn tx:workflowScopedRoleStandbyChange .
+
+tx:history tx:includes tx:rdfE1NativeUpgradeChange .
+tx:rdfE1NativeUpgradeChange a tx:PullRequest ;
+    rdfs:label "test(native): preserve historical activation replay through upgrade" ;
+    rdfs:comment "Seed the schema 23 receipt directly because the current handler reads a table introduced in schema 86. Replay the request after migration. The shared schema 25 fixture drops five registry tables from migrations 94 through 97 before replay. This update also adds the schema suite to make unit, simplifies the ontology filter and raises three native coverage counts by six each." ;
+    tx:number 325 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/325> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/325/files> ;
+    tx:verification "65 native tests and six repository ontology tests passed. Each suite ignored one test. All 14 workflow schema tests passed after the fixture reset fix. All 27 coverage counts matched the updated pins." ;
+    tx:follows tx:legacyWorkflowUpgradeFixtureChange ;
+    tx:affects tx:workflowRuntimePinning, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:workItem "rdf-e1-native-upgrade" .

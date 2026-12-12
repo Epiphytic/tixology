@@ -1681,7 +1681,9 @@ tx:history tx:includes tx:rdfE1PartitionCostChange .
 tx:rdfE1PartitionCostChange a tx:PullRequest ;
     rdfs:label "fix(domain): bound RDF adjacency assignment work" ;
     rdfs:comment "Join the materialized batch to unassigned assertions by full primary key. This removes the correlated lookup while preserving revision scope and partition visibility." ;
-    tx:number 324 ; tx:state "open" ;
+    tx:number 324 ; tx:state "merged" ;
+    tx:mergeCommit commit:2fd7b8895eec106acd07cdab66c03a7d2d3cb45a ;
+    tx:mergedAt "2026-12-12T18:12:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/324> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/324/files> ;
     tx:verification "The signed 256-partition write failed with HTTP 500 before the fix. The measured upper bound fell from 406,000 to 166,000 SQLite VM steps. All 19 neighborhood tests passed with the original budget. Split and combined imports on SQLite and local workerd returned four entities with SHA-256 8ba8ad53d46d4d3aa3e38e4072d64da2f59d0e7686b4819317cdbc187d96bb25." ;
