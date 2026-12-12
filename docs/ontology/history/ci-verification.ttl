@@ -736,7 +736,9 @@ tx:history tx:includes tx:phaseVExecutionReviewChange .
 tx:phaseVExecutionReviewChange a tx:PullRequest ;
     rdfs:label "test(qa): measure reviewed builds and CLI trace coverage" ;
     rdfs:comment "Separate the completed reviewed-build cohort from the shorter CLI sample because the collections lack a reliable join. Count a successor integration claim separately from a build start. Publish aggregate timings and coverage gaps, recommend recording integration before publication, retaining bounded counters across eviction and checking launch labels. Reconcile PR 347." ;
-    tx:number 348 ; tx:state "open" ;
+    tx:number 348 ; tx:state "merged" ;
+    tx:mergeCommit commit:955d78957e83b7d682790a5227e525b641ac2424 ;
+    tx:mergedAt "2026-12-12T22:52:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/348> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/348/files>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md> ;

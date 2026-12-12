@@ -671,3 +671,10 @@ tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/
 tx:explicitRdfSourceVersionPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
 tx:rdfPublicationPolicies tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
 tx:rdfImports tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_dev_qualification.py> .
+
+tx:rdfPublicationProfile
+    rdfs:comment "Resolve one Git revision and measure the history, specification and vocabulary import closures offline. Report each deduplicated graph and its files by exact repository path, preserving lexical forms and numbering blank nodes in encounter order. Emit sorted compact JSON with raw file, packed byte and available manifest SHA-256 values, duplicate counts and exceeded limits. If a closure exceeds a limit, select its files for measurement and flag any that still exceed a limit. Omit the manifest when an individual statement exceeds 48 KiB. These measurements do not publish data or estimate host costs." ;
+    rdfs:seeAlso tx:repositoryOntologies, tx:rdfPublicationE2Change ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_repository_profile.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_repository_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf-profile.md> .

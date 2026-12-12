@@ -1915,3 +1915,17 @@ tx:rdfDevQualificationChange a tx:PullRequest ;
     tx:follows tx:rdfStagingBoundsChange ;
     tx:affects tx:rdfCliRecoveryQualification, tx:verification, tx:resumableRdfPublication, tx:explicitRdfSourceVersionPublication, tx:rdfPublicationPolicies, tx:rdfImports, tx:repositoryOntologies ;
     tx:workItem "phase-e3-dev-qualification" .
+
+tx:history tx:includes tx:rdfPublicationE2Change .
+tx:rdfPublicationE2Change a tx:PullRequest ;
+    rdfs:label "test(rdf): profile staged publication and traversal bounds" ;
+    rdfs:comment "Retain the repository input comparison from the original E2 draft. Recompute both Git revisions with one offline profiler using the sync parser and exact file paths. PRs 341 through 346 supersede the draft host timings. Separate transport representation from publication eligibility and flag oversized files even when a closure exceeds the budget. Reconcile PR 348." ;
+    tx:number 213 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/213> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/213/files>,
+        commit:00a55183b1c67a6281d43f2650937a1d7026a3ba,
+        commit:955d78957e83b7d682790a5227e525b641ac2424 ;
+    tx:verification "Six offline tests passed. History grew from 11,906 statements in 2,327,578 bytes and 50 parts to 15,819 in 3,091,276 bytes and 67 parts. Every history file fit separately. Specification and vocabulary fit as complete graphs at both revisions. Repeated output at 955d7895 had SHA-256 dd76dfc0f530e0b4ceb4476f97a9ae83c8fca80135f9fd7801a60105885403e5 including the final newline." ;
+    tx:follows tx:linkedOntologyIntakeChange, tx:rdfMirrorStatusReadOnlyChange, tx:rdfPublicationE1Change ;
+    tx:affects tx:rdfPublicationProfile, tx:verification, tx:repositoryOntologies ;
+    tx:workItem "draft-213-repository-closures" .
