@@ -1,4 +1,4 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append 94 for registry upgrades."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 or 95, default 93."""
 
 import sys
 from pathlib import Path
@@ -28,36 +28,46 @@ def exercise(open_host, old, new, state, signer, previous_version):
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
         publish(origin, binding["source"])
-        if previous_version == 94:
+        if previous_version >= 94:
             saved = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
-            signed_post(origin, signer, "/schemas/preview", preview, 404)
+            if previous_version == 95:
+                assert signed_post(origin, signer, "/schemas/preview", preview)["complete"]
+            else:
+                signed_post(origin, signer, "/schemas/preview", preview, 404)
         else:
             signed_post(origin, signer, READ, lookup, 404)
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
     with open_host(state, new) as origin:
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
         receipt = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
-        if previous_version == 94:
+        if previous_version >= 94:
             assert receipt == saved
             report = signed_post(origin, signer, "/schemas/preview", preview)
             assert report["digest"] == saved["digest"] and report["done"] and report["complete"]
             assert report["subjects"] == 1 and report["findings"] == 0
+        if previous_version == 95:
+            pin = signed_post(origin, signer, "/schemas/activate", {
+                **lookup, "mode": "enforce", "expected_generation": 0, "id": "call", "preview": "upgrade",
+            })
+            assert pin == {**lookup, "mode": "enforce", "generation": 1, "digest": saved["digest"]}
         publish(origin, "unconfigured")
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/exports/turtle", export, 500)
     with open_host(state, new) as origin:
         assert signed_post(origin, signer, READ, lookup) == {**receipt, "turtle": COMPANY}
-        if previous_version == 94:
+        if previous_version >= 94:
             signed_post(origin, signer, "/schemas/preview", preview, 409)
+        if previous_version == 95:
+            assert signed_post(origin, signer, "/schemas/effective", {"branch": KEY["scope"]}) == {"pin": pin}
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"])
+    assert version in ([], ["94"], ["95"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:
-        exercise(start, Path(previous).resolve(), Path(current).resolve(), Path(temp), build_signer(), 94 if version else 93)
+        exercise(start, Path(previous).resolve(), Path(current).resolve(), Path(temp), build_signer(), int(version[0]) if version else 93)
     print(host, "schema upgrade passed")
