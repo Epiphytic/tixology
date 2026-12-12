@@ -311,7 +311,7 @@ impl Operation<'_> {
                 }
                 if step["route"].is_null()
                     || !step["unavailable"].is_null()
-                    || !self.schedule_has_capacity(task, stage)?
+                    || !self.schedule_has_capacity(task, stage, false)?
                 {
                     continue;
                 }
@@ -379,7 +379,7 @@ impl Operation<'_> {
                 "workflow phase schedule expiry retry limit reached",
             ));
         }
-        self.require_schedule_capacity(task, stage)
+        self.require_schedule_capacity(task, stage, false)
     }
 }
 

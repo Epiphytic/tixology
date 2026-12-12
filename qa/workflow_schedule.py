@@ -92,6 +92,17 @@ def nested_limits(host, options, state, signer):
         assert outer_denial["error"] == "workflow phase schedule capacity is occupied", outer_denial
         occupancy = send("GET", RELEASE, actor=3)["occupancy"]
         assert occupancy == {"active": 2, "build": 2, "review": 0, "integration": 0}, occupancy
+        for task, path, priority in (
+            ("blocked-head", BRANCH + "a/blocked-head/", 255),
+            ("eligible-tail", "/task/eligible-tail/", 1),
+        ):
+            send("POST", PROJECT + "/nodes", {
+                "id": task, "path": path, "title": task, "priority": priority,
+            }, status=201)
+            send("POST", PROJECT + f"/tasks/{task}/accept", {})
+        assert [row["id"] for row in send("GET", PROJECT + "/tasks/ready")] == ["eligible-tail"]
+        lease = send("POST", PROJECT + "/tasks/claim-next", {"lease_seconds": 15})
+        assert lease["task"]["id"] == "eligible-tail", lease
         wait_until(json.loads(receipt)["expires_at"])
         alert = send("GET", RELEASE, actor=3)["expiry_alerts"]
         assert alert == [{"task_id": "first", "stage": "build", "role": BUILD + "builder",

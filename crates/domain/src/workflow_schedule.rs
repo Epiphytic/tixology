@@ -27,8 +27,9 @@ impl Operation<'_> {
         &self,
         task: &str,
         stage: ScheduleStage,
+        replacing_ordinary_lease: bool,
     ) -> Result<(), Failure> {
-        if !self.schedule_has_capacity(task, stage)? {
+        if !self.schedule_has_capacity(task, stage, replacing_ordinary_lease)? {
             return Err(Failure::new(
                 409,
                 "workflow phase schedule capacity is occupied",
@@ -37,18 +38,29 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn schedule_has_capacity(&self, task: &str, stage: ScheduleStage) -> Result<bool, Failure> {
+    fn schedule_has_capacity(
+        &self,
+        task: &str,
+        stage: ScheduleStage,
+        replacing_ordinary_lease: bool,
+    ) -> Result<bool, Failure> {
         Ok(self
             .query(
                 "SELECT 1 FROM workflow_phase_members member
              JOIN workflow_phase_schedule_policy policy USING (phase_id)
              JOIN workflow_schedule_phase_leases lease USING (phase_id)
-             WHERE member.task_id = ?1 AND lease.expires_at > ?2 AND lease.task_id != ?1
+             WHERE member.task_id = ?1 AND lease.expires_at > ?2
+               AND (?4 = 0 OR lease.task_id != ?1)
              GROUP BY policy.phase_id
              HAVING COUNT(*) >= policy.parallelism OR SUM(lease.stage = ?3) >=
                  CASE ?3 WHEN 'build' THEN policy.build_limit WHEN 'review' THEN policy.review_limit
                          ELSE policy.integration_limit END",
-                &[json!(task), json!(self.now_micros), json!(stage.name())],
+                &[
+                    json!(task),
+                    json!(self.now_micros),
+                    json!(stage.name()),
+                    json!(u8::from(replacing_ordinary_lease)),
+                ],
             )?
             .is_empty())
     }
