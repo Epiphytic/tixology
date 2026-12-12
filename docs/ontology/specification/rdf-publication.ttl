@@ -438,7 +438,9 @@ tx:rdfMirrorDelivery a tx:Capability ;
     tx:partOf tx:rdfMirrorCapture ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/domain/src/imports/rdf_mirror/delivery/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/2917b0ee6fffca8075a3345909ed30726d520566/crates/domain/src/mirror_github.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/qa/rdf_mirror_delivery.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_mutations.py> ;
+    rdfs:comment "Preserve the parent chain and accepted event order through retries and restarts. The mixed delivery fixture checks that retracting the last local assertion leaves an empty Turtle file and that deleting a source removes its file." .
 
 tx:rdfMirrorOperations a tx:Capability ;
     rdfs:label "Scoped RDF mirror status and retry" ;

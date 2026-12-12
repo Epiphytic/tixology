@@ -723,7 +723,9 @@ tx:history tx:includes tx:linuxCliLintChange .
 tx:linuxCliLintChange a tx:PullRequest ;
     rdfs:label "fix(cli): clear Linux watcher and keystore lints" ;
     rdfs:comment "Combine the marker and descriptor guards while keeping the early return inside the matching branch. Move the unchanged Linux keystore tests after the implementation. Both changes preserve behavior and keep strict Clippy checks enabled." ;
-    tx:number 337 ; tx:state "open" ;
+    tx:number 337 ; tx:state "merged" ;
+    tx:mergeCommit commit:524459ab20f9d2ae7bd01ec6cffcf49f9701190b ;
+    tx:mergedAt "2026-12-12T21:13:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/337> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/337/files> ;
     tx:verification "Linux CLI Clippy passed after reproducing the nested conditional and test module ordering failures. The CLI suite passed 473 tests and ignored 24. The creation reservation test then passed in an isolated D-Bus session." ;
