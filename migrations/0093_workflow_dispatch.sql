@@ -70,7 +70,7 @@ CREATE TABLE workflow_dispatch_waiters (
     expected_sequence INTEGER NOT NULL,
     queued_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    PRIMARY KEY (actor, stage)
+    PRIMARY KEY (actor, phase_id, stage)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX workflow_dispatch_waiters_task ON workflow_dispatch_waiters(task_id, expires_at);

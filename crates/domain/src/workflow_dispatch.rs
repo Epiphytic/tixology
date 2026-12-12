@@ -470,8 +470,14 @@ impl Operation<'_> {
     /// heartbeat or a read-only watch alone cannot hold back another worker.
     fn record_dispatch_waiter(&self, scope: &DispatchScope) -> Result<(), Failure> {
         self.query(
-            "DELETE FROM workflow_dispatch_waiters WHERE expires_at <= ?1 OR (actor = ?2 AND stage = ?3)",
-            &[json!(self.now_micros), json!(self.req.principal), json!(scope.stage.name())],
+            "DELETE FROM workflow_dispatch_waiters
+             WHERE expires_at <= ?1 OR (actor = ?2 AND phase_id = ?3 AND stage = ?4)",
+            &[
+                json!(self.now_micros),
+                json!(self.req.principal),
+                json!(scope.phase),
+                json!(scope.stage.name()),
+            ],
         )?;
         let (candidates, _) = self.dispatch_candidates(scope, false)?;
         // A plain poll cannot establish executable demand when the named

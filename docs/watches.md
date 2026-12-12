@@ -57,7 +57,8 @@ binding. Gated integration requires an exact task and fresh
 `--provider-observation FILE` in the existing integration claim JSON format.
 
 When an eligible staged claim cannot take a slot, its signed poll records
-demand for that candidate for at most 60 seconds, bounded by credential expiry.
+demand for that candidate for at most 60 seconds, bounded by the credential's
+expiry or the signed request's validity deadline.
 If a worker would take the last shared slot, the claim transaction checks up to
 64 older demand records in other stages. It yields to an aged candidate that
 still has the exact current grant and step and can acquire the shared slot.
@@ -65,7 +66,8 @@ The response is the usual empty claim response. A listener can refresh demand by
 polling with its stage and phase even when the ready list is empty. A read-only
 watch, idle heartbeat with no eligible task, or integration awaiting provider
 observation creates no reservation. Capacity remains available to unrelated
-phases. Direct named lease endpoints still enforce capacity and retry limits.
+phases. Approval and reopening of task coverage, changes to either participant's
+revision, and the covering task's closeout wake the covered task's scoped queue. Direct named lease endpoints still enforce capacity and retry limits.
 
 The CLI uses a live WebSocket as a wake signal and signed HTTP to retrieve
 durable updates. Watch stdout carries one JSON object per line.
