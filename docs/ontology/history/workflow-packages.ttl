@@ -4525,7 +4525,9 @@ tx:history tx:includes tx:workflowFrozenReconciliationPreviewChange .
 
 tx:workflowFrozenReconciliationPreviewChange a tx:PullRequest ;
     tx:number 274 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7192d784c06499f53038877a5d485d9b1b2f5722 ;
+    tx:mergedAt "2026-12-12T00:34:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/274> ;
     rdfs:label "feat(workflow): inspect merged artifacts and reconcile frozen task inventories" ;
     rdfs:comment "Inspect exact provider and Git merge evidence for a scoped workflow. Add a resumable local reconciliation preview and signed SQLite and workerd fixtures for interrupted integration and covered-task closeout. Reconcile PR 273 against its merge on main." ;
@@ -4563,3 +4565,40 @@ tx:verifyObservedMergeWithoutChangingStagedPinContract a tx:Decision ;
         <https://github.com/Epiphytic/tixology/pull/34>,
         <https://github.com/Epiphytic/tixology/pull/35> ;
     tx:recordedIn tx:workflowFrozenReconciliationPreviewChange .
+
+tx:history tx:includes tx:workflowStagedPhaseCoverageChange .
+
+tx:workflowStagedPhaseCoverageChange a tx:PullRequest ;
+    tx:number 277 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/277> ;
+    rdfs:label "feat(workflow): attest staged phase child integration evidence" ;
+    rdfs:comment "Extend declared phase coverage to exact staged working child reviews, integration and closeout. Bind each staged child to its accepted owning phase recorded at pin time. Import the recorded owners of existing phased coordinator pins. Keep legacy and staged proof rows under the same signed coverage receipt." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowPhaseCoveragePreview,
+        tx:workflowPhasedCoordinatorPreview,
+        tx:workflowStagedPhaseCoveragePreview ;
+    tx:evidence commit:82c4549b795168622a657dc0f433777d45335060,
+        <https://github.com/Epiphytic/tixology/pull/277/files>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/docs/workflow/w2c-handoff-recovery.md> ;
+    tx:follows tx:w2cDeclaredPhaseCoveragePreviewChange,
+        tx:workflowFrozenReconciliationPreviewChange,
+        tx:workflowInterruptedHandoffQualificationChange,
+        tx:workflowPhasedCoordinatorChange ;
+    tx:verification "The signed schema 88 fixture attested phased coordinator and ordinary staged working children on native SQLite in 51.86 seconds and local workerd in 72.69 seconds. Each host checked original receipt bytes after restart, denial for unfinished children, wrong receipts, obsolete phase epochs, later nested ownership, direct and delegated participant conflicts, and direct SQL storage guards.",
+        "The separate signed legacy phase coverage fixture passed on both hosts. Eleven legacy coverage storage checks and fourteen working-role schema rewind checks passed. The final Claude review found no high-severity issues." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_staged_phase_coverage.py>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_phase_coverage_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/crates/domain/tests/workflow_integration_storage/phase_coverage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/test_workflow_working_role_schema.py> ;
+    tx:workItem "workflow-handoffs-2c" .
+
+tx:bindStagedPhaseCoverageToFrozenChildEvidence a tx:Decision ;
+    rdfs:label "Bind staged phase coverage to recorded ownership and reviewed terminal evidence" ;
+    rdfs:comment "Use the accepted phase recorded at pin time to decide which phase can attest a staged child. Reuse the signed coverage header and canonical manifest across the two terminal ledgers. Require exact independent ontology and technical approvals for the integrated artifact plus the applied closeout. Older ordinary staged pins are eligible only when they have recorded owning-phase evidence." ;
+    tx:affects tx:workflowPhaseCoveragePreview,
+        tx:workflowStagedPhaseCoveragePreview ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/migrations/0088_workflow_staged_phase_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/crates/domain/src/phase_coverage_preview.rs> ;
+    tx:recordedIn tx:workflowStagedPhaseCoverageChange .

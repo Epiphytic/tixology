@@ -345,7 +345,7 @@ tx:workflowPhaseCoveragePreview a tx:Capability ;
     rdfs:label "Independent review of a declared subset of closed phase child tix" ;
     rdfs:comment "An existing participant cannot attest coverage with a separate coverage grant. The server returns 403 if the reviewer fails the independence check. For each child tix, the server uses exact indexed reads of the terminal chain and earlier changed-head attempt participants.",
         "An identical signed request body with the original key can recover the archived receipt after the phase epoch advances. A different body with the same key returns 409. GET coverage-receipts/{grant}/{key} and signed replay require the original reviewer, the live designated grant and current read access to the phase and every recorded child. Revocation prevents receipt lookup and replay. A separate read grant can still permit scope lookup. The response omits private request and authority lineage evidence.",
-        "Declare 1 to 32 different child tix owned by this phase. Each entry supplies the task ID, attempt, work revision, integration event ID and closeout event ID. The server checks the exact preview.11 ownership and terminal receipt chain for the latest attempt. This includes the applied integration and closeout witnesses carried forward from schema 36. Historical proof remains eligible after revocation of a former child role grant or a new prerequisite blocker.",
+        "Declare 1 to 32 different child tix owned by this phase. Each entry supplies the task ID, attempt, work revision, integration event ID and closeout event ID. For a legacy preview.11 child, the server checks the exact ownership and terminal receipt chain for the latest attempt, including the applied integration and closeout witnesses carried forward from schema 36. For a staged child, the server checks the frozen accepted owner and staged terminal evidence. Historical proof remains eligible after revocation of a former child role grant or a new prerequisite blocker.",
         "GET coverage-scope requires read access on the phase. It returns the phase ID and path, acceptance time, current review revision, progress epoch, stage and child count limit. It includes no child evidence.",
         "POST coverage requires an accepted phase at review_approved and the exact current phase revision and epoch. The reviewer must be the recipient of a live designated coverage grant. The server checks the reviewer and the reviewer grant lineage against the recorded phase and child participants. It also checks the reviewer against saved child authority lineages. The child checks include earlier changed-head attempt participants. Common project root issuance is permitted.",
         "POST coverage-authority requires project administrator authority, read access and workflow approval authority on the phase. It designates an existing live task approval leaf at the exact phase path. The leaf can grant read access and cannot delegate. Its designation is immutable. The same grant cannot designate another workflow role.",
@@ -359,7 +359,8 @@ tx:workflowPhaseCoveragePreview a tx:Capability ;
         tx:pr76,
         tx:w2cDeclaredPhaseCoveragePreviewChange,
         tx:watches,
-        tx:workflowPhaseChildPreview ;
+        tx:workflowPhaseChildPreview,
+        tx:workflowStagedPhaseCoveragePreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/crates/domain/src/workflow_integration_preview/closeout.rs>,
         <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/migrations/0036_workflow_phase_child_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/src/lib.rs>,
@@ -1918,6 +1919,7 @@ tx:workflowPhasedCoordinatorPreview a tx:Capability ;
         "Phase-local and shared role placements use the same workflow transitions and grant checks. The launcher provides a fresh task-bound worktree and conversation for each assigned implementation tix. Coordinator identity replacement and production queue scheduling belong to the operating procedure." ;
     rdfs:seeAlso tx:phasedCoordinatorGuidance,
         tx:workflowPhasedCoordinatorChange,
+        tx:workflowStagedPhaseCoveragePreview,
         tx:workflowStagedWorkingRolesPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/workflow/packages/phased-coordinator.ttl>,
         <https://github.com/Epiphytic/tixology/blob/5e790b6ca806ea1da7fe5f1e068a2cb10d76efbe/crates/domain/src/workflow_registry.rs>,
@@ -1953,3 +1955,16 @@ tx:workflowObservedMergeTreeVerification a tx:Capability ;
     tx:partOf tx:workflowStagedIntegrationReconciliation ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py> .
+
+tx:workflowStagedPhaseCoveragePreview a tx:Capability ;
+    rdfs:label "Attest exact staged child integration under its recorded phase" ;
+    rdfs:comment "An accepted owning phase recorded at pin time identifies the phase that can attest a staged working child. The child retains that record when a nested phase is created or accepted later. Existing phased coordinator pins carry forward their frozen owners. Ordinary staged pins created before ownership was recorded remain outside this attestation.",
+        "Attempt 1 identifies the staged ledger. The exact work revision, integration event and closeout event distinguish the result. Coverage requires applied terminal evidence and both independent approving reviews for the integrated artifact. The server checks the coverage signer and grant lineage against phase and child participants, including earlier rounds, proposal intake and integration recovery observations.",
+        "Staged and legacy child records share the canonical declared manifest and epoch-bound signed receipt. The original reviewer can recover receipt bytes after restart or epoch advance with the original signed request and live scope." ;
+    rdfs:seeAlso tx:workflowPhasedCoordinatorPreview,
+        tx:workflowStagedPhaseCoverageChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/crates/domain/src/phase_coverage_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/migrations/0088_workflow_staged_phase_coverage.sql> ;
+    tx:partOf tx:workflowPhaseCoveragePreview ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_staged_phase_coverage.py>,
+        <https://github.com/Epiphytic/tixology/blob/82c4549b795168622a657dc0f433777d45335060/qa/workflow_phase_coverage_preview.py> .
