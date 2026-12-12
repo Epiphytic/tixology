@@ -433,6 +433,7 @@ fn a_lost_lease_deletion_reply_leaves_the_outcome_uncertain() {
             &client,
             deadline,
             &recovery,
+            None,
         )
         .unwrap_err();
     broker.join().unwrap();
@@ -671,6 +672,7 @@ fn staged_rdf_signing_session() {
                 &client,
                 Instant::now() + Duration::from_secs(5),
                 &recovery,
+                None,
             );
             task.join().unwrap();
             result
@@ -724,4 +726,178 @@ fn staged_rdf_signing_session() {
         error.1.to_string(),
         "signing session message exceeds its size limit"
     );
+}
+
+mod dropped_exchange {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const OK: &[u8] = b"{\"Ok\":\"reply\"}\n";
+    const BODY: &[u8] = b"private-body";
+    const STALL: &[u8] = b"delay";
+
+    fn sign() -> Action {
+        Action::Sign {
+            url: "http://localhost/projects/fixture".into(),
+            method: "POST".into(),
+            body: BODY.to_vec(),
+        }
+    }
+
+    fn exchange(
+        action: Action,
+        first: &[u8],
+        second: &[u8],
+        replace: bool,
+        expected: usize,
+    ) -> bool {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = dir.path().join("fixture");
+        let mut listener = UnixListener::bind(&socket).unwrap();
+        let signer = Signer {
+            socket: socket.clone(),
+            capability: Zeroizing::new("ab".repeat(32)),
+            profile: Some("fixture".into()),
+            public_key: String::new(),
+        };
+        let mut count = 0;
+        let result = thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                if env::var_os("TIX_TEST_DROP_BUDGET").is_some() {
+                    crate::execution_trace::begin_recovery(vec!["request".into()], true);
+                }
+                let limit = (first == STALL).then(|| Instant::now() + Duration::from_millis(150));
+                crate::recovery_budget::with_attempt(limit, |_| {
+                    signer.exchange(&action).map_err(|(_, e)| e.to_string())
+                })
+            });
+            let end = Instant::now() + Duration::from_secs(4);
+            let mut original = None;
+            while !task.is_finished() {
+                assert!(Instant::now() < end);
+                listener.set_nonblocking(true).unwrap();
+                let (mut stream, _) = match listener.accept() {
+                    Ok(v) => v,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                configure(&stream).unwrap();
+                let request = read_frame::<serde_json::Value>(&stream, end).unwrap();
+                if let Some(previous) = original.as_ref() {
+                    assert!(previous == &request);
+                }
+                original = Some(request);
+                count += 1;
+                if replace && count == 1 {
+                    fs::remove_file(&socket).unwrap();
+                    listener = UnixListener::bind(&socket).unwrap();
+                }
+                if first == STALL && count == 1 {
+                    thread::sleep(Duration::from_millis(230));
+                    continue;
+                }
+                stream
+                    .write_all(match count {
+                        1 => first,
+                        2 => second,
+                        _ => OK,
+                    })
+                    .unwrap();
+            }
+            task.join().unwrap()
+        });
+        assert_eq!(count, expected);
+        let debug = format!("{result:?}");
+        assert!(!debug.contains(signer.capability.as_str()));
+        assert!(!debug.contains("private-body"));
+        result.is_ok()
+    }
+
+    #[test]
+    fn reconnects_once_after_an_empty_reply() {
+        for action in [
+            sign(),
+            Action::PublicKey,
+            Action::Check {
+                target: "local".into(),
+                lease: None,
+            },
+        ] {
+            assert!(exchange(action, b"", OK, false, 2));
+        }
+    }
+
+    #[test]
+    fn two_empty_replies_stop() {
+        assert!(!exchange(sign(), b"", b"", false, 2));
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_permanent_failures() {
+        for reply in [&b"{\"Ok\":"[..], b"bad\n", b"{\"Err\":\"denied\"}\n"] {
+            assert!(!exchange(sign(), reply, OK, false, 1));
+        }
+        assert!(!exchange(sign(), b"", OK, true, 1));
+        assert!(!exchange(sign(), STALL, OK, false, 1));
+        for action in [
+            Action::ReadLease("test".into()),
+            Action::DeleteLease("test".into()),
+            Action::CheckManaged("test".into()),
+            Action::SaveLease {
+                entry: "test".into(),
+                token: "test".into(),
+                expires: 1,
+            },
+            Action::RecoveryLease {
+                target: "local".into(),
+                entry: "test".into(),
+                retire: false,
+            },
+        ] {
+            assert!(!exchange(action, b"", OK, false, 1));
+        }
+    }
+
+    #[test]
+    fn zero_disables_reconnect_and_debug_redacts_requests() {
+        const VAR: &str = "TIX_TEST_DROP_BUDGET";
+        if let Ok(value) = env::var(VAR) {
+            crate::recovery_budget::initialize();
+            let enabled = value != "0";
+            assert_eq!(
+                exchange(sign(), b"", OK, false, if enabled { 2 } else { 1 }),
+                enabled
+            );
+            return;
+        }
+        const TEST: &str = concat!(
+            "session::tests::dropped_exchange::",
+            "zero_disables_reconnect_and_debug_redacts_requests"
+        );
+        let fixture = tempfile::tempdir().unwrap();
+        for budget in ["0", "1500"] {
+            let out = Process::new(env::current_exe().unwrap())
+                .env_clear()
+                .env("HOME", fixture.path())
+                .current_dir(fixture.path())
+                .env(VAR, budget)
+                .env("TIXOLOGY_RECOVERY_BUDGET_MS", budget)
+                .args(["--exact", TEST, "--nocapture"])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let debug = String::from_utf8(out.stderr).unwrap();
+            assert!(debug.contains("socket_exchange_failed"));
+            assert_eq!(debug.contains(r#""outcome":"retry""#), budget != "0");
+            assert_eq!(debug.contains("recovered"), budget != "0");
+            assert_eq!(debug.contains("uncertain"), budget == "0");
+            assert!(!debug.contains(&"ab".repeat(32)));
+            assert!(!debug.contains("private-body"));
+            assert!(!debug.contains("localhost"));
+        }
+    }
 }

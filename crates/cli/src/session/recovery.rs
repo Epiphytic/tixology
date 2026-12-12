@@ -130,23 +130,52 @@ pub(super) fn acquire<T>(
 pub(crate) fn connect(path: &Path, recovery: &mut Recovery) -> io::Result<UnixStream> {
     acquire(recovery, || {
         check_endpoint(path)?;
-        let address = socket2::SockAddr::unix(path)?;
-        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
-        // A full Unix listen queue can block connect on a blocking socket.
-        socket.set_nonblocking(true)?;
-        socket.connect(&address).map_err(|error| {
-            if error.raw_os_error() == Some(libc::EINPROGRESS) {
-                io::ErrorKind::WouldBlock.into()
-            } else {
-                error
-            }
-        })?;
-        socket.set_nonblocking(false)?;
-        Ok(socket.into())
+        open_socket(path)
     })
 }
 
-fn check_endpoint(path: &Path) -> io::Result<()> {
+pub(super) type Endpoint = (u64, u64);
+
+pub(super) fn connect_signer(
+    path: &Path,
+    recovery: &mut Recovery,
+) -> io::Result<(UnixStream, Endpoint)> {
+    acquire(recovery, || connect_once(path, None))
+}
+
+// A replacement listener is a new authority. Check again before sending any frame.
+pub(super) fn connect_once(
+    path: &Path,
+    expected: Option<Endpoint>,
+) -> io::Result<(UnixStream, Endpoint)> {
+    let identity = check_endpoint(path)?;
+    if expected.is_some_and(|id| id != identity) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let stream = open_socket(path)?;
+    if check_endpoint(path)? != identity {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok((stream, identity))
+}
+
+fn open_socket(path: &Path) -> io::Result<UnixStream> {
+    let address = socket2::SockAddr::unix(path)?;
+    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+    // A full Unix listen queue can block connect on a blocking socket.
+    socket.set_nonblocking(true)?;
+    socket.connect(&address).map_err(|error| {
+        if error.raw_os_error() == Some(libc::EINPROGRESS) {
+            io::ErrorKind::WouldBlock.into()
+        } else {
+            error
+        }
+    })?;
+    socket.set_nonblocking(false)?;
+    Ok(socket.into())
+}
+
+fn check_endpoint(path: &Path) -> io::Result<Endpoint> {
     let invalid = || io::Error::from(io::ErrorKind::PermissionDenied);
     if !path.is_absolute() {
         return Err(invalid());
@@ -161,7 +190,7 @@ fn check_endpoint(path: &Path) -> io::Result<()> {
     if !socket.file_type().is_socket() || socket.uid() != uid {
         return Err(invalid());
     }
-    Ok(())
+    Ok((socket.dev(), socket.ino()))
 }
 
 #[cfg(test)]

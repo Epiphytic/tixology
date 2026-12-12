@@ -1581,10 +1581,30 @@ tx:rdfSchemaPreviewV1Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfSchemaActivationV1Change .
 tx:rdfSchemaActivationV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): activate authorized branch schema pins" ;
-    tx:number 317 ; tx:state "open" ;
+    tx:number 317 ; tx:state "merged" ;
+    tx:mergeCommit commit:a85744806a1c972b3352e89e6f0eff72bb460fbd ;
+    tx:mergedAt "2026-12-12T16:04:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/317> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/317/files> ;
     tx:verification "Signed activation and upgrade to schema 96 passed on SQLite and local workerd." ;
     tx:affects tx:rdfSchemaActivationV1, tx:rdfSchemaPreviewV1, tx:repositoryOntologies ;
     rdfs:comment "Refresh two root and three domain coverage pins." ;
     tx:workItem "schema-v1-activation" .
+
+tx:history tx:includes tx:signingExchangeChange .
+tx:signingExchangeChange a tx:PullRequest ;
+    rdfs:label "fix(cli): bound recovery of dropped signing exchanges" ;
+    tx:number 318 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/318> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/318/files> ;
+    tx:affects tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Refresh five CLI coverage pins." ;
+    tx:workItem "signing-exchange-recovery" .
+
+tx:signingExchangeRetry a tx:Decision ;
+    rdfs:label "Allow one local retry before HTTP dispatch" ;
+    rdfs:comment "Replace only the exchange rule. Lease changes remain uncertain." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/318/files> ;
+    tx:supersedes tx:boundCliLocalRecovery ;
+    tx:affects tx:signingSession ;
+    tx:recordedIn tx:signingExchangeChange .

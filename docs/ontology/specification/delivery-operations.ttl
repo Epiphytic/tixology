@@ -149,7 +149,7 @@ tx:secretDelivery a tx:Capability ;
 
 tx:signingSession a tx:Capability ;
     rdfs:label "Preflight Nostr credentials for a command" ;
-    rdfs:comment "Session run requires origin and project and preflights a native Nostr signer and any bound lease. macOS --no-prompt disables dialogs. Inherited signing access expires at command exit. Invalid access fails closed. A fresh session can recover a saved managed lease after the prior session exits, if the same signer and project can load the token for the bound claim before expiry. It rejects expired or mismatched lease records. New tokens for other sessions stay in memory. The CLI checks the private Unix endpoint and retries transient connection acquisition. A failure during request or response framing ends the exchange without replay." ;
+    rdfs:comment "Session run checks origin, project, Nostr signer and any bound lease. On macOS --no-prompt suppresses dialogs. Command exit ends signing access. Only a matching session can recover a valid saved managed lease. Other tokens stay in memory. Retry transient private Unix connections. Before HTTP dispatch a drop with no reply permits one Sign, Check or PublicKey retry on the same verified socket within the original deadline. Never retry partial frames, denials, timeouts, malformed replies, lease operations or HTTP requests this way. Zero budget disables retries." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/82/files>,
         tx:poolLeaseKeyLifetimeChange,
         tx:workerCredentialLifecycle ;

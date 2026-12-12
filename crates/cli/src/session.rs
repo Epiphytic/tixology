@@ -190,7 +190,8 @@ impl Signer {
     ) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
         let budget = recovery::Deadline::new();
         let mut recovery = budget.attempt("signing_socket");
-        let stream = recovery::connect(&self.socket, &mut recovery).map_err(|_| unavailable())?;
+        let (stream, endpoint) =
+            recovery::connect_signer(&self.socket, &mut recovery).map_err(|_| unavailable())?;
         recovery.recovered();
         let frame_limit = Instant::now() + Duration::from_secs(5);
         let deadline = if crate::recovery_budget::duration().is_zero() {
@@ -198,7 +199,7 @@ impl Signer {
         } else {
             budget.end().min(frame_limit)
         };
-        self.exchange_connected(action, &stream, deadline, &recovery)
+        self.exchange_connected(action, &stream, deadline, &recovery, Some(endpoint))
     }
 
     fn exchange_connected(
@@ -207,6 +208,7 @@ impl Signer {
         stream: &UnixStream,
         deadline: Instant,
         recovery: &recovery::Recovery,
+        endpoint: Option<recovery::Endpoint>,
     ) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
         let frame = encode_frame(&Outbound {
             capability: &self.capability,
@@ -214,19 +216,46 @@ impl Signer {
             action,
         })
         .inspect_err(|_| recovery.event("protocol", "permanent"))?;
-        let result = write_encoded(stream, deadline, &frame)
-            .and_then(|()| {
-                read_frame::<std::result::Result<Option<String>, String>>(stream, deadline)
-            })
-            .map_err(|error| {
-                recovery.event("socket_exchange_failed", "uncertain");
-                if matches!(action, Action::SaveLease { .. } | Action::DeleteLease(_)) {
-                    unknown_outcome("signing session did not confirm the lease change")
-                } else {
-                    error
-                }
-            })?;
-
+        // Reconnect only before HTTP dispatch. A lease change may already have
+        // committed, so it must never enter the second exchange.
+        let send = |socket: &UnixStream| {
+            write_encoded(socket, deadline, &frame)?;
+            read_encoded::<std::result::Result<Option<String>, String>>(socket, deadline)
+        };
+        let mut result = send(stream);
+        if let Err(error) = &result
+            && matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+            )
+            && matches!(
+                action,
+                Action::Sign { .. } | Action::Check { .. } | Action::PublicKey
+            )
+            && let Some(identity) = endpoint
+            && !crate::recovery_budget::duration().is_zero()
+            && Instant::now() < deadline
+        {
+            recovery.event("socket_exchange_failed", "retrying");
+            result = recovery::connect_once(&self.socket, Some(identity))
+                .and_then(|(next, _)| send(&next));
+            if matches!(result, Ok(Ok(_))) {
+                recovery.event("socket_exchange_failed", "recovered");
+            } else if result.is_ok() {
+                recovery.event("socket_exchange_failed", "permanent");
+            }
+        }
+        let result = result.map_err(|_| {
+            recovery.event("socket_exchange_failed", "uncertain");
+            if matches!(action, Action::SaveLease { .. } | Action::DeleteLease(_)) {
+                unknown_outcome("signing session did not confirm the lease change")
+            } else {
+                unavailable()
+            }
+        })?;
         result
             .map(|value| value.map(Zeroizing::new))
             .map_err(input_error)
@@ -242,39 +271,48 @@ fn configure(stream: &UnixStream) -> std::result::Result<(), CliError> {
     stream.set_nonblocking(false).map_err(|_| unavailable())
 }
 
-fn remaining(deadline: Instant) -> std::result::Result<Duration, CliError> {
+fn remaining(deadline: Instant) -> io::Result<Duration> {
     let timeout = deadline.saturating_duration_since(Instant::now());
     if timeout.is_zero() {
-        return Err(unavailable());
+        return Err(io::ErrorKind::TimedOut.into());
     }
     Ok(timeout)
 }
 
 fn read_frame<T: serde::de::DeserializeOwned>(
-    mut stream: &UnixStream,
+    stream: &UnixStream,
     deadline: Instant,
 ) -> std::result::Result<T, CliError> {
+    read_encoded(stream, deadline).map_err(|_| unavailable())
+}
+
+fn read_encoded<T: serde::de::DeserializeOwned>(
+    mut stream: &UnixStream,
+    deadline: Instant,
+) -> io::Result<T> {
     let mut data = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0; 4096]);
     loop {
         stream
             .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(|_| unavailable())?;
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
         let read = match stream.read(&mut *chunk) {
-            Ok(0) => return Err(unavailable()),
+            Ok(0) if data.is_empty() => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(0) => return Err(io::ErrorKind::InvalidData.into()),
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(unavailable()),
+            Err(error) if data.is_empty() => return Err(error),
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
         };
         if data.len() + read > FRAME_LIMIT {
-            return Err(unavailable());
+            return Err(io::ErrorKind::InvalidData.into());
         }
         data.extend_from_slice(&chunk[..read]);
         if chunk[..read].contains(&b'\n') {
             if data.pop() != Some(b'\n') {
-                return Err(unavailable());
+                return Err(io::ErrorKind::InvalidData.into());
             }
-            return serde_json::from_slice(&data).map_err(|_| unavailable());
+            return serde_json::from_slice(&data).map_err(|_| io::ErrorKind::InvalidData.into());
         }
     }
 }
@@ -284,7 +322,7 @@ fn write_frame(
     deadline: Instant,
     frame: &impl Serialize,
 ) -> std::result::Result<(), CliError> {
-    write_encoded(stream, deadline, &encode_frame(frame)?)
+    write_encoded(stream, deadline, &encode_frame(frame)?).map_err(|_| unavailable())
 }
 
 fn encode_frame(frame: &impl Serialize) -> std::result::Result<Zeroizing<Vec<u8>>, CliError> {
@@ -302,16 +340,18 @@ fn write_encoded(
     mut stream: &UnixStream,
     deadline: Instant,
     mut unwritten: &[u8],
-) -> std::result::Result<(), CliError> {
+) -> io::Result<()> {
+    let total = unwritten.len();
     while !unwritten.is_empty() {
         stream
             .set_write_timeout(Some(remaining(deadline)?))
-            .map_err(|_| unavailable())?;
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
         match stream.write(unwritten) {
-            Ok(0) => return Err(unavailable()),
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(count) => unwritten = &unwritten[count..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(unavailable()),
+            Err(error) if total == unwritten.len() => return Err(error),
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
         }
     }
     Ok(())
