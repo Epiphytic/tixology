@@ -4323,7 +4323,9 @@ tx:history tx:includes tx:workflowStagedWorkingTaskApprovalChange .
 
 tx:workflowStagedWorkingTaskApprovalChange a tx:PullRequest ;
     tx:number 269 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:1d611b2e858505877a13c649af97feb61dce79ed ;
+    tx:mergedAt "2026-12-11T23:05:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/269> ;
     rdfs:label "Qualify signed task approval and provider integration" ;
     rdfs:comment "Register the exact approval-enabled working successor behind separate build and staged admission checks. Store and check signed approver designation, request and decision evidence. Bind provider authorization to the current approved round and head before integration. Keep ungated routes and receipts compatible. This change updates both repository ontology graphs and reconciles PR 270." ;
@@ -4368,3 +4370,67 @@ tx:bindProviderAuthorizationToCurrentTaskApproval a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/3f97b67d38156b7387f5304dce90aadfa240b231/crates/domain/src/workflow_role_preview/staged_working/task_approval/provider.rs>,
         <https://github.com/Epiphytic/tixology/blob/3f97b67d38156b7387f5304dce90aadfa240b231/migrations/0085_workflow_working_task_approval.sql> ;
     tx:recordedIn tx:workflowStagedWorkingTaskApprovalChange .
+
+tx:history tx:includes tx:w2bManagedActivationAndCatalogUpdatesChange .
+
+tx:w2bManagedActivationAndCatalogUpdatesChange a tx:PullRequest ;
+    tx:number 271 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/271> ;
+    rdfs:label "Qualify managed activation and apply consented catalog upgrades" ;
+    rdfs:comment "Require an operator-approved qualification report to activate a digest for new pins in an enrolled project. Keep project enrollment durable across host replacement. Apply already approved compatible bundle updates after successful ordinary CLI use, allow exact offline export of local selections, and accept typed adapter arguments in signed transitions. Update both ontology graphs and reconcile the merge of PR 269." ;
+    tx:affects tx:cli,
+        tx:cliWorkflowCatalog,
+        tx:cliWorkflowCatalogConsent,
+        tx:cliWorkflowProjectActivation,
+        tx:cliWorkflowProjectChoice,
+        tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowManagedQualification,
+        tx:workflowPackageEvaluation,
+        tx:workflowPackageValidation,
+        tx:workflowPinMigration,
+        tx:workflowPluginQualification,
+        tx:workflowProjectActivation,
+        tx:workflowRuntimePinning ;
+    tx:evidence commit:1d611b2e858505877a13c649af97feb61dce79ed,
+        commit:4461a50eb65b3451f5f9cec5788fdc87ae97594b,
+        commit:9854ee7341d03735b92caeffcd3e7f55ca4afca4,
+        commit:22e77a742322f1358ae5d18bd5d67a125912186b,
+        <https://github.com/Epiphytic/tixology/pull/271/files>,
+        <https://github.com/Epiphytic/tixology/blob/22e77a742322f1358ae5d18bd5d67a125912186b/docs/workflow/w2b-managed-activation.md> ;
+    tx:follows tx:w2bInitialSourceInventoryChange,
+        tx:workflowStagedWorkingTaskApprovalChange ;
+    tx:verification "The signed disposable native SQLite fixture checked durable managed enrollment before qualification, report mismatch refusal, a completed signed review preserved through migration, activation rollback, exact replay and stale replacement-host behavior. It used synthetic trace hashes to verify the gate and its storage, and completed in 8.28 seconds.",
+        "The CLI fixture ran distinct builds labeled 0.31.0 and 0.32.0 on native SQLite and local workerd. Both returned the same frozen original tix after a successor activation and the same successor digest for a new tix, before and after restart. With 32 catalog entries and 105,282 serialized bytes, 25 debug pubkey launches per case measured 11.04 ms median and 12.87 ms p95 without consent, and 14.93 ms median and 16.58 ms p95 with consent and the bundle already installed.",
+        "Offline CLI fixtures checked no update without authorization, allowed updates, revocation, lock failure and exact export through local rollback. The qualification report tests exercised exact UTF-8 forwarding, invalid file rejection and FIFO rejection with no writer. The workflow parser suite verified hash changes and strict validation for typed arguments." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/tests/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/tests/workflow_preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/workflow/tests/workflow_package.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9854ee7341d03735b92caeffcd3e7f55ca4afca4/qa/workflow_cli_pin_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/22e77a742322f1358ae5d18bd5d67a125912186b/qa/workflow_managed_activation.py> ;
+    tx:workItem "workflow-handoffs-2b" .
+
+tx:bindManagedActivationToApprovedQualification a tx:Decision ;
+    rdfs:label "Bind each managed activation to an approved exact build report" ;
+    rdfs:comment "Use one operator-approved byte hash for each report. Tie the report to the project, package digest and exact harness and engine bindings. Check every declared transition in both gate modes on both local host types. Persist the qualification beside the activation generation and the managed enrollment separately. A replacement without a current binding cannot add a new managed pin. Readback and authorized replay continue to use immutable stored records." ;
+    tx:affects tx:workflowManagedQualification,
+        tx:workflowPluginQualification,
+        tx:workflowProjectActivation,
+        tx:workflowRuntimePinning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/22e77a742322f1358ae5d18bd5d67a125912186b/crates/domain/src/workflow_managed_activation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/22e77a742322f1358ae5d18bd5d67a125912186b/migrations/0086_workflow_managed_activation.sql>,
+        <https://github.com/Epiphytic/tixology/blob/22e77a742322f1358ae5d18bd5d67a125912186b/docs/workflow/w2b-managed-activation.md> ;
+    tx:recordedIn tx:w2bManagedActivationAndCatalogUpdatesChange .
+
+tx:applyWorkflowCatalogConsentAfterSuccessfulCliUse a tx:Decision ;
+    rdfs:label "Apply consented catalog updates independently of task pins" ;
+    rdfs:comment "Use the same exact baseline and contract checks as the explicit offline upgrade. Check automatic updates after successful ordinary CLI commands and preserve the command result if an update fails. Keep the catalog inspection, export and consent commands independent of that hook. Leave prior versions and local selections available for rollback." ;
+    tx:affects tx:cliWorkflowCatalogConsent,
+        tx:cliWorkflowProjectChoice,
+        tx:workflowRuntimePinning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4461a50eb65b3451f5f9cec5788fdc87ae97594b/crates/cli/src/workflow_catalog/consent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9854ee7341d03735b92caeffcd3e7f55ca4afca4/qa/workflow_cli_pin_upgrade.py> ;
+    tx:recordedIn tx:w2bManagedActivationAndCatalogUpdatesChange .

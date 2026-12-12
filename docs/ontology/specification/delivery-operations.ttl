@@ -331,9 +331,9 @@ tx:cliInstaller a tx:Capability ;
 
 tx:cliWorkflowCatalogConsent a tx:Capability ;
     rdfs:label "Approve and install compatible bundled workflow updates" ;
-    rdfs:comment "After local tix init saves client configuration, the CLI offers consent when standard input and standard error are terminals and no consent record exists. The prompt shows the publisher and each bundled IRI, version and digest. An explicit Yes enables consent. An explicit No records declined status. The default is No. Empty or invalid input, end of input and unattended setup leave absent consent unset. An explicit consent action that finishes while the prompt is open takes precedence.",
+    rdfs:comment "After default local or global tix init saves its configuration, the CLI offers consent when standard input and standard error are terminals and no consent record exists. The prompt shows the publisher and each bundled IRI, version and digest. An explicit Yes enables consent. An explicit No records declined status. The default is No. Empty or invalid input, end of input and unattended setup leave absent consent unset. An explicit consent action that finishes while the prompt is open takes precedence.",
         "An update requires enabled consent and an installed official baseline with the exact recorded IRI, version, package digest, engine and vocabulary. The candidate must match the baseline engine, vocabulary and contract digest. A new workflow IRI, a contract change or an unavailable exact baseline cannot authorize an update. Review the bundle and use the explicit catalog commands to restore or approve a baseline.",
-        "Interactive local setup attempts compatible updates when consent is enabled. It reports update skips and errors as warnings. The prompt and update step apply only to default local tix init. The attested release installer also attempts the same offline update after verified CLI replacement. Project activation requires a separate signed request to the server. Migration of existing tix pins remains pending. Local updates preserve project selections.",
+        "Default local and global setup attempt compatible updates when consent is enabled and report skips and errors as warnings. Successful ordinary CLI commands also attempt updates with stored consent. Catalog commands, workflow validation, trace control, dashboard, capability probes and activity-file streaming have no automatic update. The attested release installer attempts the same offline update after verified executable replacement. A failed automatic update preserves the original command result. Local updates preserve project selections and server pins.",
         "Run tix workflow catalog consent inspect, enable or revoke offline. These commands return JSON. Inspect reports absent consent without creating files. Enable records each baseline from the installed CLI bundle in tixology/workflow-catalog-consent.json under the user configuration directory. Each baseline records the exact workflow IRI, version, package digest, engine version and vocabulary. Enable can record consent before the baseline package is in the catalog. Revoke records revoked status and clears the baselines. The format 1 record identifies Epiphytic/tixology and the installed CLI bundle. It has a 32 KiB limit and uses locked atomic replacement.",
         "Run tix workflow catalog upgrade --preview for a read-only JSON report. Run tix workflow catalog upgrade to install eligible versions from the installed CLI bundle. The report gives the baseline and candidate versions and package digests, contract equality when known, consent eligibility, status and skip reason.",
         "Upgrade takes the catalog write lock before the consent write lock. It checks the catalog and consent again with both locks held. It adds all eligible versions in one atomic catalog replacement. It preserves all existing versions. A batch over capacity preserves the previous catalog. Preview reports the entry-count limit. The catalog writer also enforces the serialized size limit." ;
@@ -343,12 +343,16 @@ tx:cliWorkflowCatalogConsent a tx:Capability ;
         tx:w2bInitialSourceInventoryChange,
         tx:workflowPackageValidation,
         tx:workflowRuntimePinning ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/init.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/consent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog/consent.rs>,
         <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/README.md#approve-compatible-updates> ;
     tx:partOf tx:cliWorkflowCatalog ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog/consent_tests.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/src/workflow_catalog/consent_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/cli/tests/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/tests/workflow_package.rs> .
 
@@ -450,7 +454,7 @@ tx:cliWorkflowCatalog a tx:Capability ;
         "Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.",
         "Install, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.",
         "Local setup checks the origin, project and profile before it creates a catalog. Named site setup checks the target origin and the existing cold-root binding before it creates a catalog. If one of these checks fails, the CLI does not create a catalog.",
-        "Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, this initial installation step leaves it unchanged and does not take the catalog write lock. Interactive local setup can later add compatible versions with consent.",
+        "Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, this initial installation step leaves it unchanged and does not take the catalog write lock. Compatible bundled versions can be added later with saved consent.",
         "Run tix workflow catalog install to add the bundled workflow versions. Run tix workflow catalog add FILE to add one local Turtle package. Use - in place of FILE to read from standard input. Run tix workflow catalog inspect to read the catalog. These commands run without authentication, a project connection or network access. The catalog path is tixology/workflow-catalog.json under an absolute XDG_CONFIG_HOME, or under .config in an absolute HOME.",
         "The CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list." ;
     rdfs:seeAlso tx:agentWorkflows,
@@ -460,7 +464,8 @@ tx:cliWorkflowCatalog a tx:Capability ;
         tx:w2bInitialSourceInventoryChange,
         tx:workflowPackageValidation,
         tx:workflowRuntimePinning ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/init.rs#L198-L232>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/init.rs#L198-L232>,
         <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/scoped_init.rs#L115-L155>,
         <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/workflow_catalog.rs#L182-L204>,
         <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/src/workflow_catalog.rs#L220-L254>,
@@ -486,7 +491,8 @@ tx:cliWorkflowCatalog a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/workflow/src/lib.rs#L14-L23>,
         <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/crates/workflow/src/lib.rs#L500-L504> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/tests/workflow_catalog.rs#L231-L292>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/tests/workflow_catalog.rs#L231-L292>,
         <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/crates/cli/tests/workflow_catalog.rs#L294-L351>,
         <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/tests/workflow.rs>,
         <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/crates/cli/tests/workflow_catalog.rs#L401-L569>,
@@ -500,23 +506,29 @@ tx:cliWorkflowCatalog a tx:Capability ;
 
 tx:cliWorkflowProjectActivation a tx:Capability ;
     rdfs:label "Signed CLI requests for workflow activation and explicit acceptance" ;
-    rdfs:comment "Run tix workflow accept ID --digest SHA256 to send workflow_digest in the signed POST /projects/{project}/tasks/ID/accept request. Use --enrollment-issuer PRINCIPAL to include an issuer. The CLI uses the enrolled worktree identity unless the caller selects a different signer. These commands use the supplied digest independently of the local catalog.",
+    rdfs:comment "For managed activation, use --qualification-report FILE with activate. The CLI reads bounded UTF-8 from a regular file and adds the exact bytes as a JSON string in the signed request. Incompatible file types are rejected. The complete serialized request is limited to 64 KiB. Repeat the same report bytes when recovering an activation receipt.",
+        "Run tix workflow accept ID --digest SHA256 to send workflow_digest in the signed POST /projects/{project}/tasks/ID/accept request. Use --enrollment-issuer PRINCIPAL to include an issuer. The CLI uses the enrolled worktree identity unless the caller selects a different signer. These commands use the supplied digest independently of the local catalog.",
         "Run tix workflow activations to list project activations. Run tix workflow activate IRI --digest SHA256 --expected-generation N --operation-key KEY to activate a qualified built-in package or a package admitted to that project. Run tix workflow deactivate IRI --expected-generation N --operation-key KEY to send a null digest. These commands sign the exact method, project route and request body for GET or POST /projects/{project}/workflow/activations.",
         "The CLI sends each activation or explicit acceptance mutation once. A lost reply can leave the outcome unknown. The CLI reports an unknown outcome with exit code 3. To recover an activation receipt, repeat the same command with the same signer, generation and operation key. Use activations to read the current generation." ;
     rdfs:seeAlso tx:cliWorkflowProjectChoice,
         tx:cliWorkflowProjectPackageAdmission,
         tx:cliWorkflowStatus,
         tx:w2bInitialSourceInventoryChange,
+        tx:workflowManagedQualification,
         tx:workflowProjectActivation ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/src/main.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/workflow/README.md#manage-project-workflow-activations> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/qa/tests/workflow_activation.rs> .
 
 tx:cliWorkflowProjectChoice a tx:Capability ;
     rdfs:label "Choose an installed workflow version for a local project" ;
-    rdfs:comment "Both commands check installed versions and canonical digests only for the target project. Selected returns a nonzero exit if a selection in that project refers to a missing version or a different digest. Select can replace a stale selection with an installed version of the same workflow IRI in that project. It checks the resulting selections before it writes. After the loss of a catalog entry, other projects can still read and write their valid selections.",
+    rdfs:comment "Run tix workflow catalog export IRI to read the exact source bytes of the selected version in the target project. Export validates the selected digest against the catalog and fails without output if there is no local selection or the selection fails validation. It is offline and read-only.",
+        "Both commands check installed versions and canonical digests only for the target project. Selected returns a nonzero exit if a selection in that project refers to a missing version or a different digest. Select can replace a stale selection with an installed version of the same workflow IRI in that project. It checks the resulting selections before it writes. After the loss of a catalog entry, other projects can still read and write their valid selections.",
         "Install, add and upgrade preserve existing preferences. Select an earlier installed version to restore that local preference. Server authority controls project activation and existing tix pins.",
         "Reads and writes have a 1 MiB preferences limit. Select writes a changed preference by atomic replacement. A repeated selection leaves the file unchanged.",
         "Run tix workflow catalog select IRI VERSION to select an installed version for the target project. Run tix workflow catalog selected to read its selections without a write. Both commands require an installed catalog and run without a signer or a service request. When the catalog is absent, both return a nonzero exit and create no catalog or preferences file.",
@@ -525,7 +537,8 @@ tx:cliWorkflowProjectChoice a tx:Capability ;
         "Use the enrolled checkout binding when it is available. An unenrolled linked worktree uses its primary checkout binding when available. The CLI rejects explicit or environment target values that conflict with the binding. Without a binding, supply both --origin and --project or their environment equivalents. Named site selection is unavailable. Equivalent origins use the same canonical origin." ;
     rdfs:seeAlso tx:w2bInitialSourceInventoryChange,
         tx:workflowRuntimePinning ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/main.rs#L1049-L1053>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/main.rs#L1049-L1053>,
         <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/scope_config.rs#L156-L166>,
         <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/scope_config.rs#L294-L310>,
         <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/src/workflow_catalog.rs>,
@@ -534,7 +547,8 @@ tx:cliWorkflowProjectChoice a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/cli/src/workflow_catalog/preferences.rs>,
         <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/workflow/README.md#select-a-version-for-a-project> ;
     tx:partOf tx:cliWorkflowCatalog ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/tests/workflow_preferences.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_preferences.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/tests/workflow_preferences.rs>,
         <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/crates/cli/tests/workflow_preferences.rs#L243-L338>,
         <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/crates/cli/tests/workflow_preferences.rs#L427-L461> .
 
@@ -717,6 +731,8 @@ tx:cli a tx:Capability ;
     rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract.",
         "The mirror status command sends POST /imports/rdf-mirror/status as a read-only request. The CLI and both hosts use the shared request classifier. The mirror retry command sends a signed write request with the binding generation." ;
     rdfs:seeAlso tx:cliWorkflowCatalog,
+        tx:cliWorkflowCatalogConsent,
+        tx:cliWorkflowProjectChoice,
         tx:cliWorkflowPinMigration,
         tx:cliWorkflowProjectActivation,
         tx:cliWorkflowProjectPackageAdmission,
