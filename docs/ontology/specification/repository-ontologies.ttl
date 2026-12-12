@@ -104,7 +104,8 @@ tx:repositoryOntologies a tx:Capability ;
         tx:repositoryOntologyChecksumPublication,
         tx:repositoryOntologyModules,
         tx:repositoryOntologySyncClient,
-        tx:repositoryOntologyPatchPlanning ;
+        tx:repositoryOntologyPatchPlanning,
+        tx:repositorySourceRanges ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl>,
@@ -137,3 +138,12 @@ tx:repositoryOntologySyncClient a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_sync_repository_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/c2c2c1c9666fd152cfce69b25b5db53601e73801/qa/repository_ontology_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/repository_ontology_sync.py> .
+
+tx:repositorySourceRanges a tx:Capability ;
+    rdfs:label "Convert UTF-8 byte offsets to source coordinates" ;
+    rdfs:comment "Give the source text and a half-open range of UTF-8 byte offsets. The result gives the start and exclusive end positions. Lines and columns start at one. Columns count Unicode scalar values. LF and CRLF each start a new line. A lone CR counts as one scalar in the current line. An endpoint can equal the byte length of the text. The converter permits an empty range. The converter checks endpoint order first. It then checks for offsets outside the text, offsets inside UTF-8 scalars, and offsets between CR and LF, in that order. For each endpoint check, it checks the start before the end." ;
+    rdfs:seeAlso tx:repositorySourceRangesChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> .
