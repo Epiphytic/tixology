@@ -250,7 +250,9 @@ tx:history tx:includes tx:workflowLeanHandoffPilotChange .
 
 tx:workflowLeanHandoffPilotChange a tx:PullRequest ;
     tx:number 279 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:06bc64a83bcc1aadecfcec4fda71e1343500d42d ;
+    tx:mergedAt "2026-12-12T01:09:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/279> ;
     rdfs:label "test(workflow): verify handoff replay and lease fencing with Lean" ;
     rdfs:comment "Add a bounded model of receipt replay and lease fencing around the existing typed selector. Require all five theorem reports and a fresh replay with the pinned kernel checker. Reconcile PR 278 against its merge on main." ;

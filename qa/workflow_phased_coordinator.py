@@ -39,8 +39,11 @@ def seed(send, package=PACKAGE):
     send("POST", PACKAGES_ROUTE, {**body, "turtle": body["turtle"] + "\n# different source\n"}, status=400)
 
 
-def enroll(send, task, branch=BRANCH, *, freeze_owner=False, package=PACKAGE):
-    send("POST", PROJECT + "/nodes", {"id": task, "path": branch + task + "/", "title": task}, status=201)
+def enroll(send, task, branch=BRANCH, *, freeze_owner=False, package=PACKAGE, document=None):
+    node = {"id": task, "path": branch + task + "/", "title": task}
+    if document is not None:
+        node["document"] = document
+    send("POST", PROJECT + "/nodes", node, status=201)
     route = PROJECT + f"/tasks/{task}"
     send("POST", route + "/accept", {"workflow_digest": package.digest, "enrollment_issuer": ISSUER})
     if freeze_owner:

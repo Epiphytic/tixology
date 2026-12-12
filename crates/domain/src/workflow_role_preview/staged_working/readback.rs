@@ -273,6 +273,10 @@ impl Operation<'_> {
                     step["unavailable"] = json!("builder_enrollment_required");
                     continue;
                 };
+                if claim && self.task_coverage_blocks_builder(&node.id)? {
+                    step["unavailable"] = json!("task_coverage_approved");
+                    continue;
+                }
                 let lease = if claim {
                     self.working_claim_lease(&node.id, BUILDER)?
                 } else {

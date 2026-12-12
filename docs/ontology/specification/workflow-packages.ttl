@@ -48,28 +48,34 @@ tx:workflowBuildStartTransitionIdentity a tx:Capability ;
 
 tx:workflowReviewedCoveredBySettlementPreview a tx:Capability ;
     rdfs:label "Settle a reviewed task through a covering child closeout" ;
-    rdfs:comment "Current approval requires satisfied covered-task prerequisites and no active builder lease at approval. Coverage cannot chain or introduce a dependency cycle. Current approval suppresses ordinary builder eligibility for the covered task and notifies its exact grant when eligibility changes. A changed effective revision invalidates the old approval. A pending revision suspends it until the revision is resolved.",
+    rdfs:comment "Current approval requires satisfied covered-task prerequisites and no active builder lease at approval. Coverage cannot chain or introduce a dependency cycle. Current approval suppresses the covered task's builder eligibility. The legacy builder-ready path also notifies the exact grant when its eligibility changes. A changed effective revision invalidates the old approval. A pending revision suspends it until the revision is resolved.",
         "GET /tasks/{id}/coverage returns current status, settlement and a bounded 32-decision page. The cursor and returned decisions require readable covering task scope. Default hosts deny the task coverage routes.",
         "POST /tasks/{id}/coverage-authority designates one live exact approval leaf for the covered task. A signed POST /tasks/{id}/coverage requires current read scope on both tasks and a designated reviewer independent of the authors, acceptance actors, enrollment issuers and recorded participants for both tasks. Decisions are append-only, with approve, reject and reopen checked against the predecessor. An exact signed-body replay with the same actor and current scope returns the original receipt. A conflicting operation key is rejected.",
         "The covering task must complete through its own exact signed workflow closeout. If coverage still applies, the same transaction records a settlement referencing the coverage decision and covering closeout event. It records ordinary completion of the covered task and releases direct dependents. It keeps the original covered task pin and workflow evidence. Replay returns the same saved evidence. Phase coverage attestations and phase verification remain distinct.",
-        "The opt-in host supports reviewed coverage for two children owned by the same accepted phase on the exact predetermined-tree preview.11 pin. The covered child names a sorted, unique coverage_requirements manifest in its effective work revision. A decision binds the complete manifest of 1 to 64 requirements and both effective revisions. The covered child must be open at artifact-ready. The covering child must also be open when the decision is recorded." ;
+        "The legacy preview accepts two children owned by the same accepted phase on the exact predetermined-tree preview.11 pin. The covered child names a sorted, unique coverage_requirements manifest in its effective work revision. A decision binds the complete manifest of 1 to 64 requirements and both effective revisions. The covered child must be open at artifact-ready. The covering child must also be open when the decision is recorded.",
+        "Schema 90 supports the qualified phased coordinator pin when both tasks have a matching frozen accepted owner. A signed decision also binds the exact workflow digest and owning phase. The covered task must be ready and have no build start for the effective revision. Signed claim and scoped step readback use the same stored eligibility. The closeout transaction checks the covering artifact, reviewed integration and closeout evidence, prerequisites, and independence from the historical participants of both tasks. If the reviewer later participates in the work or a bound revision becomes stale, the covered task stays open. Revocation fences new decisions and exact replay while retaining the recorded decision." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/86/files>,
         tx:w2dReviewedCoveredBySettlementChange,
         tx:workflowBuilderScopeWakePreview,
         tx:workflowPhaseChildPreview,
         tx:workflowPhaseCoveragePreview,
         tx:workflowFrozenReconciliationPreview,
+        tx:workflowPhasedTaskCoverageChange,
+        tx:workflowStagedPhaseCoveragePreview,
         tx:workflowTerminalCloseoutPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_coverage_preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0043_workflow_task_coverage.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0043_workflow_task_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/migrations/0090_workflow_staged_task_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/docs/workflow/staged-covered-by.md> ;
     tx:partOf tx:workflowRuntimePinning ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_builder_direct_wake_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_covered_by_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_phase_coverage_preview.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_reconciliation_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/workflow_staged_covered_by.py> .
 
 tx:workflowRoleHoldQualification a tx:Capability ;
     rdfs:label "Hold qualification for review and integration roles" ;
@@ -1306,6 +1312,7 @@ tx:workflowRuntimePinning a tx:Capability ;
         tx:workflowPhaseChildPreview,
         tx:workflowPhaseCoveragePreview,
         tx:workflowPhaseIntake,
+        tx:workflowPhasedTaskCoverageChange,
         tx:workflowPinMigration,
         tx:workflowProjectActivation,
         tx:workflowProjectPackageAdmission,
@@ -1977,7 +1984,7 @@ tx:workflowReviewedMergeRecoveryPreview a tx:Capability ;
     rdfs:comment "The schema 89 adapter requires the build-qualified 0.6.0-merge-recovery-preview pin and its own signed admission. The integrator binds the request to the exact current work revision, approval, repository, target, approved base and head, and live lease generation.",
         "Local Git inspection reconstructs a clean two-parent merge, checks the reviewed tree for a single-parent squash, or replays at most 64 linear reviewed commits, matching each tree on the rewritten parent. The provider result must be reachable from the approved target tip. Only exact Git content and ancestry establish proof. The integration transaction records the signed proof and enters closeout-ready. A separate authorized integrator signs terminal closeout.",
         "A working integrator may sign an investigation for an unverified merge, wrong target or ambiguous merge. The request records an evidence digest and binds the authorization, revision and sequence. A scoped read exposes the record. Project administrators can page through the investigation queue. Loss of authority leaves the current investigation available for reassignment. Superseded authorizations retain their historical records and leave the queue. Verified integration resolves the current investigation atomically.",
-        "The signed fixtures use compact analogue patches. Historical artifacts from PRs 34, 35 and 40 exceed the artifact and signed-envelope limits. Their Git evidence remains readable through inspection. Writable historical replay requires a separately qualified artifact transfer and reviewer readback. Covered-by settlement remains scoped to its existing approved phase-child profile." ;
+        "The signed fixtures use compact analogue patches. Historical artifacts from PRs 34, 35 and 40 exceed the artifact and signed-envelope limits. Their Git evidence remains readable through inspection. Writable historical replay requires a separately qualified artifact transfer and reviewer readback. Covered-by settlement has separate qualified legacy phase-child and phased coordinator profiles." ;
     rdfs:seeAlso tx:workflowFrozenReconciliationPreview,
         tx:workflowObservedMergeTreeVerification,
         tx:workflowReviewedMergeRecoveryChange,
