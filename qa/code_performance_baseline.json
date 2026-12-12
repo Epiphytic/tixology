@@ -1,22 +1,22 @@
 {
   "ceilings": {
-    "allocated_peak_bytes": 83078758.4,
-    "cold_ms": 1388.252041,
-    "edited_ms": 1261.620166,
-    "generation_ms": 151063.43715870002,
-    "graph_bytes": 16282153.8,
-    "hook_ms": 148.233,
-    "peak_bytes": 77783205.5,
-    "refresh_ms": 159109.298975,
-    "warm_ms": 332.4786255
+    "allocated_peak_bytes": 83290521.60000001,
+    "cold_ms": 1382.083791,
+    "edited_ms": 1265.5084160000001,
+    "generation_ms": 158926.7464125,
+    "graph_bytes": 16335517.000000002,
+    "hook_ms": 142.52662500000002,
+    "peak_bytes": 77969920.60000001,
+    "refresh_ms": 151699.9809413,
+    "warm_ms": 337.230249
   },
-  "commit": "f69bff414214e9cc897b8115d65558d3ad00b8fc",
+  "commit": "d2b02e6047d2128c4d0ceb22f05c0cbfe9929a71",
   "environment": {
     "analyzer": "da425ccc65bded4f76675bc8255e8e887b3749cf2e5282ce9b624153dd16e0d2",
     "arch": "arm64",
     "cpu": "Apple M5 Max",
     "os": "macOS-26.6-arm64-arm-64bit-Mach-O",
-    "plugin": "e3a5225a50bf3b1fed3d9f19d0054dc5f00f50c9d33c8152d217ad11a1a2e7de",
+    "plugin": "10dac0bd9d43220fba8114d1b82168e08c4bd126aadb4107ca08dca35b1ae36b",
     "python": "3.14.5",
     "rustc": "d10051fa870c54067bd21047e9709084141ffff65695537eb2c0c5d2477467d4"
   },
@@ -38,72 +38,42 @@
     "timings": "inclusive child startup"
   },
   "measured": {
-    "cli_sha256": "9b55e877654959cb2bd0ec9c24fb27a427a19219b1cdadb1e99d0db75c3a2ca9",
+    "cli_sha256": "eb1effc4ddc49c681aa66f659b47603a1a820a31497fc964f7597f7fa0d88326",
     "versions": {
       "analyzer": "rust-analyzer 1.96.1 (31fca3ad 2026-06-26)",
       "cli": "tix 0.1.0",
       "git": "git version 2.54.0",
-      "plugin": "0.14.1",
+      "plugin": "0.15.0",
       "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26)"
     },
-    "elapsed_seconds": 295.719523540698,
-    "tracked_files": 1034,
-    "tracked_bytes": 16828670,
+    "elapsed_seconds": 296.10574983246624,
+    "tracked_files": 1042,
+    "tracked_bytes": 16879266,
     "tracked_graph_bytes": 0,
     "targets": {
       "hook_ms": 100,
       "warm_ms": 250
     },
     "metrics": {
-      "allocated_peak_bytes": 75526144,
-      "cold_ms": 388.252041,
-      "edited_ms": 261.620166,
-      "generation_ms": 137330.397417,
-      "graph_bytes": 14801958,
-      "hook_ms": 98.822,
-      "peak_bytes": 70712005,
-      "refresh_ms": 144644.81725,
-      "warm_ms": 221.652417
+      "allocated_peak_bytes": 75718656,
+      "cold_ms": 382.083791,
+      "edited_ms": 265.508416,
+      "generation_ms": 144478.860375,
+      "graph_bytes": 14850470,
+      "hook_ms": 95.01775,
+      "peak_bytes": 70881746,
+      "refresh_ms": 137909.073583,
+      "warm_ms": 224.820166
     },
-    "storage_samples": 1728,
+    "storage_samples": 1732,
     "starting_bytes": {
-      "allocated": 26578944,
-      "logical": 24148321
+      "allocated": 26664960,
+      "logical": 24217984
     },
-    "initial": {
-      "bytes": 14801958,
-      "cpu_ms": 193523.17500000002,
-      "files": 806,
-      "root": "4e7736b0984d1d13149c225f66aa7058e2b2680c49a7a0f16390c5c0696ccb14",
-      "wall_ms": 137330.397417
-    },
-    "edited": {
-      "bytes": 14802495,
-      "cpu_ms": 200977.95599999998,
-      "files": 806,
-      "root": "2452c92376fa788610895e334a67dc185122a373cf8399ea90cb47954e1f6d97",
-      "wall_ms": 144644.81725
-    },
-    "cold": {
-      "ambiguous": true,
-      "cpu_ms": 371.07599999998797,
-      "hits": 2,
-      "query": "check_settings",
-      "reparsed": 778,
-      "wall_ms": 388.252041
-    },
-    "after_edit": {
-      "ambiguous": false,
-      "cpu_ms": 247.04200000002174,
-      "hits": 1,
-      "query": "fixture_changed_for_measurement",
-      "reparsed": 1,
-      "wall_ms": 261.620166
-    },
-    "unchanged_modules": 777,
+    "unchanged_modules": 782,
     "hooks": {
       "comments_polls": 2,
-      "recorder_in_process_p95_ms": 10.048417,
+      "recorder_in_process_p95_ms": 10.542041,
       "throttled": 38
     }
   }
