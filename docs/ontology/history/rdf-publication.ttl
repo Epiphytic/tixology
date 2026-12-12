@@ -1920,7 +1920,9 @@ tx:history tx:includes tx:rdfPublicationE2Change .
 tx:rdfPublicationE2Change a tx:PullRequest ;
     rdfs:label "test(rdf): profile staged publication and traversal bounds" ;
     rdfs:comment "Retain the repository input comparison from the original E2 draft. Recompute both Git revisions with one offline profiler using the sync parser and exact file paths. PRs 341 through 346 supersede the draft host timings. Separate transport representation from publication eligibility and flag oversized files even when a closure exceeds the budget. Reconcile PR 348." ;
-    tx:number 213 ; tx:state "open" ;
+    tx:number 213 ; tx:state "merged" ;
+    tx:mergeCommit commit:d78b67f12cdfeaca0e18e75a415d1de855dd7b1e ;
+    tx:mergedAt "2026-12-12T22:59:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/213> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/213/files>,
         commit:00a55183b1c67a6281d43f2650937a1d7026a3ba,

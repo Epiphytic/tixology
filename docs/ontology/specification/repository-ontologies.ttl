@@ -292,3 +292,16 @@ tx:repositoryCodeSearchGuidance a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_guidance.py> ;
     tx:partOf tx:repositoryCodeSearch ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_guidance.py> .
+
+tx:repositoryOntologies
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-11-repository-code-ontology-search.md>,
+        tx:repositoryCodeOntologySearchPlan ;
+    rdfs:comment "The code ontology plan separates the original proposal from dated implementation evidence. Preserve the proposal digest and check the status links, staged opt-in, current search guidance and pinned performance figures. The reviewed checkout generates code modules locally. A local staged check requires the generated files in the Git index." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
+
+tx:repositoryCodeSearchGuidance
+    rdfs:comment "The benchmark includes eligible typo cases, but agent guidance keeps suspected typos with Semble. Only explicitly requested known identifiers and exact Markdown headings qualify after local freshness, edit and report checks." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
+
+tx:repositoryCodePerformance tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
+tx:repositoryCodeStagedCheck tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
