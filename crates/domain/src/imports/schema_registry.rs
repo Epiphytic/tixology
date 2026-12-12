@@ -123,9 +123,9 @@ impl Operation<'_> {
         key(&scope, &name, &version)?;
         self.schema_manager(&scope)?;
         let digest = super::schema_shapes::compile(&turtle)?.digest();
-        self.query(
+        let inserted = self.query(
             "INSERT INTO schema_versions(scope,name,version,digest,turtle,publisher,published_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(scope,name,version) DO NOTHING",
+             VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(scope,name,version) DO NOTHING RETURNING version",
             &[
                 json!(scope),
                 json!(name),
@@ -142,6 +142,9 @@ impl Operation<'_> {
         )?.pop().ok_or_else(Failure::internal)?;
         if receipt["digest"] != digest {
             return Err(Failure::new(409, "schema version already published"));
+        }
+        if !inserted.is_empty() {
+            self.capture_schema_publication(&scope, &name, &version, &turtle)?;
         }
         Ok(receipt)
     }

@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    rdf::{iris, read_graph},
+    rdf::{iris, parse_graph, read_graph},
     validate_binding,
 };
 
@@ -23,6 +23,8 @@ const MAX_DELIVERY_EVENT_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_BASELINE_SOURCES: usize = 1024;
 const MAX_PENDING_EVENTS: u32 = 20;
 const EVENT_CHARGE: i64 = 256;
+// validate_binding rejects control characters in all import sources.
+const SCHEMA_PREFIX: &str = "\u{1f}schema:";
 
 pub(super) fn has_mirror_schema(db: &dyn Db) -> Result<bool, Failure> {
     db.query(
@@ -99,6 +101,14 @@ impl Binding {
             "previous_coverage_ended": previous_coverage_ended,
         })
     }
+}
+
+#[derive(Deserialize)]
+struct SchemaRow {
+    scope: String,
+    name: String,
+    version: String,
+    turtle: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -295,6 +305,14 @@ impl Operation<'_> {
         };
         let mut total_bytes = EVENT_CHARGE;
         let mut count = 0;
+        let mut retain = |snapshot: Snapshot| {
+            total_bytes += snapshot.charge();
+            count += 1;
+            if total_bytes > event_limit || count > MAX_BASELINE_SOURCES {
+                return Err(Failure::new(429, "mirror baseline exceeds storage quota"));
+            }
+            self.insert_mirror_snapshot(&binding.scope, 0, &snapshot)
+        };
         loop {
             let rows = self.query(
                 "SELECT destination,source FROM import_graphs
@@ -315,12 +333,47 @@ impl Operation<'_> {
                 if let Some(snapshot) =
                     self.capture_mirror_snapshot(&binding, &cursor.0, &cursor.1)?
                 {
-                    total_bytes += snapshot.charge();
-                    count += 1;
-                    if total_bytes > event_limit || count > MAX_BASELINE_SOURCES {
-                        return Err(Failure::new(429, "mirror baseline exceeds storage quota"));
+                    retain(snapshot)?;
+                }
+            }
+        }
+        // Historical mirror stores predate the schema registry.
+        if !self
+            .query(
+                "SELECT 1 FROM sqlite_schema WHERE name='schema_versions'",
+                &[],
+            )?
+            .is_empty()
+        {
+            let mut cursor = (binding.scope.clone(), String::new(), String::new());
+            loop {
+                let rows = self.query(
+                    "SELECT scope,name,version,turtle FROM schema_versions
+                     WHERE (scope,name,version)>(?1,?2,?3) AND scope<?4
+                     ORDER BY scope,name,version LIMIT 8",
+                    &[
+                        json!(cursor.0),
+                        json!(cursor.1),
+                        json!(cursor.2),
+                        json!(format!("{}0", binding.scope.trim_end_matches('/'))),
+                    ],
+                )?;
+                if rows.is_empty() {
+                    break;
+                }
+                for row in rows {
+                    let schema: SchemaRow =
+                        serde_json::from_value(row).map_err(|_| Failure::internal())?;
+                    if let Some(snapshot) = self.schema_snapshot(
+                        &binding,
+                        &schema.scope,
+                        &schema.name,
+                        &schema.version,
+                        &schema.turtle,
+                    )? {
+                        retain(snapshot)?;
                     }
-                    self.insert_mirror_snapshot(&binding.scope, 0, &snapshot)?;
+                    cursor = (schema.scope, schema.name, schema.version);
                 }
             }
         }
@@ -484,9 +537,9 @@ impl Operation<'_> {
                     snapshot.inline_turtle.as_deref().unwrap_or_default()
                 };
                 if (snapshot.withdrawn == 0
-                    && !self.mirror_snapshot_readable(&binding.publishing_actor, &snapshot.destination, document)?)
+                    && !self.mirror_snapshot_readable(&binding.publishing_actor, &snapshot.destination, &snapshot.source, document)?)
                     || (self.req.principal != binding.publishing_actor
-                        && !self.mirror_snapshot_readable(&self.req.principal, &snapshot.destination, document)?)
+                        && !self.mirror_snapshot_readable(&self.req.principal, &snapshot.destination, &snapshot.source, document)?)
                 {
                     return Err(Failure::forbidden());
                 }
@@ -508,13 +561,18 @@ impl Operation<'_> {
         &self,
         principal: &str,
         destination: &str,
+        source: &str,
         document: &str,
     ) -> Result<bool, Failure> {
         if !self.permitted_for(principal, tree(destination), destination, READ)? {
             return Ok(false);
         }
         let prefix = format!("urn:tixology:node:{}:", self.project);
-        let graph = read_graph(document)?;
+        let graph = if source.starts_with(SCHEMA_PREFIX) {
+            parse_graph(document)?
+        } else {
+            read_graph(document)?
+        };
         let mut ids = BTreeSet::new();
         for triple in &graph {
             for (iri, _) in iris(triple.as_ref()) {
@@ -538,6 +596,44 @@ impl Operation<'_> {
         Ok(true)
     }
 
+    fn schema_snapshot(
+        &self,
+        binding: &Binding,
+        scope: &str,
+        name: &str,
+        version: &str,
+        turtle: &str,
+    ) -> Result<Option<Snapshot>, Failure> {
+        let source = format!("{SCHEMA_PREFIX}{}", json!([name, version]));
+        if !self.mirror_snapshot_readable(&binding.publishing_actor, scope, &source, turtle)? {
+            return Ok(None);
+        }
+        Ok(Some(Snapshot {
+            destination: scope.to_owned(),
+            source,
+            version: 1,
+            bytes: turtle.len() as i64,
+            withdrawn: 0,
+            inline_turtle: Some(turtle.to_owned()),
+            staged_version: None,
+        }))
+    }
+
+    pub(super) fn capture_schema_publication(
+        &self,
+        scope: &str,
+        name: &str,
+        version: &str,
+        turtle: &str,
+    ) -> Result<(), Failure> {
+        for binding in self.active_mirror_bindings(scope)? {
+            if let Some(snapshot) = self.schema_snapshot(&binding, scope, name, version, turtle)? {
+                self.append_mirror_changes(&binding, &[snapshot])?;
+            }
+        }
+        Ok(())
+    }
+
     fn capture_mirror_snapshot(
         &self,
         binding: &Binding,
@@ -555,7 +651,12 @@ impl Operation<'_> {
         let head = self
             .load_import_graph(destination, source)?
             .ok_or_else(Failure::internal)?;
-        if !self.mirror_snapshot_readable(&binding.publishing_actor, destination, &head.document)? {
+        if !self.mirror_snapshot_readable(
+            &binding.publishing_actor,
+            destination,
+            source,
+            &head.document,
+        )? {
             return Ok(None);
         }
         let staged = !self
@@ -822,6 +923,7 @@ impl Operation<'_> {
             if self.mirror_snapshot_readable(
                 &binding.publishing_actor,
                 &snapshot.destination,
+                &snapshot.source,
                 &head.document,
             )? {
                 self.append_mirror_event(&binding, "delete", std::slice::from_ref(&snapshot))?;
