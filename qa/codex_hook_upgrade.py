@@ -70,6 +70,7 @@ class Fixture:
             "TMPDIR": str(self.root / "tmp"), "TERM": "xterm-256color",
             "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
         }
+        self.marketplace_registered = False
         self.trace_hook_launch = trace_hook_launch
         if trace_hook_launch:
             self.env.update(RUST_LOG="codex_hooks::engine::command_runner=trace", LOG_FORMAT="json")
@@ -101,11 +102,11 @@ class Fixture:
         return self.market / "integrations/agent-turn"
 
     def install(self, revision):
-        register = not (self.market / ".agents/plugins/marketplace.json").exists()
         source = self.extract(revision)
         expected_files = self.inventory(source)
-        if register:
+        if not self.marketplace_registered:
             self.command(["codex", "plugin", "marketplace", "add", str(self.market), "--json"])
+            self.marketplace_registered = True
         info = json.loads(self.command(["codex", "plugin", "add", "agent-turn@tixology", "--json"]).stdout)
         version = json.loads((source / "plugin.json").read_text())["version"]
         cache = self.home / "plugins/cache/tixology/agent-turn" / version

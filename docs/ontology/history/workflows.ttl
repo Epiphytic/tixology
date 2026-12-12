@@ -328,7 +328,9 @@ tx:history tx:includes tx:workflowFreshProcessReplayChange .
 
 tx:workflowFreshProcessReplayChange a tx:PullRequest ;
     tx:number 283 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:965d13d16cd33509b5bd877dd5c4dd675d7416dc ;
+    tx:mergedAt "2026-12-12T01:41:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/283> ;
     rdfs:label "test(workflow): verify fresh process replay and measure contested dispatch" ;
     rdfs:comment "Extend the interrupted handoff matrix with fresh-client exact receipt replay and measure one-slot staged dispatch under contention. Record the separate Linux guest evidence and reconcile PR 275 against its merge on main. The evidence applies to disposable fixtures. Live dev activation requires release qualification." ;

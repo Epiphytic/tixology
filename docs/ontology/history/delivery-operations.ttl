@@ -2516,3 +2516,21 @@ tx:explainWorkflowAdapterGapsWithoutChangingReadback a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/src/workflow_status.rs>,
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> ;
     tx:recordedIn tx:cliWorkflowAdapterReadbackChange .
+
+tx:history tx:includes tx:codexInstallerFixtureMarketplaceRegistrationChange .
+
+tx:codexInstallerFixtureMarketplaceRegistrationChange a tx:PullRequest ;
+    tx:number 284 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/284> ;
+    rdfs:label "test(codex): register checkout marketplaces in fresh installer homes" ;
+    rdfs:comment "The installer fixture clones a local checkout before installing the first plugin version. The existing manifest caused the fixture to skip marketplace registration even though the temporary Codex home was fresh. Track successful registration per fixture so native Codex can resolve agent-turn@tixology on first install. This change also records the verified merge of PR 283 and updates the repository ontologies." ;
+    tx:affects tx:codexPluginActiveSessionDeferral,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/69d66d424dd4a48e5144f646fd1d412438a82051/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/pull/283>,
+        <https://github.com/Epiphytic/tixology/pull/284/files>,
+        commit:965d13d16cd33509b5bd877dd5c4dd675d7416dc ;
+    tx:follows tx:codexPluginActiveSessionDeferralChange ;
+    tx:verification "Run uv run --no-project --with pyte --with ptyprocess python -B qa/codex_hook_upgrade.py --installer to exercise the native fixture with a temporary Codex home. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." .
