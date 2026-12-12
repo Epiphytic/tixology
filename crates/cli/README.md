@@ -174,6 +174,13 @@ After exit `3`, a mutation may already have committed. Retry an atomic handoff w
 
 ## Unattended Nostr signing sessions
 
+Before sending an HTTP request, the CLI can reconnect once to the same local
+signing socket if the transport drops before a reply starts. This applies to
+public key lookup, session checks and signing. The second exchange shares
+the original deadline. A zero recovery budget disables this reconnect.
+A partial frame, malformed reply, timeout, denial or changed socket stops
+the exchange. This recovery never repeats a lease operation or HTTP request.
+
 Start an agent or a shell through `tix session run` while you can approve access
 to its Nostr key in the OS credential store. Run it from the enrolled worktree
 to use its configured identity, origin and project. Outside an enrolled checkout,
