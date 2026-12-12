@@ -284,3 +284,11 @@ tx:repositoryCodeSearchBenchmark a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_benchmark.py> ;
     tx:partOf tx:repositoryCodePerformance ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_benchmark.py> .
+
+tx:repositoryCodeSearchGuidance a tx:Capability ;
+    rdfs:label "Qualify opt-in agent code search" ;
+    rdfs:comment "Semble is the default. Opt-in identifier or known-heading search requires matched passing receipts and a bound edit hint. Read back positive locations. Fall back for unsupported or uncertain results. Reserve one explicit bounded stale refresh per worktree binding." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_guidance.py> ;
+    tx:partOf tx:repositoryCodeSearch ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_guidance.py> .

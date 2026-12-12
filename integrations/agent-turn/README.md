@@ -2,7 +2,7 @@
 
 Use the plugin to connect an agent session to its tix. A managed worker claims a tix, reads the current project information it can access, and starts a new agent session. See [Claim and launch](#claim-and-launch).
 
-At the end of a turn, the plugin records a comment on the tix. It works with Codex, Claude Code, and Google Antigravity. The tix stays in its current state after a regular turn. Codex and Claude Code also include the `agent-turn:worktree-setup` skill.
+At the end of a turn, the plugin records a comment on the tix. It works with Codex, Claude Code, and Google Antigravity. The tix stays in its current state after a regular turn. Codex and Claude Code include `agent-turn:worktree-setup`, `agent-turn:phase-dependency-review` and the explicit [`agent-turn:code-search`](#opt-in-code-search) skill.
 
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
@@ -859,3 +859,31 @@ exits with an error before producing the graph.
 `TIX_CODE_INDEX_DIRTY=1` enables advisory edit paths on bound Codex and
 Claude turns. The default is off. `code_index_cache.lookup` verifies
 worktree inputs before it returns readable artifact bytes.
+
+### Opt-in code search
+
+Semble is the default. The [code-search skill](skills/code-search/SKILL.md)
+is for explicit use on bound turns only. It requires an active edit recorder,
+a verified edit in this worktree, an existing index and two passing local
+reports. Installation does not activate search or the recorder.
+
+Use the repository's `qa/code_search_guidance.py` gate for each lookup. Run
+`qa/code_search_benchmark.py` and `qa/code_performance_budgets.py` separately
+on the same trusted local revision and binary. Follow each program's
+`--help` for its pinned inputs. Keep their full JSON outputs outside the
+checkout. A published summary cannot qualify your binary. Requalify after
+changing HEAD, the binary, the plugin or the machine.
+
+The gate requires 40 warm searches and 40 installed hook calls. The p95
+limits are 250 ms and 100 ms respectively. The hook measurement uses an
+offline stub for comments. The reviewed run on the previous plugin reached
+101.62 ms for the hook. That result does not qualify.
+
+On the fixed corpus, two distinct queries per identifier, heading and
+typo category passed across four rounds. These results cover only those
+cases. Require 100% exact lines in the top five and p95 at most 250 ms
+for the selected class. Use Tix first only for a qualified identifier or
+exact Markdown heading and open the source to confirm the result. Keep
+Semble for typos, concept and capability questions, uncertain results and
+unsupported inputs. See the skill for stale, unavailable and exhaustive
+search rules. Do not use partial results as proof of absence.

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(os.environ["TIX_INVALIDATION_PLUGIN"]) / "scripts"))
 import code_index_cache as cache
@@ -98,6 +99,32 @@ class Fixture(unittest.TestCase):
         self.assertEqual(second.handle.files[MOD], b"def new(): pass\n")
         self.assertEqual(self.lookup().status, "current")
 
+    def test_output_tamper_and_interrupted_refresh_expose_no_handle(self):
+        self.assertEqual(self.lookup().status, "refreshed")
+        state = self.repo / ".git/tix-code-index/state.json"
+        before = state.read_bytes()
+        self.write(f"{OUTPUT}/{MOD}", "tampered")
+
+        def interrupted(_):
+            raise KeyboardInterrupt
+
+        result = self.lookup(interrupted)
+        self.assertEqual(result.status, "unavailable")
+        self.assertIsNone(result.handle)
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual(self.lookup().status, "refreshed")
+
+    def test_concurrent_input_edit_requires_retry(self):
+        def racing(selected):
+            result = self.refresh(selected)
+            self.write("sample.py", "def raced(): pass\n")
+            return result
+
+        result = self.lookup(racing)
+        self.assertEqual(result.status, "stale")
+        self.assertIsNone(result.handle)
+        self.assertFalse((self.repo / ".git/tix-code-index/state.json").exists())
+
     def event(self, tool="Edit", path="sample.py"):
         return {"hook_event_name": "PostToolUse", "cwd": str(self.repo), "tool_name": tool,
                 "tool_input": {"file_path": path}, "tool_response": {"filePath": path}}
@@ -143,6 +170,33 @@ class Fixture(unittest.TestCase):
         self.assertEqual(result.status, "stale")
         self.assertIsNone(result.handle)
         self.assertEqual((self.hint.parent / "state.json").read_bytes(), prior)
+
+    def test_linked_parallel_markers_and_symlinks(self):
+        self.git("-c", "user.name=Fixture", "-c", "user.email=f@example.invalid", "commit", "-qm", "base")
+        linked = self.repo / "linked"
+        self.git("worktree", "add", "-q", "--detach", linked)
+        (linked / "alias.py").symlink_to(self.repo / "sample.py")
+        event = {**self.event(), "cwd": str(linked)}
+        with patch.dict(os.environ, {"TIX_CODE_INDEX_DIRTY": "1", "TIXOLOGY_TURN_BINDING": "/fixture"}):
+            dirty.record({**self.event(path="alias.py"), "cwd": str(linked)})
+            _, private = cache.workspace(linked)
+            self.assertFalse((private / "dirty").exists())
+            with ThreadPoolExecutor(4) as pool:
+                list(pool.map(dirty.record, [event] * 8))
+        self.assertEqual((private / "dirty").read_text().splitlines(), ['"sample.py"'] * 8)
+        self.assertFalse(self.hint.exists())
+
+    def test_reverse_closure_and_full_fallbacks(self):
+        before = {"index": "i", "head": "h", "settings": {}, "files": {"a.py": ["python", "0"]}}
+        graph = {"a": ("d",), "b": ("a",), "c": ("a",), "d": ("b", "c")}
+        proof = cache.VerifiedDependencies("root", {"a.py": "a"}, graph)
+        changed = {**before, "files": {"a.py": ["python", "1"]}}
+        self.assertEqual(cache.affected(before, changed, proof, "root", set(graph)), tuple(graph))
+        for state in ({**changed, "settings": {"new": True}}, {**changed, "files": {}},
+                      {**changed, "files": {"a.py": ["rust", "1"]}}):
+            self.assertIsNone(cache.affected(before, state, proof, "root", set(graph)))
+        self.assertIsNone(cache.affected(before, changed, None, "root", set(graph)))
+
 
 if __name__ == "__main__":
     unittest.main()
