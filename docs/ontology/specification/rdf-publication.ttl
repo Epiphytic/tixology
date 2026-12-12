@@ -624,3 +624,8 @@ tx:rdfPublicationProfile
 
 tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_edge_profile.py> .
 tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_edge_profile.py> .
+
+tx:rdfPublicationProfile
+    rdfs:comment "Only --rdf-publication accepts --host-resources. For interrupted upload, resumed publication and restarted reads, report aggregate local process CPU deltas, CPU resolution, sample count and peak observed summed RSS in KiB. Sample after readiness, before shutdown and with a 50 ms poll delay between samples. Require a single new fixture subtree with stable matching process identities. Reject missing hosts, ambiguous ancestry or decreasing CPU. Sampled RSS can miss transient peaks and shared pages can count twice. For workerd, sum the individually gzipped JavaScript, Wasm and shim modules and optionally report baseline bytes and the signed difference." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host_resources.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_resources.py> .

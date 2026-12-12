@@ -905,3 +905,57 @@ It checks inputs before publication and prints no digest on failure.
 Inspect any retained `docs/ontology/.tix-code-refresh` directory before
 retrying. `code index verify` proves file membership against a trusted
 digest.
+
+### Local publication resource sampling
+
+Use Python 3.11+ and macOS or Linux with procps. Run the ordinary latency
+profile separately without sampling to avoid observer overhead.
+
+```sh
+python3 -B qa/test_host_resources.py
+python3 -B qa/profile.py --rdf-publication --host-resources --samples 10 --sizes 1000 10000 100000 \
+  --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml --baseline-worker "$BASELINE_BUNDLE"
+```
+
+Set `BASELINE_BUNDLE` to the earlier worker-build output directory or omit
+`--baseline-worker` and its argument. The workerd report includes the sum of
+individually gzipped index.js, index_bg.wasm and worker/shim.mjs beside the
+configured entry point, plus baseline and current minus baseline bytes if supplied.
+
+Each `host_resources` record covers three separate processes or process trees.
+`interrupt` includes bootstrap and partial upload. `publish` includes resume,
+remaining uploads, validation and commits. `read` covers paged reads after restart.
+Each window starts after host readiness and ends before shutdown. A sequential
+fixture must launch one new subtree with a stable set of matching tixology-native
+or workerd processes. Missing samples or changed PID and start-time pairs fail the run.
+
+`observed_process_cpu_ms` sums local process user and system time deltas from
+ps at 10 ms resolution on macOS and 1000 ms on Linux, where short runs can
+round to zero. These measurements include background activity in the host and
+cannot estimate deployed Worker invocation billing. `peak_rss_kib` is the largest
+summed resident set observed at both boundaries and between them with a 50 ms
+poll delay. Samples can miss transient peaks and shared pages can count twice.
+`indexed_rows` counts persisted assertions after reopening the database.
+
+#### Local process measurements at 77589017
+
+Apple Silicon, macOS 26.6, ten requested samples per size. Each cell gives
+observed CPU in ms / sampled peak RSS in KiB for one host lifetime.
+
+| Host | Indexed rows | Interrupt | Publish | Read |
+| --- | ---: | ---: | ---: | ---: |
+| native | 1,000 | 600 / 22,976 | 390 / 21,008 | 290 / 19,184 |
+| native | 10,000 | 1,230 / 23,200 | 2,730 / 21,680 | 330 / 19,136 |
+| native | 100,000 | 1,210 / 23,104 | 29,860 / 22,160 | 310 / 19,376 |
+| workerd | 1,000 | 680 / 289,216 | 400 / 389,360 | 400 / 397,632 |
+| workerd | 10,000 | 1,370 / 515,280 | 1,630 / 512,992 | 470 / 395,472 |
+| workerd | 100,000 | 1,220 / 511,744 | 10,130 / 565,968 | 420 / 396,336 |
+
+With Rust 1.96.1 and the same locked release build command in both trees
+(`worker-build --release --out-dir build/qualified --locked`), the summed
+gzip size rose from 962,795 bytes at the RDF plan revision `9d029c7f` to
+1,664,499 bytes at `b095d14c` (+701,704 bytes). This covers all intervening
+changes. The measured Worker sources remained unchanged through this run.
+Python 3.14.5 compressed each of `index.js`, `index_bg.wasm` and
+`worker/shim.mjs` separately with `gzip.compress(data, mtime=0)`.
