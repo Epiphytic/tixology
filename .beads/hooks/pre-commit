@@ -22,3 +22,19 @@ if command -v bd >/dev/null 2>&1; then
   if [ $_bd_exit -ne 0 ]; then exit $_bd_exit; fi
 fi
 # --- END BEADS INTEGRATION v1.0.4 ---
+
+if [ "${TIX_CODE_INDEX_STAGED:-}" = 1 ]; then
+  if ! tix code index check --staged; then
+    cat >&2 <<'HELP'
+Staged code index check failed. Install tix and the pinned rust-analyzer.
+If needed, bootstrap or update the index from the staged source:
+  git stash push --keep-index --include-untracked
+  tix code index refresh
+  git add -- docs/ontology/code
+  git stash pop  # Only if the first command created a stash.
+For a path-limited commit, stage the source and refreshed output, then
+commit the index without a path list.
+HELP
+    exit 1
+  fi
+fi

@@ -767,3 +767,8 @@ It checks checkout B and proves each Turtle file against the root from A.
 Both checkouts are removed. To exercise the small real-CLI fixture, set
 `TIX_CODE_REPRO_CLI=/abs/tix` and run
 `python3 -B -m unittest qa.test_code_reproducibility`.
+
+### Staged code index
+
+Stage the generated files. Run `tix code index check --staged` or enable
+the pre-commit check with `TIX_CODE_INDEX_STAGED=1`.

@@ -233,3 +233,10 @@ tx:repositoryCodeGraphReproducibility a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_reproducibility.py> ;
     tx:partOf tx:repositoryCodeGraphValidation ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_reproducibility.py> .
+
+tx:repositoryCodeStagedCheck a tx:Capability ;
+    rdfs:label "Check code index output against staged blobs" ;
+    rdfs:comment "Run tix code index check --staged on the effective index, including alternate indexes. Compare staged bytes and membership. Reject oversized or unsafe inputs, intent-to-add and index changes. Keep the source and index untouched. Enable the hook after Beads with TIX_CODE_INDEX_STAGED=1." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/staged.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_staged.py> .
