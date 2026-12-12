@@ -212,3 +212,10 @@ tx:repositoryCodeManifest a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/manifest.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
+
+tx:repositoryCodeCapabilityLinks a tx:Capability ;
+    rdfs:label "Link capabilities to reviewed source evidence" ;
+    rdfs:comment "Read tracked code-links.json and require declared capabilities, current unambiguous symbol IDs and matching paths. Record reviewed implementation, test and documentation links, contracts and evidence. Coverage counts symbols by mapped capability, language and relationship, including zero. Missing or empty mappings preserve Turtle bytes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/links.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/links_tests.rs> .

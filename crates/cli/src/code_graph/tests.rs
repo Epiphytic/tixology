@@ -760,3 +760,6 @@ fn selective_proof_rejects_symlinked_output_root() {
     let error = verify_checkout(checkout.path(), &f.trusted, &f.target).unwrap_err();
     assert!(error.contains("unsafe path"), "{error}");
 }
+
+#[path = "links_tests.rs"]
+mod links;
