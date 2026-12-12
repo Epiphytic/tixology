@@ -59,6 +59,11 @@ def exercise(origin, root, cli, signer):
         standby.cycle(plan, entry, False, root)
         assert not path.exists() and host.call_count == 2
         assert not standby.read("ready", "--phase", "release", "--stage", "build")["tasks"]
+        empty = standby.read("claim-next", "--phase", "release", "--stage", "build",
+                             "--lease-seconds", "300")
+        assert empty == {"task_id": None, "lease": None}, empty
+        assert standby.cycle(plan, entry, False, root)
+        assert not path.exists() and host.call_count == 2
 
 
 if __name__ == "__main__":

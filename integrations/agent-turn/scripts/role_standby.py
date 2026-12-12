@@ -277,8 +277,12 @@ def cycle(plan, entry, recover, state_dir):
     if not tasks:
         # Record scoped demand while the last slot is occupied. An eligible
         # arrival between the snapshot and this poll may acquire the slot.
-        result = read("claim-next", *selector, "--lease-seconds", "300")
-        if result["task_id"] is not None or result["lease"] is not None:
+        try:
+            result = read("claim-next", *selector, "--lease-seconds", "300")
+        except subprocess.SubprocessError:
+            emit(stage, "poll_failed", action="check the signed queue before retry")
+            return snapshot["cursor"]
+        if result is not None and (result["task_id"] is not None or result["lease"] is not None):
             store_claim(path, result, entry, plan["phase"])
             return
     for item in tasks:
@@ -303,7 +307,7 @@ def cycle(plan, entry, recover, state_dir):
         except subprocess.CalledProcessError:
             emit(stage, "stranded", task=task, action="check signed claim and retry eligibility")
             continue
-        if result["task_id"] is None and result["lease"] is None:
+        if result is None or (result["task_id"] is None and result["lease"] is None):
             continue
         if (not result.get("lease") or any(result.get(k) != item[k] for k in
                 ("stage", "task_id", "work_revision", "workflow_digest"))):

@@ -338,6 +338,22 @@ time.sleep(15)
         self.assertIn('just-arrived', (self.root/'review/done').read_text())
         self.assertIn('"advanced"', result.stdout)
 
+    def test_failed_empty_poll_does_not_report_idle(self):
+        self.config["roles"] = self.roles[:1]
+        self.tix.write_text(self.tix.read_text().replace("('blocked','current')", "()")
+            .replace("if '--task' not in args:", "if '--task' not in args:\n        sys.exit(2)"))
+        result = self.invoke()
+        self.assertIn('"poll_failed"', result.stdout)
+        self.assertNotIn('"idle"', result.stdout)
+
+    def test_null_queue_is_idle(self):
+        self.config["roles"] = self.roles[:1]
+        self.tix.write_text(self.tix.read_text().replace("('blocked','current')", "()")
+            .replace("dict(task_id=None,lease=None)", "None"))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"idle"', result.stdout)
+
     def test_scoped_host_options(self):
         self.config['roles'] = self.roles[:1]
         self.executable(self.host, """
