@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,12 +21,15 @@ BINDING = {"destination": "/spec/trial/", "source": "example"}
 
 
 def exercise(cli, origin, root):
+    (root / "tix").symlink_to(cli)
+
     def command(actor, *args):
-        env = dict(PATH=f"{cli.parent}:{os.environ['PATH']}", HOME=str(root),
+        env = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(root),
                    TIXOLOGY_PROJECT="standby", TIXOLOGY_ORIGIN=origin,
                    TIXOLOGY_SECRET_KEY=f"{actor:064x}",
                    XDG_CONFIG_HOME=str(root / f"config-{actor}"),
                    XDG_STATE_HOME=str(root / f"state-{actor}"))
+        assert Path(shutil.which("tix", path=env["PATH"])).samefile(cli), "unexpected proposal CLI"
         return [cli, *args], env
 
     def call(actor, *args, data=None, raw=False):
