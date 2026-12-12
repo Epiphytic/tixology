@@ -1,0 +1,27 @@
+-- Coalesce stage queue wakeups within the mutation transaction. The immutable
+-- workflow handoff journal remains the replay source.
+CREATE TABLE workflow_dispatch_dirty (
+    task_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE TRIGGER workflow_dispatch_notification AFTER INSERT ON workflow_handoff_notifications
+BEGIN
+    INSERT INTO workflow_dispatch_dirty (task_id) VALUES (NEW.task_id)
+    ON CONFLICT DO NOTHING;
+END;
+
+CREATE INDEX workflow_dispatch_live_holder
+ON workflow_working_role_leases (holder, role, task_id, generation);
+
+-- Bind the selector request to the exact adapter payload chosen atomically.
+-- The existing role ledger remains the source for replayed lease receipts.
+CREATE TABLE workflow_dispatch_claims (
+    actor TEXT NOT NULL,
+    operation_key TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
+    role TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN ('build', 'review', 'integration')),
+    adapter_body TEXT NOT NULL CHECK (json_valid(adapter_body)),
+    PRIMARY KEY (actor, operation_key)
+) WITHOUT ROWID;

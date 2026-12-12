@@ -25,6 +25,7 @@ mod watch_runtime;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_build;
 mod workflow_catalog;
+mod workflow_dispatch;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_hold;
 #[cfg(feature = "workflow-role-preview")]
@@ -464,23 +465,34 @@ enum Command {
     },
     /// List available tasks in priority order
     Ready {
-        /// Resume after this task path
-        #[arg(long)]
+        /// Resume the legacy queue after this task path
+        #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
+        #[command(flatten)]
+        selection: workflow_dispatch::Selection,
     },
     /// Read a task's current status
     Status { id: String },
     /// Stream committed task status changes as newline-delimited JSON
     Watch {
         /// Watch one task by ID
-        #[arg(long, required_unless_present = "branch", conflicts_with = "branch")]
+        #[arg(long, required_unless_present_any = ["branch", "stage"], conflicts_with = "branch")]
         task: Option<String>,
         /// Watch tasks at or below a canonical task path
-        #[arg(long, required_unless_present = "task")]
+        #[arg(long, required_unless_present_any = ["task", "stage"], conflicts_with = "stage")]
         branch: Option<String>,
         /// Stream only events with this status
         #[arg(long, value_parser = ["open", "claimed", "completed", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
+        /// Subscribe to a working workflow queue
+        #[arg(long, requires = "phase", conflicts_with = "status")]
+        stage: Option<workflow_dispatch::Stage>,
+        /// Restrict workflow wakeups to one phase
+        #[arg(long, requires = "stage")]
+        phase: Option<String>,
+        /// Replay workflow notices after a previous cursor
+        #[arg(long, requires = "stage")]
+        cursor: Option<String>,
     },
     /// Claim the next available task
     #[command(visible_alias = "next-task")]
@@ -488,16 +500,21 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "stage"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
-        #[arg(long)]
+        #[arg(long, conflicts_with = "stage")]
         linked_intake: bool,
         /// Write public hook binding and save lease in the native keystore
-        #[arg(long)]
+        #[arg(long, conflicts_with = "stage")]
         turn_binding: Option<std::path::PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
+        #[command(flatten)]
+        selection: workflow_dispatch::Selection,
+        /// Retry a prior staged dispatch without taking a second lease
+        #[arg(long, requires = "stage")]
+        operation_key: Option<String>,
     },
     #[command(flatten)]
     Ticket(claim_commands::TicketCommand),
@@ -1043,7 +1060,10 @@ impl Command {
             Self::Handoff { file } => {
                 Request::new(Method::POST, "/tasks/handoff", Some(read_json(&file)?))
             }
-            Self::Ready { after } => {
+            Self::Ready { after, selection } => {
+                if selection.stage.is_some() {
+                    return selection.ready();
+                }
                 let route = match after {
                     Some(path) => {
                         if !path.starts_with("/task/") || validate_path(&path).is_err() {
@@ -1063,6 +1083,7 @@ impl Command {
                 task,
                 branch,
                 status,
+                ..
             } => {
                 let mut route = if let Some(id) = task {
                     validate_id(&id)?;
@@ -2024,6 +2045,43 @@ fn run(
         }
         Some(ImportPreparation::Preflight(_)) => unreachable!("preflight already returned"),
         None => {}
+    }
+    match &options.command {
+        Command::Watch {
+            stage: Some(stage),
+            phase: Some(phase),
+            task,
+            cursor,
+            ..
+        } => {
+            return workflow_dispatch::watch(
+                *stage,
+                phase,
+                task.as_deref(),
+                cursor.clone(),
+                &origin,
+                &project,
+                &credentials,
+            );
+        }
+        Command::ClaimNext {
+            selection,
+            wait,
+            lease_seconds,
+            operation_key,
+            ..
+        } if selection.stage.is_some() => {
+            return workflow_dispatch::claim(
+                selection,
+                *wait,
+                *lease_seconds,
+                operation_key.as_deref(),
+                &origin,
+                &project,
+                &credentials,
+            );
+        }
+        _ => {}
     }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {

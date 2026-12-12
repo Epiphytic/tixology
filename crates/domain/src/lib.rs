@@ -45,6 +45,8 @@ pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
 mod workflow_activations;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_dispatch;
 mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
@@ -451,6 +453,10 @@ fn dispatch_with_context(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "dispatch"]) => return operation
+            .read_workflow_dispatch()
+            .map(|body| Reply { status: 200, body }),
         ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
             return operation
                 .list_proposals(parts[0] == "history")
@@ -822,6 +828,8 @@ fn dispatch_with_context(
                 "decision",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["workflow", "dispatch", "claim"]) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -1361,6 +1369,8 @@ fn dispatch_with_context(
             operation.acquire_claim_review(id, turn_id)
         }
         ["tasks", id, "review-readiness", turn_id] => operation.record_claim_review(id, turn_id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "dispatch", "claim"] => operation.claim_workflow_dispatch(),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),

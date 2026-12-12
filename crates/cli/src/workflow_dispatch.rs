@@ -1,0 +1,251 @@
+use super::*;
+use clap::{Args, ValueEnum};
+use std::time::Instant;
+use watch_runtime::{connect_watch_until, read_watch};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Stage {
+    Build,
+    Review,
+    Integration,
+}
+
+impl Stage {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Review => "review",
+            Self::Integration => "integration",
+        }
+    }
+}
+
+#[derive(Args)]
+pub(super) struct Selection {
+    /// Select a working workflow queue
+    #[arg(long, requires = "phase")]
+    pub stage: Option<Stage>,
+    /// Restrict dispatch to one phase
+    #[arg(long, requires = "stage")]
+    pub phase: Option<String>,
+    /// Restrict dispatch to one task within the phase
+    #[arg(long, requires = "stage")]
+    pub task: Option<String>,
+}
+
+type Output<T> = std::result::Result<T, CliError>;
+
+struct Scope<'a> {
+    stage: Stage,
+    phase: &'a str,
+    task: Option<&'a str>,
+}
+
+impl Scope<'_> {
+    fn query(&self) -> Result<String> {
+        validate_id(self.phase)?;
+        let mut query = format!("phase={}&stage={}", self.phase, self.stage.name());
+        if let Some(task) = self.task {
+            validate_id(task)?;
+            query.push_str("&task=");
+            query.push_str(task);
+        }
+        Ok(query)
+    }
+}
+
+impl Selection {
+    pub(super) fn ready(&self) -> Result<Request> {
+        let scope = self.scope()?;
+        Ok(Request::new(
+            Method::GET,
+            format!("/workflow/dispatch?{}", scope.query()?),
+            None,
+        ))
+    }
+
+    fn scope(&self) -> Result<Scope<'_>> {
+        Ok(Scope {
+            stage: self.stage.ok_or("set --stage")?,
+            phase: self.phase.as_deref().ok_or("set --phase")?,
+            task: self.task.as_deref(),
+        })
+    }
+}
+
+struct Connection<'a> {
+    origin: &'a str,
+    project: &'a str,
+    credentials: &'a Credentials,
+}
+
+impl Connection<'_> {
+    fn request(
+        &self,
+        request: &Request,
+        deadline: Instant,
+    ) -> std::result::Result<Value, AttemptFailure> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        let mut reply = http_exchange(request, &url, self.credentials, Some(deadline), false)?;
+        if let Some(error) = retry::Transient::status(reply.status(), reply.headers()) {
+            return Err(AttemptFailure::Transient(error));
+        }
+        let body = http_bytes(&mut reply)?;
+        if !reply.status().is_success() {
+            return Err(failure(format!(
+                "HTTP {}\n{}",
+                reply.status(),
+                String::from_utf8_lossy(&body)
+            ))
+            .into());
+        }
+        Ok(serde_json::from_slice(&body).map_err(unknown_outcome)?)
+    }
+
+    fn wait(
+        &self,
+        scope: &Scope<'_>,
+        wait: bool,
+        mutation: bool,
+        check: impl FnMut(Instant) -> std::result::Result<Option<Value>, AttemptFailure>,
+    ) -> Output<Value> {
+        let query = scope.query().map_err(input_error)?;
+        let watch = Request::new(Method::GET, format!("/watch?{query}"), None);
+        let url = watch.url(self.origin, self.project).map_err(input_error)?;
+        agent::wait_queue(wait, mutation, check, |deadline| {
+            let mut socket = connect_watch_until(&watch, &url, self.credentials, deadline)?;
+            Ok(move |deadline, clock| read_watch(&mut socket, deadline, clock))
+        })
+    }
+}
+
+fn valid_cursor(cursor: &str) -> bool {
+    cursor.len() <= 90
+        && !cursor.is_empty()
+        && cursor
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+}
+
+pub(super) fn watch(
+    stage: Stage,
+    phase: &str,
+    task: Option<&str>,
+    cursor: Option<String>,
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> Output<()> {
+    let scope = Scope { stage, phase, task };
+    let query = scope.query().map_err(input_error)?;
+    let mut cursor = cursor;
+    if cursor.as_deref().is_some_and(|value| !valid_cursor(value)) {
+        return Err(input_error("invalid workflow dispatch cursor"));
+    }
+    let connection = Connection {
+        origin,
+        project,
+        credentials,
+    };
+    let mut stdout = io::stdout().lock();
+    connection.wait(&scope, true, false, |deadline| {
+        loop {
+            let route = cursor.as_ref().map_or_else(
+                || format!("/workflow/dispatch?{query}"),
+                |cursor| format!("/workflow/dispatch?{query}&cursor={cursor}"),
+            );
+            let request = Request::new(Method::GET, route, None);
+            let response = connection.request(&request, deadline)?;
+            let next = response["cursor"]
+                .as_str()
+                .filter(|value| valid_cursor(value))
+                .ok_or_else(|| failure("invalid workflow dispatch response cursor"))?;
+            let more = response["more"] == true;
+            let unchanged = cursor.as_deref() == Some(next);
+            match response["type"].as_str() {
+                Some("snapshot" | "resync_required") if response["tasks"].is_array() && !more => {}
+                Some("replay") if response["events"].is_array() && !(more && unchanged) => {
+                    if unchanged
+                        && response["events"]
+                            .as_array()
+                            .is_some_and(|list| !list.is_empty())
+                    {
+                        return Err(failure("workflow dispatch repeated an event page").into());
+                    }
+                }
+                _ => return Err(failure("invalid workflow dispatch page").into()),
+            }
+            if !unchanged || response["type"] != "replay" {
+                writeln!(stdout, "{response}").map_err(failure)?;
+                stdout.flush().map_err(failure)?;
+            }
+            cursor = Some(next.to_owned());
+            if !more {
+                return Ok(None);
+            }
+        }
+    })?;
+    Ok(())
+}
+
+pub(super) fn claim(
+    selection: &Selection,
+    wait: bool,
+    lease_seconds: u64,
+    operation_key: Option<&str>,
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> Output<()> {
+    if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
+        return Err(input_error(
+            "workflow dispatch requires its own role signing session",
+        ));
+    }
+    let scope = selection.scope().map_err(input_error)?;
+    let generated;
+    let operation_key = if let Some(key) = operation_key {
+        validate_id(key).map_err(input_error)?;
+        key
+    } else {
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|_| failure("random source unavailable"))?;
+        generated = hex::encode(nonce);
+        &generated
+    };
+    if !(1..=300).contains(&lease_seconds) {
+        return Err(input_error(
+            "workflow dispatch requires a lease of 1 to 300 seconds",
+        ));
+    }
+    let connection = Connection {
+        origin,
+        project,
+        credentials,
+    };
+    let request = Request::post(
+        "/workflow/dispatch/claim",
+        json!({
+            "phase": scope.phase, "stage": scope.stage.name(), "task": scope.task,
+            "lease_seconds": lease_seconds, "operation_key": operation_key,
+        }),
+    );
+    let output = connection
+        .wait(&scope, wait, true, |deadline| {
+            let response = connection.request(&request, deadline)?;
+            Ok((!wait || !response["task_id"].is_null()).then_some(response))
+        })
+        .map_err(|(status, error)| {
+            if status == 3 {
+                (
+                    status,
+                    format!("{error}. Retry with --operation-key {operation_key}").into(),
+                )
+            } else {
+                (status, error)
+            }
+        })?;
+    writeln!(io::stdout().lock(), "{output}").map_err(failure)
+}

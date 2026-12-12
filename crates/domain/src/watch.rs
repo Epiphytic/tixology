@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Db, Failure, Operation, PoolEvidence,
-    authority::{CLAIM, READ, has_review_overlap, permitted_for},
+    authority::{CLAIM, READ, has_review_overlap, permitted_for, scoped_actions},
     forest::{not_found, tree},
     phase_acceptance::accepted_phase_gate,
     tasks::{accessible_queue_branches, claim_id},
@@ -24,6 +24,118 @@ enum Scope {
     Branch(String),
     Approvals,
     TaskQueue,
+    Dispatch(DispatchScope),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct DispatchScope {
+    pub phase: String,
+    pub stage: DispatchStage,
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DispatchStage {
+    Build,
+    Review,
+    Integration,
+}
+
+impl DispatchStage {
+    #[cfg(feature = "workflow-role-preview")]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Review => "review",
+            Self::Integration => "integration",
+        }
+    }
+}
+
+impl DispatchScope {
+    pub fn parse(query: &str, accept_cursor: bool) -> Result<(Self, Option<&str>), Failure> {
+        let invalid = || {
+            Failure::bad_request(
+                "workflow dispatch requires phase and stage, with optional task and cursor",
+            )
+        };
+        let mut phase = None;
+        let mut stage = None;
+        let mut task = None;
+        let mut cursor = None;
+        for parameter in query.split('&') {
+            let (name, value) = parameter.split_once('=').ok_or_else(invalid)?;
+            match name {
+                "phase" if phase.is_none() => {
+                    validate_id(value)?;
+                    phase = Some(value.to_owned());
+                }
+                "stage" if stage.is_none() => {
+                    stage = Some(match value {
+                        "build" => DispatchStage::Build,
+                        "review" => DispatchStage::Review,
+                        "integration" => DispatchStage::Integration,
+                        _ => return Err(invalid()),
+                    });
+                }
+                "task" if task.is_none() => {
+                    validate_id(value)?;
+                    task = Some(value.to_owned());
+                }
+                "cursor" if accept_cursor && cursor.is_none() && !value.is_empty() => {
+                    cursor = Some(value)
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        Ok((
+            Self {
+                phase: phase.ok_or_else(invalid)?,
+                stage: stage.ok_or_else(invalid)?,
+                task,
+            },
+            cursor,
+        ))
+    }
+
+    pub fn authorize(
+        &self,
+        db: &dyn Db,
+        principal: &str,
+        now: i64,
+        evidence: Option<&PoolEvidence>,
+    ) -> Result<String, Failure> {
+        let path = db
+            .query(
+                "SELECT path FROM workflow_phases WHERE id = ?1",
+                &[json!(self.phase)],
+            )
+            .map_err(|_| Failure::internal())?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        let phase = path["path"].as_str().ok_or_else(Failure::internal)?;
+        let authorized =
+            if let Some(task) = &self.task {
+                let task = db.query(
+                "SELECT n.path FROM nodes n JOIN workflow_phase_members m ON m.task_id = n.id
+                 WHERE n.id = ?1 AND m.phase_id = ?2",
+                &[json!(task), json!(self.phase)],
+            ).map_err(|_| Failure::internal())?.pop().ok_or_else(Failure::forbidden)?;
+                let task = task["path"].as_str().ok_or_else(Failure::internal)?;
+                task.starts_with(phase) && task_readable(db, principal, task, now, evidence)?
+            } else {
+                scoped_actions(db, now, principal)?
+                    .iter()
+                    .any(|(branch, actions)| {
+                        actions & READ != 0
+                            && (branch.starts_with(phase) || phase.starts_with(branch))
+                    })
+            };
+        authorized
+            .then(|| phase.to_owned())
+            .ok_or_else(Failure::forbidden)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -75,6 +187,16 @@ impl WatchFilter {
             )
         };
         let query = route.strip_prefix("/watch?").ok_or_else(bad_filter)?;
+        if query
+            .split('&')
+            .any(|arg| arg.starts_with("stage=") || arg.starts_with("phase="))
+        {
+            let (scope, _) = DispatchScope::parse(query, false)?;
+            return Ok(Self {
+                scope: Scope::Dispatch(scope),
+                status: None,
+            });
+        }
         let mut scope = None;
         let mut status = None;
         for parameter in query.split('&') {
@@ -125,15 +247,25 @@ impl WatchFilter {
                 Scope::Task(id) => {
                     event.path.starts_with("/task/")
                         && *id == event.id
-                        && !matches!(event.status.as_str(), "ready" | "authority")
+                        && !matches!(
+                            event.status.as_str(),
+                            "ready" | "authority" | "workflow_dispatch"
+                        )
                 }
                 Scope::Branch(path) => {
                     event.path.starts_with(path)
-                        && !matches!(event.status.as_str(), "ready" | "authority")
+                        && !matches!(
+                            event.status.as_str(),
+                            "ready" | "authority" | "workflow_dispatch"
+                        )
                 }
                 Scope::TaskQueue => {
                     event.path.starts_with("/task/")
                         && matches!(event.status.as_str(), "open" | "ready" | "authority")
+                }
+                Scope::Dispatch(scope) => {
+                    event.status == "workflow_dispatch"
+                        && scope.task.as_ref().is_none_or(|id| *id == event.id)
                 }
                 Scope::Approvals => event.path == "/approvals/",
             }
@@ -181,6 +313,7 @@ pub fn authorize_federated_watch(
                 Err(Failure::forbidden())
             };
         }
+        Scope::Dispatch(scope) => return scope.authorize(db, principal, now, evidence).map(drop),
         Scope::TaskQueue => {
             let pool_reads =
                 crate::pools::pool_reads(db, now, principal, Some("task"), None, evidence)?;
@@ -198,7 +331,7 @@ pub fn authorize_federated_watch(
     Ok(())
 }
 
-fn task_readable(
+pub(super) fn task_readable(
     db: &dyn Db,
     principal: &str,
     path: &str,
@@ -235,6 +368,11 @@ pub fn authorize_federated_watch_event(
     }
     if event.status == "authority" {
         return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
+    }
+    if let Scope::Dispatch(scope) = &filter.scope {
+        let phase = scope.authorize(db, principal, now, evidence)?;
+        return Ok(event.path.starts_with(&phase)
+            && task_readable(db, principal, &event.path, now, evidence)?);
     }
     if matches!(filter.scope, Scope::Approvals) {
         authorize_federated_watch(db, principal, filter, now, evidence)?;
@@ -358,6 +496,26 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         db.query("DELETE FROM task_queue_dirty", &[])
             .map_err(|_| Failure::internal())?;
     }
+    if !db
+        .query(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'workflow_dispatch_dirty'",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty()
+    {
+        rows.extend(
+            db.query(
+                "SELECT n.id, n.path, 'workflow_dispatch' AS status
+               FROM workflow_dispatch_dirty dirty JOIN nodes n ON n.id = dirty.task_id
+              ORDER BY n.id",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
+        db.query("DELETE FROM workflow_dispatch_dirty", &[])
+            .map_err(|_| Failure::internal())?;
+    }
     rows.into_iter()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
         .collect()
@@ -475,5 +633,37 @@ impl Operation<'_> {
                 .unwrap_or(Value::Null);
         }
         Ok(row)
+    }
+}
+
+#[cfg(test)]
+mod dispatch_watch_tests {
+    use super::*;
+
+    #[test]
+    fn staged_watches_have_an_explicit_phase_and_do_not_use_the_legacy_queue() {
+        let filter = WatchFilter::parse("/watch?phase=release&stage=review&task=docs").unwrap();
+        assert!(filter.matches(&WatchEvent {
+            id: "docs".into(),
+            path: "/task/release/docs/".into(),
+            status: "workflow_dispatch".into(),
+        }));
+        for (id, status) in [("other", "workflow_dispatch"), ("docs", "ready")] {
+            assert!(!filter.matches(&WatchEvent {
+                id: id.into(),
+                path: "/task/release/docs/".into(),
+                status: status.into(),
+            }));
+        }
+        for invalid in [
+            "/watch?stage=review",
+            "/watch?phase=release",
+            "/watch?phase=release&stage=unknown",
+            "/watch?phase=release&stage=review&queue=tasks",
+            "/watch?phase=release&stage=review&status=open",
+            "/watch?phase=release&stage=review&stage=build",
+        ] {
+            assert!(WatchFilter::parse(invalid).is_err(), "{invalid}");
+        }
     }
 }

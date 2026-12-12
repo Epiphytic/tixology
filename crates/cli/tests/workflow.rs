@@ -150,3 +150,34 @@ fn qualification_report_rejects_a_fifo_without_waiting_for_a_writer() {
         "{stderr}"
     );
 }
+
+#[test]
+fn staged_dispatch_arguments_require_an_explicit_phase() {
+    let binary = env!("CARGO_BIN_EXE_tix");
+    for args in [
+        vec!["ready", "--stage", "build", "--phase", "release"],
+        vec!["watch", "--stage", "review", "--phase", "release", "--task", "review-me"],
+        vec!["claim-next", "--stage", "integration", "--phase", "release", "--wait"],
+    ] {
+        let output = std::process::Command::new(binary)
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("unexpected argument"), "{stderr}");
+    }
+    for args in [
+        vec!["ready", "--stage", "build"],
+        vec!["watch", "--stage", "review", "--phase", "release", "--branch", "/task/"],
+        vec!["claim-next", "--stage", "integration", "--phase", "release", "--turn-binding", "binding"],
+    ] {
+        let output = std::process::Command::new(binary)
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Usage:"), "{stderr}");
+    }
+}
