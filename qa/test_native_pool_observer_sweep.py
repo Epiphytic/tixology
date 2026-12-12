@@ -285,7 +285,111 @@ class MonitorTestCase(unittest.TestCase):
         return starts, [row["reasons"] for row in events if row["event"] == "started"]
 
 
-class PrivateMonitorTest(MonitorTestCase):
+class SignedFallbackTest:
+    signer = "a" * 64
+    generation = "b" * 64
+    task_path = "/task/native-build-pool/waiting/"
+
+    def signed_claim(self, **changes):
+        return dict(dict(id=self.ticket, status="claimed", status_sampled_at=2000,
+                         path=self.task_path, claimant=self.signer, generation=self.generation,
+                         lease_expires_at=2180), **changes)
+
+    def slot_binding(self, number, **changes):
+        slot = self.fixture.parent / f"slot-{number}"
+        binding = slot / "loop/claim-old/binding.json"
+        binding.parent.mkdir(parents=True, exist_ok=True)
+        value = dict(dict(ticket=self.ticket, signer=self.signer, generation=self.generation,
+                          claim="old"), **changes)
+        binding.write_text(json.dumps(value))
+        receipt = binding.with_suffix(".json.exit.json")
+        receipt.write_text(json.dumps({"state": "review_required", "binding": value}))
+        (slot / "supervisor.pid").write_text(str(os.getpid()))
+        return slot, receipt
+
+    def check_fallback(self, row, expected=(), *, reasons=(), process_probe=None):
+        history = self.fixture / "supervision.ndjson"
+        history.unlink(missing_ok=True)
+        capacity = {"slot-1": {"state": "occupied", "expires_at": 2180},
+                    "slot-4": {"state": "unknown"}}
+        launches, alerts = self.run_sentry(
+            [2000, 2060, 2120, 2180], [(2000, row, 0, reasons)],
+            capacity=capacity, run_incident=True, process_probe=process_probe)
+        records = list(map(json.loads, history.read_text().splitlines()))
+        self.assertEqual(len(records), 4)
+        self.assertTrue(all("error" not in record for record in records), records)
+        generic = {"bound_host_exited slot-4", "no_observed_host_output_15min slot-4"}
+        self.assertEqual([set(record["alerts"]) & generic for record in records],
+                         [set(expected)] * 3 + [set()])
+        if expected:
+            self.assertIn(2060, launches)
+            self.assertTrue(set(expected) <= set(alerts[launches.index(2060)]))
+        self.assertTrue(all(not (set(batch) & generic - set(expected)) for batch in alerts))
+        return records
+
+    def test_cross_generation_leases_cannot_alert_for_stale_slot(self):
+        self.slot_binding(4)
+        _, successor_receipt = self.slot_binding(1, signer="c" * 64, generation="d" * 64)
+        successor_receipt.unlink()
+        for changes in ({"claimant": "c" * 64, "generation": "d" * 64},
+                        {"claimant": "c" * 64}, {"generation": "d" * 64},
+                        {"id": "different-ticket"}):
+            with self.subTest(changes=changes):
+                self.check_fallback(self.signed_claim(**changes))
+
+    def test_stale_running_host_cannot_alert_for_missing_output(self):
+        slot, receipt = self.slot_binding(4)
+        value = json.loads(receipt.read_text())
+        value.update(state="running", pid=42, process_start="501 Thu Dec 10 05:00:00 2026")
+        receipt.write_text(json.dumps(value))
+        output = slot / "events.jsonl"
+        output.touch()
+        os.utime(output, (900, 900))
+        self.check_fallback(self.signed_claim(generation="d" * 64), process_probe=lambda *a, **kw:
+                            subprocess.CompletedProcess([], 0, "S 501 Thu Dec 10 05:00:00 2026", ""))
+
+    def test_missing_invalid_and_expired_signed_evidence_is_ignored(self):
+        self.slot_binding(4, path=self.task_path)
+        for missing in (("id",), ("claimant",), ("generation",), ("path",), ("lease_expires_at",),
+                        ("id", "claimant", "generation", "path")):
+            with self.subTest(missing=missing):
+                self.check_fallback({key: value for key, value in self.signed_claim().items()
+                                     if key not in missing})
+        for key, values in {
+            "claimant": [None, True, "A" * 64, "a" * 63, "z" * 64],
+            "generation": [None, [], "B" * 64, "b" * 63, "g" * 64],
+            "path": [None, 42, "/task/", "/task/../", "/task/other/"],
+            "lease_expires_at": [None, True, float("inf"), 2180.0, "2180", 2000],
+        }.items():
+            for value in values:
+                with self.subTest(field=key, value=value):
+                    self.check_fallback(self.signed_claim(**{key: value}))
+
+    def test_dead_host_with_unknown_capacity_escalates_until_lease_expires(self):
+        self.slot_binding(4)
+        self.check_fallback(self.signed_claim(), ["bound_host_exited slot-4"])
+
+    def test_receipt_for_another_binding_cannot_alert(self):
+        _, receipt = self.slot_binding(4)
+        value = json.loads(receipt.read_text())
+        value["binding"]["generation"] = "d" * 64
+        receipt.write_text(json.dumps(value))
+        self.check_fallback(self.signed_claim())
+
+    def test_stale_claim_keeps_independent_alerts(self):
+        slot, _ = self.slot_binding(4)
+        (slot / "supervisor.pid").unlink()
+        alerts = (("operations-reviewer", "role_process_exited"), ("slot-1", "lease_near_expiry"),
+                  ("slot-5", "coordinator_reservation_unverified"))
+        records = self.check_fallback(self.signed_claim(generation="d" * 64), reasons=alerts)
+        for record in records:
+            self.assertGreaterEqual(set(record["alerts"]), {
+                "builder_supervisor_missing slot-4",
+                *(reason + " " + subject for subject, reason in alerts),
+            })
+
+
+class PrivateMonitorTest(SignedFallbackTest, MonitorTestCase):
     monitor = None
 
     def setUp(self):
@@ -324,27 +428,6 @@ class PrivateMonitorTest(MonitorTestCase):
         self.assertEqual(launches, [])
         self.assertNotIn("signed_ticket_reads_degraded",
                          (self.fixture / "supervision.ndjson").read_text())
-
-    def test_dead_host_with_unknown_capacity_escalates_until_lease_expires(self):
-        slot = self.fixture.parent / "slot-1"
-        binding = slot / "loop/claim-fixture/binding.json"
-        binding.parent.mkdir(parents=True)
-        binding.write_text(json.dumps({"ticket": self.ticket}))
-        binding.with_suffix(".json.exit.json").write_text('{"state":"review_required"}')
-        (slot / "supervisor.pid").write_text(str(os.getpid()))
-        snapshots = [
-            (when, {"status": "claimed", "status_sampled_at": when - 90,
-                    "lease_expires_at": 2180}, 0, ())
-            for when in (2000, 2150)
-        ]
-        launches, reasons = self.run_sentry(
-            [2000, 2060, 2120, 2180], snapshots,
-            capacity={"slot-1": {"state": "unknown"}}, run_incident=True)
-        self.assertEqual((launches, reasons), ([2060], [["bound_host_exited slot-1"]]))
-        records = [json.loads(line) for line in
-                   (self.fixture / "supervision.ndjson").read_text().splitlines()]
-        self.assertEqual([row["alerts"] for row in records],
-                         [["bound_host_exited slot-1"]] * 3 + [[]])
 
     def test_sentry_dispatches_each_sustained_operation_once_until_clear(self):
         for operation in ("status", "comments"):
@@ -583,7 +666,7 @@ class PrivateMonitorTest(MonitorTestCase):
         pool = self.fixture.parent
         binding = pool / "slot-1/loop/claim-fixture/binding.json"
         binding.parent.mkdir(parents=True)
-        binding.write_text('{"ticket":"claim","claim":"lease"}')
+        binding.write_text(json.dumps({"ticket": "claim", "claim": self.generation}))
         for role in ("implementation", "operations"):
             identity = pool / "review" / role / "identity.json"
             identity.parent.mkdir(parents=True)
@@ -612,7 +695,8 @@ class PrivateMonitorTest(MonitorTestCase):
                 ticket = rest[0]
                 value = {"id": ticket, "status": "open"}
                 if ticket == "claim":
-                    value.update(status="claimed", claimant="worker", generation="lease",
+                    value.update(status="claimed", claimant=self.signer, generation=self.generation,
+                                 path=self.task_path,
                                  expires_at=now + 40)
             else:
                 after = int(rest[-1])
@@ -624,8 +708,8 @@ class PrivateMonitorTest(MonitorTestCase):
                     if len(snapshots) == 1:
                         raise subprocess.TimeoutExpired(args, options["timeout"])
                     updates, cursor, next_cursor = {
-                        0: ([{"sequence": 20, "kind": "turn_update", "claim_id": "lease",
-                              "owner": "worker", "recorded_at": 1, "comment": "READY FOR REVIEW"}],
+                        0: ([{"sequence": 20, "kind": "turn_update", "claim_id": self.generation,
+                              "owner": self.signer, "recorded_at": 1, "comment": "READY FOR REVIEW"}],
                             20, 20),
                         2: ([{"sequence": 25, "comment": "more"}], 25, None),
                         3: ([{"sequence": 26, "owner": "reviewer", "comment": "REVIEW ACCEPTED"}],
@@ -646,6 +730,11 @@ class PrivateMonitorTest(MonitorTestCase):
             result = runpy.run_path(str(self.fixture / "observe.py"), run_name="__main__")
             result["lock"].close()
 
+        for snapshot in snapshots:
+            row = snapshot["tix"]["claim"]
+            self.assertEqual({key: row[key] for key in sweep.CLAIM_IDENTITY},
+                             dict(id="claim", claimant=self.signer, generation=self.generation,
+                                  path=self.task_path))
         self.assertEqual(cursors, [0, 20, 20, 25])
         self.assertEqual([snap["tix"]["claim"]["comments_complete"] for snap in snapshots],
                          [False, False, True, True])
@@ -688,7 +777,7 @@ def registered_monitor(monitor):
         result = subprocess.run([sys.executable, "-B", installer, "install", fixture],
                                 text=True, capture_output=True, check=True)
         backup = Path(result.stdout.splitlines()[-1])
-        assert "18 health classifier checks passed" in result.stdout
+        assert "19 health classifier checks passed" in result.stdout
         installed = {name: (fixture / name).read_bytes() for name in names}
         roster_bytes = (pool / "builder_roster.py").read_bytes()
         wrong = subprocess.run([sys.executable, "-B", installer, "install", "--previous-patch",
@@ -707,7 +796,7 @@ def registered_monitor(monitor):
         assert installed == {name: (fixture / name).read_bytes() for name in names}
 
 
-class RegisteredDetachedReservationTest(MonitorTestCase):
+class RegisteredDetachedReservationTest(SignedFallbackTest, MonitorTestCase):
     monitor = previous_patch = None
     marker_name = "detached-reassignment-reservation.json"
 

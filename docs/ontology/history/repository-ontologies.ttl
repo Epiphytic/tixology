@@ -235,7 +235,9 @@ tx:history tx:includes tx:repositoryMarkdownExtractionChange .
 
 tx:repositoryMarkdownExtractionChange a tx:PullRequest ;
     tx:number 287 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:60f5768f36a883778d6e37af5b35fcbab7ad8068 ;
+    tx:mergedAt "2026-12-12T08:04:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/287> ;
     rdfs:label "feat(cli): extract Markdown sections and source spans" ;
     rdfs:comment "Add Markdown extraction with pulldown-cmark 0.13.6 and parser extensions off. Record the verified merge of PR 286." ;

@@ -4,7 +4,7 @@
  import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
  from threading import Event, Thread
  from health_signals import handoff_signal
-+from observer_sweep import classify, read_tickets, ReadOutages, READ_ERRORS, READS_DEGRADED
++from observer_sweep import classify, read_tickets, ReadOutages, READ_ERRORS, READS_DEGRADED, signed_claim_identity
  from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
 
  D=pathlib.Path(__file__).resolve().parent
@@ -65,7 +65,7 @@
 +            states[tid]['comments_complete'] = sample.get('comments_complete', False)
 +            if 'comments_error' in sample:
 +                states[tid]['comments_error'] = sample['comments_error']
-+            if state=='claimed':states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'])
++            if state=='claimed':states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'], **signed_claim_identity(row))
 +            for update in sample.get('comments', []):
                  cursors[tid]=max(cursors.get(tid,0),update['sequence'])
                  signal_kind=handoff_signal(row,update,claims.get(tid,set()),reviewer_keys)
@@ -111,7 +111,7 @@
  from datetime import datetime,timezone
  import fcntl,json,os,shutil,subprocess,sys,time
 -from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
-+from observer_sweep import READS_DEGRADED, SNAPSHOT_MAX_AGE, READ_OUTAGE_REASONS, SWEEP_DEFERRED
++from observer_sweep import READS_DEGRADED, SNAPSHOT_MAX_AGE, READ_OUTAGE_REASONS, SWEEP_DEFERRED, matches_signed_claim, bound_host_receipt
 +from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots, queue_candidates
 
  D=Path(__file__).resolve().parent
@@ -163,20 +163,23 @@
      rows={}
      for s in sorted(pool.glob('slot-*')):
          p=s/'supervisor.pid'
-@@ -38,9 +62,11 @@
+@@ -38,10 +62,12 @@
              if binding_path:
                  b = json.loads(binding_path.read_text())
                  evidence = capacity.get(s.name, {})
 -                claimed = (evidence.get('state') == 'occupied'
-+                row = snapshot['tix'].get(b.get('ticket'), {})
-+                claimed = (evidence.get('state') == 'occupied' and evidence['expires_at'] > now
-                            or (evidence.get('state') in {None, 'unknown'}
++                state = evidence.get('state')
++                claimed = (state == 'occupied' and evidence['expires_at'] > now
+-                           or (evidence.get('state') in {None, 'unknown'}
++                           or (state in {None, 'unknown'}
 -                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
-+                               and row.get('status') == 'claimed'
-+                               and row.get('lease_expires_at', 0) > now))
++                               and matches_signed_claim(
++                                   snapshot['tix'], b, now)))
                  receipt = binding_path.with_suffix('.json.exit.json')
                  if receipt.exists():
-                     host = host_alive(json.loads(receipt.read_text()))
+-                    host = host_alive(json.loads(receipt.read_text()))
++                    host = host_alive(bound_host_receipt(json.loads(receipt.read_text()), b))
+         except (OSError, ValueError):
 @@ -54,7 +80,9 @@
      assert problems(1000,snap,999,{})==set()
      assert problems(1000,snap,800,{})=={'observer_silent'}
@@ -199,17 +202,19 @@
      from tempfile import TemporaryDirectory
 @@ -75,11 +105,12 @@
          binding.parent.mkdir(parents=True)
-         binding.write_text(json.dumps({'ticket': 'claimed-task'}))
+-        binding.write_text(json.dumps({'ticket': 'claimed-task'}))
++        binding.write_text(json.dumps(dict(ticket='claimed-task', signer='a' * 64, generation='b' * 64)))
          (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
 -        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
-+        snapshot = {'tix': {'claimed-task': {'status': 'claimed', 'age_s': 0, 'status_sampled_at': 1000,
-+                         'lease_expires_at': 1060}}, 'alerts': []}
++        snapshot = {'tix': {'claimed-task': dict(id='claimed-task', status='claimed', path='/task/claimed-task/',
++                         claimant='a' * 64, generation='b' * 64, lease_expires_at=1060)}, 'alerts': []}
          with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
              sys.modules[__name__], 'alive', lambda pid: pid == 42
          ):
 -            rows = details(snapshot, {'slot-2': {'state': 'unknown'}})
 +            rows = details(snapshot, {'slot-2': {'state': 'unknown'}}, 1000)
-         assert rows['slot-2']['claimed'], rows
+-        assert rows['slot-2']['claimed'], rows
++        assert rows['slot-2']['claimed'] and not matches_signed_claim(snapshot['tix'], {'ticket': 'claimed-task'}, 1000), rows
          assert problems(1000, snapshot, 999, rows) == set(), rows
          assert rows['slot-2']['host_alive'] is None, rows
 @@ -99,39 +130,81 @@
@@ -224,7 +229,7 @@
                  {'bound_host_exited slot-2'} if expected is False else set()
              ), rows
 -    print('13 health classifier checks passed');sys.exit()
-+    print('15 health classifier checks passed');sys.exit()
++    print('16 health classifier checks passed');sys.exit()
  import guardian
 
  os.umask(0o077)

@@ -71,6 +71,45 @@ def classify(error):
 READ_ERRORS = (subprocess.SubprocessError, OSError, ValueError, RecursionError, ReadFailure)
 
 
+CLAIM_IDENTITY = {
+    "id": re.compile(r"[A-Za-z0-9_-]{1,128}"),
+    "claimant": re.compile(r"[a-f0-9]{64}"),
+    "generation": re.compile(r"[a-f0-9]{64}"),
+    "path": re.compile(r"/task/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+"),
+}
+
+
+def signed_claim_identity(row):
+    """Return the complete claim identity from a well-formed claimed row."""
+    if not isinstance(row, dict) or row.get("status") != "claimed":
+        return {}
+    if not all(isinstance(row.get(key), str) and pattern.fullmatch(row[key])
+               for key, pattern in CLAIM_IDENTITY.items()):
+        return {}
+    return {key: row[key] for key in CLAIM_IDENTITY}
+
+
+def matches_signed_claim(rows, binding, now):
+    """Check the current signed lease for this exact local binding."""
+    ticket = binding.get("ticket") if isinstance(binding, dict) else None
+    if not isinstance(ticket, str):
+        return False
+    row = rows.get(ticket)
+    identity = signed_claim_identity(row)
+    return bool(identity and identity["id"] == ticket
+                and identity["claimant"] == binding.get("signer")
+                and identity["generation"] == binding.get("generation")
+                and ("path" not in binding or identity["path"] == binding["path"])
+                and type(expiry := row.get("lease_expires_at")) is int and expiry > now)
+
+
+def bound_host_receipt(receipt, binding):
+    """Return a host receipt if it refers to this binding."""
+    if isinstance(receipt, dict) and ("binding" not in receipt or receipt["binding"] == binding):
+        return receipt
+    return None
+
+
 def status_row(row, ticket):
     if (not isinstance(row, dict) or row.get("id") != ticket
             or not isinstance(row.get("status"), str) or row["status"] not in TASK_STATES

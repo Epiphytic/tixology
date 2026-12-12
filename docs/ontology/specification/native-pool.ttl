@@ -682,13 +682,15 @@ tx:observeNativePoolSignedReads a tx:Capability ;
         "The observer records status sample times independently of the health snapshot time. The watch and periodic observation continue after a read failure.",
         "The sentry uses a snapshot that is no more than 180 seconds old. A stable snapshot with a read outage can start an investigation once per outage while that sentry runs. The general signed_ticket_reads_degraded signal is diagnostic.",
         "Two successive successful reads clear the record and any outage for that tix and operation. A read failure between successful reads resets the count of successful reads. A sweep that does not try the read does not change the record. The observer removes the records for a tix when it removes the tix from the sweep.",
-        "When slot capacity is unknown, a bound host exit can escalate using its claimed status in a fresh snapshot only while its signed lease remains valid at the sentry check." ;
+        "When capacity is unknown, host exit and no-output alerts require a fresh signed status row with the bound tix ID, signer, generation, a valid task path and an unexpired integer lease. Match the path if the binding has one. A receipt with a different binding gives unknown liveness." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/143/files>,
+        tx:nativePoolObserverExactClaimJoinChange,
         tx:nativePoolObserverSweepRollback,
         tx:nativePoolSignedSweepChange,
         tx:observeScopedNativeQueueEligibility ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;

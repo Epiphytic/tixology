@@ -3283,3 +3283,21 @@ tx:nativePoolAutomatedDetachedReviewFeedbackChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ab6a1f410f885d33a3befd877f890c0c2a75b433/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/ab6a1f410f885d33a3befd877f890c0c2a75b433/qa/tests/repository_ontology.rs> ;
     tx:workItem "pool-requeued-builder-review-feedback" .
+
+tx:history tx:includes tx:nativePoolObserverExactClaimJoinChange .
+
+tx:nativePoolObserverExactClaimJoinChange a tx:PullRequest ;
+    tx:number 288 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/288> ;
+    rdfs:label "fix(pool): match host exits to the signed claim generation" ;
+    rdfs:comment "Match signed claim identity to the local binding in both observer layouts. Record the verified merge of PR 287." ;
+    tx:affects tx:observeNativeBoundHostLiveness,
+        tx:observeNativePoolSignedReads,
+        tx:observeSignedNativeSlotCapacity,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/288/files> ;
+    tx:follows tx:nativePoolSignedSweepChange ;
+    tx:verification "Legacy and roster fixtures check claim identity, expiry, old snapshots, receipt mismatch and independent alerts." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> ;
+    tx:workItem "pool-observer-slot4-cross-generation-alert" .
