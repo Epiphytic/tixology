@@ -15,7 +15,7 @@ from workflow_lifecycle_first_event import BRANCH, BUILD, PACKAGES_ROUTE, PROJEC
 from workflow_rework_profile import ISSUER, ONTOLOGY, grant_request
 from workflow_staged_builder_claim import retain_previous_pin
 from workflow_staged_follow_up_approval import proposal_digest
-from workflow_staged_integration import INTEGRATOR, TARGET, approve_and_claim, check_schema, prepare
+from workflow_staged_integration import INTEGRATOR, TARGET, approve_and_claim, check_schema, designate, prepare
 from workflow_staged_integrator_recovery import CLOSER
 from workflow_staged_working_roles import WorkingRolePackage
 
@@ -155,6 +155,8 @@ def delivery(host, options, state, signer, *, shared):
     dispatch_replays = {}
     integrator_actor = 8 if shared else 12
     integrator_recipient = INTEGRATOR if shared else CLOSER
+    closer_actor = 12 if shared else 8
+    closer_recipient = CLOSER if shared else INTEGRATOR
 
     def client(origin):
         signed = request(origin, signer)
@@ -185,7 +187,7 @@ def delivery(host, options, state, signer, *, shared):
         case = prepare(send, package=PACKAGE, intake_setup=lambda client, _: enroll(
             client, "implementation", freeze_owner=True,
         ))
-        _, workflow, _, _, _ = case
+        task, workflow, _, _, _ = case
         integration = approve_and_claim(send, case, state, integrator_recipient=integrator_recipient,
                                         integrator_actor=integrator_actor)
         merge = integration["merge"]
@@ -205,7 +207,9 @@ def delivery(host, options, state, signer, *, shared):
             "lease_event_id": merge["lease_event_id"], "lease_generation": merge["lease_generation"],
         }
         closeout_route = workflow + "/attempts/1/closeout"
-        closed = send("POST", closeout_route, closeout, actor=integrator_actor, raw=True)
+        send("POST", closeout_route, closeout, actor=integrator_actor, status=403)
+        closeout["grant_id"] = designate(send, task, "integrator", closer_recipient, "independent-closeout")
+        closed = send("POST", closeout_route, closeout, actor=closer_actor, raw=True)
         exact = send("GET", workflow, raw=True)
         final_view = json.loads(exact)
         assert final_view["workflow"]["digest"] == DIGEST
@@ -217,7 +221,7 @@ def delivery(host, options, state, signer, *, shared):
         assert len(dispatch_replays) == 1
         receipts = (proposal, *dispatch_replays.values(), integration["approval"], integration["claim"],
                     (route, merge, integrator_actor, merged),
-                    (closeout_route, closeout, integrator_actor, closed))
+                    (closeout_route, closeout, closer_actor, closed))
 
     with host(state, **options) as origin:
         send = client(origin)
