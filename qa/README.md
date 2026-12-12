@@ -1151,3 +1151,17 @@ zero. A successful run leaves one scratch publication. A failed run can
 leave an open transfer or a committed result. Inspect the recorded binding
 before considering another run. Reports omit command output, source names
 and signing details.
+
+At `5b8b7200`, local native, local workerd and dev each returned the same
+graph for the 2,560 assertions. The runs retained one, two and one accepted
+parts respectively before resume. All three refused the conflicting legacy
+import with HTTP 409 and kept the original version-one receipt.
+
+For rollout, deploy the compatible server before updating writers. Retain
+the old documents while verifying both source versions and exports. Keep
+old clients read-only for migrated sources by retiring their write grants
+at cutover. The conflict test covers the explicit conflict policy only.
+A writer with permission to replace data can choose a different policy.
+For rollback, pause new writes, keep the compatible reader and storage,
+and compare the retained exports before restoring any writer. A client
+rollback alone cannot convert a staged history to the older storage format.
