@@ -305,11 +305,15 @@ class RecoveryMatrix:
         self.refused(close_route, close_body, closer)
 
 
-def run(host, state, signer, mode):
+def run(host, state, signer, mode, replay_check=None):
     fixture = RecoveryMatrix(host, state, signer)
     with fixture.processes:
         fixture.restart()
         (gated if mode == "enabled" else ungated)(fixture.send, state)
+        if replay_check:
+            snapshot = project_snapshot(state)
+            replay_check(fixture)
+            assert project_snapshot(state) == snapshot, "fresh replay changed stored state"
         if mode == "enabled":
             fixture.revoked_replays()
     assert tuple(fixture.verified) == EXPECTED[mode], (mode, fixture.verified)
@@ -327,7 +331,24 @@ def main():
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--signer", type=Path, required=True)
     parser.add_argument("--gate", choices=("enabled", "disabled", "both"), default="both")
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--agent", action="append", choices=("local", "codex", "claude", "agy"))
     args = parser.parse_args()
+    if bool(args.cli) != bool(args.agent):
+        parser.error("use --agent with --cli")
+    agent_env = dict(os.environ)
+
+    def replay_check(fixture):
+        from workflow_agent_replay import replay
+        for host in args.agent:
+            for transition in ("submit", "approve-ontology", "approve-technical-with-gate"
+                               if mode == "enabled" else "approve-technical", "integrate", "closeout"):
+                route, body, actor = fixture.records[transition]
+                key = (route, actor, json.dumps(body, separators=(",", ":")))
+                _, expected = fixture.completed[key]
+                replay(host, fixture.origin, route, body, actor, expected, args.cli, agent_env)
+                print(f"{host_name} {mode} {host} replayed {transition}", flush=True)
+
     if not (args.native_bin or args.worker_config):
         parser.error("provide a prebuilt preview host")
     signer = args.signer.resolve(strict=True)
@@ -358,7 +379,7 @@ def main():
                     "npm_config_offline": "true",
                 }
                 with patch.dict(os.environ, env, clear=True):
-                    schema = run(host, root / "projects", signer, mode)
+                    schema = run(host, root / "projects", signer, mode, replay_check if args.agent else None)
             print(f"{host_name} schema {schema} {mode}: {len(EXPECTED[mode])} boundaries "
                   f"({monotonic() - started:.2f}s)", flush=True)
 

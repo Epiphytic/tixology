@@ -4735,7 +4735,9 @@ tx:history tx:includes tx:workflowScopedRoleStandbyChange .
 
 tx:workflowScopedRoleStandbyChange a tx:PullRequest ;
     tx:number 275 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2df6aab84e82315dbee9222685a32aa1007b6b55 ;
+    tx:mergedAt "2026-12-12T01:38:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/275> ;
     rdfs:label "feat(plugin): supervise scoped workflow and proposal listeners" ;
     rdfs:comment "Add operator-launched listeners for build, review, integration and proposal approval. Reconcile the recorded state of PR 274 against the main-branch merge. Use the merged staged phase scheduling and dispatch preview on a compatible CLI and host. Reconcile the recorded state of PR 280 against its main-branch merge." ;
