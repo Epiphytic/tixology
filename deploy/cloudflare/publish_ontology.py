@@ -33,6 +33,9 @@ MAX_RAW_BYTES = 64 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+VALIDATION_LIMIT = b"request outcome unknown: staged RDF validation advance limit reached"
+VALIDATION_LIMIT_DIAGNOSTICS = {prefix + VALIDATION_LIMIT for prefix in (b"tix: ", b"tixology: ")}
+
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -334,13 +337,28 @@ class SignedPublication:
         operation = self.revision if immutable else f"{self.revision}-{version}"
         command = [*self.command(destination, source), "--policy", policy, "--operation", operation,
                    "--expected-version", str(version)]
-        try:
-            subprocess.run(command, input=raw, stdout=subprocess.DEVNULL, check=True)
-        except subprocess.CalledProcessError:
-            after = check()
-            if after is not None and after.version > version and after.sha256 == expected:
-                return "verified"
-            raise
+        for attempt in range(2):
+            try:
+                result = subprocess.run(command, input=raw, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, check=True)
+            except subprocess.CalledProcessError as error:
+                if error.stderr:
+                    sys.stderr.buffer.write(error.stderr)
+                    sys.stderr.buffer.flush()
+                after = check()
+                if after is not None and after.version > version and after.sha256 == expected:
+                    return "verified"
+                if (attempt or error.returncode != 3
+                        or (error.stderr or b"").strip() not in VALIDATION_LIMIT_DIAGNOSTICS
+                        or version == 0 or before is None or after is None
+                        or after.version != version or after.sha256 != before.sha256):
+                    raise
+                self.verify_revision()
+            else:
+                if result.stderr:
+                    sys.stderr.buffer.write(result.stderr)
+                    sys.stderr.buffer.flush()
+                break
         after = check()
         if after is None or after.version <= version or after.sha256 != expected:
             raise ValueError(f"signed checksum of {source} does not match the reviewed packing "

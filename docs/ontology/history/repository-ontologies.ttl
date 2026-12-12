@@ -339,7 +339,9 @@ tx:history tx:includes tx:repositoryCodeIndexCommandChange .
 
 tx:repositoryCodeIndexCommandChange a tx:PullRequest ;
     tx:number 295 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:f9eef278d6141f891368756e7456a1a00be20b66 ;
+    tx:mergedAt "2026-12-12T09:43:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/295> ;
     rdfs:label "feat(cli): refresh and check the local code ontology" ;
     rdfs:comment "Expose the local renderer through the CLI and add profile-scoped Rust analysis. Record the merge of PR 294." ;
@@ -348,3 +350,18 @@ tx:repositoryCodeIndexCommandChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeGraphModulesChange, tx:repositoryRustSymbolModelChange ;
     tx:verification "Fixtures check recorded SCIP, missing or failed analyzers and mixed-language indexing with the pinned analyzer. Build and proc-macro markers stay absent." ;
     tx:workItem "repository-code-ontology-graph-modules" .
+
+tx:history tx:includes tx:repositoryOntologyValidationContinuationChange .
+
+tx:repositoryOntologyValidationContinuationChange a tx:PullRequest ;
+    tx:number 296 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/296> ;
+    rdfs:label "fix(deploy): continue bounded ontology validation once" ;
+    rdfs:comment "Allow one identical continuation after CLI validation advance exhaustion and an unchanged signed source read. Record the merge of PR 295." ;
+    tx:affects tx:repositoryOntologies, tx:repositoryOntologyChecksumPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/296/files> ;
+    tx:follows tx:repositoryOntologyChecksumPublicationChange ;
+    tx:verification "Mocked publication tests check identical arguments and payload, signed readback, diagnostic matching, stale main, missing or changed source and the two-write limit." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> ;
+    tx:workItem "repository-ontology-validation-continuation" .
