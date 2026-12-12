@@ -1,4 +1,5 @@
 use super::*;
+use crate::source_range::SourceText;
 
 fn md(builder: &mut Builder, path: &str, source: &str) {
     let file = SourceFile::new(path, Some(source.as_bytes())).unwrap();
@@ -12,6 +13,76 @@ fn py(builder: &mut Builder, path: &str, source: &str) {
     builder
         .add_python(&file, &python::extract(source.as_bytes()))
         .unwrap();
+}
+
+fn rust_fixture(
+    source: &str,
+    definition: usize,
+    version: &str,
+    feature: &str,
+) -> rust_source::RustIndex {
+    use rust_source::{Document, Occurrence, Profile, Role, Span, Symbol};
+    let global = format!("rust-analyzer cargo work  space {version} pkg/´ignored´.")
+        .replace("´ignored´", "\x60item with \x60\x60\0\x60")
+        .replace('\0', "tick");
+    let range = |start| Span {
+        bytes: start..start + 1,
+        coordinates: SourceText::new(source).range(start, start + 1).unwrap(),
+    };
+    let occurrence = |name: &str, role, roles, pos| Occurrence {
+        symbol: name.into(),
+        role,
+        roles,
+        span: range(pos),
+        enclosing: None,
+    };
+    rust_source::RustIndex {
+        profile: Profile {
+            manifest: "Cargo.toml".into(),
+            target: None,
+            features: vec![feature.into()],
+            no_default_features: false,
+        },
+        documents: vec![Document {
+            path: "src/lib.rs".into(),
+            occurrences: vec![
+                occurrence(&global, Role::Definition, 1, definition),
+                occurrence(&global, Role::Reference, 2, definition + 2),
+                occurrence("local 1", Role::Definition, 1, definition + 4),
+                occurrence("", Role::Unresolved, 0, definition + 6),
+                occurrence(
+                    "rust-analyzer cargo external . x.",
+                    Role::Reference,
+                    0,
+                    definition + 6,
+                ),
+            ],
+            symbols: vec![Symbol {
+                id: global,
+                display_name: "item".into(),
+                kind: 17,
+                signature: Some("fn item()".into()),
+                documentation: vec!["A function".into()],
+                enclosing_symbol: String::new(),
+            }],
+        }],
+        external_symbols: vec![Symbol {
+            id: "rust-analyzer cargo external . x.".into(),
+            display_name: "x".into(),
+            kind: 17,
+            signature: None,
+            documentation: Vec::new(),
+            enclosing_symbol: String::new(),
+        }],
+        issues: Vec::new(),
+    }
+}
+
+fn rust(builder: &mut Builder, source: &str, offset: usize, version: &str, feature: &str) {
+    let index = rust_fixture(source, offset, version, feature);
+    let doc = &index.documents[0];
+    let file = SourceFile::new(&doc.path, Some(source.as_bytes())).unwrap();
+    builder.add_rust(&file, &index).unwrap();
 }
 
 fn mapping(id: Id) -> ReviewedMapping {
@@ -36,12 +107,19 @@ fn line_shifts_keep_ids_and_bytes_are_deterministic() {
         if !reverse {
             py(&mut builder, "p.py", &python);
         }
+        rust(
+            &mut builder,
+            &format!("{prefix}a b c d"),
+            prefix.len(),
+            "1",
+            "default",
+        );
         builder.finish()
     }
     let first = build("", false);
     let shifted = build("\r\n", true);
     let ids = |i: &Inventory| i.symbols.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-    assert_eq!(first.symbols.len(), 2);
+    assert_eq!(first.symbols.len(), 3);
     assert_eq!(ids(&first), ids(&shifted));
     assert!(
         first
@@ -150,6 +228,59 @@ fn python_parents_bindings_and_uncertainty_keep_separate_edges() {
             .iter()
             .any(|s| s.kind == Kind::PythonMethod)
     );
+}
+
+#[test]
+fn rust_version_and_profiles_merge_only_same_location() {
+    let source = "a b c d a b c d";
+    let mut builder = Builder::default();
+    rust(&mut builder, source, 0, "1.2", "default");
+    rust(&mut builder, source, 0, "2.0", "preview");
+    let inventory = builder.finish();
+    assert_eq!(inventory.symbols.len(), 1);
+    assert_eq!(inventory.symbols[0].facets.len(), 2);
+    let reviewed = mapping(inventory.symbols[0].id.clone());
+    assert_eq!(inventory.review(&reviewed), ReviewStatus::Current);
+    let mut builder = Builder::default();
+    rust(&mut builder, source, 0, "1.2", "default");
+    rust(&mut builder, source, 8, "2.0", "preview");
+    let variant = builder.finish();
+    assert_eq!(variant.symbols.len(), 2);
+    assert_eq!(variant.review(&reviewed), ReviewStatus::Ambiguous);
+    assert!(variant.edges.iter().any(|e| matches!(
+        e.endpoint,
+        Endpoint::Unresolved {
+            reason: Unresolved::Ambiguous,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn rust_import_flag_and_local_symbols_do_not_make_call_edges() {
+    let mut builder = Builder::default();
+    rust(&mut builder, "a b c d", 0, ".", "default");
+    let inventory = builder.finish();
+    assert_eq!(inventory.rust_locals.len(), 1);
+    assert_eq!(inventory.symbols.len(), 1);
+    assert_eq!(
+        inventory.review(&mapping(Id("local 1".into()))),
+        ReviewStatus::InvalidTarget
+    );
+    assert!(
+        inventory
+            .edges
+            .iter()
+            .any(|e| e.kind == EdgeKind::ImportBinding
+                && e.endpoint == Endpoint::Symbol(inventory.symbols[0].id.clone()))
+    );
+    for reason in [Unresolved::MissingSymbol, Unresolved::External] {
+        assert!(
+            inventory.edges.iter().any(
+                |e| matches!(e.endpoint, Endpoint::Unresolved { reason: r, .. } if r == reason)
+            )
+        );
+    }
 }
 
 #[test]

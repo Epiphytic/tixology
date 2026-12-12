@@ -5,10 +5,10 @@
 //! from extracted documentation. A missing ID means unindexed.
 
 use crate::{
-    markdown, python,
+    markdown, python, rust_source,
     source_range::{SourceRange, SourceRangeError, SourceText},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -20,6 +20,7 @@ pub struct Id(pub String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Kind {
+    Rust(i32),
     PythonClass,
     PythonFunction,
     PythonMethod,
@@ -41,12 +42,19 @@ pub struct Documentation {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Provenance {
+    Rust {
+        manifest: String,
+        target: Option<String>,
+        features: Vec<String>,
+        no_default_features: bool,
+    },
     Python,
     Markdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum EvidenceKind {
+    Enclosing,
     Signature,
     Decorator,
     Label,
@@ -91,7 +99,9 @@ pub enum EdgeKind {
 pub enum Unresolved {
     Ambiguous,
     Dynamic,
+    External,
     Unindexed,
+    MissingSymbol,
     LiteralLink,
 }
 
@@ -121,10 +131,21 @@ pub struct Edge {
     pub ancillary: Vec<(EvidenceKind, Span)>,
 }
 
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct LocalOccurrence {
+    pub path: String,
+    pub symbol: String,
+    pub range: Span,
+    pub enclosing: Option<Span>,
+    pub roles: i32,
+    pub provenance: Provenance,
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Inventory {
     pub symbols: Vec<Symbol>,
     pub edges: Vec<Edge>,
+    pub rust_locals: Vec<LocalOccurrence>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -147,11 +168,13 @@ pub enum ReviewStatus {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidPath,
+    PathMismatch,
     MissingSource,
     InvalidUtf8,
     InvalidSpan(SourceRangeError),
     CoordinateMismatch,
     InvalidIndex,
+    InvalidScipSymbol,
 }
 
 pub struct SourceFile<'a> {
@@ -206,6 +229,7 @@ impl<'a> SourceFile<'a> {
 
     fn candidate(&self, kind: Kind, range: Span, label: String, key: Key, facet: Facet) -> Symbol {
         let kind_key = match kind {
+            Kind::Rust(kind) => format!("scip:{kind}"),
             Kind::PythonClass => "class".into(),
             Kind::PythonFunction => "function".into(),
             Kind::PythonMethod => "method".into(),
@@ -299,12 +323,14 @@ fn binding(key: Key, value: &str, reason: Unresolved) -> Target {
 pub struct Builder {
     symbols: Vec<Symbol>,
     edges: Vec<(Edge, Option<Key>)>,
+    locals: Vec<LocalOccurrence>,
 }
 
 impl Builder {
     fn append(&mut self, capture: Self) {
         self.symbols.extend(capture.symbols);
         self.edges.extend(capture.edges);
+        self.locals.extend(capture.locals);
     }
 
     fn owner(&self, index: Option<usize>) -> Result<Option<&Symbol>, Error> {
@@ -499,22 +525,156 @@ impl Builder {
         Ok(())
     }
 
-    pub fn finish(self) -> Inventory {
-        let mut symbols = self.symbols;
-        symbols.sort();
+    pub fn add_rust(
+        &mut self,
+        file: &SourceFile<'_>,
+        index: &rust_source::RustIndex,
+    ) -> Result<(), Error> {
+        use rust_source::Role;
+        let doc = index
+            .documents
+            .iter()
+            .find(|doc| doc.path == file.path)
+            .ok_or(Error::PathMismatch)?;
+        let mut capture = Self::default();
+        let profile = &index.profile;
+        let mut features = profile.features.clone();
+        features.sort();
+        features.dedup();
+        let provenance = Provenance::Rust {
+            manifest: profile.manifest.clone(),
+            target: profile.target.clone(),
+            features,
+            no_default_features: profile.no_default_features,
+        };
+        let mut symbols = BTreeMap::new();
+        for symbol in &doc.symbols {
+            // Duplicate metadata cannot select a source of documentation or kind.
+            symbols
+                .entry(&symbol.id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(symbol));
+        }
+        let external: BTreeSet<_> = index
+            .external_symbols
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        for occurrence in &doc.occurrences {
+            let range = checked!(file, &occurrence.span)?;
+            let enclosing = occurrence
+                .enclosing
+                .as_ref()
+                .map(|s| checked!(file, s))
+                .transpose()?;
+            let name = &occurrence.symbol;
+            if let Some(local) = name.strip_prefix("local ") {
+                if local.is_empty() || !local.bytes().all(simple) {
+                    return Err(Error::InvalidScipSymbol);
+                }
+                capture.locals.push(LocalOccurrence {
+                    path: file.path.into(),
+                    symbol: name.clone(),
+                    range,
+                    enclosing,
+                    roles: occurrence.roles,
+                    provenance: provenance.clone(),
+                });
+                continue;
+            }
+            let key = if name.is_empty() || occurrence.role == Role::Unresolved {
+                None
+            } else {
+                Some(scip_key(name)?)
+            };
+            if let Some(key) = key.as_ref()
+                && occurrence.role == Role::Definition
+            {
+                let info = symbols.get(name).copied().flatten();
+                let mut facet = Facet::new(provenance.clone());
+                if let Some(info) = info {
+                    facet.documentation = info
+                        .documentation
+                        .iter()
+                        .map(|text| Documentation {
+                            text: text.clone(),
+                            span: None,
+                        })
+                        .collect();
+                    facet.signature = info.signature.clone();
+                }
+                facet
+                    .ancillary
+                    .extend(enclosing.map(|span| (EvidenceKind::Enclosing, span)));
+                let kind = Kind::Rust(info.map_or(0, |info| info.kind));
+                let label = info.map_or(file.raw(range), |info| info.display_name.as_str());
+                let mut candidate = file.candidate(kind, range, label.into(), key.clone(), facet);
+                candidate.ambiguous = symbols.get(name).is_some_and(Option::is_none);
+                capture.symbols.push(candidate);
+                if occurrence.roles & 2 == 0 {
+                    continue;
+                }
+            }
+            let (kind, target) = match key {
+                Some(key) => {
+                    let kind = if occurrence.roles & 2 != 0 {
+                        EdgeKind::ImportBinding
+                    } else {
+                        EdgeKind::Reference
+                    };
+                    let reason = if external.contains(name.as_str()) {
+                        Unresolved::External
+                    } else {
+                        Unresolved::Unindexed
+                    };
+                    (kind, binding(key, name, reason))
+                }
+                None => (
+                    EdgeKind::Unresolved,
+                    unresolved(Unresolved::MissingSymbol, name),
+                ),
+            };
+            let (mut edge, key) = file.edge(None, range, kind, target, &provenance);
+            edge.ancillary
+                .extend(enclosing.map(|span| (EvidenceKind::Enclosing, span)));
+            capture.edges.push((edge, key));
+        }
+        self.append(capture);
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Inventory {
+        self.symbols.sort();
+        let mut combined: Vec<Symbol> = Vec::new();
+        for mut symbol in self.symbols {
+            if let Some(last) = combined.last_mut()
+                && matches!(symbol.kind, Kind::Rust(_))
+                && last.id == symbol.id
+                && last.range == symbol.range
+                && last
+                    .facets
+                    .iter()
+                    .all(|f| f.provenance != symbol.facets[0].provenance)
+            {
+                last.facets.append(&mut symbol.facets);
+                last.ambiguous |= symbol.ambiguous;
+            } else {
+                combined.push(symbol);
+            }
+        }
         let mut keys: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
-        for (i, candidate) in symbols.iter().enumerate() {
+        for (i, candidate) in combined.iter().enumerate() {
             keys.entry(candidate.key.clone()).or_default().push(i);
         }
         for group in keys.values().filter(|g| g.len() > 1) {
             for &i in group {
-                symbols[i].ambiguous = true;
+                combined[i].ambiguous = true;
             }
         }
         let mut edges = Vec::new();
         for (mut edge, key) in self.edges {
             if let Some(group) = key.as_ref().and_then(|key| keys.get(key)) {
-                let symbol = &symbols[group[0]];
+                let symbol = &combined[group[0]];
                 if symbol.ambiguous {
                     if let Endpoint::Unresolved { reason, .. } = &mut edge.endpoint {
                         *reason = Unresolved::Ambiguous;
@@ -530,7 +690,12 @@ impl Builder {
             edges.push(edge);
         }
         edges.sort();
-        Inventory { symbols, edges }
+        self.locals.sort();
+        Inventory {
+            symbols: combined,
+            edges,
+            rust_locals: self.locals,
+        }
     }
 }
 
@@ -554,6 +719,84 @@ impl Inventory {
             _ => ReviewStatus::Unindexed,
         }
     }
+}
+
+// SCIP strings have four space-separated fields, with doubled spaces within
+// fields. Descriptor names can use backticks with doubled backticks inside.
+fn scip_key(input: &str) -> Result<Key, Error> {
+    fn field(input: &str) -> Option<(&str, &str)> {
+        let mut bytes = input.bytes().enumerate().peekable();
+        while let Some((i, byte)) = bytes.next() {
+            if byte.is_ascii_control() {
+                return None;
+            }
+            if byte == b' ' {
+                if bytes.next_if(|&(_, next)| next == b' ').is_none() {
+                    return (i != 0).then(|| (&input[..i], &input[i + 1..]));
+                }
+            }
+        }
+        None
+    }
+    let invalid = Error::InvalidScipSymbol;
+    let (scheme, rest) = field(input).ok_or(Error::InvalidScipSymbol)?;
+    let (manager, rest) = field(rest).ok_or(Error::InvalidScipSymbol)?;
+    let (package, rest) = field(rest).ok_or(Error::InvalidScipSymbol)?;
+    let (_, descriptors) = field(rest).ok_or(Error::InvalidScipSymbol)?;
+    if scheme.starts_with("local") || !valid_descriptors(descriptors) {
+        return Err(invalid);
+    }
+    Ok(vec![
+        "rust".into(),
+        scheme.into(),
+        manager.into(),
+        package.into(),
+        descriptors.into(),
+    ])
+}
+
+fn simple(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'$')
+}
+
+fn identifier(rest: &str) -> Option<&str> {
+    if let Some(escaped) = rest.strip_prefix('\x60') {
+        let mut ticks = escaped.match_indices('\x60').peekable();
+        while let Some((i, _)) = ticks.next() {
+            if ticks.next_if(|&(next, _)| next == i + 1).is_none() {
+                return (i > 0 && !escaped[..i].bytes().all(simple)).then(|| &escaped[i + 1..]);
+            }
+        }
+        None
+    } else {
+        let n = rest.bytes().take_while(|&b| simple(b)).count();
+        (n != 0).then(|| &rest[n..])
+    }
+}
+
+fn valid_descriptors(mut rest: &str) -> bool {
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let next = if let Some(name) = rest.strip_prefix('[') {
+            identifier(name).and_then(|tail| tail.strip_prefix(']'))
+        } else if let Some(name) = rest.strip_prefix('(') {
+            identifier(name).and_then(|tail| tail.strip_prefix(')'))
+        } else {
+            identifier(rest).and_then(|tail| {
+                if let Some(disambiguator) = tail.strip_prefix('(') {
+                    let n = disambiguator.bytes().take_while(|&b| simple(b)).count();
+                    disambiguator[n..].strip_prefix(").")
+                } else {
+                    tail.strip_prefix(['/', '#', '.', ':', '!'])
+                }
+            })
+        };
+        let Some(next) = next else { return false };
+        rest = next;
+    }
+    true
 }
 
 #[cfg(test)]
