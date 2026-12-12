@@ -17,7 +17,7 @@ use crate::{
     forest::{not_found, tree},
 };
 
-use super::{rdf_backfill::Stall, validate_binding};
+use super::{rdf_backfill::Stall, rdf_index::IndexBudget, validate_binding};
 
 const MAX_DEPTH: usize = 2;
 const MAX_ENTITIES: usize = 256;
@@ -318,6 +318,7 @@ fn stable_key(value: &impl Serialize) -> Result<String, Failure> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BackfillRequest {
+    task: Option<String>,
     destination: String,
     source: String,
     version: i64,
@@ -326,6 +327,7 @@ struct BackfillRequest {
 impl Operation<'_> {
     pub(crate) fn backfill_rdf_neighborhood(&self) -> Result<Value, Failure> {
         let BackfillRequest {
+            task,
             destination,
             source,
             version,
@@ -336,6 +338,18 @@ impl Operation<'_> {
         }
         if !self.permitted(tree(&destination), &destination, READ)? {
             return Err(not_found());
+        }
+        let mut budget = IndexBudget::Normal;
+        if let Some(task) = task {
+            self.owned_context_lease(&task)?;
+            // Match the claim intake filter in active_neighborhood_sources.
+            if destination == "/spec/"
+                || ["/spec/project/", "/spec/repository/", "/spec/rules/"]
+                    .iter()
+                    .any(|prefix| destination.starts_with(prefix))
+            {
+                budget = IndexBudget::ClaimIntake;
+            }
         }
         let binding = [json!(destination), json!(source), json!(version)];
         let head = self
@@ -400,7 +414,7 @@ impl Operation<'_> {
                 }
             }
         } else {
-            stall = self.advance_exact_rdf_backfill(&binding)?;
+            stall = self.advance_exact_rdf_backfill(&binding, budget)?;
         }
         let new = status(self)?;
         let state = if new

@@ -7,7 +7,7 @@ use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1, PartV1};
 
 use super::{
     Import, Policy, conflict, parse_time,
-    rdf_index::{parse_rdf_part, sweep_retired_rdf_index},
+    rdf_index::{IndexBudget, parse_rdf_part, sweep_retired_rdf_index},
     rdf_mirror::has_mirror_schema,
     validate_binding,
 };
@@ -847,7 +847,12 @@ impl Operation<'_> {
         {
             return Ok(());
         }
-        if !self.rdf_index_has_capacity(revision.is_none(), content.len(), statements)? {
+        if !self.rdf_index_has_capacity(
+            IndexBudget::Normal,
+            revision.is_none(),
+            content.len(),
+            statements,
+        )? {
             if stage.mode == Mode::Proposal {
                 return Err(Failure::new(429, "RDF proposal requires index capacity"));
             }
@@ -887,6 +892,7 @@ impl Operation<'_> {
             )
         );
         self.create_rdf_index(
+            IndexBudget::Normal,
             &id,
             Some(&stage.id),
             &stage.destination,

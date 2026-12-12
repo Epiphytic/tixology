@@ -13,6 +13,25 @@ const MAX_INDEX_ASSERTIONS: i64 = 256 * 1024;
 const MAX_INDEX_REVISIONS: i64 = 4096;
 const HEAD_HISTORY_WINDOW: i64 = 4096;
 
+#[derive(Clone, Copy)]
+pub(super) enum IndexBudget {
+    Normal,
+    ClaimIntake,
+}
+
+impl IndexBudget {
+    fn limit(self, normal: i64, reserve: i64) -> i64 {
+        match self {
+            Self::Normal => normal,
+            Self::ClaimIntake => normal + reserve,
+        }
+    }
+
+    fn revisions(self) -> i64 {
+        self.limit(MAX_INDEX_REVISIONS, 64)
+    }
+}
+
 #[derive(Deserialize, PartialEq)]
 struct NamedAssertion {
     subject: String,
@@ -77,6 +96,7 @@ impl Operation<'_> {
 
     pub(super) fn create_rdf_index(
         &self,
+        budget: IndexBudget,
         id: &str,
         stage: Option<&str>,
         destination: &str,
@@ -106,7 +126,7 @@ impl Operation<'_> {
                 json!(destination),
                 json!(source),
                 json!(version),
-                json!(MAX_INDEX_REVISIONS),
+                json!(budget.revisions()),
             ],
         )?;
         if added.is_empty() {
@@ -149,6 +169,7 @@ impl Operation<'_> {
 
     pub(super) fn rdf_index_has_capacity(
         &self,
+        budget: IndexBudget,
         add_revision: bool,
         bytes: usize,
         rows: usize,
@@ -161,10 +182,10 @@ impl Operation<'_> {
              FROM rdf_index_revisions",
                 &[
                     json!(u8::from(add_revision)),
-                    json!(MAX_INDEX_REVISIONS),
-                    json!(MAX_INDEX_BYTES),
+                    json!(budget.revisions()),
+                    json!(budget.limit(MAX_INDEX_BYTES, 64 * 1024 * 1024)),
                     json!(index_charge(bytes, rows)),
-                    json!(MAX_INDEX_ASSERTIONS),
+                    json!(budget.limit(MAX_INDEX_ASSERTIONS, 32 * 1024)),
                     json!(rows),
                 ],
             )?

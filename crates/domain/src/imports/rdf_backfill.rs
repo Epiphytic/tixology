@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology::rdf::packing::{MAX_PART_BYTES, MAX_PART_STATEMENTS};
 
+use super::rdf_index::IndexBudget;
 use crate::{Failure, Operation};
 
 #[derive(Deserialize)]
@@ -36,12 +37,14 @@ impl Operation<'_> {
         )?.pop() else {
             return Ok(());
         };
-        self.advance_rdf_backfill_row(row).map(|_| ())
+        self.advance_rdf_backfill_row(row, IndexBudget::Normal)
+            .map(|_| ())
     }
 
     pub(super) fn advance_exact_rdf_backfill(
         &self,
         binding: &[Value; 3],
+        budget: IndexBudget,
     ) -> Result<Option<Stall>, Failure> {
         let cursor = || {
             self.query(
@@ -64,7 +67,7 @@ impl Operation<'_> {
             return Ok(Some(Stall::SourceFailed));
         }
         let before = (row["next_part"].clone(), row["byte_offset"].clone());
-        if let Some(reason) = self.advance_rdf_backfill_row(row)? {
+        if let Some(reason) = self.advance_rdf_backfill_row(row, budget)? {
             return Ok(Some(reason));
         }
         // Completion deletes the queue entry. A retained entry must move forward.
@@ -73,7 +76,11 @@ impl Operation<'_> {
             .map(|_| Stall::NoProgress))
     }
 
-    fn advance_rdf_backfill_row(&self, row: Value) -> Result<Option<Stall>, Failure> {
+    fn advance_rdf_backfill_row(
+        &self,
+        row: Value,
+        budget: IndexBudget,
+    ) -> Result<Option<Stall>, Failure> {
         let work: Backfill = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         let key = [
             json!(work.destination),
@@ -122,6 +129,7 @@ impl Operation<'_> {
             head["staged"] == 1,
             indexed.is_some(),
             rebuild,
+            budget,
         );
         match result {
             Ok(stall) => Ok(stall),
@@ -192,6 +200,7 @@ impl Operation<'_> {
         staged: bool,
         exists: bool,
         rebuild: bool,
+        budget: IndexBudget,
     ) -> Result<Option<Stall>, Failure> {
         let args = [
             json!(work.destination),
@@ -273,11 +282,12 @@ impl Operation<'_> {
         }
         // A transport-ready revision already reserves both bytes and assertions.
         // Check new storage before inserting even the first revision row.
-        if !rebuild && !self.rdf_index_has_capacity(!exists, turtle.len(), statements)? {
+        if !rebuild && !self.rdf_index_has_capacity(budget, !exists, turtle.len(), statements)? {
             return Ok(Some(Stall::StorageQuota));
         }
         if !exists {
             self.create_rdf_index(
+                budget,
                 revision,
                 None,
                 &work.destination,
