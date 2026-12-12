@@ -202,3 +202,6 @@ tx:repositoryCodeGraphModuleBounds a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/bounds.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
+
+tx:repositoryCodeGraphModules rdfs:comment "Select Cargo inputs by exact basename and include tracked docs/ontology/code-links.json. Exclude the generated tree from source inputs. Cap reads of owned Turtle and reject changes detected during a read. Check reports oversized stamped files as drift. Refresh can replace or remove those files." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/source_io_tests.rs> .

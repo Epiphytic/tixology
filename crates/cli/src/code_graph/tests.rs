@@ -597,3 +597,6 @@ fn refresh_and_check_remove_stale_owned_partitions() {
     assert_bounded(&second, limits);
     assert_eq!(closure(&second).1.len(), second.len());
 }
+
+#[path = "source_io_tests.rs"]
+mod source_io;
