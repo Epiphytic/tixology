@@ -482,7 +482,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    pub(super) fn review_proposal(&self, id: &str, approve: bool) -> Result<Value, Failure> {
+    pub(super) fn review_proposal(&self, id: &str, action: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
         let proposal = self.load_proposal(id)?;
         let scopes = proposal.scopes()?;
@@ -498,6 +498,17 @@ impl Operation<'_> {
         {
             return Err(Failure::new(409, "staged ontology proposal expired"));
         }
+        if action == "advance" {
+            if proposal.outcome != "pending" {
+                return Err(Failure::new(409, "proposal already reviewed"));
+            }
+            if !self.proposal_allowed(&scopes, &proposal.proposer, SUGGEST)? {
+                return Err(proposal_not_found());
+            }
+            self.check_staged_proposal_base(id)?;
+            return Ok(json!({"validated": self.check_proposal_schema(id, true)?}));
+        }
+        let approve = action == "approve";
         if proposal.outcome != "pending" {
             let same_decision = (proposal.outcome == "rejected") != approve;
             if same_decision && proposal.reviewer.as_ref() == Some(&self.req.principal) {

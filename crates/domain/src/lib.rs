@@ -231,6 +231,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0096_schema_activations.sql"),
     include_str!("../../../migrations/0097_schema_rollback.sql"),
     include_str!("../../../migrations/0098_schema_writes.sql"),
+    include_str!("../../../migrations/0099_proposal_schema.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1126,7 +1127,7 @@ fn dispatch_with_context(
         ("POST", ["tasks", "provision", _, "revoke"]) => false,
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["proposals", _, "staged", "approve"]) => false,
-        ("POST", ["proposals", _, "approve" | "reject"]) => false,
+        ("POST", ["proposals", _, "approve" | "reject" | "advance"]) => false,
         (
             "POST",
             ["tasks", "claim-next"]
@@ -1160,7 +1161,7 @@ fn dispatch_with_context(
         ["secrets", action] => operation.manage_secrets(action),
         #[cfg(feature = "workflow-role-preview")]
         ["proposals", id, "staged", "approve"] => operation.approve_staged_follow_up(id),
-        ["proposals", id, action] => operation.review_proposal(id, *action == "approve"),
+        ["proposals", id, action] => operation.review_proposal(id, action),
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
