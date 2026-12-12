@@ -445,6 +445,9 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        if self.task_coverage_blocks_builder(&node.id)? {
+            return Err(conflict("approved task coverage blocks the builder claim"));
+        }
         self.require_fresh_builder_claim_key(&binding, &input.idempotency_key)?;
         let grant_deadline = grant.expires_at;
         self.require_current_working_builder(node, &binding, grant)?;

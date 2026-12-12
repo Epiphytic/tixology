@@ -1,3 +1,35 @@
+DROP TRIGGER IF EXISTS workflow_task_coverage_staged_covering_closed;
+DROP TRIGGER IF EXISTS workflow_task_coverage_settlements_guard;
+DROP TRIGGER IF EXISTS workflow_task_coverage_staged_claim_event_guard;
+DROP TRIGGER IF EXISTS workflow_task_coverage_staged_builder_guard;
+DROP TRIGGER IF EXISTS workflow_task_coverage_staged_decision_guard;
+DROP VIEW IF EXISTS workflow_task_coverage_verified_settlements;
+DROP VIEW IF EXISTS workflow_task_coverage_staged_participants;
+DROP VIEW IF EXISTS workflow_task_coverage_staged_live_builders;
+
+-- Keep early ALTER TABLE operations able to resolve the legacy scope until
+-- its decision dependencies are removed.
+DROP VIEW workflow_task_coverage_scope;
+CREATE VIEW workflow_task_coverage_scope AS
+SELECT node.id AS task_id, node.path, node.task_open, pin.digest, pin.state,
+       work.effective_revision AS revision, work.pending_revision, revision.author,
+       CASE WHEN json_type(revision.content, '$.document.coverage_requirements') = 'array'
+            THEN json_extract(revision.content, '$.document.coverage_requirements')
+       END AS requirements,
+       target.owning_phase_id AS phase_id, target.actor AS acceptance_actor,
+       target.initial_enrollment_issuer, 0 AS staged,
+       pin.state = 'https://tixology.dev/workflows/reviewed-build#artifact-ready' AS coverage_ready
+FROM task_workflow_pins pin
+JOIN workflow_phase_child_integration_ownership ownership
+    ON ownership.task_id = pin.task_id AND ownership.digest = pin.digest
+JOIN workflow_task_integration_targets target
+    ON target.task_id = pin.task_id AND target.digest = pin.digest
+JOIN nodes node ON node.id = pin.task_id
+JOIN task_work_state work ON work.task_id = pin.task_id
+JOIN task_work_revisions revision
+    ON revision.task_id = work.task_id AND revision.revision = work.effective_revision
+WHERE pin.digest = 'cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984';
+
 DROP TRIGGER IF EXISTS workflow_phase_coverage_receipts_apply;
 DROP TRIGGER IF EXISTS workflow_phase_coverage_receipts_guard;
 DROP TRIGGER IF EXISTS workflow_staged_phase_coverage_pin;

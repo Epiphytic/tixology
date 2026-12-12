@@ -13,7 +13,6 @@ const COVERAGE_PAGE_SIZE: usize = 32;
 const PUBLIC_DECISION: &str = "event_id, covered_task_id, covering_task_id, covered_revision,
     covering_revision, requirements, decision, previous_event_id, actor, grant_id,
     idempotency_key, recorded_at";
-const ARTIFACT_READY: &str = "https://tixology.dev/workflows/reviewed-build#artifact-ready";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,12 +86,16 @@ impl Operation<'_> {
     }
 
     fn coverage_scope(&self, id: &str) -> Result<Value, Failure> {
-        self.query(
+        let scope = self.query(
             "SELECT * FROM workflow_task_coverage_scope WHERE task_id = ?1",
             &[json!(id)],
         )?
         .pop()
-        .ok_or_else(|| conflict("task has no current phase child coverage scope"))
+        .ok_or_else(|| conflict("task has no current phase child coverage scope"))?;
+        if scope["staged"] == 1 && self.qualified_staged_profile(text(&scope, "digest")?)?.is_none() {
+            return Err(conflict("staged task coverage requires a qualified profile"));
+        }
+        Ok(scope)
     }
 
     pub(super) fn read_task_coverage(&self, id: &str) -> Result<Value, Failure> {
@@ -253,16 +256,27 @@ impl Operation<'_> {
         for key in ["author", "acceptance_actor", "initial_enrollment_issuer"] {
             independent_of(&self.req.principal, lineage, text(scope, key)?, None)?;
         }
-        for participant in self.query(
-            "SELECT DISTINCT actor, authority_lineage FROM workflow_task_coverage_participants
-             WHERE task_id = ?1 AND work_revision = ?2",
-            &[scope["task_id"].clone(), scope["revision"].clone()],
-        )? {
+        let participants = if scope["staged"] == 1 {
+            self.query(
+                "SELECT DISTINCT actor, authority_lineage FROM workflow_task_coverage_staged_participants
+                 WHERE task_id = ?1",
+                &[scope["task_id"].clone()],
+            )?
+        } else {
+            self.query(
+                "SELECT DISTINCT actor, authority_lineage FROM workflow_task_coverage_participants
+                 WHERE task_id = ?1 AND work_revision = ?2",
+                &[scope["task_id"].clone(), scope["revision"].clone()],
+            )?
+        };
+        for participant in participants {
+            let historical = stored_lineage(&participant, "authority_lineage")?;
+            let historical = historical.as_array().filter(|rows| !rows.is_empty());
             independent_of(
                 &self.req.principal,
                 lineage,
                 text(&participant, "actor")?,
-                Some(stored_lineage(&participant, "authority_lineage")?),
+                historical.map(|rows| json!(rows)),
             )?;
         }
         Ok(())
@@ -325,7 +339,7 @@ impl Operation<'_> {
             || !covering["pending_revision"].is_null()
             || covered["task_open"] != 1
             || covering["task_open"] != 1
-            || covered["state"] != ARTIFACT_READY
+            || covered["coverage_ready"] != 1
         {
             return Err(conflict(
                 "task coverage revisions or workflow state are stale",
@@ -404,7 +418,10 @@ impl Operation<'_> {
                    SELECT 1 FROM workflow_role_lease_claims newer
                    WHERE newer.task_id = lease.task_id AND newer.role = lease.role
                      AND (newer.attempt > lease.attempt OR newer.attempt = lease.attempt AND newer.generation > lease.generation)
-               )",
+               )
+             UNION ALL
+             SELECT 1 FROM workflow_task_coverage_staged_live_builders
+              WHERE task_id = ?1 AND work_revision = ?2 AND active_until > ?3",
             &[json!(covered), json!(revision), json!(self.now_micros)],
         )?.is_empty() {
             return Err(conflict("task coverage cannot supersede an active builder lease"));

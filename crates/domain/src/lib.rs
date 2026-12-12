@@ -219,6 +219,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0087_workflow_phased_coordinator.sql"),
     include_str!("../../../migrations/0088_workflow_staged_phase_coverage.sql"),
     include_str!("../../../migrations/0089_workflow_reviewed_merge_recovery.sql"),
+    include_str!("../../../migrations/0090_workflow_staged_task_coverage.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
