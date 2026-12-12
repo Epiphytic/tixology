@@ -305,7 +305,7 @@ tx:claimSchemaHelp a tx:Capability ;
     rdfs:label "Pin schema guidance to a work revision" ;
     rdfs:comment "Resolve the nearest active pin for each selected specification, rule, decision or project ontology path before filtering by read access. Omit hidden, stale or invalid pins without falling back to an ancestor. Recheck read access covering scope, branch and origin before paging active or archived context.",
         "The optional schema array gives one entry per visible pin and target class with rules. Include the activation receipt, a representative origin path, class, ordered field rules and a Turtle example checked by the evaluator. If construction fails, return a null example with reason no_validated_example.",
-        "Snapshot creation returns 422 above 16 visible pins, 32 class entries or 256 KiB of serialized guidance, or when an entry exceeds the page byte limit." ;
+        "Stop at 16 visible pins, 32 class entries or 256 KiB of guidance, or before an oversized page entry. Claims and edits proceed. A final truncated=true marker requires read access to the first omitted pin’s scope." ;
     rdfs:seeAlso tx:rdfSchemaActivationV1, tx:rdfSchemaEvaluatorV1 ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/help.rs>,
