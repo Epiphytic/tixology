@@ -185,3 +185,36 @@ Managers can POST a signed `branch` to `/schemas/history`. Each call
 scans up to 64 local generations in descending order. The `entries`
 omit unreadable pins. Gaps are possible. Pass a non-null `next` as
 `before` to continue even after an empty page.
+
+## Check an inline candidate
+
+Send a signed POST to `/imports/validate`. Supply only `destination`
+and `content`. Use a specification or history path with a trailing slash.
+The caller needs READ at that path. The 64 KiB request limit includes
+the JSON syntax and escaping.
+
+```json
+{"destination":"/spec/inbox/","content":"<urn:x> a <urn:research:Claim> ."}
+```
+
+The server parses the Turtle candidate and looks up the nearest branch
+pin. An absent or unreadable pin returns
+`{"pin":null,"applied":false,"findings":[]}`. This means no schema was
+applied. The server does not try another ancestor.
+
+For a readable pin, the server verifies the compiled digest. A mismatch
+returns 409. The 200 reply includes `pin`, `applied: true`, `findings`
+and `would_reject`. Only an `enforce` pin with findings sets
+`would_reject` to true. The evaluator uses only explicit types and
+properties in the candidate. A citation in another graph cannot satisfy
+a requirement. The evaluator never fetches the cited passage.
+
+The parser limits above apply. Each subject can have 1024 distinct
+assertions. The graph can use 8192 rule and value checks and produce
+64 findings. The JSON report can use 256 KiB. Exceeding a limit returns
+413. The evaluator orders subjects by RDF term text and numbers blank
+nodes from `_:b0` in parser encounter order. Use these labels only within
+one report.
+
+This operation makes no project changes. It checks schema rules only.
+An import still checks write permission, term visibility and ownership.

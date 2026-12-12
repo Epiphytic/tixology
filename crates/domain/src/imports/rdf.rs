@@ -522,6 +522,32 @@ pub(super) fn rdf_limit() -> Failure {
 }
 
 pub(super) fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
+    parse_with(content, |t| t)
+}
+
+// Turtle can generate fresh blank identifiers on every parse. Assign local
+// names in encounter order before the set loses that order.
+pub(super) fn candidate_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
+    let mut names = HashMap::new();
+    parse_with(content, |triple| {
+        for node in blank_nodes(triple.as_ref()) {
+            let index = names.len();
+            names
+                .entry(node.into_owned())
+                .or_insert_with(|| oxrdf::BlankNode::new_unchecked(format!("b{index}")));
+        }
+        relabel(triple.as_ref(), |node| {
+            names.get(&node.into_owned()).map(|n| n.as_ref())
+        })
+        .expect("each blank node has a local name")
+        .into_owned()
+    })
+}
+
+fn parse_with(
+    content: &str,
+    mut normalize: impl FnMut(Triple) -> Triple,
+) -> Result<HashSet<Triple>, Failure> {
     let mut graph = HashSet::new();
     let mut blank = HashSet::new();
     let mut bytes = 0;
@@ -538,7 +564,7 @@ pub(super) fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
         if bytes > MAX_GRAPH_BYTES || blank.len() > MAX_BLANK_NODES {
             return Err(rdf_limit());
         }
-        graph.insert(triple);
+        graph.insert(normalize(triple));
     }
     Ok(graph)
 }

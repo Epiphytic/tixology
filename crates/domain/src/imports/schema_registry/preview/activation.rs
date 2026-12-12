@@ -1,4 +1,5 @@
 mod change;
+mod dry_run;
 
 use super::{Progress, key, path, stale};
 use crate::{
