@@ -1,0 +1,236 @@
+{
+  "analyzer": "rust-analyzer 1.96.1 (31fca3ad 2026-06-26)",
+  "cases": [
+    [
+      "identifier",
+      "stat_source",
+      [
+        [
+          "crates/cli/src/code_graph/search.rs",
+          406
+        ]
+      ]
+    ],
+    [
+      "identifier",
+      "check_settings",
+      [
+        [
+          "qa/code_reproducibility.py",
+          293
+        ]
+      ]
+    ],
+    [
+      "typo",
+      "check setings",
+      [
+        [
+          "qa/code_reproducibility.py",
+          293
+        ]
+      ]
+    ],
+    [
+      "typo",
+      "stat soruce",
+      [
+        [
+          "crates/cli/src/code_graph/search.rs",
+          406
+        ]
+      ]
+    ],
+    [
+      "concept",
+      "delegated authority",
+      [
+        [
+          "docs/ontology/README.md",
+          17
+        ]
+      ]
+    ],
+    [
+      "heading",
+      "Project ontology",
+      [
+        [
+          "docs/ontology/README.md",
+          1
+        ]
+      ]
+    ],
+    [
+      "heading",
+      "Context exports",
+      [
+        [
+          "docs/ontology/README.md",
+          36
+        ]
+      ]
+    ],
+    [
+      "capability",
+      "repository ontology modules",
+      [
+        [
+          "qa/support/repository_ontology.rs",
+          16
+        ],
+        [
+          "qa/test_ontology_merge_preview.py",
+          91
+        ],
+        [
+          "integrations/agent-turn/README.md",
+          838
+        ]
+      ]
+    ]
+  ],
+  "categories": {
+    "capability": {
+      "eligible": false,
+      "semble": {
+        "exact_line_at_5": 0.0,
+        "expected": 12,
+        "n": 4,
+        "p50_ms": 772.5235,
+        "p95_ms": 774.721,
+        "recall_at_5": 0.0
+      },
+      "tix": {
+        "exact_line_at_5": 0.0,
+        "expected": 12,
+        "n": 4,
+        "p50_ms": 216.98575,
+        "p95_ms": 231.966042,
+        "recall_at_5": 0.0
+      }
+    },
+    "concept": {
+      "eligible": false,
+      "semble": {
+        "exact_line_at_5": 0.0,
+        "expected": 4,
+        "n": 4,
+        "p50_ms": 771.532563,
+        "p95_ms": 816.319208,
+        "recall_at_5": 0.0
+      },
+      "tix": {
+        "exact_line_at_5": 0.0,
+        "expected": 4,
+        "n": 4,
+        "p50_ms": 215.3108545,
+        "p95_ms": 219.103791,
+        "recall_at_5": 0.0
+      }
+    },
+    "heading": {
+      "eligible": true,
+      "semble": {
+        "exact_line_at_5": 0.0,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 755.647687,
+        "p95_ms": 789.002416,
+        "recall_at_5": 0.0
+      },
+      "tix": {
+        "exact_line_at_5": 1.0,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 216.8,
+        "p95_ms": 232.107125,
+        "recall_at_5": 1.0
+      }
+    },
+    "identifier": {
+      "eligible": true,
+      "semble": {
+        "exact_line_at_5": 0.5,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 801.7960625000001,
+        "p95_ms": 847.345291,
+        "recall_at_5": 1.0
+      },
+      "tix": {
+        "exact_line_at_5": 1.0,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 219.138146,
+        "p95_ms": 226.65925,
+        "recall_at_5": 1.0
+      }
+    },
+    "typo": {
+      "eligible": true,
+      "semble": {
+        "exact_line_at_5": 0.0,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 758.9728335,
+        "p95_ms": 803.38075,
+        "recall_at_5": 0.0
+      },
+      "tix": {
+        "exact_line_at_5": 1.0,
+        "expected": 8,
+        "n": 8,
+        "p50_ms": 216.4900625,
+        "p95_ms": 232.358291,
+        "recall_at_5": 1.0
+      }
+    }
+  },
+  "cli_sha256": "a7a87aa6dda4e72cfaeaaac8c4c7aa0ccc8f4553d20e5b63de5f21835bb8cacc",
+  "cold": [
+    {
+      "query": "stat_source",
+      "tool": "tix",
+      "wall_ms": 385.909958
+    },
+    {
+      "query": "stat_source",
+      "tool": "semble",
+      "wall_ms": 34223.300625
+    }
+  ],
+  "commit": "91357966584e0ea6362ffe928a6ac66e1097a689",
+  "completed": true,
+  "coverage": {
+    "cache_persisted": true,
+    "complete": false,
+    "dangling_links": 0,
+    "issues": 295363,
+    "metadata_truncated": true,
+    "reparsed_modules": 0,
+    "skipped_malformed": 0,
+    "typo_budget_exhausted": false,
+    "unverified": [
+      "config inputs",
+      "derived build profiles",
+      "unchanged inputs rely on trusted filesystem metadata",
+      "capability labels reflect generation time"
+    ]
+  },
+  "generation": {
+    "bytes": 14822222,
+    "cpu_ms": 196724.57300000003,
+    "files": 808,
+    "root": "f021ce382da11a3d375164aff305b8d228eb2a618e5869261219bede605c069c",
+    "wall_ms": 140943.902625
+  },
+  "raw_sha256": "57d0bede8aa0e7d5f2b9656c9192e4eed9c5e99b0f704c37152d8f5f54f5e78a",
+  "rounds": 4,
+  "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26)",
+  "scope": "Unfiltered Tix vs Semble code and docs. Eligibility only for tested cases within reported partial coverage. No default activation.",
+  "scoring": "Pooled expected locations across warm runs. Recall counts inclusive range overlap, exact requires start line. Tix ranges are single lines. Timings include process startup.",
+  "semble_launcher_sha256": "c2bab8d7fad697e525416fa884be28916082d81ee2596976dcb648cc064b4edf",
+  "semble_version": "0.5.2",
+  "threshold_ms": 250
+}

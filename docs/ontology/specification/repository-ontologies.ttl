@@ -277,3 +277,10 @@ tx:repositoryCodePerformance a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_performance_budgets.py> ;
     tx:partOf tx:repositoryCodeGraphReproducibility ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_performance_budgets.py> .
+
+tx:repositoryCodeSearchBenchmark a tx:Capability ;
+    rdfs:label "Compare ranked code search and Semble" ;
+    rdfs:comment "Compare fixed cases on one disposable revision. Report top-five recall, line accuracy, cold and warm latency, and eligibility by query type." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_benchmark.py> ;
+    tx:partOf tx:repositoryCodePerformance ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_benchmark.py> .
