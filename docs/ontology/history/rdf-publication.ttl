@@ -1709,10 +1709,24 @@ tx:history tx:includes tx:rdfSchemaWritesV1Change .
 tx:rdfSchemaWritesV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): enforce schema rules on opt-in RDF writes" ;
     rdfs:comment "Share the dry run evaluator with inline imports and ontology edit approval. Block changed staged writes under enforcement until bounded staged validation is available. Migration 98 prevents older hosts from ignoring the new policy." ;
-    tx:number 327 ; tx:state "open" ;
+    tx:number 327 ; tx:state "merged" ;
+    tx:mergeCommit commit:1567c5a95d8cabe1c2d5731ce6708167de7d1f7c ;
+    tx:mergedAt "2026-12-12T18:56:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/327> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/327/files> ;
     tx:verification "SQLite and local workerd first rejected the writes field. Both then passed signed enforcement, atomic rejection, schema 97 to 98 upgrade, receipt replay, rollback and downgrade refusal checks. All 14 workflow schema tests passed. Twelve Rust schema tests passed and two were ignored. All 27 coverage counts matched the revised pins." ;
     tx:follows tx:rdfSchemaDryRunV1Change ;
     tx:affects tx:rdfSchemaWritesV1, tx:rdfSchemaActivationV1, tx:rdfSchemaRollbackV1, tx:rdfImports, tx:stagedRdfProposals, tx:migrations, tx:repositoryOntologies ;
     tx:workItem "q18-schema-enforce" .
+
+tx:history tx:includes tx:rdfSchemaStageChange .
+tx:rdfSchemaStageChange a tx:PullRequest ;
+    rdfs:label "feat(domain): validate staged RDF publication in bounded steps" ;
+    rdfs:comment "Persist staged verdicts to avoid rescanning on retry." ;
+    tx:number 328 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/328> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/328/files> ;
+    tx:verification "SQLite and workerd passed signed limits, replay and schema 98 upgrade and downgrade tests." ;
+    tx:follows tx:rdfSchemaWritesV1Change ;
+    tx:affects tx:rdfSchemaWritesV1, tx:stagedRdfValidation, tx:repositoryOntologies ;
+    tx:workItem "q18-schema-staged" .
