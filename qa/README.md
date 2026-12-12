@@ -959,3 +959,51 @@ gzip size rose from 962,795 bytes at the RDF plan revision `9d029c7f` to
 changes. The measured Worker sources remained unchanged through this run.
 Python 3.14.5 compressed each of `index.js`, `index_bg.wasm` and
 `worker/shim.mjs` separately with `gzip.compress(data, mtime=0)`.
+
+### Final staged publication transaction cost
+
+```sh
+python3 -B qa/test_rdf_commit_cost.py
+python3 -B qa/rdf_commit_cost.py --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml
+```
+
+The default run compares 1,000, 10,000 and 100,000 indexed assertions in 13
+prior sources on each host. Use `--host native --sizes 1000` for a smoke test.
+Only runs with multiple sizes compare growth. The driver builds a disposable
+domain example with the locked domain dependencies, the native JSON database
+adapter and bundled SQLite with statement scan status enabled. The shipping
+build stays unchanged. For repeated checks at the same revision, reuse the
+instrument with `--replay qa/target/commit-cost/debug/examples/rdf_commit_cost`.
+
+Each fixture validates the same new one-part, one-assertion stage, stops for
+SQLite backup, then reopens for the signed commit. The replay uses the recorded
+actor, event, deadline, publication second and Nostr mechanism. It derives the
+microsecond clock from whole seconds. The receipt and persisted event, stage,
+publication, revision and assertion evidence must match the signed result.
+
+JSONL reports logical SQLite work in the replay. These counters exclude host
+startup, HTTP authentication, transaction setup and teardown, and snapshot
+verification. They cannot estimate deployed billing. NVISIT sums scan-loop
+visits, including repeated visits. VM steps count executed instructions.
+SQLite total changes includes trigger writes and excludes separate index
+maintenance charges. A calibration scan checks reuse and growth from 3 to
+1,003 rows before each replay.
+
+Counters must remain equal across input sizes within each host. The ceiling
+of 6,400 visits allows for five schema lookups by `has_mirror_schema` and
+small host catalog differences. The separate 64-visit limit outside the
+catalog prevents those lookups from masking scans of application rows.
+The other ceilings are 21,000 VM steps and 13 changes. This measures a fixed
+commit with unchanged authorization and stage size. Changes to the schema
+or SQLite version can require recalibration.
+
+#### Replay results at 9c8a9b1d
+
+On Apple Silicon with macOS 26.6, each row below held at all three sizes.
+Each replay matched the corresponding signed commit and persisted effect.
+
+| Snapshot | Visits | Schema | Other | Changes | VM steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| native | 6,046 | 5,995 | 51 | 13 | 20,226 |
+| workerd | 6,061 | 6,010 | 51 | 13 | 20,271 |
