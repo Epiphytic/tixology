@@ -263,7 +263,9 @@ tx:history tx:includes tx:repositoryPythonExtractionChange .
 
 tx:repositoryPythonExtractionChange a tx:PullRequest ;
     tx:number 289 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:9e26562ca8b003adbaa88f131ce37a7dfdaa94da ;
+    tx:mergedAt "2026-12-12T08:31:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/289> ;
     rdfs:label "feat(cli): extract Python source records" ;
     rdfs:comment "Pin Tree-sitter for Python extraction and reconcile PR 288." ;
