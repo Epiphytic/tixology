@@ -81,7 +81,7 @@ def nested_limits(host, options, state, signer, package):
         assert [row["task_id"] for row in before["ready"]] == [first[0], second[0], elsewhere[0], outer[0]], before
         assert all(row["claim_role"] == BUILD + "builder" and row["expected_state"] == BUILD + "ready"
                    for row in before["ready"]), before
-        first_route, first_body = claim_request(first, seconds=5)
+        first_route, first_body = claim_request(first, seconds=12)
         first_body["workflow_digest"] = package.digest
         receipt = send("POST", first_route, first_body, actor=3, raw=True)
         second_route, second_body = claim_request(second)
@@ -208,9 +208,9 @@ def main():
     parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
     signer = args.signer or build_signer()
-    hosts = [(native, {"executable": args.native_bin})]
+    hosts = [(native, {"executable": args.native_bin.resolve(strict=True)})]
     if args.worker_config:
-        hosts.append((worker, {"config": args.worker_config}))
+        hosts.append((worker, {"config": args.worker_config.resolve(strict=True)}))
     results = []
     with TemporaryDirectory(prefix="phase-schedule-") as directory:
         root = Path(directory)
