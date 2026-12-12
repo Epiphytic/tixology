@@ -1046,3 +1046,18 @@ Fixture preparation, signing, process startup and offline verification are
 excluded. Cold means one first query after another process restart. Warm
 queries reuse that process. `ms` and `response_bytes` report per-request
 distributions with nearest-rank percentiles.
+
+#### Fixture timings at 6b7db02c
+
+Apple Silicon, macOS 26.6, pinned Geas and the two RDF publication modules
+as checked in before this benchmark updated the ontology. Times are in ms.
+Import, replacement and rebuild sum the measured requests. Parentheses show
+the number of rebuild requests. Cold is one first read after restarting the
+host. Warm percentiles cover ten subsequent requests.
+
+| Host | Input | Assertions | Import | Replace | Rebuild | Cold | Warm p50 / p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| native | geas | 549 → 548 | 281.118 | 763.119 | 140.84 (3) | 46.784 | 21.295 / 22.334 |
+| native | rdf-publication-modules | 2,447 → 2,446 | 965.078 | 2320.256 | 416.659 (10) | 27.001 | 13.253 / 14.92 |
+| workerd | geas | 549 → 548 | 149.949 | 252.66 | 113.683 (3) | 68.079 | 8.478 / 10.056 |
+| workerd | rdf-publication-modules | 2,447 → 2,446 | 425.575 | 847.391 | 280.015 (10) | 65.875 | 9.047 / 12.844 |
