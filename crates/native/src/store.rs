@@ -1472,6 +1472,10 @@ mod scheduler_tests {
         let issuer = "b".repeat(64);
         let initial = "https://tixology.dev/workflows/reviewed-build#phase-dependency-review";
         let turtle = source.replace("1.0.0", "1.0.1+project.canary");
+        let activation = json!({
+            "workflow": WORKFLOW, "digest": TARGET,
+            "expected_generation": 0, "idempotency_key": "select"
+        });
         let schema_23 = || {
             let connection = Connection::open_in_memory().unwrap();
             connection
@@ -1542,8 +1546,22 @@ mod scheduler_tests {
             )
             .unwrap()
             .body;
-            dispatch(&db, "POST", "/workflow/activations",
-                     json!({"workflow":WORKFLOW,"digest":TARGET,"expected_generation":0,"idempotency_key":"select"}), 8)
+            // Seed the v23 receipt directly. Today's activation handler reads
+            // workflow_managed_project, which did not exist until schema 86.
+            connection
+                .execute(
+                    "INSERT INTO workflow_activations
+                     (workflow_id, generation, digest, actor, idempotency_key,
+                      request_digest, event_id, recorded_at)
+                     VALUES (?1, 1, ?2, ?3, 'select', ?4, ?5, 8)",
+                    rusqlite::params![
+                        WORKFLOW,
+                        TARGET,
+                        operator,
+                        hex::encode(Sha256::digest(activation.to_string())),
+                        format!("{:064x}", 8),
+                    ],
+                )
                 .unwrap();
 
             (connection, accepted_pins, admission)
@@ -1551,6 +1569,12 @@ mod scheduler_tests {
         let (mut connection, accepted_pins, admission) = schema_23();
         migrate(&mut connection).unwrap();
         let db = Sqlite(&connection);
+        let replay = dispatch(&db, "POST", "/workflow/activations", activation.clone(), 14)
+            .unwrap()
+            .body;
+        assert_eq!(replay["event_id"], format!("{:064x}", 8));
+        assert_eq!(replay["digest"], TARGET);
+        assert_eq!(replay["generation"], 1);
         let before = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
             .unwrap()
             .body;

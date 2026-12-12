@@ -9,6 +9,7 @@ unit:
 	python3 -m unittest discover -s qa -p test_phased_worker.py
 	python3 qa/git_activity.py
 	python3 -m unittest discover -s qa -p test_workflow_witness.py
+	python3 -m unittest discover -s qa -p test_workflow_working_role_schema.py
 	python3 qa/test_keychain_fixture.py
 	python3 qa/test_review_apply.py
 	python3 qa/test_role_guidance.py

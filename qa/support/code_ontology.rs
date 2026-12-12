@@ -296,7 +296,7 @@ fn normalize(rows: Vec<Triple>) -> Result<Vec<Triple>> {
             );
             logical.insert(restored.to_string(), restored);
         } else if ![chunk, ordinal, content, IMPORTS].contains(&predicate)
-            && !(predicate == TYPE && object(row) == Some(ONTOLOGY))
+            && (predicate != TYPE || object(row) != Some(ONTOLOGY))
         {
             logical.insert(row.to_string(), row.clone());
         }
