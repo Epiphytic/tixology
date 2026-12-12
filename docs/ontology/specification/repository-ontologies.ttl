@@ -105,7 +105,8 @@ tx:repositoryOntologies a tx:Capability ;
         tx:repositoryOntologyModules,
         tx:repositoryOntologySyncClient,
         tx:repositoryOntologyPatchPlanning,
-        tx:repositorySourceRanges ;
+        tx:repositorySourceRanges,
+        tx:repositoryMarkdownExtraction ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl>,
@@ -147,3 +148,12 @@ tx:repositorySourceRanges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/source_range.rs> .
+
+tx:repositoryMarkdownExtraction a tx:Capability ;
+    rdfs:label "Extract Markdown source records" ;
+    rdfs:comment "Read Markdown source text and return top-level headings, prose, links, and fenced code blocks. A section extends from its heading to the next heading at the same or a higher level, or to the end of the text. Heading parents and record memberships use heading indexes. Each span gives UTF-8 byte offsets and source coordinates. Heading labels, prose, link destinations, and fence info keep their spelling in the source. Links also give the parser destination and the definition span when applicable. The extractor does not resolve destinations or read files. It returns a typed error if a source range is invalid or an event's syntax cannot be located." ;
+    rdfs:seeAlso tx:repositoryMarkdownExtractionChange,
+        tx:repositorySourceRanges ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/markdown.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/markdown.rs> .
