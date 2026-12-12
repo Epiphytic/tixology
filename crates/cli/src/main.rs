@@ -318,6 +318,9 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
+    /// Inspect the local source code ontology
+    #[command(subcommand)]
+    Code(tixology_cli::code_graph::CodeCommand),
     /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
@@ -934,6 +937,7 @@ impl Command {
                 unreachable!("integration command uses scoped HTTP")
             }
             Self::Trace(_)
+            | Self::Code(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -1579,6 +1583,15 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Code(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(capabilities) = command_capabilities(&options.command) {
         return match writeln!(io::stdout().lock(), "{capabilities}") {
             Ok(()) => ExitCode::SUCCESS,
