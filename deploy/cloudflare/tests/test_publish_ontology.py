@@ -1,5 +1,7 @@
 import importlib.util
+from contextlib import contextmanager
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import struct
@@ -8,7 +10,7 @@ from types import SimpleNamespace
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import isomorphic
@@ -33,18 +35,19 @@ class Publication(unittest.TestCase):
         destination = "/spec/repository/"
         revision = "a" * 40
         publisher = publication.SignedPublication(["tix"], revision, lambda: None)
+        success = subprocess.CompletedProcess(["tix"], 0, stderr=b"")
         before = CommittedSource(destination, "specification", 3, "b" * 64, ())
         after = CommittedSource(destination, "specification", 4, "c" * 64, ())
         with patch.object(publisher, "prepare", return_value=after), \
              patch("repository_ontology_transport.SignedSource.check", side_effect=[before, after]), \
-             patch.object(publication.subprocess, "run") as run:
+             patch.object(publication.subprocess, "run", return_value=success) as run:
             self.assertEqual(publisher.reconcile(destination, "specification", GRAPH), "published")
             self.assertEqual(run.call_args.args[0][-4:], [
                 "--operation", revision + "-3", "--expected-version", "3",
             ])
         with patch.object(publisher, "prepare", return_value=after), \
              patch("repository_ontology_transport.SignedSource.check", side_effect=[before, before]), \
-             patch.object(publication.subprocess, "run"):
+             patch.object(publication.subprocess, "run", return_value=success):
             with self.assertRaisesRegex(ValueError, "legacy RDF representation"):
                 publisher.reconcile(destination, "specification", GRAPH)
 
@@ -144,6 +147,139 @@ class Publication(unittest.TestCase):
                 publication.require_current_main(Path("."), "a" * 40)
 
 
+
+class ValidationContinuation(unittest.TestCase):
+    revision = "a" * 40
+    checksum = "c" * 64
+    destination = publication.REPOSITORY_SPEC
+    diagnostic = b"tix: request outcome unknown: staged RDF validation advance limit reached\n"
+
+    def source(self, version=3, checksum="b" * 64):
+        return CommittedSource(self.destination, "specification", version, checksum, ())
+
+    def limit(self, stderr=None, status=3):
+        return subprocess.CalledProcessError(
+            status, ["tix"], stderr=self.diagnostic if stderr is None else stderr,
+        )
+
+    @contextmanager
+    def scenario(self, reads, writes, *, verify=None, destination=None):
+        timeline = Mock()
+        timeline.check.side_effect = [
+            SourceNotFound("absent") if record is None else record for record in reads
+        ]
+        timeline.run.side_effect = writes
+        timeline.verify.side_effect = verify
+        publisher = publication.SignedPublication(["tix"], self.revision, timeline.verify)
+        stderr = BytesIO()
+        with (
+            patch.object(publisher, "prepare", return_value=SimpleNamespace(sha256=self.checksum)),
+            patch("repository_ontology_transport.SignedSource.check", timeline.check),
+            patch.object(publication.subprocess, "run", timeline.run),
+            patch.object(publication.sys, "stderr", SimpleNamespace(buffer=stderr)),
+        ):
+            yield (lambda: publisher.reconcile(destination or self.destination, "specification", GRAPH),
+                   timeline, stderr)
+
+    def test_exact_limit_continues_the_identical_write_after_signed_read_and_main_check(self):
+        before, after = self.source(), self.source(4, self.checksum)
+        output = b"success diagnostic\n"
+        success = subprocess.CompletedProcess(["tix"], 0, stderr=output)
+        with self.scenario([before, before, after], [self.limit(), success]) as (reconcile, timeline, stderr):
+            self.assertEqual(reconcile(), "published")
+            self.assertEqual([entry[0] for entry in timeline.mock_calls],
+                             ["check", "verify", "run", "check", "verify", "run", "check"])
+            first, second = timeline.run.call_args_list
+            self.assertEqual(first, second)
+            self.assertEqual(first.args[0][-4:], [
+                "--operation", self.revision + "-3", "--expected-version", "3",
+            ])
+            self.assertIs(first.kwargs["input"], GRAPH)
+            self.assertEqual(first.kwargs["stderr"], subprocess.PIPE)
+            self.assertEqual(stderr.getvalue(), self.diagnostic + output)
+
+    def test_signed_readback_reconciles_a_landed_write_on_either_attempt(self):
+        before, after = self.source(), self.source(4, self.checksum)
+        unrelated = self.limit(b"tix: another ambiguous write\n")
+        for errors, reads in (([self.limit()], [before, after]),
+                              ([self.limit(), unrelated], [before, before, after])):
+            with self.subTest(writes=len(errors)), self.scenario(reads, errors) as (reconcile, timeline, stderr):
+                self.assertEqual(reconcile(), "verified")
+                self.assertEqual(timeline.run.call_count, len(errors))
+                self.assertEqual(stderr.getvalue(), b"".join(error.stderr for error in errors))
+
+    def test_second_limit_preserves_error_and_never_writes_third_time(self):
+        before = self.source()
+        first, second = self.limit(), self.limit()
+        with self.scenario([before, before, before], [first, second]) as (reconcile, timeline, stderr):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                reconcile()
+            self.assertIs(caught.exception, second)
+            self.assertEqual(timeline.run.call_count, 2)
+            self.assertEqual(timeline.check.call_count, 3)
+            self.assertEqual(stderr.getvalue(), self.diagnostic * 2)
+
+    def test_wrong_code_or_inexact_diagnostic_does_not_continue(self):
+        before = self.source()
+        for error in (self.limit(status=1), self.limit(status=2),
+                      self.limit(self.diagnostic.removeprefix(b"tix: ")),
+                      self.limit(b"another: " + self.diagnostic),
+                      self.limit(self.diagnostic + b"extra context"),
+                      self.limit(b"tix: request outcome unknown: other failure\n")):
+            with self.subTest(status=error.returncode, stderr=error.stderr), \
+                 self.scenario([before, before], [error]) as (reconcile, timeline, stderr):
+                with self.assertRaises(subprocess.CalledProcessError) as caught:
+                    reconcile()
+                self.assertIs(caught.exception, error)
+                self.assertEqual(timeline.run.call_count, 1)
+                self.assertEqual(stderr.getvalue(), error.stderr)
+
+    def test_missing_or_changed_signed_source_does_not_continue(self):
+        before = self.source()
+        for initial, intervening in ((before, None), (None, None), (None, before),
+                                     (before, self.source(4)), (before, self.source(3, "d" * 64))):
+            with self.subTest(initial=initial, intervening=intervening), \
+                 self.scenario([initial, intervening], [self.limit()]) as (reconcile, timeline, _):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    reconcile()
+                self.assertEqual(timeline.run.call_count, 1)
+                self.assertEqual(timeline.verify.call_count, 1)
+
+    def test_stale_main_prevents_continuation(self):
+        before = self.source()
+        with self.scenario([before, before], [self.limit()], verify=[None, ValueError("stale main")]) as (
+            reconcile, timeline, _
+        ):
+            with self.assertRaisesRegex(ValueError, "stale main"):
+                reconcile()
+            self.assertEqual(timeline.run.call_count, 1)
+            self.assertEqual(timeline.verify.call_count, 2)
+
+    def test_continuation_success_still_requires_signed_checksum_verification(self):
+        before = self.source()
+        success = subprocess.CompletedProcess(["tix"], 0, stderr=b"")
+        with self.scenario([before, before, before], [self.limit(), success]) as (reconcile, timeline, _):
+            with self.assertRaisesRegex(ValueError, "legacy RDF representation"):
+                reconcile()
+            self.assertEqual(timeline.run.call_count, 2)
+
+    def test_immutable_attempt_uses_revision_but_does_not_continue_absence(self):
+        after = CommittedSource(publication.HISTORY, "specification", 1, self.checksum, ())
+        for readback in [None, after]:
+            with self.subTest(landed=readback is not None), \
+                 self.scenario([None, readback], [self.limit()], destination=publication.HISTORY) as (
+                     reconcile, timeline, _
+                 ):
+                if readback is None:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        reconcile()
+                else:
+                    self.assertEqual(reconcile(), "verified")
+                self.assertEqual(timeline.run.call_count, 1)
+                self.assertEqual(timeline.run.call_args.args[0][-4:], [
+                    "--operation", self.revision, "--expected-version", "0",
+                ])
+
 class HistoryPublication(unittest.TestCase):
     source = "history-aaaaaaaaaaaa"
 
@@ -178,6 +314,7 @@ class HistoryPublication(unittest.TestCase):
 
         def write(command, *, input, **kwargs):
             (upload or self.upload)(command[4], input)
+            return subprocess.CompletedProcess(command, 0, stderr=b"")
 
         fixture.prepare = prepare
         fixture.request = request
