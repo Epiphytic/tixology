@@ -52,3 +52,6 @@ code:relationship a rdf:Property .
 code:targetSymbol a rdf:Property .
 code:contract a rdf:Property .
 code:reviewerEvidence a rdf:Property .
+code:signature a rdf:Property ; rdfs:range xsd:string .
+code:capabilityLabel a rdf:Property ; rdfs:range xsd:string .
+code:signatureTruncated a rdf:Property ; rdfs:range xsd:boolean .
