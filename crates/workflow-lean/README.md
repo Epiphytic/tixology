@@ -145,7 +145,7 @@ The model has no database or remote artifact store.
 
 | Property | Check |
 | --- | --- |
-| One successor | For fixed inputs, two successful selections give the same receipt. An occupied slot cannot commit a second transition. |
+| One successor | An occupied slot returns the original receipt or a denial for any later input. It cannot commit a second transition. |
 | Replay | An exact request for an occupied slot returns the original receipt, even after lease expiry. A different event cannot replace the receipt. |
 | Lease fence | A supplied generation must match the lease at the logical clock time. The upper time limit is exclusive. A supplied generation fails at expiry. |
 

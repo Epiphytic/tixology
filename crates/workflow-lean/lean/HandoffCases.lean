@@ -41,3 +41,11 @@ private def contender : SelectionEvent := {submit with requestId := "other"}
 #guard !(attempt {start with now := 2, lastSequence := UInt64.size.toUInt64 - 1}
                   {submit with sequence := 0} none).isCommit
 #print axioms occupiedSlotCannotCommit
+
+-- An occupied slot returns the recorded edge or a rejection, even if the
+-- caller supplies another input state, another role or different evidence.
+example (p : Package) (s : SelectionState) (e : SelectionEvent) (facts : Facts)
+    (ev : List String) (r : Receipt) :
+    deliver p s e facts ev (some r) =
+      if r.request = e then .replay r else .denied :=
+  singleSuccessor r

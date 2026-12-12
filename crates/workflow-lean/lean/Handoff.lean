@@ -33,12 +33,12 @@ def deliver (p : Package) (s : SelectionState) (e : SelectionEvent)
     | .ok t => .commit ⟨e, t⟩
 
 variable {p : Package} {s : SelectionState} {e : SelectionEvent}
-  {f : Facts} {ev : List String} {old : Option Receipt}
+  {f : Facts} {ev : List String}
 
-theorem singleSuccessor {a b : Receipt}
-    (first : deliver p s e f ev old = .commit a)
-    (second : deliver p s e f ev old = .commit b) : a = b :=
-  Result.commit.inj (first.symm.trans second)
+theorem singleSuccessor (r : Receipt) :
+    deliver p s e f ev (some r) =
+      if r.request = e then .replay r else .denied := by
+  simp [deliver]
 
 theorem occupiedSlotCannotCommit (r : Receipt) :
     (deliver p s e f ev (some r)).isCommit = false := by
