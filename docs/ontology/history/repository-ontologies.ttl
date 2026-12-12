@@ -273,3 +273,15 @@ tx:repositoryPythonExtractionChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/289/files> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/python.rs> ;
     tx:workItem "repository-code-ontology-python-extraction" .
+
+tx:history tx:includes tx:repositoryRustExtractionChange .
+
+tx:repositoryRustExtractionChange a tx:PullRequest ;
+    tx:number 291 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/291> ;
+    rdfs:label "feat(cli): extract Rust source evidence from SCIP" ;
+    rdfs:comment "Verify two profiles with rust-analyzer 1.96.1. Reconcile PR 290." ;
+    tx:affects tx:repositoryOntologies, tx:repositoryRustExtraction ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/291/files> ;
+    tx:workItem "repository-code-ontology-rust-extraction" .
