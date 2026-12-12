@@ -88,3 +88,35 @@ The first export took 4.956 ms on native and 2 ms on workerd. The production Wor
 The fixture tests, signed host qualification, repository ontology test, native formatting and Clippy passed. The existing staged RDF tests passed on SQLite (12 tests) and in the CLI integration suite (six tests). The initial `make check` stopped in the agent-turn suite. A standalone rerun passed all 70 agent-turn tests. In the first standalone `qa/run.py` run, the native staged RDF fixture claimed a tix on the server and then stopped during local lease bookkeeping. A later run of the five CLI conformance tests passed on each host. It verified the direct-import limit of 2,048 statements, CLI staged publication and export of 2,049 distinct triples, and the 256-node blank-node limit on both paths.
 
 Phase 0 run `f8d773a2b35c0665d007961c0b4e83f1` recorded signed CLI activity against the live claim in a private local trace store. The default trace store denied access before the local capture started. The local capture begins after launch and has no initial prompt, assembled instructions, or accepted completion event. It does not establish the Phase P host-delivery gate. See the [signed tix comments](https://tix.dev.epiphytic.org/projects/tixology/tasks/import-6d156a679c2a7bbfa0be0082494258c1ea2eeed40c0ac789e395cdd02a320249/turns?after=0) for the review handoff and capture results.
+
+## Replay repository and Geas graphs
+
+Use the pinned Geas environment and `GEAS_CHECKOUT` from the setup above. Run
+each command at the Tixology root. The tests read the ontology modules from
+the current Git commit. They use a new local project for each host.
+
+```sh
+cargo build --locked --release --manifest-path crates/cli/Cargo.toml --bin tix
+cli=crates/cli/target/release/tix
+"$qa_env/venv/bin/python" -B qa/repository_graph_roundtrip.py native --cli "$cli"
+"$qa_env/venv/bin/python" -B qa/repository_graph_roundtrip.py workerd --cli "$cli"
+```
+
+The test verifies the pinned Geas export and its evidence. It publishes the
+specification, vocabulary, history and Geas graphs and compares each full
+export with its input by RDF graph isomorphism. It replays each binding with
+the default conflict policy, first with the original graph and then with a
+different statement order. Distinct operation IDs force independent imports.
+The signed checksum response must stay equal, including source version 1.
+A separate source tests blank node renaming even when the checked-in graphs
+contain no blank nodes.
+
+For a sharded history snapshot, the test checks each shard and the manifest.
+It reconstructs the full graph before and after replay and verifies that
+the repository publisher recognizes the existing snapshot.
+
+At `0ae0bdbc`, the vocabulary had 94 triples, the specification had 6,792
+and the history had 15,354. None used blank nodes. The test uses the
+publisher's Turtle parser to preserve literal spelling during comparison
+and replay. A negative check requires distinct RDF terms for timestamps
+that use `Z` and `+00:00` for the same instant.
