@@ -1667,10 +1667,24 @@ tx:history tx:includes tx:rdfE1LocalChecksChange .
 tx:rdfE1LocalChecksChange a tx:PullRequest ;
     rdfs:label "fix(cli): restore workflow lint and inventory checks" ;
     rdfs:comment "The CLI passes a single connection to dispatch so the claim function borrows the same origin, project and credentials without exceeding the argument limit. This change also formats workflow code and tests, lists the code search adapter and updates the five CLI coverage counts by four each." ;
-    tx:number 323 ; tx:state "open" ;
+    tx:number 323 ; tx:state "merged" ;
+    tx:mergeCommit commit:1f83f557f4aa461bfe59eabab2da7521b2c4dc5d ;
+    tx:mergedAt "2026-12-12T17:53:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/323> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/323/files> ;
     tx:verification "Domain and CLI formatting and strict Clippy checks passed. All five CLI workflow tests and the workflow inventory test passed. All 27 coverage counts matched the updated pins." ;
     tx:follows tx:rdfE1RoundTripChange ;
     tx:affects tx:verification, tx:scopedWorkflowDispatch, tx:workflowProcedureInventory, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-local-checks" .
+
+tx:history tx:includes tx:rdfE1PartitionCostChange .
+tx:rdfE1PartitionCostChange a tx:PullRequest ;
+    rdfs:label "fix(domain): bound RDF adjacency assignment work" ;
+    rdfs:comment "Join the materialized batch to unassigned assertions by full primary key. This removes the correlated lookup while preserving revision scope and partition visibility." ;
+    tx:number 324 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/324> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/324/files> ;
+    tx:verification "The signed 256-partition write failed with HTTP 500 before the fix. The measured upper bound fell from 406,000 to 166,000 SQLite VM steps. All 19 neighborhood tests passed with the original budget. Split and combined imports on SQLite and local workerd returned four entities with SHA-256 8ba8ad53d46d4d3aa3e38e4072d64da2f59d0e7686b4819317cdbc187d96bb25." ;
+    tx:follows tx:rdfE1LocalChecksChange ;
+    tx:affects tx:rdfNeighborhood, tx:immutableRdfRevisionIndex, tx:repositoryOntologies ;
+    tx:workItem "rdf-e1-partition-cost" .
