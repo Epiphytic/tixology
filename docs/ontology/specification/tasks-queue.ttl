@@ -240,6 +240,7 @@ tx:queue a tx:Capability ;
         "On schema 67, a direct dependency on a staged 0.5.0-preview tix stays blocked after signed integration reconciliation. Signed staged closeout produces the ordinary completion that satisfies the dependency.",
         "GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
     rdfs:seeAlso tx:boundedPhaseScheduling,
+        tx:scopedWorkflowDispatch,
         tx:acknowledgeClaimedTicketRevisions,
         tx:deterministicClaimConformanceChange,
         tx:phaseAcceptanceGates,
@@ -326,3 +327,25 @@ tx:boundedPhaseScheduling a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/tests/workflow_schedule_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/workflow_schedule.py> .
+
+tx:scopedWorkflowDispatch a tx:Capability ;
+    rdfs:label "Claim and watch scoped staged workflow queues" ;
+    rdfs:comment "On a workflow preview host, the CLI selects build, review or integration within one phase and optionally one task. Signed ready returns shared ranked eligibility, scoped expiry alerts and the signer's matching live role leases. A signed claim selects the next eligible task and reserves its lease in one write transaction using the exact role adapter witness for the current pin and work revision. Gated integration requires an exact task and a fresh provider observation. A matching live lease resumes without extension. An exact operation key replay returns its original claim or resumed receipt, including after expiry, subject to current scope and authority.",
+        "When an eligible signed poll cannot acquire a slot, it records demand for at most 60 seconds within its authentication lifetime. A candidate for the last shared slot yields to older, aged demand in another stage after the host revalidates the waiting actor, grant, exact claim step and ability to take the slot. The host checks up to 64 demand records per candidate. An idle listener heartbeat, a read-only watch and an integration missing required provider evidence leave capacity available. Direct named role endpoints enforce capacity and retry limits.",
+        "The WebSocket signals committed changes and the CLI reads signed HTTP replay. A cursor binds project, signer, phase, stage and optional task. Replay examines at most 64 journal positions per page within a 2,048-position window. Each page applies current task read scope, membership and stage. An old or ahead cursor returns an explicit resync snapshot. Handoffs, schedule changes, and coverage decisions, revision changes and covering closeout wake the affected queue. Periodic refresh handles changes such as expiry without a new role receipt.",
+        "A signed task repair binds a fixed reason to the signer's exact lease event, generation, role, pin, revision and operation key. Fresh reports require current task read and role grant and the latest exact lease. Exit and artifact or step failures require a live lease. Expiry reports require natural expiry, and the expiry-limit reason also requires the server-calculated retry limit. There is one receipt per lease and reason. Exact receipt replay retains read and original grant requirements across a replacement lease. A signed task reader can retrieve up to the latest 64 repair receipts." ;
+    rdfs:seeAlso tx:agentWorkflows,
+        tx:boundedPhaseScheduling,
+        tx:scopedWorkflowDispatchChange,
+        tx:watches,
+        tx:workflowHandoffNotifications,
+        tx:workflowReviewedCoveredBySettlementPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/cli/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/docs/watches.md#staged-phase-dispatch>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/migrations/0093_workflow_dispatch.sql> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/crates/cli/tests/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/test_workflow_dispatch_coverage_storage.py>,
+        <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py> .
