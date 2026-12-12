@@ -1061,3 +1061,50 @@ host. Warm percentiles cover ten subsequent requests.
 | native | rdf-publication-modules | 2,447 → 2,446 | 965.078 | 2320.256 | 416.659 (10) | 27.001 | 13.253 / 14.92 |
 | workerd | geas | 549 → 548 | 149.949 | 252.66 | 113.683 (3) | 68.079 | 8.478 / 10.056 |
 | workerd | rdf-publication-modules | 2,447 → 2,446 | 425.575 | 847.391 | 280.015 (10) | 65.875 | 9.047 / 12.844 |
+
+### Staged RDF publication limits
+
+```sh
+python3 -B qa/test_rdf_staging_bounds.py
+python3 -B qa/rdf_staging_bounds.py --native crates/native/target/release/tixology-native \
+  --worker-config crates/worker/build/qualified.toml
+```
+
+The greedy fixture packs 31 parts of 256 short statements, 32 parts of one
+48 KiB statement, and a 224-statement tail of 16 KiB. Together these reach
+64 parts, 2 MiB and 8,192 distinct statements. A signed read verifies every
+published byte. Traversal reaches depth two with 64 entities on the first
+page and one on the second. Depth three and page size 65 must fail.
+
+Each aggregate negative case exceeds one limit by one while retaining
+the other two exact totals. A proposal must fail at begin. An ordinary
+transfer can stage every part, but both advance and commit must fail.
+Both oversized part descriptors must fail at begin. For an existing
+transfer the driver tests 49,153-byte ingress and 257 valid statements.
+The latter descriptor declares the maximum legal 256 statements while
+matching the actual length and SHA-256 to isolate the count check.
+
+The driver compares read-only SQLite snapshots of stage rows, reservations,
+part references, receipts, published heads and neighborhood sessions around
+each rejection. It delays explicit aborts until comparisons finish to avoid
+racing collection of expired rows. It then verifies the committed receipt,
+bytes and neighborhood digest again. JSONL timing distributions cover only
+the successful publication's part uploads, validation advances, commit and
+first signed readback. Use `--host native` or `--host workerd` for one host.
+
+At `98c0c0ea` on Apple Silicon with macOS 26.6, both hosts returned the
+same publication and neighborhood SHA-256 values. The following measurements
+are HTTP times in ms. Pairs give p50 / p95. Each host made one commit.
+
+| Host | 64 uploads | 66 advances | Commit | 64 part reads |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 30.523 / 34.675 | 28.051 / 31.988 | 27.295 | 13.472 / 14.695 |
+| workerd | 15.231 / 20.199 | 8.387 / 11.599 | 9.034 | 4.804 / 6.091 |
+
+Separate `rdf_revision_index.check_revision_cap` runs with both values of
+`legacy_only` on both hosts filled the 128 MiB and 262,144 assertion
+reservation budgets. The legacy-only case also occupied 4,096 revision
+slots. One additional part remained readable from fallback storage in
+each case. Capacity for complete indexed retrieval ends at the reservation
+limit even when publication succeeds. These checks seed accounting rows
+in stopped disposable fixtures and measure quota behavior.
