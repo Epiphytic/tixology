@@ -274,3 +274,34 @@ Approval rechecks the current schema and the proposal revision without
 rescanning the graph. A changed enforcing pin needs a fresh scan. A rejected
 graph or a hidden enforcing pin yields a generic 422 on approval. Both 428
 and 422 leave the proposal pending, and rejection requires no scan.
+
+## Schema help in claim context
+
+Starting with schema 101, a new work revision snapshots the nearest active
+schema for each selected local specification, rule, decision and project
+ontology path. A ticket path alone implies no schema. The server resolves
+the nearest pin before checking visibility. Read access must cover the
+scope, branch and originating path. The scope contains the branch, which
+contains the origin, so checking scope access on each page also protects
+both descendants.
+
+The optional `schema` array in active and archived context pages contains
+one entry per visible pin and target class with rules. Each entry gives
+the activation receipt in `pin`, one representative path in `origin`,
+the `class` IRI, the ordered field `rules` and a Turtle `example`. As in
+the activation receipt, omitted `writes` means false. Examples use at most
+eight required values per rule. The server checks them with the shared
+evaluator. If it cannot construct a passing example, it emits `example:
+null` and `reason` equal to `no_validated_example`. This does not establish
+that a class is unsatisfiable.
+
+Follow the usual context cursor for subsequent pages. A new activation
+does not replace an existing snapshot. Earlier revisions without these
+rows stay unchanged. If read access is revoked, the affected rows disappear
+before pagination. A stale or invalid schema is omitted at snapshot time.
+Schema help stops at 16 visible pins, 32 class entries or 256 KiB of
+serialized entries, and before any entry over the context page byte
+budget. A final `{"truncated":true}` entry marks the omitted suffix and
+requires access to the first omitted pin's scope. Claims and edits can
+still proceed. Older hosts refuse schema 101 so they cannot read
+unrecognized context entries.

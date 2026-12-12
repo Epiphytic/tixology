@@ -233,6 +233,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0098_schema_writes.sql"),
     include_str!("../../../migrations/0099_proposal_schema.sql"),
     include_str!("../../../migrations/0100_schema_warnings.sql"),
+    include_str!("../../../migrations/0101_claim_schema.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

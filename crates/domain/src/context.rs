@@ -254,6 +254,9 @@ impl Operation<'_> {
             &json!(references).to_string(),
             linked.then_some(revision),
         )?;
+        if entries.is_empty() {
+            return Ok(());
+        }
         for row in entries {
             self.query(
                 "INSERT INTO task_revision_context
@@ -270,7 +273,7 @@ impl Operation<'_> {
                 ],
             )?;
         }
-        Ok(())
+        self.pin_schema_help(id, revision, &branches)
     }
 
     // The tix follows its acknowledged revision. Its context origins come
@@ -599,6 +602,9 @@ impl Operation<'_> {
                 response["next_cursor"] = json!(cursor_for(offset + index));
                 break;
             }
+            if kind == "schema" && response.get(kind).is_none() {
+                response[kind] = json!([]);
+            }
             response[kind]
                 .as_array_mut()
                 .ok_or_else(Failure::internal)?
@@ -654,6 +660,9 @@ impl Operation<'_> {
             if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
                 context["next_cursor"] = json!(cursor_for(offset + index));
                 break;
+            }
+            if kind == "schema" && context.get(kind).is_none() {
+                context[kind] = json!([]);
             }
             context[kind]
                 .as_array_mut()

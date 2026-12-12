@@ -1,11 +1,14 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 99, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 100, default 93."""
 
+import json
 import sys
+from http.client import HTTPConnection
+from urllib.parse import urlsplit
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from rdf_revision_index import ROUTE, manifest, validate_signed
+from rdf_revision_index import PROJECT, ROUTE, SECRET, authorize, manifest, validate_signed
 from schema_proposal import reviewer, submit
 from schema_registry import COMPANY, KEY, OPERATOR, PUBLISH, READ, build_signer, native, signed_post, worker
 
@@ -42,6 +45,13 @@ def exercise(open_host, old, new, state, signer, previous_version):
         else:
             signed_post(origin, signer, READ, lookup, 404)
         assert signed_post(origin, signer, "/exports/turtle", export) == graph
+        if previous_version == 100:
+            post = partial(signed_post, origin, signer)
+            for name, path in [("work", "/task/work/"), ("anchor", KEY["scope"] + "anchor/")]:
+                post("/nodes", {"id": name, "path": path, "title": name, "document": {}}, 201)
+            post("/edges", {"from_id": "work", "to_id": "anchor", "kind": "references"}, 201)
+            claim = post("/tasks/claim-next", {"lease_seconds": 300})
+            assert claim["task"]["id"] == "work" and not claim["context"].get("schema")
         if previous_version == 98:
             user = reviewer(partial(signed_post, origin, signer), signer, 2)
             pending = submit(user, "pending", graph)
@@ -75,7 +85,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
                 **back, "expected_generation": 3, "source_generation": 2, "id": "restore",
             })
             assert pin == {**active, "generation": 4}
-            if previous_version == 99:
+            if previous_version >= 99:
                 warn = {**gate, "mode": "warn", "id": "inbox", "expected_generation": 4}
                 pin = signed_post(origin, signer, "/schemas/activate", warn)
                 assert pin == {**active, "mode": "warn", "generation": 5}
@@ -95,15 +105,28 @@ def exercise(open_host, old, new, state, signer, previous_version):
             assert not post(pending + "/advance", {})["validated"]
             assert post(pending + "/advance", {})["validated"]
             assert post(pending + "/approve", {})["outcome"] == "approved"
-        if previous_version == 99:
+        if previous_version >= 99:
             assert signed_post(origin, signer, "/schemas/activate", warn) == pin
+        if previous_version == 100:
+            route = PROJECT + "/tasks/work/context"
+            headers = {"Authorization": authorize(signer, origin, "GET", route, b"", SECRET)}
+            conn = HTTPConnection(urlsplit(origin).netloc, timeout=10)
+            try:
+                conn.request("GET", route, headers=headers)
+                response = conn.getresponse()
+                assert response.status == 200
+                context = json.loads(response.read())
+                assert context["specifications"] == claim["context"]["specifications"]
+                assert context["specifications"] and not context.get("schema")
+            finally:
+                conn.close()
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"], ["99"])
+    assert version in ([], ["94"], ["95"], ["96"], ["97"], ["98"], ["99"], ["100"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:
