@@ -53,3 +53,30 @@ local name. Labels and allowed values use RDF term syntax. Sets omit
 duplicates. Shape identifiers, blank node labels, prefix names, triple order
 and enumeration order do not affect the digest. The digest identifies this
 normalized model. It does not test general logical equivalence.
+
+## Project registry
+
+Send signed JSON POST requests under `/projects/{project}`. The 64 KiB host
+limit includes all JSON syntax and escaping. A larger request returns 413,
+even if the Turtle text fits the 256 KiB compiler limit.
+
+- `/schemas/authority` takes `scope`, `principal` and boolean `enabled`.
+  A tree root can grant or remove schema management for that scope and
+  its descendants. The issuer root must remain live. Removing one grant
+  leaves any independent grants in effect.
+- `/schemas/publish` takes `scope`, `name`, `version` and `turtle`.
+  Require READ and either a tree root or schema management at the scope.
+  WRITE alone cannot publish. The reply contains the first three fields
+  and `digest`. An equal digest under the same key returns the same receipt.
+  A different digest under that key returns 409.
+- `/schemas/read` takes `scope`, `name`, `version` and `branch`. Specify the
+  exact publication scope, either the branch itself or an ancestor.
+  Require READ at both paths. The reply adds the original `turtle` to the
+  receipt. An authorized lookup of a missing version returns 404.
+
+Use a specification or history path with a trailing slash for each scope
+and branch. Names and versions take 1 to 64 case-sensitive ASCII letters,
+digits, dots, underscores or hyphens. The registry does not activate rules.
+
+Migration 94 preserves existing imports. Hosts supporting only migration
+93 refuse the upgraded database. Use an updated host after migration.

@@ -251,6 +251,37 @@ struct Delegation {
 }
 
 impl Operation<'_> {
+    pub(crate) fn management_root(
+        &self,
+        principal: &str,
+        tree: &str,
+    ) -> Result<Option<String>, Failure> {
+        let branch = format!("/{tree}/");
+        self.query(
+            "SELECT g.id FROM grants g WHERE g.recipient=?1 AND g.tree=?2 AND g.branch=?3
+             AND g.parent_id IS NULL AND coalesce(g.deployment_depth,g.depth)=1 AND g.delegable=1
+             AND (g.actions & 1)=1
+             AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>?4)
+             AND NOT EXISTS (SELECT 1 FROM projected_grant_parents p WHERE p.grant_id=g.id)
+             AND NOT EXISTS (SELECT 1 FROM revoked_keys r WHERE r.principal=g.recipient)
+             ORDER BY g.id LIMIT 1",
+            &[
+                json!(principal),
+                json!(tree),
+                json!(branch),
+                json!(self.req.now),
+            ],
+        )?
+        .pop()
+        .map(|row| {
+            row["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
+        .transpose()
+    }
+
     pub(super) fn key_revoked(&self, key: &str) -> Result<bool, Failure> {
         Ok(!self
             .query(
