@@ -997,3 +997,13 @@ catalog prevents those lookups from masking scans of application rows.
 The other ceilings are 21,000 VM steps and 13 changes. This measures a fixed
 commit with unchanged authorization and stage size. Changes to the schema
 or SQLite version can require recalibration.
+
+#### Replay results at 9c8a9b1d
+
+On Apple Silicon with macOS 26.6, each row below held at all three sizes.
+Each replay matched the corresponding signed commit and persisted effect.
+
+| Snapshot | Visits | Schema | Other | Changes | VM steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| native | 6,046 | 5,995 | 51 | 13 | 20,226 |
+| workerd | 6,061 | 6,010 | 51 | 13 | 20,271 |
