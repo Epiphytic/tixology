@@ -202,15 +202,16 @@ def exercise(host, options, signer, cli, state, method, authority_loss=False):
         assert send("GET", context, actor=8)["investigation"]["status"] == "open"
         endpoint = integration["merge_route"]
         send("POST", endpoint, {**merge, "idempotency_key": investigation["idempotency_key"]}, actor=8, status=409)
-        send("POST", endpoint, {**merge, "proof": {**proof, "target_ref": "refs/heads/other"}}, actor=8, status=409)
-        send("POST", endpoint, {**merge, "proof": {**proof, "replay": {
-            **proof["replay"], "reviewed_base": "a" * 40,
-        }}}, actor=8, status=400 if method == "squash" else 409)
-        bare = {key: val for key, val in proof.items() if key != "replay"}
-        send("POST", endpoint, {**merge, "proof": bare}, actor=8, status=400)
         if method == "rebase":
             recover_expired_integrator(send, workflow, integration, merge)
         writer = 9 if method == "rebase" else 8
+        send("POST", endpoint, {**merge, "proof": {**proof, "target_ref": "refs/heads/other"}},
+             actor=writer, status=409)
+        send("POST", endpoint, {**merge, "proof": {**proof, "replay": {
+            **proof["replay"], "reviewed_base": "a" * 40,
+        }}}, actor=writer, status=400 if method == "squash" else 409)
+        bare = {key: val for key, val in proof.items() if key != "replay"}
+        send("POST", endpoint, {**merge, "proof": bare}, actor=writer, status=400)
         without_reply(origin, signer, endpoint, merge, actor=writer, confirm_delivery=True)
         assert send("GET", QUEUE)["investigations"] == []
         assert not any(row["id"] == task for row in send("GET", PROJECT + "/tasks/ready"))
