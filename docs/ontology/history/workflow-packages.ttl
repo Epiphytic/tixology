@@ -4647,3 +4647,40 @@ tx:qualifyReviewedReplaysUnderTheirOwnWorkflowPin a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/crates/workflow/packages/predetermined-tree-merge-recovery-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/docs/workflow/w2d-merge-proofs.md> ;
     tx:recordedIn tx:workflowReviewedMergeRecoveryChange .
+
+tx:history tx:includes tx:workflowPhasedTaskCoverageChange .
+
+tx:workflowPhasedTaskCoverageChange a tx:PullRequest ;
+    tx:number 281 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/281> ;
+    rdfs:label "feat(workflow): settle phased task coverage against verified closeout" ;
+    rdfs:comment "Extend the existing signed covered-by routes and decision ledger to the qualified phased coordinator pin under schema 90. Bind each staged decision to its exact workflow digest, frozen owning phase, requirements and work revisions. Preserve legacy receipts. Reconcile the recorded status of PR 279 against the merge on main." ;
+    tx:affects tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowReviewedCoveredBySettlementPreview,
+        tx:workflowRuntimePinning ;
+    tx:evidence commit:c36c14dbee99462f37adf7ce3388fd4fab3fb066,
+        commit:c9c99ef2233d95825652d8e7a4f80d16f60b97a9,
+        commit:06bc64a83bcc1aadecfcec4fda71e1343500d42d,
+        <https://github.com/Epiphytic/tixology/pull/281/files>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/docs/workflow/staged-covered-by.md> ;
+    tx:follows tx:workflowLeanHandoffPilotChange,
+        tx:workflowReviewedMergeRecoveryChange,
+        tx:workflowStagedPhaseCoverageChange,
+        tx:w2dReviewedCoveredBySettlementChange ;
+    tx:verification "The signed staged covered-by fixture used disposable SQLite and local workerd on schema 90. It checked missing covering read scope, wrong digest, phase or work revision, partial manifest, rejection and reopening, a dependency-cycle refusal, stale and restored revision readback, denial of a covered builder claim, and one winner in a concurrent approval and claim. A bad closeout left the covered task open. After a committed closeout response was discarded, restart recovered the exact receipt, one settlement and eligibility of a direct dependent. A second approval stayed stale and its task stayed open because its approver later integrated the covering task.",
+        "The final signed staged fixture took 53.10 seconds on native SQLite with other builds running and 9.31 seconds on local workerd. The preceding signed legacy regression with a 64-item requirements manifest passed in 26.05 seconds on native SQLite and 10.74 seconds on local workerd. The 14-case SQLite storage suite verified the schema 25 rewind and replay. Claude Opus reviewed the plan and implementation. The fixture used no live workflow activation or live tix changes." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/workflow_staged_covered_by.py>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/workflow_covered_by_preview.py> ;
+    tx:workItem "workflow-handoffs-2d" .
+
+tx:bindPhasedCoverageToFrozenOwnerAndTerminalProof a tx:Decision ;
+    rdfs:label "Bind phased task coverage to the frozen owner and terminal child proof" ;
+    rdfs:comment "Reuse the immutable coverage decision and settlement ledgers. Require the phased task's existing coordinator owner and staged phase coverage owner to agree. Record the signed pin and owner in the decision, and check current requirements and both work revisions. Reuse the staged terminal child chain at closeout and check historical independence again, including actors who joined after approval. Leave a stale or conflicted covered task open while the verified covering task closes." ;
+    tx:affects tx:workflowReviewedCoveredBySettlementPreview,
+        tx:workflowRuntimePinning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/migrations/0090_workflow_staged_task_coverage.sql>,
+        <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/workflow_staged_covered_by.py> ;
+    tx:recordedIn tx:workflowPhasedTaskCoverageChange .
