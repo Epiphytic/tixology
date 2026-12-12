@@ -73,13 +73,21 @@ impl Selection {
     }
 }
 
-struct Connection<'a> {
+pub(super) struct Connection<'a> {
     origin: &'a str,
     project: &'a str,
     credentials: &'a Credentials,
 }
 
-impl Connection<'_> {
+impl<'a> Connection<'a> {
+    pub(super) fn new(origin: &'a str, project: &'a str, credentials: &'a Credentials) -> Self {
+        Self {
+            origin,
+            project,
+            credentials,
+        }
+    }
+
     fn request(
         &self,
         request: &Request,
@@ -224,9 +232,7 @@ pub(super) fn claim(
     lease_seconds: u64,
     operation_key: Option<&str>,
     provider_observation: Option<&Path>,
-    origin: &str,
-    project: &str,
-    credentials: &Credentials,
+    connection: Connection<'_>,
 ) -> Output<()> {
     if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
         return Err(input_error(
@@ -249,11 +255,6 @@ pub(super) fn claim(
             "workflow dispatch requires a lease of 1 to 300 seconds",
         ));
     }
-    let connection = Connection {
-        origin,
-        project,
-        credentials,
-    };
     let mut body = json!({
         "phase": scope.phase, "stage": scope.stage.name(), "task": scope.task,
         "lease_seconds": lease_seconds, "operation_key": operation_key,

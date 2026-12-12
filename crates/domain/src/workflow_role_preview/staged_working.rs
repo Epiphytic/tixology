@@ -548,7 +548,11 @@ impl Operation<'_> {
             &[],
             Facts::new(true, true, false),
         )?;
-        self.require_schedule_role_capacity(&binding.task, BUILDER, crate::workflow_schedule::ScheduleStage::Build)?;
+        self.require_schedule_role_capacity(
+            &binding.task,
+            BUILDER,
+            crate::workflow_schedule::ScheduleStage::Build,
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)

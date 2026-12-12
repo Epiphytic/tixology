@@ -577,7 +577,11 @@ impl Operation<'_> {
                   json!(json!(observation.observation).to_string()), json!(self.now_micros)],
             )?;
         }
-        self.require_schedule_role_capacity(&node.id, ROLE, crate::workflow_schedule::ScheduleStage::Integration)?;
+        self.require_schedule_role_capacity(
+            &node.id,
+            ROLE,
+            crate::workflow_schedule::ScheduleStage::Integration,
+        )?;
         self.query(
             "INSERT INTO workflow_working_role_leases
              (task_id, role, generation, digest, work_revision, holder, grant_id, event_id, recorded_at, expires_at)

@@ -2096,9 +2096,7 @@ fn run(
                 *lease_seconds,
                 operation_key.as_deref(),
                 provider_observation.as_deref(),
-                &origin,
-                &project,
-                &credentials,
+                workflow_dispatch::Connection::new(&origin, &project, &credentials),
             );
         }
         _ => {}
