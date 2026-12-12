@@ -258,6 +258,32 @@ Path('film.tmp').write_text('generated')
         self.assertEqual(child.returncode, 23, child.stderr)
         self.assert_clean()
 
+    def test_read_only_checkout_directory_is_removed_without_following_links(self):
+        protected = self.root / "external"
+        protected.mkdir()
+        marker = protected / "marker"
+        marker.write_text("keep")
+        marker.chmod(0o400)
+        child = self.run_child(
+            r"""
+from pathlib import Path
+import os, sys
+target = Path(sys.argv[1])
+inner = Path('cache/nested')
+inner.mkdir(parents=True)
+(inner / 'package').write_text('generated')
+(inner / 'external-directory').symlink_to(target)
+os.link(target / 'marker', inner / 'external-file')
+inner.chmod(0o555)
+inner.parent.chmod(0o555)
+""",
+            protected,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o400)
+        self.assert_clean()
+
     def test_invalid_ref_never_runs_command(self):
         marker = self.root / "unexpected"
         child = self.run_child(

@@ -77,14 +77,44 @@ class Commands:
         return (output or "").strip(), child.returncode
 
 
-def checkout_identity(root):
-    info = os.lstat(root)
+def checkout_identity(root, *, fd=None):
+    info = os.lstat(root) if fd is None else os.fstat(fd)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
         raise OSError(errno.EPERM, "checkout root identity changed", root)
     return info.st_dev, info.st_ino
 
 
+def repair_read_only_parent(root, identity, operation, path, error):
+    path = Path(path)
+    if error.errno != errno.EACCES or operation not in (os.unlink, os.rmdir) or path == root:
+        raise error
+
+    # Change only the containing directory. A file can be a link to data
+    # outside the checkout. Open each directory with symlink following off.
+    relative = path.relative_to(root)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        if checkout_identity(root, fd=fd) != identity:
+            raise OSError(errno.EPERM, "checkout root identity changed", root)
+        for part in relative.parts[:-1]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        parent = os.fstat(fd)
+        needed = stat.S_IWUSR | stat.S_IXUSR
+        if parent.st_uid != os.geteuid() or parent.st_mode & needed == needed:
+            raise error
+        os.fchmod(fd, stat.S_IMODE(parent.st_mode) | needed)
+        operation(relative.name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
 def remove_checkout(root, identity, sleep):
+    def onerror(operation, path, exc_info):
+        repair_read_only_parent(root, identity, operation, path, exc_info[1])
+
     for attempt in range(REMOVE_ATTEMPTS):
         try:
             current = checkout_identity(root)
@@ -93,7 +123,7 @@ def remove_checkout(root, identity, sleep):
         if current != identity:
             raise OSError(errno.EPERM, "checkout root identity changed", root)
         try:
-            remove_tree(root)
+            remove_tree(root, onerror=onerror)
         except OSError as error:
             if error.errno != errno.ENOTEMPTY or attempt + 1 == REMOVE_ATTEMPTS:
                 raise
