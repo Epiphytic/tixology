@@ -17,7 +17,7 @@ struct Candidate {
 }
 
 impl Operation<'_> {
-    fn pinned_schema(&self, pin: &Value) -> Result<Schema, Failure> {
+    pub(in crate::imports) fn pinned_schema(&self, pin: &Value) -> Result<Schema, Failure> {
         let row = self.query(
             "SELECT turtle,digest FROM schema_versions WHERE scope=?1 AND name=?2 AND version=?3",
             &[pin["scope"].clone(),pin["name"].clone(),pin["version"].clone()]

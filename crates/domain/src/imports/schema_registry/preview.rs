@@ -200,6 +200,31 @@ impl Operation<'_> {
         head: &Value,
         state: &mut Progress,
     ) -> Result<(), Failure> {
+        let complete = self.schema_page(&head["id"], &state.after.clone(), |subject, terms| {
+            state.findings += schema.check_subject(subject, terms)?.len() as u64;
+            state.after = subject.into();
+            state.subjects += 1;
+            state.seen += terms.len() as u64;
+            Ok(true)
+        })?;
+        if !complete {
+            return Ok(());
+        }
+        if state.seen != head["assertions"] {
+            return Err(stale());
+        }
+        state.index += 1;
+        state.after.clear();
+        state.seen = 0;
+        Ok(())
+    }
+
+    pub(in crate::imports) fn schema_page(
+        &self,
+        revision: &Value,
+        after: &str,
+        mut visit: impl FnMut(&str, &[(String, String)]) -> Result<bool, Failure>,
+    ) -> Result<bool, Failure> {
         // Plan whole subjects before fetching terms. The last group in the lookahead
         // may be partial. Never evaluate it if it reaches the extra row.
         let groups = self.query(
@@ -207,7 +232,7 @@ impl Operation<'_> {
               (SELECT subject,length(CAST(predicate AS BLOB))+length(CAST(object AS BLOB)) AS size
                FROM rdf_assertions WHERE revision=?1 AND subject>?2 ORDER BY subject,predicate,object LIMIT 1025)
              GROUP BY subject ORDER BY subject LIMIT 65",
-            &[head["id"].clone(), json!(state.after)])?;
+            &[revision.clone(), json!(after)])?;
         let mut rows = 0;
         let mut bytes = 0;
         for (index, group) in groups.iter().enumerate() {
@@ -220,12 +245,12 @@ impl Operation<'_> {
                 if index == 0 {
                     return Err(limit());
                 }
-                return Ok(());
+                return Ok(false);
             }
             let terms = self
                 .query(
                     "SELECT predicate,object FROM rdf_assertions WHERE revision=?1 AND subject=?2",
-                    &[head["id"].clone(), json!(subject)],
+                    &[revision.clone(), json!(subject)],
                 )?
                 .into_iter()
                 .map(|r| {
@@ -237,17 +262,10 @@ impl Operation<'_> {
                     Ok((text("predicate")?, text("object")?))
                 })
                 .collect::<Result<Vec<_>, Failure>>()?;
-            state.findings += schema.check_subject(subject, &terms)?.len() as u64;
-            state.after = subject.into();
-            state.subjects += 1;
-            state.seen += n;
+            if !visit(subject, &terms)? {
+                return Ok(false);
+            }
         }
-        if state.seen != head["assertions"] {
-            return Err(stale());
-        }
-        state.index += 1;
-        state.after.clear();
-        state.seen = 0;
-        Ok(())
+        Ok(true)
     }
 }

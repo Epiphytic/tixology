@@ -51,7 +51,7 @@ impl Operation<'_> {
         Ok(json!({"pin":null}))
     }
 
-    fn visible(&self, pin: &Value) -> Result<bool, Failure> {
+    pub(in crate::imports) fn visible(&self, pin: &Value) -> Result<bool, Failure> {
         for key in ["scope", "branch"] {
             let p = pin[key].as_str().ok_or_else(Failure::internal)?;
             if !self.permitted_for(&self.req.principal, tree(p), p, READ)? {
@@ -61,7 +61,11 @@ impl Operation<'_> {
         Ok(true)
     }
 
-    fn nearest(&self, branch: &str, above: bool) -> Result<Option<Value>, Failure> {
+    pub(in crate::imports) fn nearest(
+        &self,
+        branch: &str,
+        above: bool,
+    ) -> Result<Option<Value>, Failure> {
         let ancestors: Vec<_> = branch
             .match_indices('/')
             .map(|(i, _)| &branch[..=i])

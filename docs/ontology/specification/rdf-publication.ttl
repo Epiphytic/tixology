@@ -546,7 +546,10 @@ tx:rdfSchemaDryRunV1 a tx:Capability ;
 tx:rdfSchemaWritesV1 a tx:Capability ;
     rdfs:label "Enforce scoped schema rules on RDF writes" ;
     rdfs:comment "Resolve the nearest pin inside the write transaction. A nearer record-only pin overrides ancestor enforcement. Under write enforcement, check each changed inline import and each ontology edit at approval separately. Skip imports the policy leaves unchanged. Findings return 422, leave every edit unapplied and keep the proposal pending. An unreadable pin still applies and hides rejection details.",
-        "Temporarily reject changed staged commits and staged proposal approvals with 422 under write enforcement, even if validation finished before activation." ;
+        "Under enforcement, staged approval returns 422. Scan up to 64 whole subjects, 1024 assertions and 256 KiB per advance with 65536 checks per upload. Verify duplicates by part. Commit returns 422 for rejection or an unreadable pin and 409 without a verdict for the revision and pin generation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/schema.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_stage_enforce.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_stage_upgrade.py> ;
     rdfs:seeAlso tx:rdfSchemaDryRunV1, tx:rdfSchemaRollbackV1, tx:stagedRdfValidation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation/dry_run.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,

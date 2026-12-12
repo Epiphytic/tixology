@@ -158,6 +158,7 @@ impl Operation<'_> {
             } else {
                 Some(serialize(incoming.iter()))
             },
+            None,
         )
     }
 
@@ -167,6 +168,7 @@ impl Operation<'_> {
         same: bool,
         stored: Option<Option<i64>>,
         document: Option<String>,
+        checked: Option<super::stage::CheckedPublication>,
     ) -> Result<Value, Failure> {
         if stored.is_some() && !same && tree(&input.destination) == "history" {
             return Err(conflict(&input.source, "history graphs are immutable"));
@@ -180,10 +182,12 @@ impl Operation<'_> {
         )
         .map_err(|reason| conflict(&input.source, reason))?;
         if outcome != Outcome::Skipped {
-            self.enforce_rdf_write(
-                &input.destination,
-                document.as_ref().map(|_| input.content.as_str()),
-            )?;
+            if checked.is_none() {
+                self.enforce_rdf_write(
+                    &input.destination,
+                    document.as_ref().map(|_| input.content.as_str()),
+                )?;
+            }
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
             let first_version = if outcome == Outcome::Created {

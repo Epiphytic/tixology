@@ -130,6 +130,21 @@ impl Schema {
         Ok(report.findings)
     }
 
+    pub(crate) fn accepts_staged_subject(
+        &self,
+        subject: &str,
+        terms: &[(String, String)],
+        checks: &mut usize,
+    ) -> Result<bool, Failure> {
+        let mut report = Report::default();
+        self.evaluate_subject(subject, terms, &mut report)?;
+        *checks = checks.saturating_add(report.checks);
+        if *checks > 65_536 {
+            return Err(limit());
+        }
+        Ok(report.findings.is_empty())
+    }
+
     fn evaluate_subject(
         &self,
         subject: &str,
