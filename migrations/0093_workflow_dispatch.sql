@@ -22,7 +22,9 @@ CREATE TABLE workflow_dispatch_claims (
     task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id),
     role TEXT NOT NULL,
     stage TEXT NOT NULL CHECK (stage IN ('build', 'review', 'integration')),
-    adapter_body TEXT NOT NULL CHECK (json_valid(adapter_body)),
+    adapter_body TEXT CHECK (adapter_body IS NULL OR json_valid(adapter_body)),
+    resumed_receipt TEXT CHECK (resumed_receipt IS NULL OR json_valid(resumed_receipt)),
+    CHECK ((adapter_body IS NULL) <> (resumed_receipt IS NULL)),
     PRIMARY KEY (actor, operation_key)
 ) WITHOUT ROWID;
 

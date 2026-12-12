@@ -173,10 +173,14 @@ def expired_repair(host, root, signer):
         policy(api, retries=1)
         enroll(api, "expiry")
         claim = api("POST", CLAIM, {
-            **call_body("expiring-lease", task="expiry"), "lease_seconds": 1,
+            **call_body("expiring-lease", task="expiry"), "lease_seconds": 4,
         }, actor=3)
         lease = claim["lease"]
+        resume_request = call_body("resume-expiring-lease", task="expiry")
+        resumed = api("POST", CLAIM, resume_request, actor=3)
+        assert resumed["resumed"] and resumed["lease"]["event_id"] == lease["event_id"]
         wait_until(lease["expires_at"])
+        assert api("POST", CLAIM, resume_request, actor=3) == resumed
         repair = PROJECT + "/tasks/expiry/workflow/dispatch-repair"
         evidence = {
             "reason": "expiry_limit", "workflow_digest": claim["workflow_digest"],
@@ -190,6 +194,11 @@ def expired_repair(host, root, signer):
         row = api("POST", repair, evidence, actor=3)
         assert row["reason"] == "expiry_limit" and row["lease_event_id"] == lease["event_id"]
         assert api("GET", repair, actor=3)["repairs"] == [row]
+        policy(api, retries=2)
+        replacement = api("POST", CLAIM, call_body("replace-expired-lease", task="expiry"), actor=3)
+        assert replacement["lease"]["generation"] == lease["generation"] + 1
+        assert api("POST", repair, evidence, actor=3) == row
+        assert api("POST", CLAIM, resume_request, actor=3) == resumed
         api("POST", PROJECT + "/grants/" + row["grant_id"] + "/revoke")
         api("POST", repair, evidence, actor=3, status=403)
         assert api("GET", repair, actor=3)["repairs"] == [row]

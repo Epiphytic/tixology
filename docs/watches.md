@@ -49,7 +49,9 @@ transaction. The result gives `task_id`, `stage`, `role`, `workflow_digest`,
 `work_revision`, `lease`, and `resumed`. If an eligible matching lease for this
 signer is already live, dispatch returns it without extending it. Without
 `--wait`, an empty queue returns a null task ID and lease. Reuse the operation key
-and exact parameters after an uncertain result. Use an independent role signer.
+and exact parameters after an uncertain result. A resumed result also saves
+the exact observed lease receipt, so retrying the key never acquires another
+lease after expiry. Use an independent role signer.
 Staged claim receipts use role leases and do not produce a generic task turn
 binding. Gated integration requires an exact task and fresh
 `--provider-observation FILE` in the existing integration claim JSON format.
@@ -87,7 +89,8 @@ Use `worker_exited`, `artifact_delivery_failed`, or `stale_workflow_step`
 for a live lease and `expired` or `expiry_limit` for a naturally expired
 lease that has not been retired or superseded. Reporting does not advance the
 workflow or grant write access. An exact retry with the same operation key
-returns the original receipt while the claim evidence and grant still match.
+returns the original receipt while task read access and the original role
+grant still apply, including after a replacement lease.
 
 Signed `GET /tasks/{id}/workflow/dispatch-repair` returns `repairs` and
 `truncated` to task readers. The latest 64 receipts include the reason,

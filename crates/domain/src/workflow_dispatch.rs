@@ -282,8 +282,25 @@ fn stage_roles(stage: DispatchStage) -> [&'static str; 2] {
 }
 
 impl Operation<'_> {
+    fn dispatch_role_grant_live(
+        &self,
+        stage: DispatchStage,
+        path: &str,
+        grant_id: &str,
+    ) -> Result<bool, Failure> {
+        let action = match stage {
+            DispatchStage::Build => crate::authority::CLAIM,
+            _ => crate::authority::APPROVE,
+        };
+        Ok(self.live_grant(grant_id)?.is_some_and(|grant| {
+            grant.recipient == self.req.principal
+                && grant.tree == "task"
+                && path.starts_with(&grant.branch)
+                && grant.actions & action != 0
+        }))
+    }
+
     fn dispatch_live(&self, scope: &DispatchScope) -> Result<Vec<Value>, Failure> {
-        use crate::authority::{APPROVE, CLAIM};
         let [first, second] = stage_roles(scope.stage);
         let rows = self.query(
             "SELECT lease.task_id, lease.role, lease.digest AS workflow_digest,
@@ -311,21 +328,12 @@ impl Operation<'_> {
                 "workflow dispatch live lease bound exceeded",
             ));
         }
-        let action = match scope.stage {
-            DispatchStage::Build => CLAIM,
-            _ => APPROVE,
-        };
         let mut live = Vec::new();
         for mut row in rows {
             let path = row["path"].as_str().ok_or_else(Failure::internal)?;
             let grant_id = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
             if !self.permitted("task", path, crate::authority::READ)?
-                || !self.live_grant(grant_id)?.is_some_and(|grant| {
-                    grant.recipient == self.req.principal
-                        && grant.tree == "task"
-                        && path.starts_with(&grant.branch)
-                        && grant.actions & action != 0
-                })
+                || !self.dispatch_role_grant_live(scope.stage, path, grant_id)?
             {
                 continue;
             }
@@ -367,7 +375,7 @@ impl Operation<'_> {
         let digest = hex_digest(&Sha256::digest(&self.req.body).into());
         if let Some(entry) = self
             .query(
-                "SELECT request_digest, task_id, role, adapter_body FROM workflow_dispatch_claims
+                "SELECT request_digest, task_id, role, adapter_body, resumed_receipt FROM workflow_dispatch_claims
                WHERE actor = ?1 AND operation_key = ?2",
                 &[json!(self.req.principal), json!(input.operation_key)],
             )?
@@ -387,6 +395,16 @@ impl Operation<'_> {
                     .to_owned(),
             );
             exact_scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence)?;
+            if let Some(saved) = entry["resumed_receipt"].as_str() {
+                let receipt: Value = serde_json::from_str(saved).map_err(|_| Failure::internal())?;
+                let task = exact_scope.task.as_deref().ok_or_else(Failure::internal)?;
+                let node = self.load_node(task)?;
+                let grant = receipt["lease"]["grant_id"].as_str().ok_or_else(Failure::internal)?;
+                if !self.dispatch_role_grant_live(scope.stage, &node.path, grant)? {
+                    return Err(Failure::forbidden());
+                }
+                return Ok(receipt);
+            }
             let body = entry["adapter_body"]
                 .as_str()
                 .ok_or_else(Failure::internal)?;
@@ -394,11 +412,14 @@ impl Operation<'_> {
         }
 
         if let Some(live) = self.dispatch_live(&scope)?.into_iter().next() {
-            return Ok(json!({
+            let receipt = json!({
                 "task_id": live["task_id"], "stage": input.stage.name(), "role": live["role"],
                 "workflow_digest": live["workflow_digest"], "work_revision": live["work_revision"],
                 "lease": live, "resumed": true,
-            }));
+            });
+            let bytes = serde_json::to_string(&receipt).map_err(|_| Failure::internal())?;
+            self.record_dispatch_claim(&input, &digest, &receipt, None, Some(&bytes))?;
+            return Ok(receipt);
         }
         let (tasks, _) = self.dispatch_snapshot(&scope)?;
         let mut requires_provider = false;
@@ -423,13 +444,26 @@ impl Operation<'_> {
         let bytes = serde_json::to_string(&body).map_err(|_| Failure::internal())?;
         let entry = json!({"task_id": row["task_id"], "role": row["claim_role"]});
         let response = self.apply_dispatch_claim(&entry, input.stage, bytes.as_bytes())?;
-        self.query(
-            "INSERT INTO workflow_dispatch_claims (actor, operation_key, request_digest, task_id, role, stage, adapter_body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            &[json!(self.req.principal), json!(input.operation_key), json!(digest), entry["task_id"].clone(),
-              entry["role"].clone(), json!(input.stage.name()), json!(bytes)],
-        )?;
+        self.record_dispatch_claim(&input, &digest, &entry, Some(&bytes), None)?;
         Ok(response)
+    }
+
+    fn record_dispatch_claim(
+        &self,
+        input: &ClaimRequest,
+        digest: &str,
+        claim: &Value,
+        adapter_body: Option<&str>,
+        resumed_receipt: Option<&str>,
+    ) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO workflow_dispatch_claims
+                 (actor, operation_key, request_digest, task_id, role, stage, adapter_body, resumed_receipt)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            &[json!(self.req.principal), json!(input.operation_key), json!(digest), claim["task_id"].clone(),
+              claim["role"].clone(), json!(input.stage.name()), json!(adapter_body), json!(resumed_receipt)],
+        )?;
+        Ok(())
     }
 
     // The host has authenticated the dispatch request and opened its write
@@ -583,58 +617,24 @@ impl Operation<'_> {
     }
 
     pub(super) fn record_dispatch_repair(&self, id: &str) -> Result<Value, Failure> {
-        use crate::authority::{APPROVE, CLAIM};
         self.require_preview_signed_body()?;
         let input: RepairRequest = self.parse()?;
         crate::validate_id(&input.operation_key)?;
         let path = self.dispatch_repair_path(id)?;
-        let action = match &*input.role {
-            role if stage_roles(DispatchStage::Build).contains(&role) => CLAIM,
-            role if [DispatchStage::Review, DispatchStage::Integration]
-                .iter()
-                .any(|stage| stage_roles(*stage).contains(&role)) =>
-            {
-                APPROVE
-            }
-            _ => {
-                return Err(Failure::bad_request(
-                    "invalid workflow dispatch repair role",
-                ));
-            }
-        };
+        let stage = [
+            DispatchStage::Build,
+            DispatchStage::Review,
+            DispatchStage::Integration,
+        ]
+        .into_iter()
+        .find(|stage| stage_roles(*stage).contains(&input.role.as_str()))
+        .ok_or_else(|| Failure::bad_request("invalid workflow dispatch repair role"))?;
         let denied = || {
             Failure::new(
                 403,
                 "workflow dispatch repair requires the exact current role lease",
             )
         };
-        let row = self.query(
-            "SELECT lease.grant_id, lease.effective_expires_at, lease.retired_at
-               FROM workflow_working_lease_fences lease
-               JOIN task_workflow_pins pin ON pin.task_id = lease.task_id AND pin.digest = lease.digest
-               JOIN task_work_state work ON work.task_id = lease.task_id AND work.effective_revision = lease.work_revision
-               JOIN nodes n ON n.id = lease.task_id
-              WHERE lease.task_id = ?1 AND lease.role = ?2 AND lease.holder = ?3
-                AND lease.digest = ?4 AND lease.work_revision = ?5 AND lease.event_id = ?6
-                AND lease.generation = ?7 AND n.task_open = 1
-                AND NOT EXISTS (
-                    SELECT 1 FROM workflow_working_role_leases newer
-                     WHERE newer.task_id = lease.task_id AND newer.role = lease.role
-                       AND newer.generation > lease.generation
-                )",
-            &[json!(id), json!(input.role), json!(self.req.principal), json!(input.workflow_digest),
-              json!(input.work_revision), json!(input.lease_event_id), json!(input.lease_generation)],
-        )?.pop().ok_or_else(denied)?;
-        let grant_id = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
-        if !self.live_grant(grant_id)?.is_some_and(|grant| {
-            grant.recipient == self.req.principal
-                && grant.tree == "task"
-                && path.starts_with(&grant.branch)
-                && grant.actions & action != 0
-        }) {
-            return Err(denied());
-        }
-
         // Include the task in the idempotency binding even though the signed
         // body only carries the lease witness.
         let mut digest = Sha256::new();
@@ -654,11 +654,37 @@ impl Operation<'_> {
             "SELECT request_digest FROM workflow_dispatch_repairs WHERE actor = ?1 AND operation_key = ?2",
             &[json!(self.req.principal), json!(input.operation_key)],
         )?.pop() {
-            return if prior["request_digest"] == digest {
-                receipt()
-            } else {
-                Err(Failure::new(409, "workflow dispatch repair operation key already used"))
-            };
+            if prior["request_digest"] != digest {
+                return Err(Failure::new(409, "workflow dispatch repair operation key already used"));
+            }
+            let saved = receipt()?;
+            let grant = saved["grant_id"].as_str().ok_or_else(Failure::internal)?;
+            if !self.dispatch_role_grant_live(stage, &path, grant)? {
+                return Err(denied());
+            }
+            return Ok(saved);
+        }
+
+        let row = self.query(
+            "SELECT lease.grant_id, lease.effective_expires_at, lease.retired_at
+               FROM workflow_working_lease_fences lease
+               JOIN task_workflow_pins pin ON pin.task_id = lease.task_id AND pin.digest = lease.digest
+               JOIN task_work_state work ON work.task_id = lease.task_id AND work.effective_revision = lease.work_revision
+               JOIN nodes n ON n.id = lease.task_id
+              WHERE lease.task_id = ?1 AND lease.role = ?2 AND lease.holder = ?3
+                AND lease.digest = ?4 AND lease.work_revision = ?5 AND lease.event_id = ?6
+                AND lease.generation = ?7 AND n.task_open = 1
+                AND NOT EXISTS (
+                    SELECT 1 FROM workflow_working_role_leases newer
+                     WHERE newer.task_id = lease.task_id AND newer.role = lease.role
+                       AND newer.generation > lease.generation
+                )",
+            &[json!(id), json!(input.role), json!(self.req.principal), json!(input.workflow_digest),
+              json!(input.work_revision), json!(input.lease_event_id), json!(input.lease_generation)],
+        )?.pop().ok_or_else(denied)?;
+        let grant_id = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
+        if !self.dispatch_role_grant_live(stage, &path, grant_id)? {
+            return Err(denied());
         }
 
         let expires_at = row["effective_expires_at"]
