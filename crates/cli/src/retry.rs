@@ -258,7 +258,7 @@ pub(super) fn http_transport_error(error: ureq::Error, body: bool) -> AttemptFai
 #[derive(Debug)]
 pub(super) struct SchemaRecheck {
     pub(super) upload_source: Option<String>,
-    diagnostic: String,
+    pub(super) diagnostic: String,
 }
 
 impl std::fmt::Display for SchemaRecheck {
