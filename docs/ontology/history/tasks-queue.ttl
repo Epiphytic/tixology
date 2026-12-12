@@ -450,7 +450,9 @@ tx:history tx:includes tx:scopedWorkflowDispatchChange .
 
 tx:scopedWorkflowDispatchChange a tx:PullRequest ;
     tx:number 280 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d5c6740eed1ef32ebcbe2d94a954c0bea475774a ;
+    tx:mergedAt "2026-12-12T01:35:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/280> ;
     rdfs:label "feat(workflow): dispatch scoped role queues with signed replay and repair receipts" ;
     rdfs:comment "Add signed staged readiness, bounded watch replay, exact claim and repair receipts, and shared-slot arbitration across independent stage pollers. Wake the covered task queue for signed coverage changes and reconcile PR 276 against its merge on main." ;
