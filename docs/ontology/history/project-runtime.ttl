@@ -90,7 +90,9 @@ tx:history tx:includes tx:fixtureOverlapPreparationChange .
 tx:fixtureOverlapPreparationChange a tx:PullRequest ;
     rdfs:label "test(worker): resolve pinned Wrangler before overlapping fixtures" ;
     rdfs:comment "Prepare the shared Wrangler installation before either fixture launches. This removes the concurrent cold installation race while retaining overlapping listener startup and independent restart." ;
-    tx:number 340 ; tx:state "open" ;
+    tx:number 340 ; tx:state "merged" ;
+    tx:mergeCommit commit:b095d14c8051af8881e652f0978df935464532f5 ;
+    tx:mergedAt "2026-12-12T21:38:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/340> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/340/files> ;
     tx:verification "Linux reported spawn ETXTBSY during the original run. The warm cache control passed. Both offline tests failed before the fix and then passed. With a fresh Linux npm cache, Wrangler 4.170.0 preparation, overlapping fixtures, crash restart and listener cleanup passed in 19 seconds." ;

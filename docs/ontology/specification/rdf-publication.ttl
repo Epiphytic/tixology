@@ -599,3 +599,20 @@ tx:rdfMirrorCapture rdfs:seeAlso tx:rdfSchemaRegistryV1 ;
 tx:rdfMirrorDelivery rdfs:comment "Hash the original Turtle bytes for the schema file receipt. The registry digest identifies the compiled schema." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_mirror/delivery.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_mirror_upgrade.py> .
+
+tx:rdfPublicationProfile a tx:Capability ;
+    rdfs:label "Signed staged RDF publication profile" ;
+    rdfs:comment "Run qa/profile.py --rdf-publication on disposable SQLite or local workerd projects. Split a deterministic chain of 1,000, 10,000 or 100,000 assertions into sources of at most 8,192. Interrupt the first upload halfway and verify the same stage and exact missing parts after restart. Require ready indexes with the expected row counts for every source and reject archive fallback. Check both depth-two pages and a stable terminal digest across reads. Emit one JSON line per completed host and scale with sample counts and nearest-rank p50 and p95 for signed HTTP times and response sizes by operation, plus total validation time per source." ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:resumableRdfPublication, tx:stagedRdfValidation, tx:immutableRdfRevisionIndex, tx:rdfNeighborhood ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_rdf_publication_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:verification rdfs:seeAlso tx:rdfPublicationProfile .
+tx:resumableRdfPublication tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
+tx:stagedRdfValidation tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
+tx:immutableRdfRevisionIndex tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .
+tx:rdfNeighborhood tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_publication_profile.py> .

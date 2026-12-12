@@ -51,7 +51,7 @@ def pack(lines):
 
 
 def signed_post(origin, signer, route, payload, status=200, samples=None, *,
-                secret=SECRET, discard_receipt=False, authorization=None, project=PROJECT):
+                secret=SECRET, discard_receipt=False, authorization=None, project=PROJECT, response_sizes=None):
     accepted_statuses = (status,) if isinstance(status, int) else status
     addr = urlsplit(origin)
     body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
@@ -70,6 +70,8 @@ def signed_post(origin, signer, route, payload, status=200, samples=None, *,
         result = response.read()
         if samples is not None:
             samples.append((monotonic() - started) * 1000)
+        if response_sizes is not None:
+            response_sizes.append(len(result))
         assert response.status in accepted_statuses, (route, response.status, result[:300])
         return result if route == "/exports/turtle" else json.loads(result)
     finally:

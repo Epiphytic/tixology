@@ -282,6 +282,65 @@ python3 -B qa/rdf_mirror_delivery.py --mixed workerd --worker-config "$WORKER_CO
 
 The loopback GitHub fixture blocks delivery during capture and drops the first commit response. Rate-limit and remote-unavailable messages are expected. The check matches eight commits to accepted events, verifies parent links, receipts and full file contents, and checks that a second restart preserves the confirmed head with no duplicates. A negative control drops the staged approval from a copy of the recorded history.
 
+## Staged RDF publication profile
+
+Run the offline checks with `python3 -B qa/test_rdf_publication_profile.py`.
+For a signed run, start with a 1,000-assertion smoke test on each host.
+
+```sh
+python3 -B qa/profile.py --rdf-publication --host native --native "$NATIVE" --sizes 1000 --samples 10
+python3 -B qa/profile.py --rdf-publication --host workerd --worker-config "$WORKER_CONFIG" --sizes 1000 --samples 10
+```
+
+Use a release native binary and a Wrangler config pointing at a prebuilt Worker.
+Omitting the host runs both. Omitting sizes runs 1,000, 10,000 and 100,000
+distinct assertions in separate disposable projects. Each directed chain is
+split into sources of at most 8,192 statements. The first upload stops halfway
+through its parts. After a process restart the client checks the stage ID and
+missing-part list before sending the rest. Each source must retain one ready
+revision with the expected indexed row count. Archive fallback fails the run.
+
+Standard output contains one JSON record per completed host and scale.
+Timings cover the signed HTTP request through reading the response body,
+excluding signing and JSON decoding. The validation total sums advance times
+per source. Response sizes count raw body bytes. Percentiles use nearest rank.
+Check the sample count before interpreting p95, especially for a single commit.
+
+The first page after restarting the server measures process-cold retrieval,
+with no attempt to evict OS caches. A depth-two query reads three entities in
+two pages. The profile follows every cursor and checks the terminal digest.
+The reader can hold eight sessions, so at most seven warm first pages follow
+the cold one. With `--samples 10`, the profile measures eleven continuations,
+including three replays of the last cursor.
+
+### Measured publication and resume
+
+On 2026-12-12, macOS 26.6 arm64, Rust 1.96.1, release builds at
+`be18db6f`, local Wrangler 4.170.0. Use the commands above with
+`--sizes 1000 10000 100000 --samples 100`. The workerd run split
+the smoke case into a separate invocation. The two hosts ran in sequence.
+An independent Linux QA guest was active. The measurements describe this local workload. Each row used a fresh project, resumed its first
+source after process interruption, and verified every indexed assertion.
+
+Times in ms are p50 / p95 except the single cold first page. The warm
+first page has seven samples, continuation has 101 including 93 replays,
+and commit and total validation have one sample per source. The nearest
+rank p95 is the maximum for fewer than 20 samples.
+
+| Host | Indexed | Sources | Parts | Advances | Part | Advance | Validation total | Commit | Cold | Warm | Continuation |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| native | 1000 | 1 | 4 | 6 | 27.87 / 33.49 | 23.24 / 25.60 | 141.96 / 141.96 | 24.89 / 24.89 | 22.67 | 12.05 / 12.37 | 13.59 / 15.74 |
+| native | 10000 | 2 | 40 | 44 | 41.53 / 51.11 | 33.41 / 36.22 | 335.85 / 1141.38 | 33.32 / 35.44 | 39.58 | 18.57 / 19.80 | 17.28 / 18.48 |
+| native | 100000 | 13 | 391 | 417 | 34.94 / 44.43 | 29.67 / 35.22 | 1001.50 / 1135.38 | 30.41 / 36.64 | 41.82 | 16.25 / 16.89 | 15.80 / 17.08 |
+| workerd | 1000 | 1 | 4 | 6 | 17.49 / 29.17 | 8.92 / 12.42 | 57.57 / 57.57 | 12.81 / 12.81 | 55.77 | 7.68 / 9.38 | 5.97 / 8.27 |
+| workerd | 10000 | 2 | 40 | 44 | 18.01 / 24.64 | 7.63 / 9.11 | 72.84 / 278.45 | 8.55 / 10.77 | 57.84 | 6.60 / 7.78 | 5.70 / 7.59 |
+| workerd | 100000 | 13 | 391 | 417 | 16.45 / 22.04 | 8.03 / 11.74 | 282.30 / 366.22 | 8.50 / 12.57 | 73.21 | 7.93 / 9.14 | 6.94 / 8.48 |
+
+The 100,000-assertion input occupied 3,777,785 bytes across 13 sources,
+with 16 parts reused after restart. Each query traversed only two edges
+from the first subject. These results do not measure high-degree subjects,
+private branches or a single 100,000-statement upload.
+
 ## Scoped import profile
 
 The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
