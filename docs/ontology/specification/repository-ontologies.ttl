@@ -185,3 +185,10 @@ tx:repositoryRustSymbolModel a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols.rs> ;
     tx:partOf tx:repositoryCodeSymbolModel ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols/tests.rs> .
+
+tx:repositoryCodeGraphModules a tx:Capability ;
+    rdfs:label "Render and check code graph modules" ;
+    rdfs:comment "The library reads working-copy bytes for tracked Python and Markdown sources. Refresh writes deterministic linked Turtle modules under docs/ontology/code. Check compares file membership and bytes without writing graph files. Both reject unsafe paths and foreign output. Tracked Rust source returns UnsupportedRust before writes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .

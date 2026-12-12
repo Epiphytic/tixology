@@ -307,7 +307,9 @@ tx:history tx:includes tx:repositoryRustSymbolModelChange .
 
 tx:repositoryRustSymbolModelChange a tx:PullRequest ;
     tx:number 293 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:5ac1f0c6676cb2b5f0afdbc63746cf44c6bcea45 ;
+    tx:mergedAt "2026-12-12T09:14:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/293> ;
     rdfs:label "feat(cli): map Rust SCIP evidence onto shared symbol identities" ;
     rdfs:comment "Extend the shared identity and review model to Rust profiles. Record the merge of PR 292." ;
@@ -316,3 +318,17 @@ tx:repositoryRustSymbolModelChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeSymbolModelChange, tx:repositoryRustExtractionChange ;
     tx:verification "Fixtures check version-independent keys, profile evidence, ambiguous locations, imports and local occurrences." ;
     tx:workItem "repository-code-ontology-symbol-model" .
+
+tx:history tx:includes tx:repositoryCodeGraphModulesChange .
+
+tx:repositoryCodeGraphModulesChange a tx:PullRequest ;
+    tx:number 294 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/294> ;
+    rdfs:label "refactor(cli): render linked code modules and check owned output" ;
+    rdfs:comment "Split Python and Markdown rendering from repository-code-ontology-graph-modules. Record the merge of PR 293." ;
+    tx:affects tx:repositoryCodeGraphModules, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/294/files> ;
+    tx:follows tx:repositoryCodeSymbolModelChange ;
+    tx:verification "Fixtures check deterministic output, file drift, ownership, unsafe paths and typed rejection before writes." ;
+    tx:workItem "repository-code-module-renderer" .
