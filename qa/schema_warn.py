@@ -1,10 +1,20 @@
 """Exercise opted-in, transient inline import warnings on disposable hosts."""
+import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from functools import partial
 
-from schema_enforce import ACT, BRANCH, CLAIM, PREVIEW, START, run, signed_post, validate
+from schema_enforce import ACT, BRANCH, CLAIM, PREVIEW, START, project_db, run, signed_post, validate
 from schema_proposal import reviewer, submit
 from schema_stage_enforce import setup, upload
+
+
+def replay(send, route):
+    receipt = send(route, {})
+    assert '"warnings":' not in json.dumps(receipt)
+    assert send(route, {}) == receipt
+    return receipt
 
 
 def exercise(host, state, signer):
@@ -24,13 +34,14 @@ def exercise(host, state, signer):
         assert user("/imports", {**body, "source": "hidden"}) == created
 
         invalid = b"<urn:item> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:research:Claim> .\n"
-        commit = upload(user, "staged", invalid)
-        validate(user, commit)
-        assert user(commit, {})["version"] == 1
-        assert post(submit(user, "review", invalid) + "/approve", {})["outcome"] == "approved"
+        for writer, source in [(user, "staged"), (post, "visible-stage")]:
+            commit = upload(writer, source, invalid)
+            validate(writer, commit)
+            assert replay(writer, commit)["version"] == 1
+        assert replay(post, submit(user, "review", invalid) + "/approve")["outcome"] == "approved"
         edit = {"destination": BRANCH, "source": "direct", "expected_version": 0, "content": CLAIM}
         proposal = user("/proposals", {"kind": "ontology_edit", "edits": [edit]}, 201)["id"]
-        assert post(f"/proposals/{proposal}/approve", {})["outcome"] == "approved"
+        assert replay(post, f"/proposals/{proposal}/approve")["outcome"] == "approved"
 
         many = " ".join(f"<urn:x{i}> a <urn:research:Claim> ." for i in range(33))
         assert post("/imports", {**body, "source": "limit", "content": many}) == {
@@ -80,6 +91,16 @@ def exercise(host, state, signer):
 
     with host(state) as origin:
         assert signed_post(origin, signer, "/imports", body) == skipped
+
+    with closing(sqlite3.connect(project_db(state))) as db:
+        db.execute("DROP TRIGGER schema_versions_no_update")
+        db.execute("UPDATE schema_versions SET digest='wrong'")
+        db.commit()
+    with host(state) as origin:
+        post = partial(signed_post, origin, signer)
+        assert post("/imports", {**body, "source": "broken"}) == {
+            **created, "warnings": {"complete": False}}
+        assert post("/imports", {**body, "source": "opaque"}, secret=f"{2:064x}") == created
 
 
 if __name__ == "__main__":
