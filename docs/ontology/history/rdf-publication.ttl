@@ -1555,10 +1555,23 @@ tx:rdfSchemaRegistryV1Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfSchemaEvaluatorV1Change .
 tx:rdfSchemaEvaluatorV1Change a tx:PullRequest ;
     rdfs:label "feat(domain): evaluate bounded RDF subject constraints" ;
-    tx:number 315 ; tx:state "open" ;
+    tx:number 315 ; tx:state "merged" ;
+    tx:mergeCommit commit:2d5579041372ca0567cefb5d6ad15e3f45311987 ;
+    tx:mergedAt "2026-12-12T15:36:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/315> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/315/files> ;
     tx:verification "Six evaluator tests passed, covering multiple targets, RDF identity, malformed rows and bounded work." ;
     tx:affects tx:rdfSchemaEvaluatorV1, tx:repositoryOntologies ;
     rdfs:comment "Refresh the three measured domain coverage pins." ;
     tx:workItem "schema-v1-evaluator" .
+
+tx:history tx:includes tx:rdfSchemaPreviewV1Change .
+tx:rdfSchemaPreviewV1Change a tx:PullRequest ;
+    rdfs:label "feat(domain): preview schemas against scoped revisions" ;
+    tx:number 316 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/316> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/316/files> ;
+    tx:verification "Signed preview and migration 95 upgrade tests passed on SQLite and local workerd." ;
+    tx:affects tx:rdfSchemaPreviewV1, tx:repositoryOntologies ;
+    rdfs:comment "Refresh three domain coverage pins." ;
+    tx:workItem "schema-v1-preview" .
