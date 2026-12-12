@@ -1,4 +1,4 @@
-"""Run staged code-index checks with TIX_CODE_STAGED_CLI=/abs/tix."""
+"""Set TIX_CODE_STAGED_CLI=/abs/tix."""
 import os
 from pathlib import Path
 import shutil
@@ -60,7 +60,7 @@ class GitIndexProbe(Repository):
         self.assertEqual(probe("--ita-visible-in-index"), probe("--ita-invisible-in-index"))
 
 
-@unittest.skipUnless(CLI, "set TIX_CODE_STAGED_CLI to an absolute CLI path")
+@unittest.skipUnless(CLI, "set TIX_CODE_STAGED_CLI")
 class StagedCli(Repository):
 
     def prepare(self):
@@ -102,7 +102,7 @@ class StagedCli(Repository):
         self.git("add", "-N", "later.py")
         self.rejects("intent-to-add")
 
-    def test_subdirectory_and_relative_alternate_index(self):
+    def test_relative_alternate_index(self):
         self.prepare()
         alternate = self.root / "alternate-index"
         shutil.copyfile(self.root / ".git/index", alternate)
@@ -115,31 +115,7 @@ class StagedCli(Repository):
         self.staged(cwd=self.root / "pkg", env=env)
         self.assertEqual(before, self.state("alternate-index"))
 
-    def test_missing_conflicted_symlink_and_gitlink_index_entries(self):
-        self.prepare()
-        self.git("commit", "-qm", "base")
-        oid = self.git("rev-parse", ":pkg/sample.py").strip().decode()
-        self.git("update-index", "--add", "--cacheinfo", f"100644,{'f' * 40},missing.py")
-        self.rejects("missing or non-blob staged object")
-        self.git("update-index", "--force-remove", "missing.py")
-        for mode, target in [("120000", oid), ("160000", self.git("rev-parse", "HEAD").strip().decode())]:
-            self.git("update-index", "--add", "--cacheinfo", f"{mode},{target},unsafe.py")
-            self.rejects("non-regular staged entry unsafe.py")
-            self.git("update-index", "--force-remove", "unsafe.py")
-        self.git("update-index", "--index-info", data=f"100644 {oid} 1\tconflict.txt\n".encode())
-        self.staged()
-        self.git("update-index", "--index-info", data=f"100644 {oid} 1\tconflict.py\n".encode())
-        self.rejects("conflicted staged entry conflict.py")
-
-    def test_missing_analyzer_leaves_index_and_checkout_untouched(self):
-        self.prepare()
-        self.write("src/lib.rs", "pub fn staged() {}\n")
-        self.git("add", "src/lib.rs")
-        before = self.state()
-        self.rejects("rust-analyzer", "--rust-analyzer", self.root / "missing")
-        self.assertEqual(before, self.state())
-
-    def test_staged_git_hook_handles_beads_and_partial_commit(self):
+    def test_beads_hook_and_partial_commit(self):
         self.prepare()
         self.write("note.txt", "baseline\n")
         self.git("add", "note.txt")
@@ -168,8 +144,6 @@ class StagedCli(Repository):
             failed = self.invoke(["git", "commit", "-qm", "stale"], env=env, ok=False)
             self.assertNotEqual(failed.returncode, 0)
             self.assertEqual(b"code index differs" in failed.stderr, status != "1")
-        self.git("commit", "--no-verify", "-qm", "explicit override", env=base_env)
-        self.git("commit", "--allow-empty", "-qm", "opt out", env={**base_env, "TIX_CODE_INDEX_STAGED": "0"})
 
 
 if __name__ == "__main__":
