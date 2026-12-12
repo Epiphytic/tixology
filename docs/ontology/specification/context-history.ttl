@@ -161,13 +161,16 @@ tx:claimContext a tx:Capability ;
         tx:delegateScopedSecretManagement,
         tx:linkedOntologyIntake,
         tx:proposeExternalRecordReferences ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
+    rdfs:comment "When assembling claim context or bound intake, the CLI appends external_references and schema arrays in page order, even if they first appear on a later page. Groups absent throughout remain absent. Each traversal allows 4096 pages including the first. Null or non-array groups, repeated cursors and requests for more pages beyond the limit fail without printing partial context." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
     tx:partOf tx:context ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
 
 tx:cliApprovalRecovery a tx:Capability ;
     rdfs:label "Reconcile a native CLI approval and retry a retained-work rejection once" ;
