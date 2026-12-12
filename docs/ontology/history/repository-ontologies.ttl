@@ -388,7 +388,9 @@ tx:history tx:includes tx:repositoryCodeManifestChange .
 
 tx:repositoryCodeManifestChange a tx:PullRequest ;
     tx:number 299 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:45dc74f7acf060697d1f001b51f9fb324f54757a ;
+    tx:mergedAt "2026-12-12T10:31:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/299> ;
     rdfs:label "feat(cli): verify code files against a SHA-256 manifest" ;
     tx:affects tx:repositoryCodeManifest, tx:repositoryOntologies ;
@@ -411,3 +413,16 @@ tx:repositoryCodeGraphSourceIoChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeGraphModuleBoundsChange ;
     tx:verification "Fixtures check input selection, bounded and unstable reads, stamped-file repair and remote-free checkout root resolution." ;
     tx:workItem "repository-code-source-io" .
+
+tx:history tx:includes tx:repositoryCodeCapabilityLinksChange .
+
+tx:repositoryCodeCapabilityLinksChange a tx:PullRequest ;
+    tx:number 300 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/300> ;
+    rdfs:label "feat(cli): link capabilities to code symbols" ;
+    rdfs:comment "Add reviewed mappings and local coverage evidence. Reconcile PR 299." ;
+    tx:affects tx:repositoryCodeCapabilityLinks, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/300/files> ;
+    tx:follows tx:repositoryCodeManifestChange ;
+    tx:workItem "repository-code-ontology-capability-links" .

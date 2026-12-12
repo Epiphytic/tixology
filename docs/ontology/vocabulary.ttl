@@ -35,3 +35,20 @@ code:documentationChunks a rdf:Property ; rdfs:label "Documentation chunk series
 code:chunk a rdf:Property ; rdfs:label "Chunk in a documentation series" .
 code:chunkIndex a rdf:Property ; rdfs:range xsd:integer ; rdfs:label "Position of a documentation chunk" .
 code:chunkText a rdf:Property ; rdfs:label "Text of a documentation chunk" .
+
+code:repositorySpecification a rdf:Property .
+code:repositoryVocabulary a rdf:Property .
+code:implementedBySymbol a rdf:Property .
+code:verifiedBySymbol a rdf:Property .
+code:documentedBySymbol a rdf:Property .
+code:referencesSymbol a rdf:Property .
+code:coverageRow a rdf:Property .
+code:coverageLanguage a rdf:Property .
+code:coverageRelationship a rdf:Property .
+code:mappedSymbolCount a rdf:Property ; rdfs:range xsd:integer .
+code:capabilityLinks a rdf:Property .
+code:reviewedMapping a rdf:Property .
+code:relationship a rdf:Property .
+code:targetSymbol a rdf:Property .
+code:contract a rdf:Property .
+code:reviewerEvidence a rdf:Property .
