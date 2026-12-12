@@ -76,7 +76,7 @@ fn refresh_records_and_corrupt_cache() {
     assert_eq!(query(root, "same").status, Status::Stale);
     run(root, Mode::Refresh, Path::new("unused")).unwrap();
     assert_eq!(query(root, "same").results.len(), 1);
-    let cache = root.join(".git/tix-code-search-v1.cache");
+    let cache = root.join(".git/tix-code-search-v2.cache");
     fs::write(&cache, "corrupt").unwrap();
     assert_eq!(query(root, "renamed").results[0].path, "a.py");
     assert_ne!(fs::read(cache).unwrap(), b"corrupt");
@@ -105,4 +105,32 @@ fn root_change_during_query_never_serves_excerpts() {
         Ok(fs::read(root.join(path)).unwrap())
     });
     assert_eq!(report.status, Status::Stale);
+}
+
+#[test]
+fn v2_metadata_is_bounded_and_reuses_warm_shards() {
+    let temp = initialized();
+    let root = temp.path();
+    let prose = (0..90)
+        .map(|i| format!("term{i:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    fs::write(root.join("b.md"), format!("# same\n\n{prose}")).unwrap();
+    run(root, Mode::Refresh, Path::new("unused")).unwrap();
+    let v1 = root.join(".git/tix-code-search-v1.cache");
+    fs::write(&v1, "old cache").unwrap();
+    let report = || serde_json::to_value(query(root, "same")).unwrap();
+    let cold = report();
+    assert_eq!(cold["version"], 2);
+    assert!(
+        cold["results"][0]["signatures"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("def same")
+    );
+    assert_eq!(cold["results"][1]["terms"].as_array().unwrap().len(), 64);
+    assert_eq!(cold["results"][1]["metadata_truncated"], true);
+    assert!(cold["coverage"]["reparsed_modules"].as_u64().unwrap() > 0);
+    assert_eq!(report()["coverage"]["reparsed_modules"], 0);
+    assert_eq!(fs::read_to_string(v1).unwrap(), "old cache");
 }

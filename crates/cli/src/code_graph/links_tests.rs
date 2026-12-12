@@ -18,7 +18,8 @@ fn project() -> tempfile::TempDir {
         ),
         (
             "docs/ontology/specification/area.ttl",
-            "<urn:tixology:repo:fixtureCapability> a <urn:tixology:repo:Capability> .",
+            r#"<urn:tixology:repo:fixtureCapability> a <urn:tixology:repo:Capability> ;
+               <http://www.w3.org/2000/01/rdf-schema#label> "Fixture" ."#,
         ),
         (
             "docs/ontology/specification/unreachable.ttl",
@@ -80,6 +81,7 @@ fn reviewed_links_are_separate_and_traverse_resolved_helpers() {
     check(root, Mode::Check).unwrap();
     let links = existing(root).unwrap();
     let link_graph = &links[LINK];
+    assert!(link_graph.contains(&format!(r#"<{CAP}> code:capabilityLabel "Fixture""#)));
     let symbol_iri = |id| format!("<{NS}symbol/{id}>");
     let target = symbol_iri(target);
     let helper = mapping("helper");

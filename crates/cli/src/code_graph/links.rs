@@ -320,6 +320,37 @@ pub(super) fn add(
     let rows = resolve(inputs.items.clone(), &inputs.capabilities, inventory)?;
     let iri = format!("{NS}{DIR}");
     let mut graph = ontology(&iri);
+    // Reuse the captured specification bytes that are rechecked before publication.
+    let linked: BTreeSet<_> = rows.iter().map(|row| row.capability.as_str()).collect();
+    let mut labels = BTreeMap::<_, String>::new();
+    for raw in inputs.sources.values() {
+        for triple in oxttl::TurtleParser::new().for_slice(raw) {
+            let triple = triple.map_err(|err| err.to_string())?;
+            if triple.predicate.as_str() == "http://www.w3.org/2000/01/rdf-schema#label"
+                && let (NamedOrBlankNode::NamedNode(name), Term::Literal(label)) =
+                    (triple.subject, triple.object)
+                && linked.contains(name.as_str())
+                && !label.value().is_empty()
+            {
+                let text = label.value();
+                let text = &text[..text.floor_char_boundary(super::SIGNATURE_BYTES)];
+                let entry = labels
+                    .entry(name.into_string())
+                    .or_insert_with(|| text.into());
+                if text < entry.as_str() {
+                    *entry = text.into();
+                }
+            }
+        }
+    }
+    for (capability, label) in labels {
+        writeln!(
+            graph,
+            "<{capability}> code:capabilityLabel {} .",
+            literal(&label)
+        )
+        .unwrap();
+    }
     for row in &rows {
         let capability = &row.capability;
         let (kind, predicate) = row.relation.fields();
