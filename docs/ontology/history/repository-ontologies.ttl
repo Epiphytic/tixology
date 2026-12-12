@@ -433,7 +433,9 @@ tx:history tx:includes tx:repositoryCodeGraphValidationChange .
 
 tx:repositoryCodeGraphValidationChange a tx:PullRequest ;
     tx:number 301 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2b41c3536a0975f1e6412c7cfc1309eb2c7df40a ;
+    tx:mergedAt "2026-12-12T11:03:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/301> ;
     rdfs:label "test(qa): validate linked code graph semantics and bounds" ;
     rdfs:comment "Verify code graph layout, source evidence and logical traversal. Record the merge of PR 300." ;
@@ -441,3 +443,16 @@ tx:repositoryCodeGraphValidationChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/301/files> ;
     tx:follows tx:repositoryCodeCapabilityLinksChange ;
     tx:workItem "repository-code-ontology-graph-validation" .
+
+tx:history tx:includes tx:repositoryCodeGraphReproducibilityChange .
+
+tx:repositoryCodeGraphReproducibilityChange a tx:PullRequest ;
+    tx:number 302 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/302> ;
+    rdfs:label "test(qa): verify reproducible code index checkouts" ;
+    rdfs:comment "Automate two-checkout code graph qualification. Record the merge of PR 301." ;
+    tx:affects tx:repositoryCodeGraphReproducibility, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/302/files> ;
+    tx:follows tx:repositoryCodeGraphValidationChange ;
+    tx:workItem "repository-code-ontology-reproducibility" .

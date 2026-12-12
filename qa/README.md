@@ -750,3 +750,20 @@ checks that an assignment before the local stop commit keeps its job
 identity. It also checks that a busy registration stays in the inventory
 after a local stop commit. Use the archived logs as evidence of the
 original incident.
+
+### Reproduce the code index
+
+Warm the offline Cargo cache and use a pinned CLI and rust-analyzer 1.96.1.
+From the repository root, run this check against a full commit ID.
+
+```sh
+python3 -B qa/code_reproducibility.py --commit "$commit" \
+  --cli /abs/tix --cli-sha256 "$cli_sha256" \
+  --rust-analyzer /abs/rust-analyzer
+```
+
+The verifier refreshes two disposable checkouts and compares every artifact.
+It checks checkout B and proves each Turtle file against the root from A.
+Both checkouts are removed. To exercise the small real-CLI fixture, set
+`TIX_CODE_REPRO_CLI=/abs/tix` and run
+`python3 -B -m unittest qa.test_code_reproducibility`.
