@@ -157,15 +157,25 @@ fn signed_rdf_neighborhood_digest_excludes_hidden_references_in_readable_source(
     );
 }
 
-#[test]
-fn adjacency_sidecar_keeps_predecessor_revisions_unqualified_until_rebuilt() {
+fn schema58_import(source: &str, graph: &str) -> Host {
     let mut host = Host::version_three();
     for migration in &MIGRATIONS[3..58] {
         host.conn.execute_batch(migration).unwrap();
     }
     host.bootstrap();
-    import(
-        &mut host,
+    // Today's import handler also looks up active schema pins. Remove the
+    // empty registry again before exercising the actual 58 to 59 upgrade.
+    host.conn.execute_batch(MIGRATIONS[95]).unwrap();
+    import(&mut host, source, graph);
+    host.conn
+        .execute_batch("DROP TABLE schema_heads; DROP TABLE schema_activations;")
+        .unwrap();
+    host
+}
+
+#[test]
+fn adjacency_sidecar_keeps_predecessor_revisions_unqualified_until_rebuilt() {
+    let host = schema58_import(
         "legacy-neighborhood",
         "<urn:fixture:root> <urn:fixture:link> <urn:fixture:a> .\n",
     );
@@ -649,15 +659,10 @@ fn signed_rdf_neighborhood_keeps_blank_nodes_local_to_their_source_revisions() {
 
 #[test]
 fn signed_schema58_neighborhood_backfill_advances_one_current_readable_source() {
-    let mut host = Host::version_three();
-    for migration in &MIGRATIONS[3..58] {
-        host.conn.execute_batch(migration).unwrap();
-    }
-    host.bootstrap();
     let graph = (0..50)
         .map(|i| format!("<{ROOT_ENTITY}> <{RELATION}> <urn:fixture:item:{i:02}> .\n"))
         .collect::<String>();
-    import(&mut host, "old-source", &graph);
+    let mut host = schema58_import("old-source", &graph);
     host.conn.execute_batch(MIGRATIONS[58]).unwrap();
 
     let route = "/imports/rdf-neighborhood/backfill";
