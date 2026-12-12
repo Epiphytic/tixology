@@ -174,7 +174,14 @@ tx:repositoryRustExtraction a tx:Capability ;
 
 tx:repositoryCodeSymbolModel a tx:Capability ;
     rdfs:label "Normalize source symbols and review mappings" ;
-    rdfs:comment "The library checks Python and Markdown paths and spans against the source bytes. It records symbols, typed edges and extracted documentation. Versioned IDs use semantic keys, kinds and repository paths. Line shifts preserve IDs. Duplicate keys are ambiguous. Markdown links retain literal destinations. Reviewed contracts stay separate. An outdated scheme or ambiguous target needs review. A missing target is unindexed." ;
+    rdfs:comment "The library checks Python and Markdown paths and spans against the source bytes. It records symbols, typed edges and extracted documentation. Versioned IDs use semantic keys, kinds and repository paths. Line shifts preserve IDs. Duplicate keys are ambiguous. Markdown links retain literal destinations. Reviewed contracts stay separate. An outdated scheme or ambiguous target needs review. A missing target is unindexed. The Rust adapter adds profile-scoped SCIP evidence." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols.rs> ;
     tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols/tests.rs> .
+
+tx:repositoryRustSymbolModel a tx:Capability ;
+    rdfs:label "Normalize SCIP symbols and profile evidence" ;
+    rdfs:comment "The adapter checks source spans and omits package versions from global keys. Definitions with the same key, kind, path and span can share an ID and retain distinct profiles. Other duplicates are ambiguous. References and import bindings use matching profile evidence. Local SCIP occurrences stay in document evidence. Unresolved endpoints keep their reasons." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols.rs> ;
+    tx:partOf tx:repositoryCodeSymbolModel ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/symbols/tests.rs> .
