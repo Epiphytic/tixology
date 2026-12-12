@@ -219,6 +219,7 @@ impl Operation<'_> {
             false,
             pin.before_revision.as_ref().map(|_| None),
             None,
+            None,
         )?;
         let version = self.import_version(&pin.destination, &pin.source)?;
         let checksum_references = pin

@@ -43,6 +43,7 @@ def exercise(host, state, signer):
         approval = f"/proposals/{proposal}/approve"
         pending = user(upload(user, "review", mode="proposal"), {})["result"]["proposal"]
         staged = upload(post, "stage", policy="trust_import")
+        hidden = upload(user, "hidden", policy="trust_import")
         post(PREVIEW, {**START, **key})
         legacy = {**key, "branch": BRANCH, "mode": "enforce", "expected_generation": 0,
                   "preview": START["id"], "id": "record"}
@@ -59,7 +60,8 @@ def exercise(host, state, signer):
         assert "/imports/validate" in post("/imports", body, 422)["error"]
         assert user("/imports", body, 422) == {"error": "graph write rejected"}
         post(approval, {}, 422)
-        post(staged, {}, 422)
+        post(staged, {}, 409)
+        assert user(hidden, {}, 422) == {"error": "graph write rejected"}
         post(f"/proposals/{pending}/approve", {}, 422)
     assert snapshot(state) == before
     with host(state) as origin:

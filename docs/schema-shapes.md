@@ -238,7 +238,14 @@ The proposal stays pending. Writers who can read the pin can use
 `/imports/validate` for details. Other writers receive a generic rejection.
 An unchanged import that the selected policy skips needs no new validation.
 
-Under a pin with write enforcement, changed staged uploads and staged
-proposal approvals return 422. This restriction applies even if validation
-finished before activation. Use inline Turtle within the documented
-limits or keep staged destinations in record-only mode.
+For staged publication, each advance checks up to 64 whole subjects,
+1,024 assertions and 256 KiB of indexed terms. A larger subject returns
+413. The upload allows 8,192 statements and 65,536 evaluator checks.
+Duplicate statements may require one extra advance per part to verify
+the index. An unavailable index returns 429.
+
+`validated: true` means the scan finished. Commit returns 422 for a
+rejected graph. Repeated advances reuse the verdict for that revision
+and pin generation. Commit returns 409 if a new enforcing pin requires
+another scan. Advance again before retrying. Staged proposal approval
+still returns 422 under write enforcement.

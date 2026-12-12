@@ -20,6 +20,8 @@ use crate::{
 mod proposal;
 mod validation;
 
+pub(super) struct CheckedPublication(());
+
 const PROTOCOL: &str = "rdf-stage-v1";
 const READ_ROUTE: &str = "/imports/rdf-stage/read";
 pub(super) const MAX_PARTS: usize = 64;
@@ -923,13 +925,14 @@ impl Operation<'_> {
         }
         let expected = manifest(&stage.manifest)?;
         check_publication_limits(&expected)?;
-        let validation = self.require_rdf_validation(&stage)?;
+        let mut validation = self.require_rdf_validation(&stage)?;
         self.stage_scope(&stage.destination, &stage.source, Some(stage.mode), true)?;
         if stage.mode == Mode::Proposal {
             let result = self.submit_staged_rdf(&stage, &validation)?;
             return self.finish_rdf_transfer(&stage, stage.expected_version, result);
         }
         let head = self.validation_head(&stage)?;
+        self.check_publication_schema(&stage, &mut validation, head.as_ref(), true)?;
         let result = self.apply_validated_rdf(
             Import {
                 destination: stage.destination.clone(),
@@ -941,6 +944,7 @@ impl Operation<'_> {
             validation.same,
             head.map(|head| head.updated_at),
             None,
+            Some(CheckedPublication(())),
         )?;
         let version = self.import_version(&stage.destination, &stage.source)?;
         if version != stage.expected_version {

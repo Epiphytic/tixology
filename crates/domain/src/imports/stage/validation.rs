@@ -11,6 +11,7 @@ use crate::imports::rdf::{
 };
 
 mod blank;
+mod schema;
 use blank::BlankProgress;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -34,6 +35,8 @@ pub(super) struct Validation {
     deadline: i64,
     evidence: String,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<schema::Scan>,
     cursor: usize,
     offset: usize,
     #[serde(default)]
@@ -180,6 +183,7 @@ impl Operation<'_> {
                 deadline: i64::MAX,
                 evidence: self.validation_evidence()?,
                 phase: Phase::Reset,
+                schema: None,
                 cursor: 0,
                 offset: 0,
                 legacy_scan: None,
@@ -200,9 +204,7 @@ impl Operation<'_> {
                 proposal_subjects: BTreeSet::new(),
             },
         };
-        if matches!(progress.phase, Phase::Ready) {
-            return Ok(true);
-        }
+        let prior = matches!(progress.phase, Phase::Ready).then(|| progress.schema.clone());
         if let Some(expiry) = self.credential_expires_at {
             progress.deadline = progress.deadline.min(expiry);
         }
@@ -324,7 +326,12 @@ impl Operation<'_> {
                     progress.cursor += 1;
                 }
             }
-            Phase::Ready => unreachable!(),
+            Phase::Ready => (),
+        }
+        let done = matches!(progress.phase, Phase::Ready)
+            && self.check_publication_schema(stage, &mut progress, head.as_ref(), false)?;
+        if done && prior.as_ref() == Some(&progress.schema) {
+            return Ok(true);
         }
         self.query(
             "INSERT INTO rdf_stage_validation(stage_id,progress) VALUES(?1,?2)
@@ -334,7 +341,7 @@ impl Operation<'_> {
                 json!(serde_json::to_string(&progress).map_err(|_| Failure::internal())?),
             ],
         )?;
-        Ok(matches!(progress.phase, Phase::Ready))
+        Ok(done)
     }
 
     fn prepare_rdf_payload(&self, stage: &Stage, progress: &mut Validation) -> Result<(), Failure> {
