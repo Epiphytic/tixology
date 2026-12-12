@@ -180,6 +180,10 @@ impl Operation<'_> {
         )
         .map_err(|reason| conflict(&input.source, reason))?;
         if outcome != Outcome::Skipped {
+            self.enforce_rdf_write(
+                &input.destination,
+                document.as_ref().map(|_| input.content.as_str()),
+            )?;
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
             let first_version = if outcome == Outcome::Created {

@@ -150,7 +150,11 @@ Send a signed POST to `/schemas/activate` with the preview's `scope`,
 local generation, zero before the first activation. Choose `mode` explicitly.
 Both `warn` and `enforce` require a complete, current and unexpired preview
 by the same actor. Only `warn` permits findings. Activation records the
-policy. Import behavior stays unchanged.
+policy. To apply the policy to writes, set `mode` to `enforce` and add
+`"writes":true`. Other pins only record the policy. An omitted or false
+flag preserves the old request hash and receipt. Rollback restores the
+flag from the selected generation. Hosts through migration 97 refuse
+databases at version 98.
 
 Each successful write appends one immutable generation and returns the
 branch, generation, schema key, digest and mode. Repeating the request as
@@ -218,3 +222,23 @@ one report.
 
 This operation makes no project changes. It checks schema rules only.
 An import still checks write permission, term visibility and ownership.
+
+
+## Enforce RDF writes
+
+Set `writes` only after you check the impact of the activation. For a
+changed inline import or an ontology edit approval, the server reads the
+nearest current pin inside the write transaction. A nearer record-only
+pin overrides enforcement on an ancestor. A writer cannot bypass a pin
+by losing read access to its schema.
+
+The server checks each candidate graph separately with the dry run
+evaluator. A schema violation returns 422 and leaves all edits unapplied.
+The proposal stays pending. Writers who can read the pin can use
+`/imports/validate` for details. Other writers receive a generic rejection.
+An unchanged import that the selected policy skips needs no new validation.
+
+Under a pin with write enforcement, changed staged uploads and staged
+proposal approvals return 422. This restriction applies even if validation
+finished before activation. Use inline Turtle within the documented
+limits or keep staged destinations in record-only mode.

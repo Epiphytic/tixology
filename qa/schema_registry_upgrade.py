@@ -1,4 +1,4 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 96, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 97, default 93."""
 
 import sys
 from pathlib import Path
@@ -33,7 +33,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
             saved = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
             if previous_version >= 95:
                 assert signed_post(origin, signer, "/schemas/preview", preview)["complete"]
-                if previous_version == 96:
+                if previous_version >= 96:
                     original = signed_post(origin, signer, "/schemas/activate", activation)
             else:
                 signed_post(origin, signer, "/schemas/preview", preview, 404)
@@ -50,10 +50,26 @@ def exercise(open_host, old, new, state, signer, previous_version):
             assert report["subjects"] == 1 and report["findings"] == 0
         if previous_version >= 95:
             pin = signed_post(origin, signer, "/schemas/activate", activation)
-            if previous_version == 96:
+            if previous_version >= 96:
                 assert pin == original
             assert pin == {**lookup, "mode": "enforce", "generation": 1, "digest": saved["digest"]}
         publish(origin, "unconfigured")
+        if previous_version == 97:
+            for step in range(2):
+                report = signed_post(origin, signer, "/schemas/preview", {**preview, "step": step, "id": "gate"})
+                if report["done"]:
+                    break
+            assert report["done"] and report["complete"] and report["findings"] == 0
+            gate = {**activation, "writes": True, "id": "gate", "preview": "gate", "expected_generation": 1}
+            active = signed_post(origin, signer, "/schemas/activate", gate)
+            assert active == {**original, "generation": 2, "writes": True}
+            back = {"branch": KEY["scope"], "preview": "gate", "source_generation": 1,
+                    "expected_generation": 2, "id": "undo"}
+            assert signed_post(origin, signer, "/schemas/rollback", back) == {**original, "generation": 3}
+            pin = signed_post(origin, signer, "/schemas/rollback", {
+                **back, "expected_generation": 3, "source_generation": 2, "id": "restore",
+            })
+            assert pin == {**active, "generation": 4}
     with open_host(state, old) as origin:
         signed_post(origin, signer, "/exports/turtle", export, 500)
     with open_host(state, new) as origin:
@@ -62,7 +78,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
             signed_post(origin, signer, "/schemas/preview", preview, 409)
         if previous_version >= 95:
             assert signed_post(origin, signer, "/schemas/effective", {"branch": KEY["scope"]}) == {"pin": pin}
-        if previous_version == 96:
+        if previous_version >= 96:
             assert signed_post(origin, signer, "/schemas/activate", activation) == original
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
@@ -70,7 +86,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"], ["96"])
+    assert version in ([], ["94"], ["95"], ["96"], ["97"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:

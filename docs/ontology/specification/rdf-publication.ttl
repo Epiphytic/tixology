@@ -495,7 +495,7 @@ tx:rdfSchemaPreviewV1 a tx:Capability ;
 tx:rdfSchemaPreviewV1 rdfs:comment "Exclude sources under nested pins and bind pin generations." .
 tx:rdfSchemaActivationV1 a tx:Capability ;
     rdfs:label "Activate scoped schema pins" ;
-    rdfs:comment "Check authority, generation and a complete current preview. Enforce mode requires zero findings. Replay exact receipts. Resolve the nearest pin and hide it if unreadable. Imports remain unchanged." ;
+    rdfs:comment "Check authority, generation and a complete current preview. Enforce mode requires zero findings. Replay exact receipts. Resolve the nearest pin and hide it if unreadable. Only enforce mode accepts writes set to true. When writes is absent or false, activation preserves the legacy request hash and receipt and records policy without enforcing writes. Rollback restores the selected generation’s setting." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation.rs> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_activation.py>,
@@ -542,3 +542,16 @@ tx:rdfSchemaDryRunV1 a tx:Capability ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_dry_run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> .
+
+tx:rdfSchemaWritesV1 a tx:Capability ;
+    rdfs:label "Enforce scoped schema rules on RDF writes" ;
+    rdfs:comment "Resolve the nearest pin inside the write transaction. A nearer record-only pin overrides ancestor enforcement. Under write enforcement, check each changed inline import and each ontology edit at approval separately. Skip imports the policy leaves unchanged. Findings return 422, leave every edit unapplied and keep the proposal pending. An unreadable pin still applies and hides rejection details.",
+        "Temporarily reject changed staged commits and staged proposal approvals with 422 under write enforcement, even if validation finished before activation." ;
+    rdfs:seeAlso tx:rdfSchemaDryRunV1, tx:rdfSchemaRollbackV1, tx:stagedRdfValidation ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation/dry_run.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0098_schema_writes.sql> ;
+    tx:partOf tx:rdfSchemaActivationV1 ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_enforce.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
