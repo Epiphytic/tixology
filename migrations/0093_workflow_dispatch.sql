@@ -59,3 +59,18 @@ CREATE TABLE workflow_dispatch_repairs (
 
 CREATE INDEX workflow_dispatch_repairs_task
 ON workflow_dispatch_repairs (task_id, recorded_at DESC, event_id DESC);
+
+-- A polling worker advertises short-lived demand for its exact staged claim.
+CREATE TABLE workflow_dispatch_waiters (
+    actor TEXT NOT NULL,
+    phase_id TEXT NOT NULL REFERENCES workflow_phases(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL CHECK (stage IN ('build', 'review', 'integration')),
+    task_id TEXT NOT NULL REFERENCES task_workflow_pins(task_id) ON DELETE CASCADE,
+    grant_id TEXT NOT NULL,
+    expected_sequence INTEGER NOT NULL,
+    queued_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (actor, stage)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX workflow_dispatch_waiters_task ON workflow_dispatch_waiters(task_id, expires_at);

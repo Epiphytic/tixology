@@ -176,7 +176,17 @@ impl Operation<'_> {
         &self,
         scope: &DispatchScope,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
-        let mut schedule = self.read_scoped_phase_schedule(&scope.phase, scope.task.as_deref())?;
+        self.require_preview_signed_body()?;
+        self.dispatch_candidates(scope, true)
+    }
+
+    fn dispatch_candidates(
+        &self,
+        scope: &DispatchScope,
+        require_capacity: bool,
+    ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
+        let mut schedule =
+            self.scoped_phase_candidates(&scope.phase, scope.task.as_deref(), require_capacity)?;
         let scoped = |snapshot: &mut Value, key: &str| -> Result<Vec<Value>, Failure> {
             let rows = snapshot
                 .get_mut(key)
@@ -438,14 +448,135 @@ impl Operation<'_> {
                     "the selected integration task requires fresh provider observation",
                 ));
             }
+            self.record_dispatch_waiter(&scope)?;
             return Ok(json!({"task_id": null, "lease": null}));
         };
+        if self.yield_dispatch_slot(&scope, &row)? {
+            self.record_dispatch_waiter(&scope)?;
+            return Ok(json!({"task_id": null, "lease": null}));
+        }
         let body = claim_payload(&row, &input);
         let bytes = serde_json::to_string(&body).map_err(|_| Failure::internal())?;
         let entry = json!({"task_id": row["task_id"], "role": row["claim_role"]});
         let response = self.apply_dispatch_claim(&entry, input.stage, bytes.as_bytes())?;
         self.record_dispatch_claim(&input, &digest, &entry, Some(&bytes), None)?;
         Ok(response)
+    }
+
+    /// A capacity-blocked signed poll demonstrates current demand. An idle
+    /// heartbeat or a read-only watch alone cannot hold back another worker.
+    fn record_dispatch_waiter(&self, scope: &DispatchScope) -> Result<(), Failure> {
+        self.query(
+            "DELETE FROM workflow_dispatch_waiters WHERE expires_at <= ?1 OR (actor = ?2 AND stage = ?3)",
+            &[json!(self.now_micros), json!(self.req.principal), json!(scope.stage.name())],
+        )?;
+        let (candidates, _) = self.dispatch_candidates(scope, false)?;
+        // A plain poll cannot establish executable demand when the named
+        // provider observation must be validated by the claim adapter.
+        let Some(row) = candidates
+            .iter()
+            .find(|row| row["requires_provider_observation"] != true)
+        else {
+            return Ok(());
+        };
+        let expires_at = self.now_micros.saturating_add(60_000_000).min(
+            self.credential_expires_at
+                .unwrap_or(self.req.valid_until)
+                .saturating_mul(1_000_000),
+        );
+        self.query(
+            "INSERT INTO workflow_dispatch_waiters
+                (actor, phase_id, stage, task_id, grant_id, expected_sequence, queued_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            &[json!(self.req.principal), json!(scope.phase), json!(scope.stage.name()),
+              row["task_id"].clone(), row["step"]["grant_id"].clone(),
+              row["step"]["expected_sequence"].clone(), row["queued_at"].clone(), json!(expires_at)],
+        )?;
+        Ok(())
+    }
+
+    fn yield_dispatch_slot(&self, scope: &DispatchScope, row: &Value) -> Result<bool, Failure> {
+        let waiters = self.query(
+            "SELECT DISTINCT waiter.actor, waiter.phase_id, waiter.stage, waiter.task_id,
+                             waiter.grant_id, waiter.expected_sequence, waiter.queued_at
+               FROM workflow_phase_members member
+               JOIN workflow_phase_schedule_policy policy USING (phase_id)
+               JOIN workflow_phase_members peer ON peer.phase_id = policy.phase_id
+               JOIN workflow_dispatch_waiters waiter ON waiter.task_id = peer.task_id
+              WHERE member.task_id = ?1 AND waiter.stage <> ?2 AND waiter.actor <> ?3
+                AND waiter.expires_at > ?4 AND waiter.queued_at < ?5
+                AND waiter.queued_at <= ?4 - policy.aging_seconds * 1000000
+                AND policy.parallelism = 1 + (
+                    SELECT count(*) FROM workflow_schedule_phase_leases lease
+                    WHERE lease.phase_id = policy.phase_id AND lease.expires_at > ?4
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM workflow_schedule_phase_leases lease
+                    WHERE lease.phase_id = policy.phase_id AND lease.expires_at > ?4
+                      AND lease.actor = waiter.actor
+                )
+              ORDER BY waiter.queued_at, waiter.task_id LIMIT 64",
+            &[
+                row["task_id"].clone(),
+                json!(scope.stage.name()),
+                json!(self.req.principal),
+                json!(self.now_micros),
+                row["queued_at"].clone(),
+            ],
+        )?;
+        for waiter in waiters {
+            if self.dispatch_waiter_can_claim(&waiter)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn dispatch_waiter_can_claim(&self, waiter: &Value) -> Result<bool, Failure> {
+        let actor = waiter["actor"].as_str().ok_or_else(Failure::internal)?;
+        if self.key_revoked(actor)? {
+            return Ok(false);
+        }
+        let request = crate::Request {
+            method: "GET".to_owned(),
+            route: String::new(),
+            body: Vec::new(),
+            principal: actor.to_owned(),
+            event_id: String::new(),
+            valid_until: self.req.now,
+            now: self.req.now,
+            operator: self.req.operator.clone(),
+        };
+        // Recheck the saved actor's current local grants, never the incoming
+        // caller's identity or authority evidence. This read cannot acquire a lease.
+        let operation = Operation::new(self.db, &request, self.project, self.now_micros);
+        let stage =
+            serde_json::from_value(waiter["stage"].clone()).map_err(|_| Failure::internal())?;
+        let scope = DispatchScope {
+            phase: waiter["phase_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+                .to_owned(),
+            task: Some(
+                waiter["task_id"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?
+                    .to_owned(),
+            ),
+            stage,
+        };
+        match scope.authorize(self.db, actor, self.req.now, None) {
+            Ok(_) => {}
+            Err(err) if matches!(err.status, 403 | 404) => return Ok(false),
+            Err(err) => return Err(err),
+        }
+        let (candidates, _) = operation.dispatch_candidates(&scope, true)?;
+        Ok(candidates.iter().any(|candidate| {
+            candidate["requires_provider_observation"] != true
+                && candidate["step"]["grant_id"] == waiter["grant_id"]
+                && candidate["step"]["expected_sequence"] == waiter["expected_sequence"]
+                && candidate["queued_at"] == waiter["queued_at"]
+        }))
     }
 
     fn record_dispatch_claim(

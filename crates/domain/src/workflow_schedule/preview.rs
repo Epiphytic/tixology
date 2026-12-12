@@ -243,6 +243,15 @@ impl Operation<'_> {
         task_filter: Option<&str>,
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
+        self.scoped_phase_candidates(phase, task_filter, true)
+    }
+
+    pub(crate) fn scoped_phase_candidates(
+        &self,
+        phase: &str,
+        task_filter: Option<&str>,
+        require_capacity: bool,
+    ) -> Result<Value, Failure> {
         let policy = self.schedule_policy(phase)?;
         let aging = policy["aging_seconds"]
             .as_i64()
@@ -311,7 +320,7 @@ impl Operation<'_> {
                 }
                 if step["route"].is_null()
                     || !step["unavailable"].is_null()
-                    || !self.schedule_has_capacity(task, stage, false)?
+                    || (require_capacity && !self.schedule_has_capacity(task, stage, false)?)
                 {
                     continue;
                 }
@@ -342,7 +351,11 @@ impl Operation<'_> {
         }))
     }
 
-    pub(crate) fn schedule_expiry_alert(&self, task: &str, role: &str) -> Result<Option<i64>, Failure> {
+    pub(crate) fn schedule_expiry_alert(
+        &self,
+        task: &str,
+        role: &str,
+    ) -> Result<Option<i64>, Failure> {
         let row = self.query(
             "SELECT minimum AS retry_limit FROM (
                  SELECT min(policy.expiry_retry_limit) AS minimum

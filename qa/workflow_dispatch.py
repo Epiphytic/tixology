@@ -224,10 +224,35 @@ def other_roles(host, root, signer):
             planned, = before["tasks"]
             assert planned["step"]["route"] == route.removeprefix(PROJECT)
             input = call_body(f"dispatch-{body['idempotency_key']}", task, stage)
+            stage_builders = []
+            if not claims or stage == "integration":
+                serial = len(claims)
+                api("POST", PROJECT + "/phases/release/schedule", {
+                    "parallelism": 1, "build_limit": 1, "review_limit": 1,
+                    "integration_limit": 1, "aging_seconds": 1, "expiry_retry_limit": 3,
+                })
+                for prefix in ("blocker", "newer"):
+                    stage_builders.append(enroll(api, f"{prefix}-{serial}")[2])
+                first = api("POST", CLAIM, {
+                    **call_body(f"take-before-wait-{serial}", task=f"blocker-{serial}"),
+                    "lease_seconds": 4,
+                }, actor=3)
+                assert first["task_id"] == f"blocker-{serial}", first
+                # Stage-only polling registers the eligible downstream worker
+                # even though the live build lease currently occupies the slot.
+                waiting = api("POST", CLAIM, {**input, "task": None}, actor=actor)
+                assert waiting == {"task_id": None, "lease": None}, waiting
+                wait_until(first["lease"]["expires_at"])
+                attempt = api("POST", CLAIM, call_body(f"arriving-{serial}", task=None), actor=3)
+                assert attempt == {"task_id": None, "lease": None}, attempt
+                named = api("POST", CLAIM, call_body(f"named-arrival-{serial}", task=f"newer-{serial}"), actor=3)
+                assert named == attempt, named
             claimed = api("POST", CLAIM, input, actor=actor)
-            assert claimed["task_id"] == task and claimed["stage"] == stage
+            assert claimed["task_id"] == task and claimed["stage"] == stage, (stage, actor, claimed)
             assert claimed["role"] == planned["claim_role"]
             assert claimed["resumed"] is False
+            for grant in stage_builders:
+                api("POST", PROJECT + f"/grants/{grant}/revoke")
             assert api("POST", CLAIM, input, actor=actor, raw=True) == api(
                 "POST", CLAIM, input, actor=actor, raw=True,
             )

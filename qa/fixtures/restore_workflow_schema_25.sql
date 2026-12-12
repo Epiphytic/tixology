@@ -3,6 +3,7 @@ DROP TRIGGER IF EXISTS workflow_dispatch_notification;
 DROP TRIGGER IF EXISTS workflow_dispatch_schedule_insert;
 DROP TRIGGER IF EXISTS workflow_dispatch_schedule_update;
 DROP INDEX IF EXISTS workflow_dispatch_live_holder;
+DROP TABLE IF EXISTS workflow_dispatch_waiters;
 DROP TABLE IF EXISTS workflow_dispatch_repairs;
 DROP TABLE IF EXISTS workflow_dispatch_claims;
 DROP TABLE IF EXISTS workflow_dispatch_dirty;
