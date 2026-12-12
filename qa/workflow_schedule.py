@@ -14,15 +14,17 @@ from rdf_revision_index import latest_schema_version
 from run import native, worker
 from signing import OPERATOR, build_signer
 from workflow_lifecycle_first_event import BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, REVIEWER, request
+from workflow_merge_recovery import PACKAGE as MERGE_RECOVERY_PACKAGE
 from workflow_phased_coordinator import PACKAGE, claim_request, enroll
 from workflow_rework_profile import BUILDER, ISSUER, signed as signed_request
 from workflow_staged_integration import approve_and_claim, check_schema, prepare
+from workflow_staged_working_roles import WORKING_ROLE_PACKAGE
 
 PHASES = PROJECT + "/phases"
 RELEASE = PHASES + "/release/schedule"
 
 
-def seed(send):
+def seed(send, package=PACKAGE):
     send("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, status=201)
     send("POST", PHASES, {"id": "release", "path": BRANCH}, status=201)
     send("POST", PHASES + "/release/accept", {"tasks": []})
@@ -37,7 +39,7 @@ def seed(send):
         }, status=201)
     send("POST", PHASES + "/authority", {"grant": "phase-reviewer"}, status=201)
     send("POST", PACKAGES_ROUTE, {
-        "digest": PACKAGE.digest, "turtle": PACKAGE.source.read_text(),
+        "digest": package.digest, "turtle": package.source.read_text(),
         "staged_qualification": QUALIFICATION,
     })
 
@@ -61,18 +63,18 @@ def wait_until(timestamp):
     sleep(max(0, timestamp / 1_000_000 - time()) + 0.03)
 
 
-def nested_limits(host, options, state, signer):
+def nested_limits(host, options, state, signer, package):
     with host(state, **options) as origin:
         send = request(origin, signer)
-        seed(send)
+        seed(send, package)
         nested = subphase(send, "a")
         sibling = subphase(send, "b")
         policy(send, parallelism=2, build=2, retries=1)
 
-        first = enroll(send, "first", nested)
-        second = enroll(send, "second", nested)
-        elsewhere = enroll(send, "sibling", sibling)
-        outer = enroll(send, "outer")
+        first = enroll(send, "first", nested, package=package)
+        second = enroll(send, "second", nested, package=package)
+        elsewhere = enroll(send, "sibling", sibling, package=package)
+        outer = enroll(send, "outer", package=package)
         send("POST", RELEASE + "/listeners", {"stage": "build", "seconds": 60}, actor=3)
         before = send("GET", RELEASE, actor=3)
         assert before["idle_listeners"] == [{"stage": "build", "count": 1}], before
@@ -80,14 +82,18 @@ def nested_limits(host, options, state, signer):
         assert all(row["claim_role"] == BUILD + "builder" and row["expected_state"] == BUILD + "ready"
                    for row in before["ready"]), before
         first_route, first_body = claim_request(first, seconds=5)
+        first_body["workflow_digest"] = package.digest
         receipt = send("POST", first_route, first_body, actor=3, raw=True)
         second_route, second_body = claim_request(second)
+        second_body["workflow_digest"] = package.digest
         error = send("POST", second_route, second_body, actor=3, status=409)
         assert "capacity" in error["error"], error
         assert send("GET", RELEASE, actor=3)["idle_listeners"] == []
         other_route, other_body = claim_request(elsewhere)
+        other_body["workflow_digest"] = package.digest
         send("POST", other_route, other_body, actor=3)
         outer_route, outer_body = claim_request(outer)
+        outer_body["workflow_digest"] = package.digest
         outer_denial = send("POST", outer_route, outer_body, actor=3, status=409)
         assert outer_denial["error"] == "workflow phase schedule capacity is occupied", outer_denial
         occupancy = send("GET", RELEASE, actor=3)["occupancy"]
@@ -120,10 +126,10 @@ def nested_limits(host, options, state, signer):
     return occupancy, alert
 
 
-def cross_stage(host, options, state, signer):
+def cross_stage(host, options, state, signer, package):
     with host(state, **options) as origin:
         signed = request(origin, signer)
-        seed(signed)
+        seed(signed, package)
         policy(signed)
         blocker = PROJECT + "/tasks/ordinary-blocker"
         signed("POST", PROJECT + "/nodes", {
@@ -142,7 +148,7 @@ def cross_stage(host, options, state, signer):
             competing[stage] = route
 
         def send(method, route, body=None, *, actor=1, status=200, raw=False):
-            if method == "POST" and route.endswith("/dispatch") and actor == 2:
+            if method == "POST" and package == PACKAGE and route.endswith("/dispatch") and actor == 2:
                 body, actor = {**body, "dispatch_grant_id": "root-task"}, 1
             if method == "POST" and status == 200:
                 stage = next((name for name in competing if route.endswith(f"/{name}-leases")), None)
@@ -164,7 +170,8 @@ def cross_stage(host, options, state, signer):
                     assert signed("GET", RELEASE)["occupancy"]["integration"] == 1
             return answer
 
-        case = prepare(send, package=PACKAGE, intake_setup=lambda client, _: enroll(client, "scheduled-review"))
+        case = prepare(send, package=package,
+                       intake_setup=lambda client, _: enroll(client, "scheduled-review", package=package))
         result = approve_and_claim(send, case, state)
         merge = result["merge"]
         wait_until((result["approval_at"] // 1_000_000 + 1) * 1_000_000)
@@ -213,14 +220,19 @@ def main():
         }):
             for host, options in hosts:
                 started = monotonic()
-                state = root / f"{host.__name__}-nested"
-                nested = nested_limits(host, options, state, signer)
-                check_schema(state, latest_schema_version())
-                state = root / f"{host.__name__}-stages"
-                result = cross_stage(host, options, state, signer)
-                check_schema(state, latest_schema_version())
-                results.append((nested, result))
-                print(f"{host.__name__}: nested limits, signed stage reservations and restart passed "
+                host_results = []
+                scenarios = (
+                    (nested_limits, PACKAGE),
+                    (nested_limits, MERGE_RECOVERY_PACKAGE),
+                    (cross_stage, PACKAGE),
+                    (cross_stage, WORKING_ROLE_PACKAGE),
+                )
+                for scenario, package in scenarios:
+                    state = root / f"{host.__name__}-{scenario.__name__}-{package.digest[:8]}"
+                    host_results.append(scenario(host, options, state, signer, package))
+                    check_schema(state, latest_schema_version())
+                results.append(host_results)
+                print(f"{host.__name__}: four signed scenarios across three staged profiles passed "
                       f"in {monotonic() - started:.2f}s", flush=True)
     assert all(result == results[0] for result in results)
 
