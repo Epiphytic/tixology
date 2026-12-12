@@ -1,12 +1,16 @@
 import copy
+import json
+import os
 import subprocess
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
-from workflow_build_guard import Dispatch, GuardError, dispatch
+from workflow_build_guard import Dispatch, GuardError, dispatch, tix_client
 
 PREFIX = "https://tixology.dev/workflows/reviewed-build#"
 DIGEST = "1" * 64
@@ -57,15 +61,16 @@ class GuardTest(unittest.TestCase):
 
     def call(self, profile, args, body=None):
         if args[0:2] == ("request", "GET"):
-            self.assertEqual((profile, args), ("reader", ("request", "GET", "/phases/phase-1/schedule")))
+            self.assertEqual((profile, args), ("reader", ("request", "GET", f"/phases/{self.spec.phase}/schedule")))
             return self.schedule
         if args[0] == "ready":
-            self.assertEqual((profile, args),
-                             ("builder", ("ready", "--phase", "phase-1", "--task", "task-1", "--stage", "build")))
+            self.assertEqual((profile, args), ("builder", (
+                "ready", "--phase", self.spec.phase, "--task", self.spec.task, "--stage", "build",
+            )))
             if self.barrier:
                 self.barrier.wait(timeout=5)
             return self.ready
-        self.assertEqual((profile, args), ("builder", ("request", "POST", ROUTE, "--json", "-")))
+        self.assertEqual((profile, args), ("builder", ("request", "POST", f"/tasks/{self.spec.task}/workflow/leases", "--json", "-")))
         self.posts.append(body)
         if isinstance(self.receipt, Exception):
             raise self.receipt
@@ -74,10 +79,28 @@ class GuardTest(unittest.TestCase):
     def run_guard(self, now=NOW):
         return dispatch(self.spec, self.call, home=self.home, now_us=lambda: now)
 
+    def test_installed_session_binary_can_launch_preview_client(self):
+        with patch.dict(os.environ, {"TIXOLOGY_SESSION_SOCKET": "/ambient.sock",
+                                     "TIXOLOGY_SECRET_KEY": "ambient", "XDG_CONFIG_HOME": "/config"}), patch(
+            "workflow_build_guard.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, "{}", ""),
+        ) as run:
+            client = tix_client("/preview/tix", self.spec, session_binary="/installed/tix")
+            client("builder", ("request", "POST", ROUTE, "--json", "-"), "{}")
+        command, = run.call_args.args
+        target = ["--origin", "https://example.com", "--project", "proj"]
+        self.assertEqual(command, ["/installed/tix", *target, "--profile", "builder", "session", "run",
+                                   "--no-prompt", "--", "/preview/tix", *target, "request", "POST", ROUTE,
+                                   "--json", "-"])
+        self.assertEqual(run.call_args.kwargs["input"], "{}")
+        self.assertEqual(run.call_args.kwargs["env"]["XDG_CONFIG_HOME"], "/config")
+        self.assertFalse(any(key.startswith("TIXOLOGY_") for key in run.call_args.kwargs["env"]))
+
     def test_exact_claim_and_restart_fence(self):
         result = self.run_guard()
         self.assertEqual(result, RECEIPT)
-        body, = self.posts
+        wire, = self.posts
+        body = json.loads(wire)
         self.assertTrue(body.pop("idempotency_key"))
         self.assertEqual(body, {
             "workflow_digest": DIGEST, "expected_revision": 1, "expected_state": PREFIX + "ready",
@@ -87,6 +110,31 @@ class GuardTest(unittest.TestCase):
         with self.assertRaises(GuardError):
             self.run_guard()
         self.assertEqual(len(self.posts), 1)
+
+    def test_independent_phase_and_ticket_fences(self):
+        self.run_guard()
+        for phase, task in (("phase-1", "task-other"), ("phase-other", "task-1")):
+            self.spec = replace(self.spec, phase=phase, task=task)
+            self.schedule["policy"]["phase_id"] = phase
+            item = self.ready["tasks"][0]
+            item["task_id"] = task
+            item["step"]["route"] = f"/tasks/{task}/workflow/leases"
+            with self.subTest(phase=phase, task=task), self.assertRaisesRegex(GuardError, "already reserved"):
+                self.run_guard()
+        self.assertEqual(len(self.posts), 1)
+
+    def test_reservation_records_exact_claim_bytes(self):
+        self.run_guard()
+        directory = self.home / ".local/state/tixology/build-guard"
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        markers = list(directory.iterdir())
+        self.assertEqual(len(markers), 2)
+        for marker in markers:
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+            record = json.loads(marker.read_bytes())
+            self.assertEqual(record["profile"], "builder")
+            self.assertEqual(record["route"], ROUTE)
+            self.assertEqual(record["body"], self.posts[0])
 
     def test_two_preflights_have_one_claim(self):
         self.barrier = threading.Barrier(2)

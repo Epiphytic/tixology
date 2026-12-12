@@ -110,10 +110,17 @@ def claim_step(spec, snapshot):
     return step
 
 
-def reserve(spec, home, body):
-    identity = {key: getattr(spec, key) for key in ("origin", "project", "phase", "task", "revision")}
-    marker = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest() + ".json"
-    record = {"dispatch": identity, "claim": body}
+def reserve(spec, home, route, body):
+    scope = (spec.origin, spec.project)
+    markers = [
+        kind + "-" + hashlib.sha256(json.dumps(key).encode()).hexdigest() + ".json"
+        for kind, key in (("phase", (*scope, spec.phase)), ("revision", (*scope, spec.task, spec.revision)))
+    ]
+    record = {
+        "origin": spec.origin, "project": spec.project, "phase": spec.phase,
+        "task": spec.task, "revision": spec.revision,
+        "profile": spec.builder_profile, "route": route, "body": body,
+    }
     temp = ".pending-" + secrets.token_hex(16)
     with ExitStack() as opened:
         parent = os.open(home, DIR_FLAGS)
@@ -137,11 +144,13 @@ def reserve(spec, home, body):
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            try:
-                os.link(temp, marker, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-            except FileExistsError as exc:
-                raise GuardError("this dispatch is already reserved") from exc
-            os.fsync(parent)
+            # A failed second link leaves the first fence in place for reconciliation.
+            for marker in markers:
+                try:
+                    os.link(temp, marker, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                except FileExistsError as exc:
+                    raise GuardError("this phase or task revision is already reserved") from exc
+                os.fsync(parent)
         finally:
             os.unlink(temp, dir_fd=parent)
 
@@ -166,13 +175,13 @@ def dispatch(spec, call, *, home=None, now_us=lambda: time.time_ns() // 1000):
     step = claim_step(spec, call(spec.builder_profile, (
         "ready", "--phase", spec.phase, "--task", spec.task, "--stage", "build",
     )))
-    body = {
+    body = json.dumps({
         "workflow_digest": spec.workflow_digest, "expected_revision": spec.revision,
         "expected_state": WORKFLOW + "ready", "expected_sequence": step["expected_sequence"],
         "role": WORKFLOW + "builder", "attempt": 1, "enrollment_grant_id": step["grant_id"],
         "expected_generation": 0, "idempotency_key": secrets.token_hex(16), "lease_seconds": LEASE_SECONDS,
-    }
-    reserve(spec, Path.home() if home is None else home, body)
+    }, sort_keys=True)
+    reserve(spec, Path.home() if home is None else home, step["route"], body)
     claim_started = now_us()
     try:
         receipt = call(spec.builder_profile, ("request", "POST", step["route"], "--json", "-"), body)
@@ -182,15 +191,16 @@ def dispatch(spec, call, *, home=None, now_us=lambda: time.time_ns() // 1000):
     return receipt
 
 
-def tix_client(binary, spec):
+def tix_client(binary, spec, *, session_binary=None):
+    session_binary = binary if session_binary is None else session_binary
     target = ["--origin", spec.origin, "--project", spec.project]
     # Named profiles must supply credentials even if this guard was invoked inside a broker.
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
 
     def call(profile, args, body=None):
-        command = [binary, *target, "--profile", profile, "session", "run", "--no-prompt",
+        command = [session_binary, *target, "--profile", profile, "session", "run", "--no-prompt",
                    "--", binary, *target, *args]
-        result = subprocess.run(command, env=env, input=json.dumps(body) if body is not None else "",
+        result = subprocess.run(command, env=env, input=body if body is not None else "",
                                 capture_output=True, text=True, timeout=20)
         if result.returncode:
             raise GuardError(f"tix {args[0]} exited {result.returncode}")
@@ -208,13 +218,17 @@ def main():
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--tix", default="tix")
+    parser.add_argument("--session-tix", help="signing-session executable (defaults to --tix)")
     flags = vars(parser.parse_args())
-    binary = shutil.which(flags.pop("tix"))
-    if binary is None:
-        parser.error("tix executable was not found")
+    tix = flags.pop("tix")
+    binary = shutil.which(tix)
+    session_binary = shutil.which(flags.pop("session_tix") or tix)
+    if binary is None or session_binary is None:
+        parser.error("--tix or --session-tix executable was not found")
     spec = Dispatch(**flags)
     try:
-        receipt = dispatch(spec, tix_client(os.path.abspath(binary), spec))
+        call = tix_client(os.path.abspath(binary), spec, session_binary=os.path.abspath(session_binary))
+        receipt = dispatch(spec, call)
     except (GuardError, OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Build guard refused dispatch. {exc}", file=sys.stderr)
         return 1

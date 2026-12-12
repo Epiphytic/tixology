@@ -338,6 +338,7 @@ tx:scopedWorkflowDispatch a tx:Capability ;
     rdfs:seeAlso tx:agentWorkflows,
         tx:boundedPhaseScheduling,
         tx:scopedWorkflowDispatchChange,
+        tx:workflowPilotBuildGuard,
         tx:workflowFreshProcessReplayChange,
         tx:watches,
         tx:workflowHandoffNotifications,
@@ -353,3 +354,13 @@ tx:scopedWorkflowDispatch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_dispatch_profile.py> .
+
+tx:workflowPilotBuildGuard a tx:Capability ;
+    rdfs:label "Reserve one initial pilot builder lease" ;
+    rdfs:comment "The one-shot pilot guard uses a signed phase schedule read and the builder's signed readiness for the exact phase, task, revision and workflow digest. It requires a one-slot phase with zero occupancy and no idle listener or expiry alert, plus one eligible initial build step with no live lease. It persists separate phase and task-revision reservations on the supervisor before sending the exact signed initial role lease request. Each record keeps the builder profile, route and request body. Later invocations sharing local state refuse another claim for the reserved phase or task revision, including after an ambiguous response. The operator checks the lease before starting work." ;
+    rdfs:seeAlso tx:boundedPhaseScheduling,
+        tx:workflowPilotBuildGuardChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md#reserve-a-single-pilot-build> ;
+    tx:partOf tx:scopedWorkflowDispatch ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_build_guard.py> .

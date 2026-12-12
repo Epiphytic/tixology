@@ -81,7 +81,9 @@ policy out of deployment builds.
 
 Use a dedicated phase with one accepted child and parallelism and build
 limit set to one. Stop unattended listeners. Use the preview CLI. Run from
-outside an active signing session. Give the reader access to the entire
+outside an active signing session. If the installed CLI owns the native
+signing profiles, add `--session-tix /path/to/installed/tix`. It opens the
+session for the preview client without copying credentials. Give the reader access to the entire
 phase and the builder its own exact task enrollment.
 
 ```sh
