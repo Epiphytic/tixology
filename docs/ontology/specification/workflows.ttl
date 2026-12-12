@@ -96,7 +96,7 @@ tx:workflowPluginQualification a tx:Capability ;
         "The authorization harness also uses a preview.3 pin, which has no task authorization gate. The server rejects a task authorization request for this pin with 409. Signed phase intake moves the pin to enrollment and an exact retry gives the original receipt.",
         "The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.",
         "The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.",
-        "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. The W2c signed interruption fixture covers the selected registered predetermined-tree working paths in both gate modes. Its checks include unread receipt recovery, concurrent replay and same-signer claim races, stable signed readback and role-specific revocation. Individual fault fixtures continue to check failures during notification writes, expired leases and exceptional handoffs. The W2b activation gate checks report coverage for each transition of a qualified built-in or project-admitted package, bound to its exact digest and the harness and engine artifact identities. The deployment operator qualifies the package and authorizes the report hash. The server validates report coverage and identity. The signed activation fixture uses synthetic trace hashes to test those checks. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.",
+        "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. The W2c signed interruption fixture covers the selected registered predetermined-tree working paths in both gate modes. Its checks include unread receipt recovery, concurrent replay and same-signer claim races, stable signed readback and role-specific revocation. Individual fault fixtures continue to check failures during notification writes, expired leases and exceptional handoffs. The W2b activation gate checks report coverage for each transition of a qualified built-in or project-admitted package, bound to its exact digest and the harness and engine artifact identities. The deployment operator qualifies the package and authorizes the report hash. The server validates report coverage and identity. The signed activation fixture uses synthetic trace hashes to test those checks. W5 plans the full qualification suite. The offline Lean pilot verifies receipt replay and lease fencing for one serialized handoff slot under explicit host assumptions.",
         "The offline workflow model tooling supplies the package-derived Lean selector and manifest. The selector comparison uses the same validated package representation as Rust and gives the proof pilot a reproducible starting point.",
         "The reviewed-build approval profile has a local Lean qualification check. A successful result binds the executable package to the pinned toolchain and approval proof. A package operator verifies this result before preparing an install or update. Signed host tests continue to verify authorization and storage.",
         "The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.",
@@ -120,6 +120,7 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowHandoffNotifications,
         tx:workflowInterruptedHandoffQualification,
         tx:workflowLeanApprovalQualification,
+        tx:workflowLeanHandoffPilot,
         tx:workflowLeanSelectorModel,
         tx:workflowLifecycleQualification,
         tx:workflowManagedQualification,
@@ -171,6 +172,7 @@ tx:workflowLeanSelectorModel a tx:Capability ;
         "Equivalent Turtle graphs produce byte-identical outputs. The manifest binds the workflow package and contract digests, the SHA-256 digests of the canonical model, generated Lean and Lean selector semantics, the workflow engine, guard registry and generator versions, and the pinned Lean toolchain. A semantic guard change changes the contract and model digests.",
         "The Lean selector models event kind, evidence and typed guards. It derives the current-revision, active-lease and freshness guards from explicit revisions, logical time, lease generation, sequence and request identity. The comparison checks the selected transition or denial on both approval package variants. Signed authorization, authenticated evidence, durable state, receipt replay and remote artifact validity remain host responsibilities." ;
     rdfs:seeAlso tx:boundLeanWorkflowProofs,
+        tx:workflowLeanHandoffPilot,
         tx:workflowLeanSelectorModelChange,
         tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowPackageEvaluation ;
@@ -181,6 +183,21 @@ tx:workflowLeanSelectorModel a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/lean-toolchain> ;
     tx:partOf tx:workflowPluginQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/model.rs> .
+
+tx:workflowLeanHandoffPilot a tx:Capability ;
+    rdfs:label "Verify one serialized handoff receipt slot and its lease fence in Lean" ;
+    rdfs:comment "The offline model wraps the typed selector and consumes one receipt slot for one workflow attempt and sequence. With an occupied slot, an exact request returns the existing receipt even after expiry. A different request is denied. An occupied slot can never commit a second transition. For an empty slot, a supplied lease generation must match the active lease at the logical clock. The expiry boundary is exclusive.",
+        "The host must serialize selection and receipt storage in one transaction, authenticate the actor and scope before receipt lookup, and bind the actor, request ID, workflow digest, attempt and evidence bytes to the request. Two inputs can independently commit on the same empty snapshot. A changed payload under the same operation key must fail the host identity check.",
+        "The tests compile with pinned Lean 4.36.0, check five named theorem axiom reports and replay the compiled cases in a fresh kernel. This offline pilot covers model semantics. Deployed authorization, persistence, signing, patch storage and provider merges require separate host verification." ;
+    rdfs:seeAlso tx:boundLeanWorkflowProofs,
+        tx:workflowInterruptedHandoffQualification,
+        tx:workflowLeanHandoffPilotChange,
+        tx:workflowLeanSelectorModel ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/lean/Handoff.lean>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/README.md#handoff-pilot> ;
+    tx:partOf tx:workflowLeanSelectorModel ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/lean/HandoffCases.lean>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/tests/model.rs> .
 
 tx:workflowLeanApprovalQualification a tx:Capability ;
     rdfs:label "Qualify an approval-enabled workflow package with the pinned Lean kernel" ;

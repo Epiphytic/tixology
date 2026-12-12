@@ -246,6 +246,41 @@ tx:generateLeanFromValidatedWorkflowPackage a tx:Decision ;
     tx:follows tx:boundLeanWorkflowProofs ;
     tx:recordedIn tx:workflowLeanSelectorModelChange .
 
+tx:history tx:includes tx:workflowLeanHandoffPilotChange .
+
+tx:workflowLeanHandoffPilotChange a tx:PullRequest ;
+    tx:number 279 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/279> ;
+    rdfs:label "test(workflow): verify handoff replay and lease fencing with Lean" ;
+    rdfs:comment "Add a bounded model of receipt replay and lease fencing around the existing typed selector. Require all five theorem reports and a fresh replay with the pinned kernel checker. Reconcile PR 277 against its merge on main." ;
+    tx:affects tx:repositoryOntologies,
+        tx:workflowLeanHandoffPilot,
+        tx:workflowLeanSelectorModel,
+        tx:workflowPluginQualification ;
+    tx:evidence commit:68bb8deca8c4161b44f213e9815ded025cfba3cb,
+        <https://github.com/Epiphytic/tixology/pull/279/files>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/README.md#handoff-pilot>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/lean/Handoff.lean> ;
+    tx:follows tx:workflowLeanSelectorModelChange,
+        tx:workflowLeanApprovalQualificationChange,
+        tx:workflowStagedPhaseCoverageChange ;
+    tx:verification "The locked suite on the identical workflow-lean tree passed seven model tests in 78.52 seconds and five existing approval qualification tests in 155.28 seconds with pinned Lean 4.36.0. The handoff case test required the reports for singleSuccessor, replayOnly, generationFenced, expiredGenerationFenced and occupiedSlotCannotCommit and ran bundled leanchecker with --fresh. The examples include two competing requests that both commit on an empty snapshot before storage serialization." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/lean/HandoffCases.lean>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/tests/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/tests/qualification.rs> .
+
+tx:assumeSerializedHandoffSlotsAndAuthenticatedReceipts a tx:Decision ;
+    rdfs:label "Bound Lean handoff claims to one serialized receipt slot" ;
+    rdfs:comment "Let the host serialize selection and receipt storage for one attempt and sequence, authenticate the actor and scope, and bind the actor, request ID, package digest, attempt and evidence bytes. Compare the modeled outcomes for an occupied slot and lease fences. Use signed host tests for authorization and persistence." ;
+    tx:affects tx:workflowLeanHandoffPilot,
+        tx:workflowPluginQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/README.md#handoff-pilot>,
+        <https://github.com/Epiphytic/tixology/blob/68bb8deca8c4161b44f213e9815ded025cfba3cb/crates/workflow-lean/lean/HandoffCases.lean> ;
+    tx:follows tx:boundLeanWorkflowProofs,
+        tx:generateLeanFromValidatedWorkflowPackage ;
+    tx:recordedIn tx:workflowLeanHandoffPilotChange .
+
 tx:history tx:includes tx:workflowLeanApprovalQualificationChange .
 
 tx:workflowLeanApprovalQualificationChange a tx:PullRequest ;
