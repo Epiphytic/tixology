@@ -105,6 +105,13 @@ pub(super) fn decode(row: &Value, field: &str) -> Result<Value, Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn integration_investigation_schema(&self) -> Result<bool, Failure> {
+        Ok(!self.query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflow_working_integration_investigations'",
+            &[],
+        )?.is_empty())
+    }
+
     fn working_integration_schema(&self) -> Result<bool, Failure> {
         Ok(!self.query(
             "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'workflow_working_integration_event_guard'",
@@ -939,6 +946,7 @@ impl Operation<'_> {
             "authorization": authorization,
         });
         if matches!(kind, Kind::Integrator)
+            && self.integration_investigation_schema()?
             && let Some(authorization) = result["authorization"]["event_id"].as_str()
             && let Some(investigation) = self
                 .query(

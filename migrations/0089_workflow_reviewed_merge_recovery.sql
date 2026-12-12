@@ -391,20 +391,6 @@ CREATE TABLE workflow_working_integration_investigations (
     UNIQUE (task_id, actor, request_id)
 ) STRICT, WITHOUT ROWID;
 
-DROP VIEW workflow_working_request_keys;
-CREATE VIEW workflow_working_request_keys AS
-SELECT task_id, actor, request_id, event_id FROM workflow_working_role_events
-UNION ALL
-SELECT task_id, actor, request_id, event_id FROM workflow_working_role_renewals
-UNION ALL
-SELECT task_id, actor, request_id, event_id FROM workflow_working_integration_authorizations
-UNION ALL
-SELECT task_id, actor, request_id, event_id FROM workflow_working_integrator_observations
-UNION ALL
-SELECT task_id, actor, request_id, event_id FROM workflow_working_integration_hold_observations
-UNION ALL
-SELECT task_id, actor, request_id, event_id FROM workflow_working_integration_investigations;
-
 CREATE TRIGGER workflow_working_integration_investigation_guard
 BEFORE INSERT ON workflow_working_integration_investigations
 WHEN EXISTS (
@@ -460,3 +446,52 @@ LEFT JOIN workflow_working_live_integration_authorizations authorization
 LEFT JOIN workflow_working_integration_proofs proof
   ON proof.task_id = investigation.task_id AND proof.authorization_event_id = investigation.authorization_event_id
 LEFT JOIN workflow_working_role_events applied ON applied.task_id = proof.task_id AND applied.event_id = proof.event_id;
+
+-- Keep the investigation key reserved across the signed working ledgers.
+CREATE TRIGGER workflow_working_role_events_investigation_key_guard
+BEFORE INSERT ON workflow_working_role_events
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.request_id)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
+
+CREATE TRIGGER workflow_working_role_renewals_investigation_key_guard
+BEFORE INSERT ON workflow_working_role_renewals
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.request_id)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
+
+CREATE TRIGGER workflow_working_integration_authorizations_investigation_key_guard
+BEFORE INSERT ON workflow_working_integration_authorizations
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.request_id)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
+
+CREATE TRIGGER workflow_working_integrator_observations_investigation_key_guard
+BEFORE INSERT ON workflow_working_integrator_observations
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.request_id)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
+
+CREATE TRIGGER workflow_working_integration_hold_observations_investigation_key_guard
+BEFORE INSERT ON workflow_working_integration_hold_observations
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.request_id)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
+
+CREATE TRIGGER workflow_transition_receipts_investigation_key_guard
+BEFORE INSERT ON workflow_transition_receipts
+WHEN EXISTS (
+    SELECT 1 FROM workflow_working_integration_investigations
+    WHERE event_id = NEW.event_id OR (task_id = NEW.task_id AND actor = NEW.actor AND request_id = NEW.idempotency_key)
+)
+BEGIN SELECT RAISE(ABORT, 'operation key is reserved by a working integration investigation'); END;
