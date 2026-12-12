@@ -495,7 +495,7 @@ tx:rdfSchemaPreviewV1 a tx:Capability ;
 tx:rdfSchemaPreviewV1 rdfs:comment "Exclude sources under nested pins and bind pin generations." .
 tx:rdfSchemaActivationV1 a tx:Capability ;
     rdfs:label "Activate scoped schema pins" ;
-    rdfs:comment "Check authority, generation and a complete current preview. Enforce mode requires zero findings. Replay exact receipts. Resolve the nearest pin and hide it if unreadable. Only enforce mode accepts writes set to true. When writes is absent or false, activation preserves the legacy request hash and receipt and records policy without enforcing writes. Rollback restores the selected generation’s setting." ;
+    rdfs:comment "Check authority, generation and a complete current preview. Enforce mode requires zero findings. Replay exact receipts. Resolve the nearest pin and hide it if unreadable. Both warn and enforce modes accept writes set to true. When writes is absent or false, activation preserves the legacy request hash and receipt and records policy without enforcing writes. Rollback restores the selected generation’s setting." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/schema_registry/preview/activation.rs> ;
     tx:partOf tx:imports ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_activation.py>,
@@ -552,7 +552,10 @@ tx:stagedRdfProposals rdfs:seeAlso tx:rdfSchemaWritesV1 ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
 
 tx:rdfSchemaWritesV1 a tx:Capability ;
-    rdfs:label "Enforce scoped schema rules on RDF writes" ;
+    rdfs:label "Apply scoped schema rules to RDF writes" ;
+    rdfs:comment "A readable warning pin with writes enabled adds transient warnings to changed inline imports with findings. Return complete=true and the candidate finding count. A stale digest or evaluator limit gives complete=false without a count. Omit warnings for clean or skipped imports and unreadable pins. Warning pins let staged writes and approvals proceed without warnings." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0100_schema_warnings.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_warn.py> ;
     rdfs:comment "Resolve the nearest pin inside the write transaction. A nearer record-only pin overrides ancestor enforcement. Under write enforcement, check each changed inline import and each ontology edit at approval separately. Skip imports the policy leaves unchanged. Findings return 422, leave every edit unapplied and keep the proposal pending. An unreadable pin still applies and hides rejection details.",
         "For staged writes under enforcement, scan up to 64 whole subjects, 1024 assertions and 256 KiB per advance with 65536 checks per upload. Verify duplicates by part. Commit returns 422 for rejection or an unreadable pin and 409 without a verdict for the revision and pin generation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage/validation/schema.rs> ;

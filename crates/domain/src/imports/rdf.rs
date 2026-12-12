@@ -181,12 +181,18 @@ impl Operation<'_> {
             stored.flatten(),
         )
         .map_err(|reason| conflict(&input.source, reason))?;
+        let mut counts = Counts::default();
+        counts.add(outcome);
+        let mut response = counts.response();
         if outcome != Outcome::Skipped {
-            if checked.is_none() {
-                self.enforce_rdf_write(
+            if checked.is_none()
+                && let Some(warnings) = self.check_rdf_write(
                     &input.destination,
                     document.as_ref().map(|_| input.content.as_str()),
-                )?;
+                    true,
+                )?
+            {
+                response["warnings"] = warnings;
             }
             self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
@@ -218,9 +224,7 @@ impl Operation<'_> {
                 self.capture_rdf_mirror_revision(&input.destination, &input.source)?;
             }
         }
-        let mut counts = Counts::default();
-        counts.add(outcome);
-        Ok(counts.response())
+        Ok(response)
     }
 
     pub(crate) fn export_rdf(&self, destination: &str, source: &str) -> Result<Value, Failure> {

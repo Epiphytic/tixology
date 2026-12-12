@@ -35,7 +35,7 @@ impl Operation<'_> {
         }
         let Some(pin) = self
             .nearest(&stage.destination, false)?
-            .filter(|p| p["writes"] == true)
+            .filter(|p| p["writes"] == true && p["mode"] != "warn")
         else {
             validation.schema = None;
             return Ok(true);
@@ -98,7 +98,7 @@ impl Operation<'_> {
         let proposal = self.staged_proposal_pin(id)?;
         let Some(pin) = self
             .nearest(&proposal.destination, false)?
-            .filter(|p| p["writes"] == true)
+            .filter(|p| p["writes"] == true && p["mode"] != "warn")
         else {
             return Ok(true);
         };

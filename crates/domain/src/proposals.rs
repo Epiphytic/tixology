@@ -616,7 +616,7 @@ impl Operation<'_> {
                     .map(|edit| {
                         check_base(edit.expected_version, self.rdf_version(&edit)?)?;
                         let graph = self.prepare_rdf_edit(&edit)?;
-                        self.enforce_rdf_write(&edit.destination, Some(&edit.content))?;
+                        self.check_rdf_write(&edit.destination, Some(&edit.content), false)?;
                         Ok((edit, graph))
                     })
                     .collect::<Result<Vec<_>, Failure>>()?;
