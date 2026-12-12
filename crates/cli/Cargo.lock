@@ -2844,6 +2844,7 @@ dependencies = [
  "oxttl",
  "p256",
  "percent-encoding",
+ "prost",
  "pulldown-cmark",
  "rustls",
  "secret-service",
