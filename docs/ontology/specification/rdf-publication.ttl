@@ -381,7 +381,10 @@ tx:rdfMirrorCapture a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/migrations/0061_rdf_mirror_capture.sql> ;
     tx:partOf tx:rdfImports ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py> .
+    rdfs:seeAlso tx:localAssertionPatches, tx:stagedRdfProposals ;
+    rdfs:comment "Capture accepted inline and staged imports, approved proposals, local additions and retractions, and source deletion in sequence. Retraction of the last local assertion retains an empty graph snapshot. Stale and rejected proposals, skipped writes and approval replays add no events. A failed queue insert leaves the patch pending and the source, ownership and queue unchanged." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_mirror_mutations.py> .
 
 tx:scopedRdfRetrieval a tx:Capability ;
     rdfs:label "Find, follow and explain scoped RDF assertions" ;
