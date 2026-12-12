@@ -19,6 +19,8 @@ struct Activate {
     version: String,
     branch: String,
     mode: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    writes: bool,
     id: String,
     preview: String,
     expected_generation: i64,
@@ -82,13 +84,15 @@ impl Operation<'_> {
             version,
             branch,
             mode,
+            writes,
             id,
             preview,
             expected_generation,
         } = &input;
         key(scope, name, version)?;
         path(branch)?;
-        if !branch.starts_with(scope)
+        if (*writes && mode != "enforce")
+            || !branch.starts_with(scope)
             || !matches!(mode.as_str(), "warn" | "enforce")
             || [id, preview].iter().any(|s| {
                 s.is_empty()
@@ -133,8 +137,11 @@ impl Operation<'_> {
         let generation = previous.checked_add(1).ok_or_else(stale)?;
         let now = self.req.now;
         let digest = self.check_preview(scope, name, version, branch, mode, preview)?;
-        let receipt = json!({"scope":scope,"name":name,"version":version,"branch":branch,"mode":mode,
+        let mut receipt = json!({"scope":scope,"name":name,"version":version,"branch":branch,"mode":mode,
             "generation":generation,"digest":digest});
+        if *writes {
+            receipt["writes"] = json!(true);
+        }
         self.query(
             "INSERT INTO schema_activations(branch,generation,actor,id,request_digest,created_at,pin)
              VALUES (?1,?2,?3,?4,?5,?6,?7)",

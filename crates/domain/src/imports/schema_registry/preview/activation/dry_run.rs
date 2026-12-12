@@ -4,9 +4,10 @@ use crate::{
     imports::rdf,
     schema_shapes::{Schema, compile},
 };
+use oxrdf::Triple;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +43,65 @@ impl Operation<'_> {
         if !self.visible(&pin)? {
             return Ok(unapplied());
         }
-        let schema = self.pinned_schema(&pin)?;
+        let findings = self.evaluate_candidate(&pin, graph)?;
+        let reject = pin["mode"] == "enforce" && !findings.is_empty();
+        let result = json!({"pin":pin,"applied":true,"would_reject":reject,"findings": findings});
+        if result.to_string().len() > rdf::MAX_GRAPH_BYTES {
+            return Err(Failure::new(413, "schema report limit exceeded"));
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn enforce_rdf_write(
+        &self,
+        destination: &str,
+        content: Option<&str>,
+    ) -> Result<(), Failure> {
+        let Some(pin) = self.nearest(destination, false)? else {
+            return Ok(());
+        };
+        if pin["writes"] != true {
+            return Ok(());
+        }
+        let denied = || Failure::new(422, "graph write rejected");
+        let visible = self.visible(&pin)?;
+        let Some(content) = content else {
+            return Err(if visible {
+                Failure::new(422, "staged writes unavailable under schema enforcement")
+            } else {
+                denied()
+            });
+        };
+        let findings = self
+            .evaluate_candidate(&pin, rdf::candidate_graph(content)?)
+            .map_err(|error| {
+                if error.status == 409 || !visible {
+                    denied()
+                } else {
+                    error
+                }
+            })?;
+        if !findings.is_empty() {
+            if !visible {
+                return Err(denied());
+            }
+            return Err(Failure::new(
+                422,
+                format!(
+                    "{} schema findings. Check /imports/validate",
+                    findings.len()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn evaluate_candidate(
+        &self,
+        pin: &Value,
+        graph: HashSet<Triple>,
+    ) -> Result<Vec<crate::schema_shapes::Finding>, Failure> {
+        let schema = self.pinned_schema(pin)?;
         let mut subjects = BTreeMap::<String, Vec<_>>::new();
         for triple in graph {
             subjects
@@ -50,17 +109,11 @@ impl Operation<'_> {
                 .or_default()
                 .push((triple.predicate.into_string(), triple.object.to_string()));
         }
-        let findings = schema.check_subjects(
+        schema.check_subjects(
             subjects
                 .iter()
                 .map(|(s, terms)| (s.as_str(), terms.as_slice())),
-        )?;
-        let reject = pin["mode"] == "enforce" && !findings.is_empty();
-        let result = json!({"pin":pin,"applied":true,"would_reject":reject,"findings": findings});
-        if result.to_string().len() > rdf::MAX_GRAPH_BYTES {
-            return Err(Failure::new(413, "schema report limit exceeded"));
-        }
-        Ok(result)
+        )
     }
 }
 
