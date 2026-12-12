@@ -1,18 +1,21 @@
 """Replay the staged phased coordinator on local SQLite and workerd."""
 
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
 from unittest.mock import patch
 
+from rdf_revision_index import project_db
 from run import ROOT, native, worker
 from signing import build_signer
 from workflow_build_dispatch_preview import start_body
 from workflow_lifecycle_first_event import BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, candidate, request
-from workflow_rework_profile import ISSUER, ONTOLOGY, grant_request
+from workflow_rework_profile import BUILDER, ISSUER, ONTOLOGY, grant_request
 from workflow_staged_builder_claim import retain_previous_pin
 from workflow_staged_follow_up_approval import proposal_digest
 from workflow_staged_integration import INTEGRATOR, TARGET, approve_and_claim, check_schema, designate, prepare
@@ -77,6 +80,17 @@ def claim_request(context, *, seconds=60):
     return route, body
 
 
+def rejected_storage_write(state, statement, parameters, message):
+    with closing(sqlite3.connect(project_db(state))) as db:
+        db.execute("PRAGMA foreign_keys = ON")
+        try:
+            with db:
+                db.execute(statement, parameters)
+                raise AssertionError("storage accepted an unauthorized phased coordinator write")
+        except sqlite3.IntegrityError as error:
+            assert str(error) == message, error
+
+
 def capacity(host, options, state, signer):
     with host(state, **options) as origin:
         send = request(origin, signer)
@@ -109,6 +123,19 @@ def capacity(host, options, state, signer):
         nested_route, nested_body = claim_request(nested)
         assert send("POST", nested_route, nested_body, actor=3)["generation"] == 1
         first_lease = json.loads(original)
+        rejected_storage_write(
+            state, "DELETE FROM workflow_phased_coordinator_owners WHERE task_id = ?", (first[0],),
+            "phased coordinator ownership is immutable",
+        )
+        rejected_storage_write(state, """
+            INSERT INTO workflow_working_role_leases
+                (task_id, role, generation, digest, work_revision, holder, grant_id,
+                 event_id, recorded_at, expires_at)
+            VALUES (?, ?, 1, ?, ?, ?, ?, 'unapproved-sibling-lease', ?, ?)
+        """, (second[0], BUILD + "builder", DIGEST, second[1], BUILDER, second[2],
+              first_lease["recorded_at"] - 1, first_lease["expires_at"]),
+            "phased coordinator builder capacity is occupied",
+        )
         start = start_body(DIGEST, second[1], second[2], first_lease, "cross-task-start")
         send("POST", second_route.removesuffix("/leases") + "/attempts/1/start", {
             **start, "expected_state": BUILD + "claimed", "expected_sequence": 4,
@@ -219,6 +246,16 @@ def delivery(host, options, state, signer, *, shared):
             tuple(row.get(field) for field in transition_fields) for row in final_view["receipts"]
         ]
         assert len(dispatch_replays) == 1
+        dispatch = json.loads(next(iter(dispatch_replays.values()))[-1])
+        rejected_storage_write(state, """
+            INSERT INTO workflow_working_role_events
+                (task_id, sequence, digest, work_revision, transition, from_state, to_state,
+                 actor, grant_id, event_id, request_id, request_digest, artifact_event_id, recorded_at)
+            SELECT task_id, sequence, digest, work_revision, transition, from_state, to_state,
+                   ?, grant_id, 'unapproved-dispatch', 'unapproved-dispatch', request_digest,
+                   artifact_event_id, recorded_at
+            FROM workflow_working_role_events WHERE event_id = ?
+        """, (BUILDER, dispatch["event_id"]), "phased dispatch requires the pinned coordinator")
         receipts = (proposal, *dispatch_replays.values(), integration["approval"], integration["claim"],
                     (route, merge, integrator_actor, merged),
                     (closeout_route, closeout, closer_actor, closed))

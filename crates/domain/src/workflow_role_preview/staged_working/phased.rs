@@ -15,7 +15,8 @@ impl Operation<'_> {
                  WHERE task_id = ?1 AND accepted_by IS NOT NULL",
                 &[json!(task)],
             )?
-            .is_empty()
+            .len()
+            != 1
         {
             return Err(Failure::new(
                 409,
@@ -47,7 +48,7 @@ impl Operation<'_> {
                  WHERE owner.task_id = ?1 AND NOT EXISTS (
                      SELECT 1 FROM workflow_phased_active_builders sibling
                      WHERE sibling.phase_id = owner.phase_id AND sibling.task_id != ?1
-                       AND sibling.recorded_at <= ?2 AND sibling.active_until > ?2
+                       AND sibling.effective_expires_at > ?2
                  )",
                 &[json!(binding.task), json!(self.now_micros)],
             )?
