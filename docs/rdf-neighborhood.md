@@ -53,10 +53,38 @@ Stop on `ready` or `unavailable`. A changed source version requires a new
 request for the current version.
 
 An `unavailable` response can include a `reason`. For `storage_quota`, retry
-after index capacity becomes available. For `source_failed`, check the retained
+after capacity becomes available or use the claim reserve below.
+For `source_failed`, check the retained
 source for processing or parity errors. For `no_progress`, inspect the source
 for unassignable references before trying again. A legacy source outside the
 degree limit continues to report `unavailable` without a reason.
+
+### Qualify a specification during a claim
+
+If the ordinary index is full, a worker can request the project reserve by
+including its task ID in each exact backfill request. For example, replace
+these values with the task and current source version from your intake.
+
+```sh
+tix request POST /imports/rdf-neighborhood/backfill --json - <<'JSON'
+{"task":"review","destination":"/spec/repository/","source":"specification","version":4}
+JSON
+```
+
+Each request checks task read and claim access, live lease ownership, source
+read access and the exact current version. The reserve applies only to
+`/spec/` itself and paths at or below `/spec/project/`, `/spec/repository/`
+and `/spec/rules/`. Other destinations and requests without a task use the
+ordinary limit. Stop if the request returns `unavailable`.
+
+Ordinary limits are 128 MiB of index charges, 262,144 assertions and 4,096
+revisions per project. Eligible backfill can use up to 192 MiB, 294,912
+assertions and 4,160 revisions in total. Both checks count all revisions.
+Retained and pinned data consumes capacity until collected. Above the ordinary
+limits, background indexing waits, ordinary staged uploads use archive storage
+and proposals requiring index space fail with HTTP 429.
+
+### Traversal limits
 
 The API uses `POST /imports/rdf-neighborhood` and returns an explicit limit
 error when a visible traversal exceeds 256 entities, 4,096 statements or 512

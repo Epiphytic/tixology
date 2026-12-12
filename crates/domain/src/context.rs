@@ -98,7 +98,7 @@ impl Operation<'_> {
         }
     }
 
-    fn owned_context_lease(&self, id: &str) -> Result<Value, Failure> {
+    pub(super) fn owned_context_lease(&self, id: &str) -> Result<Value, Failure> {
         let node = self.load_node(id)?;
         if !self.permitted("task", &node.path, READ)?
             || !self.permitted("task", &node.path, CLAIM)?

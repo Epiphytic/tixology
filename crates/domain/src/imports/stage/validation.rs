@@ -387,7 +387,12 @@ impl Operation<'_> {
         verify_rdf_transport_part(&stage.source, turtle.as_bytes(), descriptor)?;
         let statements = descriptor.statements as usize;
         let index = self.find_stage_index(&stage.id)?;
-        if !self.rdf_index_has_capacity(index.is_none(), turtle.len(), statements)? {
+        if !self.rdf_index_has_capacity(
+            IndexBudget::Normal,
+            index.is_none(),
+            turtle.len(),
+            statements,
+        )? {
             if stage.mode == Mode::Proposal {
                 return Err(Failure::new(429, "RDF proposal requires index capacity"));
             }
