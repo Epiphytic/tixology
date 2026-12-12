@@ -220,6 +220,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0088_workflow_staged_phase_coverage.sql"),
     include_str!("../../../migrations/0089_workflow_reviewed_merge_recovery.sql"),
     include_str!("../../../migrations/0090_workflow_staged_task_coverage.sql"),
+    include_str!("../../../migrations/0091_workflow_large_artifacts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -602,7 +603,7 @@ fn dispatch_with_context(
                 "workflow",
                 "attempts",
                 _,
-                "events" | "reviews" | "enroll" | "start" | "dispatch",
+                "events" | "reviews" | "enroll" | "start" | "dispatch" | "artifact-parts",
             ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
@@ -635,6 +636,25 @@ fn dispatch_with_context(
         ) => {
             return operation
                 .read_working_builder_checkpoint(id, event)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "artifact",
+                sha256,
+                "parts",
+                part,
+            ],
+        ) => {
+            return operation
+                .read_preview_artifact_part(id, attempt, sha256, part)
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
@@ -1281,6 +1301,15 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "attempts", attempt, "start"] => {
             operation.start_preview_build(id, attempt)
         }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "artifact-parts",
+        ] => operation.stage_working_artifact_part(id, attempt),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "dispatch"] => {
             operation.dispatch_preview_artifact(id, attempt)

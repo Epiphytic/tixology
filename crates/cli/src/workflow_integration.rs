@@ -26,6 +26,9 @@ pub(super) const CHANGED_HEAD_PREVIEW_DIGEST: &str =
 pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
     "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
 
+pub(super) const MERGE_RECOVERY_DIGEST: &str =
+    "5979638877927382d24c2da8e21839f8d2c88db291f42e36d4f29a571f4dd5ca";
+
 const INTEGRATION_RECEIPT_MISSING: &str = "integration receipt does not exist";
 const INVALIDATION_RECEIPT_MISSING: &str = "integration invalidation receipt does not exist";
 pub(super) const CLOSEOUT_DIGESTS: [&str; 3] = [

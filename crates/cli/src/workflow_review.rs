@@ -5,7 +5,7 @@ use crate::{
     workflow_hold::DIGEST as HOLD_PREVIEW_DIGEST,
     workflow_integration::{
         CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST,
-        PHASE_CHILD_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST,
+        MERGE_RECOVERY_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST,
     },
     workflow_task_authorization::DIGEST as TASK_AUTHORIZATION_DIGEST,
 };
@@ -15,6 +15,10 @@ use std::{
     path::PathBuf,
     process::{Command as GitCommand, Stdio},
 };
+
+#[cfg(feature = "workflow-role-preview")]
+#[path = "workflow_review_attachment.rs"]
+mod attachment;
 
 const MAX_PATCH_BYTES: usize = 32 * 1024;
 pub(super) const WORKFLOW: &str = "https://tixology.dev/workflows/reviewed-build#";
@@ -43,6 +47,7 @@ pub(super) fn supports_review_changes(digest: &str) -> bool {
             | CLOSEOUT_PREVIEW_DIGEST
             | CHANGED_HEAD_PREVIEW_DIGEST
             | PHASE_CHILD_PREVIEW_DIGEST
+            | MERGE_RECOVERY_DIGEST
     )
 }
 
@@ -127,7 +132,13 @@ struct PreviewArgs {
     /// Generation from a previously claimed review lease
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     lease_generation: Option<i64>,
-    /// Request changes in the selected stage of a preview.3 or preview.4 review
+    /// Exact staged review lease event ID
+    #[arg(long, requires = "attempt", requires = "expected_sequence")]
+    lease_event: Option<String>,
+    /// Expected sequence for the staged review decision
+    #[arg(long, requires = "lease_event")]
+    expected_sequence: Option<u64>,
+    /// Request changes in the selected review stage
     #[arg(long)]
     request_changes: bool,
 }
@@ -181,6 +192,10 @@ struct PreviewReviewRequest<'a> {
     review_grant_id: &'a str,
     lease_generation: i64,
     enrollment_event_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease_event_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_sequence: Option<u64>,
     review: PreviewReviewEvidence<'a>,
 }
 
@@ -301,7 +316,7 @@ fn diff_matches(repo: &Path, base: &str, head: &str, patch: &[u8], index: &str) 
 impl Args {
     pub(super) fn request(
         self,
-        fetch: impl FnOnce(Request) -> std::result::Result<Value, CliError>,
+        mut fetch: impl FnMut(Request) -> std::result::Result<Value, CliError>,
     ) -> std::result::Result<Request, CliError> {
         validate_id(&self.task).map_err(input_error)?;
         validate_id(&self.operation_key).map_err(input_error)?;
@@ -340,21 +355,46 @@ impl Args {
             ),
             None => download,
         };
-        let artifact = fetch(Request::new(Method::GET, download, None))?;
-        let patch = artifact["patch"]
-            .as_str()
-            .ok_or_else(|| failure("missing workflow artifact patch"))?;
-        if artifact["task_id"] != self.task
-            || artifact["sha256"] != self.artifact
-            || artifact["bytes"] != patch.len()
-            || patch.is_empty()
-            || patch.len() > MAX_PATCH_BYTES
-            || format!("{:x}", Sha256::digest(patch.as_bytes())) != self.artifact
-        {
+        let artifact = fetch(Request::new(Method::GET, download.clone(), None))?;
+        if artifact["task_id"] != self.task || artifact["sha256"] != self.artifact {
             return Err(failure(
                 "workflow artifact does not match the requested task or digest",
             ));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        let attached = if !artifact["attachment"].is_null() {
+            if artifact["workflow_digest"] != MERGE_RECOVERY_DIGEST
+                || !preview
+                    .as_ref()
+                    .is_some_and(|scope| artifact["attempt"] == scope.attempt)
+            {
+                return Err(failure(
+                    "workflow attachment does not match the requested attempt",
+                ));
+            }
+            Some(attachment::download(&artifact, &download, &mut fetch)?)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let attached: Option<Vec<u8>> = None;
+        let patch = if let Some(patch) = attached.as_deref() {
+            patch
+        } else {
+            let patch = artifact["patch"]
+                .as_str()
+                .ok_or_else(|| failure("missing workflow artifact patch"))?;
+            if artifact["bytes"] != patch.len()
+                || patch.is_empty()
+                || patch.len() > MAX_PATCH_BYTES
+                || format!("{:x}", Sha256::digest(patch.as_bytes())) != self.artifact
+            {
+                return Err(failure(
+                    "workflow artifact does not match the requested task or digest",
+                ));
+            }
+            patch.as_bytes()
+        };
 
         let base = artifact["base"]
             .as_str()
@@ -366,6 +406,7 @@ impl Args {
         if let Some(scope) = preview {
             let attempt_matches = artifact["attempt"] == scope.attempt;
             let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
+                (Some(MERGE_RECOVERY_DIGEST), true) => MERGE_RECOVERY_DIGEST,
                 (Some(PHASE_CHILD_PREVIEW_DIGEST), true) => PHASE_CHILD_PREVIEW_DIGEST,
                 (Some(PHASE_CHILD_PREVIEW_DIGEST), false) => {
                     return Err(failure(
@@ -429,7 +470,7 @@ impl Args {
             };
             if self.preview.request_changes && !supports_review_changes(workflow_digest) {
                 return Err(input_error(
-                    "--request-changes requires preview.3 through preview.11",
+                    "--request-changes requires a workflow that supports review changes",
                 ));
             }
             let artifact_event_id = artifact["event_id"]
@@ -447,14 +488,39 @@ impl Args {
                     | CLOSEOUT_PREVIEW_DIGEST
                     | CHANGED_HEAD_PREVIEW_DIGEST
                     | PHASE_CHILD_PREVIEW_DIGEST
+                    | MERGE_RECOVERY_DIGEST
             ) {
                 crate::workflow_integration::verify_review_base(&self.repo, base, head)
                     .map_err(input_error)?;
             }
-            verify_patch(&self.repo, base, head, patch.as_bytes()).map_err(input_error)?;
+            verify_patch(&self.repo, base, head, patch).map_err(input_error)?;
 
             let (transition, state, role) =
                 self.stage.preview_transition(self.preview.request_changes);
+            let (lease_event_id, expected_sequence, state) = match (
+                workflow_digest == MERGE_RECOVERY_DIGEST,
+                self.preview.lease_event.as_deref(),
+                self.preview.expected_sequence,
+            ) {
+                (true, Some(event), Some(sequence)) if lower_hex(event, 64) && sequence >= 3 => {
+                    let active = match self.stage {
+                        Stage::Ontology => "ontology-in-review",
+                        Stage::Technical => "technical-in-review",
+                    };
+                    (Some(event), Some(sequence), active)
+                }
+                (false, None, None) => (None, None, state),
+                (false, _, _) => {
+                    return Err(input_error(
+                        "staged review lease flags require the merge recovery workflow",
+                    ));
+                }
+                _ => {
+                    return Err(input_error(
+                        "merge recovery review requires --lease-event and --expected-sequence",
+                    ));
+                }
+            };
             let body = PreviewReviewRequest {
                 idempotency_key: &self.operation_key,
                 workflow_digest,
@@ -465,6 +531,8 @@ impl Args {
                 review_grant_id: scope.review_grant,
                 lease_generation: scope.lease_generation,
                 enrollment_event_id: scope.enrollment_event,
+                lease_event_id,
+                expected_sequence,
                 review: PreviewReviewEvidence {
                     artifact_event_id,
                     ontology_event_id: self.ontology_event.as_deref(),
@@ -490,7 +558,7 @@ impl Args {
                 "preview review requires explicit attempt and lease input",
             ));
         }
-        verify_patch(&self.repo, base, head, patch.as_bytes()).map_err(input_error)?;
+        verify_patch(&self.repo, base, head, patch).map_err(input_error)?;
 
         let (transition, state) = self.stage.transition();
         Ok(Request::post(
@@ -868,7 +936,7 @@ mod tests {
                 "workflow_digest",
                 json!(REVIEWED_DIGEST),
                 2,
-                "requires preview.3",
+                "requires a workflow that supports review changes",
             ),
             ("workflow_digest", json!(LEGACY_DIGEST), 1, "does not match"),
             ("attempt", json!(1), 1, "does not match"),
@@ -889,7 +957,7 @@ mod tests {
             changed[field] = wrong;
             let error = options(&args)
                 .unwrap()
-                .request(|_| Ok(changed))
+                .request(|_| Ok(changed.clone()))
                 .err()
                 .expect(field);
             assert_eq!(error.0, code, "{field}: {}", error.1);
@@ -1018,7 +1086,7 @@ mod tests {
             }
             let args = options(&preview_args("ontology", sha, repo.path())).unwrap();
             let error = args
-                .request(|_| Ok(changed))
+                .request(|_| Ok(changed.clone()))
                 .err()
                 .expect("invalid artifact must fail");
             assert_eq!(error.0, code, "{field}: {}", error.1);

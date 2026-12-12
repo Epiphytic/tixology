@@ -63,10 +63,8 @@ advanced-base two-parent merge and a two-commit rebase, produces proofs through
 the real CLI and a local GitHub API fixture, and runs signed recovery and closeout
 on SQLite and workerd.
 
-The original Git objects from PRs 34, 35 and 40 are checked by the historical
-Git fixture added with the reconciliation preview. Their exact artifact patches
-exceed the existing 32 KiB artifact cap as well as the 64 KiB signed request
-envelope. The writable tests use compact analogues. No original live tix was
-changed. Exact historical writable replay requires a separately qualified
-bounded artifact transfer and digest-checked reviewer readback. Covered-by
-settlement keeps its existing approved phase-child profile boundary.
+The original Git patches from pulls #34, #35, and #40 exceed the inline
+artifact limit and the signed request limit. The
+[large artifact fixture](large-artifacts.md) transfers these patches in signed
+parts and verifies the exact Git objects on disposable hosts. The fixture uses
+new local authorizations and closeouts with a test provider timestamp.

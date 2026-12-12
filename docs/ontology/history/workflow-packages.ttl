@@ -4652,7 +4652,9 @@ tx:history tx:includes tx:workflowPhasedTaskCoverageChange .
 
 tx:workflowPhasedTaskCoverageChange a tx:PullRequest ;
     tx:number 281 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:aef99d7d51dfb3ef83de4ea9e456e95a3c78864e ;
+    tx:mergedAt "2026-12-12T01:19:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/281> ;
     rdfs:label "feat(workflow): settle phased task coverage against verified closeout" ;
     rdfs:comment "Extend the existing signed covered-by routes and decision ledger to the qualified phased coordinator pin under schema 90. Bind each staged decision to its exact workflow digest, frozen owning phase, requirements and work revisions. Preserve legacy receipts. Reconcile the recorded status of PR 279 against the merge on main." ;
@@ -4684,3 +4686,45 @@ tx:bindPhasedCoverageToFrozenOwnerAndTerminalProof a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/migrations/0090_workflow_staged_task_coverage.sql>,
         <https://github.com/Epiphytic/tixology/blob/c9c99ef2233d95825652d8e7a4f80d16f60b97a9/qa/workflow_staged_covered_by.py> ;
     tx:recordedIn tx:workflowPhasedTaskCoverageChange .
+
+tx:history tx:includes tx:workflowLargeArtifactAttachmentsChange .
+
+tx:workflowLargeArtifactAttachmentsChange a tx:PullRequest ;
+    tx:number 282 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/282> ;
+    rdfs:label "feat(workflow): transfer large reviewed patches in verified parts" ;
+    rdfs:comment "Add signed staged artifact parts and scoped readback for the qualified merge recovery pin. Preserve the raw patch digest as the artifact identity through the exact Git review and integration workflow. Update both ontology graphs and reconcile the merge of PR 281." ;
+    tx:affects tx:cliWorkflowReview,
+        tx:migrations,
+        tx:repositoryOntologies,
+        tx:workflowArtifactSubmission,
+        tx:workflowLargeArtifactAttachments,
+        tx:workflowReviewedMergeRecoveryPreview ;
+    tx:evidence commit:b346625f7e79aa586136704348f2069158c29709,
+        commit:aef99d7d51dfb3ef83de4ea9e456e95a3c78864e,
+        <https://github.com/Epiphytic/tixology/pull/34>,
+        <https://github.com/Epiphytic/tixology/pull/35>,
+        <https://github.com/Epiphytic/tixology/pull/40>,
+        <https://github.com/Epiphytic/tixology/pull/282/files>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/docs/workflow/large-artifacts.md> ;
+    tx:follows tx:workflowPhasedTaskCoverageChange,
+        tx:workflowReviewedMergeRecoveryChange ;
+    tx:verification "The signed fixture uses exact historical Git patches for PRs 34, 35 and 40 at 77,903, 103,887 and 383,593 bytes in 5, 7 and 24 parts. It uses direct signed part requests and real CLI technical review and integration inspection. The disposable local provider reports the historical PR number and merge object with a test timestamp. Both hosts verify assembled bytes and run newly authorized integration and independent closeout. The original live tix and provider are outside the fixture.",
+        "The fixture recovers an identical part receipt after a discarded response and host restart. It rejects malformed and digest-mismatched parts, size violations, stale generation, unauthorized upload and read, duplicate-start scope conflicts, and incomplete submission. The native fixture also injects a notification failure and verifies successful subsequent submit. CLI download tests reject changed part bytes and wrong part order. The domain test checks both manifest size bounds and the required part count.",
+        "The final schema 91 fixture completed PRs 34, 35 and 40 in 22.53, 22.98 and 26.35 seconds on native SQLite and 10.01, 9.78 and 10.87 seconds on local workerd. All six cases checked the schema and foreign keys. The preview and default CLI review suites passed nine and two tests respectively. The fourteen-test storage suite included schema rewind. Independent SQL review checked that storage rejects quota excess, mixed or incomplete uploads, malformed encoding and updates to sealed parts." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/cli/src/workflow_review_attachment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/domain/src/workflow_role_preview/staged_working/artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/qa/workflow_large_artifact.py> ;
+    tx:workItem "workflow-handoffs-2d" .
+
+tx:sealVerifiedArtifactPartsWithBuilderHandoff a tx:Decision ;
+    rdfs:label "Seal verified artifact parts in the builder handoff transaction" ;
+    rdfs:comment "Bind the staging area to the exact current builder start and live lease. Keep parts private until the signed submit verifies the canonical manifest and raw patch digest. Record the sealed attachment with the existing artifact and handoff receipt. Require independent CLI review to verify the complete patch against its declared Git objects before it signs." ;
+    tx:affects tx:cliWorkflowReview,
+        tx:workflowArtifactSubmission,
+        tx:workflowLargeArtifactAttachments ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/domain/src/workflow_role_preview/staged_working/artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/migrations/0091_workflow_large_artifacts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/qa/workflow_large_artifact.py> ;
+    tx:recordedIn tx:workflowLargeArtifactAttachmentsChange .

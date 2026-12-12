@@ -622,7 +622,7 @@ tx:workflowArtifactSubmission a tx:Capability ;
     rdfs:comment "For either built-in package, the enrolled builder signs POST /tasks/{id}/workflow/events for submit-transition from artifact-ready, with the pinned workflow digest, effective work revision, idempotency key and the exact grant ID recorded at enrollment. The signer needs current tix read scope and the live nondelegable claim grant bound to that tix, digest and revision. For a new submission, the pin must still match, the revision must be current with no pending revision, and direct task dependencies and inherited phase prerequisites must be satisfied.",
         "GET /tasks/{id}/workflow returns the artifact metadata after submission, including the declared base and head, SHA-256, byte count, pinned workflow digest, work revision and submission event ID. GET /tasks/{id}/workflow/artifacts/{sha256} returns that metadata and the exact patch in JSON to a reader with task read scope. The server resolves the digest within the requested project and tix. Only the artifact route supplies the patch bytes. Missing, mismatched and unauthorized artifacts return 404. An independent reviewer with read authority can still retrieve the patch after the builder grant is revoked.",
         "Submission verifies byte integrity and records the signed base and head declarations. Each independent reviewer attests to the exact submitted patch and its Git base and head before approval. The reviewer CLI checks the patch against the local Git commits.",
-        "The signed artifact carries base and head as distinct lowercase Git commit hashes of the same length, either 40 or 64 characters, a lowercase SHA-256 digest and a nonblank UTF-8 patch. The server hashes the decoded patch bytes and rejects a mismatch. The patch limit is 32 KiB within the 64 KiB signed JSON limit, which includes JSON escaping. The transaction advances the pin to ontology-ready, records an immutable transition receipt and stores the patch in an immutable row keyed by tix and transition and linked to that receipt. The private receipt evidence contains the artifact metadata and enrollment event ID. Under current read scope and live enrollment grant authority, an exact retry by the same signer with the same key returns the original public receipt without another state advance or patch write. Reusing the key with different valid artifact inputs returns 409." ;
+        "The signed artifact carries base and head as distinct lowercase Git commit hashes of the same length, either 40 or 64 characters, a lowercase SHA-256 digest and a nonblank UTF-8 patch. The server hashes the decoded patch bytes and rejects a mismatch. The inline patch limit is 32 KiB within the 64 KiB signed JSON limit, which includes JSON escaping. The transaction advances the pin to ontology-ready, records an immutable transition receipt and stores the patch in an immutable row keyed by tix and transition and linked to that receipt. The private receipt evidence contains the artifact metadata and enrollment event ID. Under current read scope and live enrollment grant authority, an exact retry by the same signer with the same key returns the original public receipt without another state advance or patch write. Reusing the key with different valid artifact inputs returns 409." ;
     rdfs:seeAlso tx:cliWorkflowReview,
         tx:migrations,
         tx:storeScopedBuilderArtifact,
@@ -630,6 +630,7 @@ tx:workflowArtifactSubmission a tx:Capability ;
         tx:workflowArtifactReview,
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowCredentialEnrollment,
+        tx:workflowLargeArtifactAttachments,
         tx:workflowLegacyFencing,
         tx:workflowReviewRoleLeasePreview,
         tx:workflowReworkRoleLeasePreview ;
@@ -1984,8 +1985,9 @@ tx:workflowReviewedMergeRecoveryPreview a tx:Capability ;
     rdfs:comment "The schema 89 adapter requires the build-qualified 0.6.0-merge-recovery-preview pin and its own signed admission. The integrator binds the request to the exact current work revision, approval, repository, target, approved base and head, and live lease generation.",
         "Local Git inspection reconstructs a clean two-parent merge, checks the reviewed tree for a single-parent squash, or replays at most 64 linear reviewed commits, matching each tree on the rewritten parent. The provider result must be reachable from the approved target tip. Only exact Git content and ancestry establish proof. The integration transaction records the signed proof and enters closeout-ready. A separate authorized integrator signs terminal closeout.",
         "A working integrator may sign an investigation for an unverified merge, wrong target or ambiguous merge. The request records an evidence digest and binds the authorization, revision and sequence. A scoped read exposes the record. Project administrators can page through the investigation queue. Loss of authority leaves the current investigation available for reassignment. Superseded authorizations retain their historical records and leave the queue. Verified integration resolves the current investigation atomically.",
-        "The signed fixtures use compact analogue patches. Historical artifacts from PRs 34, 35 and 40 exceed the artifact and signed-envelope limits. Their Git evidence remains readable through inspection. Writable historical replay requires a separately qualified artifact transfer and reviewer readback. Covered-by settlement has separate qualified legacy phase-child and phased coordinator profiles." ;
+        "Schema 91 lets the qualified merge recovery pin carry the original patches for PRs 34, 35 and 40 through scoped submission and review. The signed fixture uses the historical Git objects on disposable hosts with new authorizations and independent closeout. Covered-by settlement has separate qualified legacy phase-child and phased coordinator profiles." ;
     rdfs:seeAlso tx:workflowFrozenReconciliationPreview,
+        tx:workflowLargeArtifactAttachments,
         tx:workflowObservedMergeTreeVerification,
         tx:workflowReviewedMergeRecoveryChange,
         tx:workflowStagedIntegratorHoldRecovery,
@@ -1997,3 +1999,19 @@ tx:workflowReviewedMergeRecoveryPreview a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/e51364f5180174c70000fc0aabdc0ce75aab3eef/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/workflow_merge_recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/bf3d42b9638ea94142d1fa18758c15e42dbe75d3/qa/tests/workflow_transition_coverage.rs> .
+
+tx:workflowLargeArtifactAttachments a tx:Capability ;
+    rdfs:label "Stage and verify large workflow artifact attachments" ;
+    rdfs:comment "On schema 91, the qualified merge recovery pin accepts a UTF-8 Git patch of 32,769 to 524,288 bytes. A signed builder part includes the exact task pin, effective work revision, enrollment, start event, live lease event and generation, base, head, and digest. The manifest binds the exact size, ordered part digests and SHA-256 of the entire patch. Each part decodes to 16,384 bytes except the last. The task retains up to 1,048,576 decoded bytes of attachment parts. The signed request limit remains 65,536 bytes.",
+        "Each valid part has a repeatable receipt while the same build start is current. A new start's upload removes earlier unfinished parts. A signed submit checks the canonical manifest and complete raw bytes, then seals the parts, stores the artifact, advances the workflow and records the handoff in one transaction. Incomplete uploads can be retried. The scoped artifact read returns the sealed manifest and content digest. Indexed reads expose the sealed parts to current task readers.",
+        "The artifact retains its SHA-256 identity through dispatch, independent review, integration proof and closeout. The review CLI retrieves and checks the ordered part bytes and complete digest, then verifies the patch against the exact local Git base and head before signing with the staged review lease witness." ;
+    rdfs:seeAlso tx:cliWorkflowReview,
+        tx:workflowHandoffNotifications,
+        tx:workflowLargeArtifactAttachmentsChange,
+        tx:workflowReviewedMergeRecoveryPreview ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/cli/src/workflow_review_attachment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/crates/domain/src/workflow_role_preview/staged_working/artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/docs/workflow/large-artifacts.md>,
+        <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/migrations/0091_workflow_large_artifacts.sql> ;
+    tx:partOf tx:workflowArtifactSubmission ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b346625f7e79aa586136704348f2069158c29709/qa/workflow_large_artifact.py> .
