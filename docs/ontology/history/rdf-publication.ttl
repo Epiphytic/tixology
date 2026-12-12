@@ -1751,10 +1751,24 @@ tx:history tx:includes tx:rdfSchemaDecisionChange .
 tx:rdfSchemaDecisionChange a tx:PullRequest ;
     rdfs:label "feat(cli): advance proposal checks without replaying approvals" ;
     rdfs:comment "Keep reviewer decisions explicit when the server requests a schema recheck. Document the one-step command and limit automatic revalidation to a matching staged upload conflict. Trace reports label the command and hide the proposal ID." ;
-    tx:number 330 ; tx:state "open" ;
+    tx:number 330 ; tx:state "merged" ;
+    tx:mergeCommit commit:10180425729701ad67625bc77fbace190e5ad694 ;
+    tx:mergedAt "2026-12-12T19:48:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/330> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/330/files> ;
     tx:verification "Seven targeted CLI tests passed. The upload test exhausted the budget after 511 advances before commit and one after conflict. A mutation failed at step 513. Signed HTTP tests covered retry success, refusals, explicit advance and approval guidance. Other tests checked retained work recovery, route redaction and command labels." ;
     tx:follows tx:rdfSchemaProposalChange ;
     tx:affects tx:stagedRdfProposals, tx:stagedRdfValidation, tx:executionTraceReports, tx:repositoryOntologies ;
     tx:workItem "q18-decision" .
+
+tx:history tx:includes tx:rdfSchemaWarnChange .
+tx:rdfSchemaWarnChange a tx:PullRequest ;
+    rdfs:label "feat(schema): report bounded warnings on opted-in inline imports" ;
+    rdfs:comment "Keep inline warnings out of receipts. Migration 100 prevents older hosts from treating warning pins as enforcement." ;
+    tx:number 331 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/331> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/331/files> ;
+    tx:verification "Signed SQLite and workerd tests covered inbox warnings, enforced rejection, cited publication and retrieval, activation races, rollback and hidden pins. Both hosts passed the schema 99 to 100 upgrade and refused downgrade. All 14 rewind tests passed. Domain unit tests had 52 passes and two ignored." ;
+    tx:follows tx:rdfSchemaWritesV1Change ;
+    tx:affects tx:rdfSchemaActivationV1, tx:rdfSchemaWritesV1, tx:rdfImports, tx:migrations, tx:repositoryOntologies ;
+    tx:workItem "q18-warn" .

@@ -52,16 +52,35 @@ impl Operation<'_> {
         Ok(result)
     }
 
-    pub(crate) fn enforce_rdf_write(
+    pub(crate) fn check_rdf_write(
         &self,
         destination: &str,
         content: Option<&str>,
-    ) -> Result<(), Failure> {
+        report_warnings: bool,
+    ) -> Result<Option<Value>, Failure> {
         let Some(pin) = self.nearest(destination, false)? else {
-            return Ok(());
+            return Ok(None);
         };
         if pin["writes"] != true {
-            return Ok(());
+            return Ok(None);
+        }
+        if pin["mode"] == "warn" {
+            let Some(content) = content else {
+                return Ok(None);
+            };
+            if !report_warnings || !self.visible(&pin)? {
+                return Ok(None);
+            }
+            // Findings are transient. The bounded report never enters a receipt.
+            let graph = rdf::candidate_graph(content)?;
+            return match self.evaluate_candidate(&pin, graph) {
+                Ok(findings) if findings.is_empty() => Ok(None),
+                Ok(findings) => Ok(Some(json!({"complete":true,"count":findings.len()}))),
+                Err(error) if matches!(error.status, 409 | 413) => {
+                    Ok(Some(json!({"complete":false})))
+                }
+                Err(error) => Err(error),
+            };
         }
         let denied = || Failure::new(422, "graph write rejected");
         let visible = self.visible(&pin)?;
@@ -93,7 +112,7 @@ impl Operation<'_> {
                 ),
             ));
         }
-        Ok(())
+        Ok(None)
     }
 
     fn evaluate_candidate(
