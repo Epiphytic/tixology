@@ -76,3 +76,49 @@ The guest checks cover a separate operating system on the same physical
 machine. The local timings exclude the deployed service. Use actual engine,
 plugin and trace digests for managed activation. Keep the synthetic test
 policy out of deployment builds.
+
+## Reserve a single pilot build
+
+Use a dedicated phase with one accepted child and parallelism and build
+limit set to one. Stop unattended listeners. Use the preview CLI. Run from
+outside an active signing session. Give the reader access to the entire
+phase and the builder its own exact task enrollment.
+
+```sh
+python3 qa/workflow_build_guard.py --tix "$CLI" \
+  --origin "$ORIGIN" --project "$PROJECT" --phase "$PHASE" \
+  --task "$TASK" --revision "$REVISION" --workflow-digest "$DIGEST" \
+  --reader-profile "$READER" --builder-profile "$BUILDER"
+```
+
+The CLI signs requests. HTTPS protects the replies. A task tree ID alone
+does not register a phase. Check the phase schedule if dispatch returns
+403. A missing or unreadable schedule can return 404. Schedule occupancy
+covers the phase. The ready list depends on the signer. The reader can see
+an empty list even when the enrolled builder can claim the child.
+
+Run once on one supervisor host. The guard requests an initial builder
+lease. It does not launch processes. Only start work after checking the
+receipt and current workflow state with the same builder profile. Bind
+the start to that lease event and generation. Allow at least 30 seconds
+before expiry. A workflow role lease lasts at most 300 seconds. Renew it
+while the worker makes measurable progress.
+
+The operator owns the records under `~/.local/state/tixology/build-guard`.
+Keep them across supervisor restarts. They protect this pilot against
+concurrent invocations and process crashes on a shared local filesystem.
+They cannot coordinate different hosts or survive loss of that storage.
+
+On an error, stop dispatch. Compare debug logs, the exact revision, lease
+generation and signed workflow receipts with the worker exit record and
+Git diff. A reservation can exist without a successful claim. A lost
+reply can hide a successful claim. Never clear the reservation to retry.
+Resume a verified handoff at its current stage. If the outcome is unclear,
+keep the phase stopped and record an investigation. Require an independent
+review of any repair before restarting. Use a new phase for a new pilot.
+
+The reservation records the profile name, route and exact request body,
+including the idempotency key. If the claim reply was lost, check current
+state first. For an already committed claim, reconcile using the same
+signer, route and bytes. A replay can return an expired receipt. Check
+the current generation and expiry before acting on it.
