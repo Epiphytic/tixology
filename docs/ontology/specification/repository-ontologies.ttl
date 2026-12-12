@@ -48,6 +48,7 @@ tx:repositoryOntologyChecksumPublication a tx:Capability ;
         "Run the CLI preflight on the exact publication bytes. Check the raw SHA-256 and the packing manifest. Calculate the tix-rdf-committed-parts-v1 SHA-256 from the ordered part digests. Check the signed response for the destination, source, version, profile and verified state. The profile requires whole-project read authority.",
         "First publication writes missing sources and checks the signed commitments. For sharded history, build and verify the manifest and shards locally. Check each shard before publishing the manifest. For replay, check the locally generated manifest and each shard against the signed commitments. First publication and replay use neither Turtle export nor checksum part downloads. A matching source returns verified without a write.",
         "Use --expected-version 0 for an absent source. For mutable vocabulary and specification, pass the exact version from the signed checksum lookup as --expected-version. Use trust_import and an operation ID that includes the reviewed commit and that version. Accept a write only when signed metadata shows a newer version with the expected commitment. After a failed import, the same check can confirm a write whose response was lost.",
+        "After CLI exit 3 with the exact validation advance limit diagnostic, a mutable publication may continue once with the same payload, operation ID and expected version. The signed read must still show the original existing source version and checksum. The reviewed revision must still be current. A missing or changed source prevents continuation. Signed readback verifies the committed checksum and newer version.",
         "If the packed commitment differs for /spec/repository/ source vocabulary, check the signed part list for the legacy inline format. Calculate the SHA-256 of the sorted N-Triples bytes from the reviewed vocabulary. If the single signed part digest equals this SHA-256, return verified. This check keeps the source version and transfers no graph payload.",
         "If neither vocabulary commitment matches, use the mutable publication procedure. Reject an immutable history checksum mismatch. Keep the existing immutable source. An unsupported checksum profile or an unverified binding stops publication for that source." ;
     rdfs:seeAlso tx:committedRdfSourceChecksum,
@@ -57,10 +58,12 @@ tx:repositoryOntologyChecksumPublication a tx:Capability ;
         tx:repositoryOntologyChecksumPublicationChange,
         tx:repositoryLegacyVocabularyChecksumChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/repository_ontology_transport.py>,
-        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/deploy/cloudflare/publish_ontology.py#L305-L341> ;
+        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/deploy/cloudflare/publish_ontology.py#L305-L341>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/037d53923346ad4f838a3f6ba96bc0caeda88b3f/deploy/cloudflare/tests/test_publish_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/qa/repository_history_publication.py> .
+        <https://github.com/Epiphytic/tixology/blob/f9c5add9f1ae72b70afdd25119ca2db8a4ef7101/qa/repository_history_publication.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> .
 
 tx:repositoryOntologyModules a tx:Capability ;
     rdfs:label "Resolve repository ontology modules" ;
