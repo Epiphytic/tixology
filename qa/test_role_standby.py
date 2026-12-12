@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import signal
 import sys
 import time
 from tempfile import TemporaryDirectory
@@ -43,6 +44,14 @@ elif args[:2] == ['approvals','list']:
     print(json.dumps({'proposals': [] if (p/'done').exists() else [{'id':'change'}], 'next':None}))
 elif args[:2] == ['approvals','show']:
     print(json.dumps(dict(id=args[-1],reviewer=f'{4:064x}',outcome='approved')))
+elif args[:2] == ['request','POST'] and args[2].endswith('/dispatch-repair'):
+    body=json.load(sys.stdin)
+    assert body['role']==stage and body['lease_event_id']=='b'*64 and body['lease_generation']==1
+    assert body['work_revision']==7 and body['workflow_digest']=='a'*64
+    assert body['reason'] in {'worker_exited','artifact_delivery_failed','stale_workflow_step','expired'}
+    with (p/'repairs').open("a") as log:
+        print(json.dumps(body), file=log)
+    print(json.dumps(body))
 elif args[:2] == ['request','POST']:
     assert args[2]=='/phases/sprint/schedule/listeners'
     assert json.load(sys.stdin)==dict(stage=stage,seconds=90)
@@ -53,7 +62,7 @@ elif args[0] == 'ready':
     assert args[args.index('--phase')+1] == 'sprint'
     assert args[args.index('--stage')+1] == stage
     print(json.dumps({'tasks':[] if (p/'done').exists() else [
-        dict(task_id=k,stage=stage,queued_at=1,work_revision=7,workflow_digest='a'*64)
+        dict(task_id=k,stage=stage,queued_at=1,step=dict(expected_generation=0),work_revision=7,workflow_digest='a'*64)
         for k in ('blocked','current')], 'cursor':'42'}))
 elif args[0] == 'claim-next':
     task = args[args.index('--task')+1]
@@ -117,10 +126,17 @@ Path('done').write_text(sys.argv[-1])
         self.assertNotIn("settled", result.stdout)
         self.assertEqual(len(list(self.root.glob("*.pending"))), 1)
         self.tix.write_text(self.tix.read_text().replace("outcome=None", "outcome='stale'"))
-        result = self.invoke()
+        result = self.invoke("--recover-only")
         self.assertIn('"outcome": "stale"', result.stdout)
         self.assertIn(f"{4:064x}", result.stdout)
         self.assertFalse(list(self.root.glob("*.pending")))
+
+    def test_missing_role_and_unstarted_ticket_are_visible(self):
+        self.config['roles'] = self.roles[:1]
+        result = self.invoke()
+        self.assertIn('"never_started"', result.stdout)
+        self.assertIn('"listener_missing"', result.stdout)
+        self.assertIn('"stage": "review"', result.stdout)
 
     def test_recovery_reattaches_exact_claim_without_reclaiming(self):
         self.config['roles'] = self.roles[:1]
@@ -128,7 +144,7 @@ Path('done').write_text(sys.argv[-1])
         initial = self.invoke()
         self.assertIn("stalled", initial.stdout)
         calls = self.root / "build/calls"
-        self.assertIn("comment", calls.read_text())
+        self.assertIn("dispatch-repair", calls.read_text())
         calls.unlink()
         self.executable(self.host, "from pathlib import Path;Path('done').touch()")
         resumed = self.invoke('--recover-only')
@@ -214,19 +230,92 @@ raise SystemExit(7)
         self.assertIn("provider_observation_required", result.stdout)
         self.assertTrue((self.root/'integration/done').exists())
 
+    def test_lost_repair_response_retries_exact_operation_without_relaunch(self):
+        self.config['roles'] = self.roles[:1]
+        self.executable(self.host, "raise SystemExit(7)")
+        self.tix.write_text(self.tix.read_text().replace("    print(json.dumps(body))",
+            "    if not (p/'lost').exists(): (p/'lost').touch();sys.exit(1)\n    print(json.dumps(body))"))
+        self.assertIn("report_failed", self.invoke().stdout)
+        self.assertIn("stalled", self.invoke().stdout)
+        first, second = map(json.loads, (self.root/'build/repairs').read_text().splitlines())
+        self.assertEqual(first, second)
+        self.assertTrue(first["operation_key"])
+        self.assertEqual(first["reason"], "worker_exited")
+
     def test_no_steps_is_not_a_handoff(self):
         self.config["roles"] = self.roles[:1]
         self.tix.write_text(self.tix.read_text().replace("'receipts':receipts", "'receipts':receipts[:1]"))
         result = self.invoke()
         self.assertIn('"stranded"', result.stdout)
         self.assertNotIn('"advanced"', result.stdout)
-        self.assertIn('comment', (self.root/'build/calls').read_text())
+        self.assertIn('dispatch-repair', (self.root/'build/calls').read_text())
 
     def test_builder_exits_with_artifact_receipt(self):
         self.config["roles"] = self.roles[:1]
         result = self.invoke()
         self.assertIn('"exited_with_artifact"', result.stdout)
         self.assertFalse(list(self.root.glob("*.claim")))
+
+    def test_listener_exits_when_supervisor_is_lost(self):
+        self.config["roles"] = self.roles[:1]
+        self.plan.write_text(json.dumps(self.config))
+        self.executable(self.host, """
+import os, time
+from pathlib import Path
+Path("group").write_text(str(os.getpgrp()))
+time.sleep(15)
+""")
+        group = self.root / "build/group"
+        for sig in (signal.SIGKILL, signal.SIGHUP):
+            with self.subTest(signal=sig):
+                group.unlink(missing_ok=True)
+                for claim in self.root.glob("*.claim"):
+                    claim.unlink()
+                supervisor = subprocess.Popen([sys.executable, SCRIPT, self.plan],
+                    env=dict(PATH=str(self.root)+':'+os.environ['PATH'], HOME=str(self.root)),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    deadline = time.monotonic() + 5
+                    while not group.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    pgid = int(group.read_text())
+                    self.assertNotEqual(pgid, os.getpgrp())
+                    supervisor.send_signal(sig)
+                    supervisor.wait(timeout=6)
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        rows = subprocess.check_output(
+                            ["ps", "-axo", "pgid=,stat="], text=True).splitlines()
+                        if not any(int(group_id) == pgid and "Z" not in status
+                                   for group_id, status in (row.split() for row in rows)):
+                            break
+                        time.sleep(.05)
+                    else:
+                        os.killpg(pgid, signal.SIGKILL)
+                        self.fail("orphaned worker group")
+                finally:
+                    if supervisor.poll() is None:
+                        supervisor.terminate()
+                        supervisor.wait(timeout=6)
+
+    def test_replacement_claim_is_not_never_started(self):
+        self.config["roles"] = self.roles[:1]
+        self.tix.write_text(self.tix.read_text().replace("expected_generation=0", "expected_generation=1"))
+        result = self.invoke()
+        self.assertIn('"retry_eligible"', result.stdout)
+        self.assertNotIn('"never_started"', result.stdout)
+
+    def test_local_clock_cannot_expire_live_claim(self):
+        self.config["roles"] = self.roles[:1]
+        self.executable(self.host, "raise SystemExit(7)")
+        self.invoke()
+        self.tix.write_text(self.tix.read_text().replace("'lease_expires_at':4102444800000000",
+            "'lease_expires_at':1").replace("'cursor':'42'", """'cursor':'42', 'live':[dict(
+            task_id='current',stage=stage,role=stage,work_revision=7,
+            workflow_digest='a'*64,generation=1,event_id='b'*64)]"""))
+        result = self.invoke()
+        self.assertIn('"clock_skew"', result.stdout)
+        self.assertTrue(list(self.root.glob("*.claim")))
 
     def test_scoped_host_options(self):
         self.config['roles'] = self.roles[:1]

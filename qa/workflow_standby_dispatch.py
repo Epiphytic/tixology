@@ -41,6 +41,9 @@ def exercise(origin, root, cli, signer):
         leases = standby.read("ready", "--phase", "release", "--stage", "build")["live"]
         assert len(leases) == 1 and leases[0]["event_id"] == original["event_id"]
 
+        repair, = standby.read("request", "GET", f"/tasks/{task}/workflow/dispatch-repair")["repairs"]
+        assert repair["reason"] == "worker_exited" and repair["actor"] == entry["signer"]
+        assert repair["lease_event_id"] == original["event_id"]
         lease = leases[0]
         attempt = f"/tasks/{task}/workflow/attempts/1"
         digest = original["workflow_digest"]

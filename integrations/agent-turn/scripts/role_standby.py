@@ -112,7 +112,11 @@ def inspect_claim(item):
             return "stranded"
         remaining = (step.get("lease_expires_at", 0) - time.time_ns() // 1000) // 1_000_000
         if remaining < 5:
-            return "expired" if remaining <= 0 else "stranded"
+            live = read("ready", "--stage", item["stage"], "--phase", item["phase"],
+                        "--task", item["task_id"])["live"]
+            if any(row["event_id"] == item["event_id"] for row in live):
+                return "clock_skew" if remaining <= 0 else "expiring"
+            return "expired"
         item["timeout"] = min(840, remaining - 3)
         if step.get("route") and step.get("unavailable") is None:
             return "active"
@@ -152,17 +156,31 @@ def service(path, item, entry, recover=False):
     if state == "active" and (recover or not item.get("attempted")):
         item["attempted"] = True
         retain(path, item)
-        invoke(stage, task, item, item["timeout"])
+        item["exit_code"] = invoke(stage, task, item, item["timeout"])
+        retain(path, item)
         state = inspect_claim(item)
     if state == "active":
         state = "stalled"
     emit(stage, state, task=task)
+    if state in {"clock_skew", "expiring"}:
+        return state
     if state not in {"advanced", "exited_with_artifact"} and item.get("reported") != state:
         action = f"Standby {stage} {state}. Check revision {item['work_revision']} and lease generation {item['generation']} before retry."
+        reason = {"expired": "expired", "stranded": "stale_workflow_step",
+                  "stalled": "worker_exited"}[state]
+        if state == "stalled" and stage == "build" and item.get("exit_code") == 0:
+            reason = "artifact_delivery_failed"
+        body = dict(reason=reason, workflow_digest=item["workflow_digest"],
+                    work_revision=item["work_revision"], role=item["role"],
+                    lease_event_id=item["event_id"], lease_generation=item["generation"])
+        body["operation_key"] = hashlib.sha256(json.dumps([task, body], sort_keys=True).encode()).hexdigest()
         try:
-            read("comment", task, action)
+            read("request", "POST", f"/tasks/{task}/workflow/dispatch-repair", "--json", "-", body=body)
         except (subprocess.SubprocessError, ValueError):
             emit(stage, "report_failed", task=task, action=action)
+            if state == "stalled":
+                return state
+            path.replace(path.with_suffix("." + task + "." + str(item["generation"]) + ".unreported"))
             return state
         item["reported"] = state
         retain(path, item)
@@ -210,11 +228,11 @@ def cycle(plan, entry, recover, state_dir):
             raise ValueError("phase differs from retained claim")
         service(path, item, entry, recover)
         return
-    if recover:
+    if recover and stage != "proposal":
         emit(stage, "manual_recovery")
         return
     if stage == "proposal":
-        pending = list(proposals())
+        pending = [] if recover else list(proposals())
         emit(stage, "backlog", count=len(pending))
         retained = [p.name.split(".")[1] for p in
                     sorted(state_dir.glob(entry["signer"] + ".*.pending"))]
@@ -222,7 +240,7 @@ def cycle(plan, entry, recover, state_dir):
             if not re.fullmatch("[A-Za-z0-9_-]{1,128}", proposal):
                 raise ValueError("invalid proposal ID")
             marker = state_dir / (entry["signer"] + "." + proposal + ".pending")
-            if not marker.exists() and proposal in set(proposals()):
+            if not recover and not marker.exists() and proposal in set(proposals()):
                 retain(marker, {"proposal": proposal})
                 invoke(stage, proposal, {"proposal": proposal})
             if proposal in set(proposals()):
@@ -260,6 +278,8 @@ def cycle(plan, entry, recover, state_dir):
         task = item["task_id"]
         if item["stage"] != stage or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", task):
             raise ValueError("unexpected task or stage")
+        state = "never_started" if item["step"]["expected_generation"] == 0 else "retry_eligible"
+        emit(stage, state, task=task, revision=item["work_revision"])
         age = max(0, int(time.time()) - item["queued_at"] // 1_000_000)
         if age >= plan["age_seconds"]:
             emit(stage, "aging", task=task, seconds=age)
@@ -322,6 +342,29 @@ def run_role(plan, entry, args):
         wait_for_change(stage, plan["phase"], cursor)
 
 
+def watch_session(command):
+    # Only the supervisor owns the write end of stdin. EOF survives SIGKILL.
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as session:
+        try:
+            while session.poll() is None:
+                if select.select([sys.stdin], [], [], .1)[0]:
+                    return 1
+            return session.returncode
+        finally:
+            try:
+                os.killpg(session.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                session.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(session.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
@@ -339,7 +382,10 @@ def main():
             fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return run_role(plan, entry, args)
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "USER", "TMPDIR") if key in os.environ}
+    for missing in sorted(STAGES - {entry["stage"] for entry in plan["roles"]}):
+        emit(missing, "listener_missing")
     processes = {}
+    started = {}
     stopping = False
 
     def stop(*unused):
@@ -347,6 +393,7 @@ def main():
         stopping = True
 
     def launch(index):
+        started[index] = time.monotonic()
         entry = plan["roles"][index]
         command = ["tix", "session", "run", "--no-prompt", "--", sys.executable,
                    str(SCRIPT), str(path), "--role-index", str(index)]
@@ -354,11 +401,13 @@ def main():
             command.append("--once")
         if args.recover_only:
             command.append("--recover-only")
-        return subprocess.Popen(command, env=env, cwd=entry["workspace"],
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+        return subprocess.Popen([sys.executable, str(SCRIPT), "--watch-session", *command],
+                                env=env, cwd=entry["workspace"],
+                                stdin=subprocess.PIPE, start_new_session=True)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGHUP, stop)
     with path.open() as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
@@ -372,10 +421,13 @@ def main():
                     rc = process.poll()
                     if rc is None:
                         continue
+                    process.stdin.close()
                     del processes[index]
                     if args.once or args.recover_only:
                         failed |= rc != 0
                         continue
+                    if time.monotonic() - started[index] >= 60:
+                        failures.pop(index, None)
                     failures[index] = failures.get(index, 0) + 1
                     delay = 2 ** min(failures[index] - 1, 5)
                     emit(plan["roles"][index]["stage"], "listener_exited", exit_code=rc,
@@ -389,21 +441,15 @@ def main():
             return int(failed)
         finally:
             for process in processes.values():
-                if process.poll() is None:
-                    try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
+                process.stdin.close()
             for process in processes.values():
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+                process.wait()
 
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--watch-session"]:
+            sys.exit(watch_session(sys.argv[2:]))
         sys.exit(main())
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))
