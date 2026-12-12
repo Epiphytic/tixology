@@ -150,11 +150,11 @@ Send a signed POST to `/schemas/activate` with the preview's `scope`,
 local generation, zero before the first activation. Choose `mode` explicitly.
 Both `warn` and `enforce` require a complete, current and unexpired preview
 by the same actor. Only `warn` permits findings. Activation records the
-policy. To apply the policy to writes, set `mode` to `enforce` and add
-`"writes":true`. Other pins only record the policy. An omitted or false
+policy. To apply either mode to writes, add `"writes":true`. Otherwise
+the pin only records the policy. An omitted or false
 flag preserves the old request hash and receipt. Rollback restores the
-flag from the selected generation. Hosts through migration 97 refuse
-databases at version 98.
+flag from the selected generation. Hosts through migration 99 refuse
+databases at version 100 so they cannot enforce a warning pin.
 
 Each successful write appends one immutable generation and returns the
 branch, generation, schema key, digest and mode. Repeating the request as
@@ -223,6 +223,20 @@ one report.
 This operation makes no project changes. It checks schema rules only.
 An import still checks write permission, term visibility and ownership.
 
+
+## Warn on inline imports
+
+With `"mode":"warn"` and `"writes":true`, a changed inline Turtle import
+can include `"warnings":{"complete":true,"count":1}` beside the usual
+counts. The count covers findings in the candidate source alone. Use
+`/imports/validate` for details. A validation limit or stale schema digest
+returns `"warnings":{"complete":false}` without a count. The import still
+requires ordinary permissions, valid RDF and a policy allowing the change.
+
+The warning is only in that response. A skipped import, a clean candidate
+or a writer without read access to the pin receives only the usual counts.
+A warning pin allows staged writes and proposal approvals to proceed under
+their ordinary rules. Those paths do not report warnings.
 
 ## Enforce RDF writes
 

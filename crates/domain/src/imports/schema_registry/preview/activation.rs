@@ -95,8 +95,7 @@ impl Operation<'_> {
         } = &input;
         key(scope, name, version)?;
         path(branch)?;
-        if (*writes && mode != "enforce")
-            || !branch.starts_with(scope)
+        if !branch.starts_with(scope)
             || !matches!(mode.as_str(), "warn" | "enforce")
             || [id, preview].iter().any(|s| {
                 s.is_empty()

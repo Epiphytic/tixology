@@ -50,7 +50,7 @@ def exercise(host, state, signer):
         first = post(ACT, legacy)
         assert "writes" not in first and post(ACT, {**legacy, "writes": False}) == first
         activation = {**legacy, "expected_generation": 1, "id": "apply", "writes": True}
-        post(ACT, {**activation, "mode": "warn"}, 400)
+        post(ACT, {**activation, "mode": "unknown"}, 400)
         pin = post(ACT, activation)
         assert pin == {**first, "generation": 2, "writes": True}
         post(ACT, {**activation, "writes": False}, 409)
