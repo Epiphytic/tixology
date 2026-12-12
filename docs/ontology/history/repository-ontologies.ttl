@@ -448,7 +448,9 @@ tx:history tx:includes tx:repositoryCodeStagedCheckChange .
 
 tx:repositoryCodeStagedCheckChange a tx:PullRequest ;
     tx:number 303 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:9d4f85d9e441f9d70773861b075dd453133f2562 ;
+    tx:mergedAt "2026-12-12T11:42:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/303> ;
     rdfs:label "feat(cli): check code ontology against the staged Git index" ;
     rdfs:comment "Refresh five CLI profile coverage pins. Reconcile PR 302." ;
@@ -472,3 +474,14 @@ tx:repositoryCodeGraphReproducibilityChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/302/files> ;
     tx:follows tx:repositoryCodeGraphValidationChange ;
     tx:workItem "repository-code-ontology-reproducibility" .
+
+tx:history tx:includes tx:repositoryCodeGraphPrCheckChange .
+
+tx:repositoryCodeGraphPrCheckChange a tx:PullRequest ;
+    rdfs:label "test(qa): gate local PR code ontology reproducibility" ;
+    tx:number 304 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/304> ;
+    tx:affects tx:repositoryCodeGraphPrCheck, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/304/files> ;
+    tx:workItem "repository-code-ontology-pr-check" .

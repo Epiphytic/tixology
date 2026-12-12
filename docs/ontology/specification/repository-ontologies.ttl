@@ -240,3 +240,10 @@ tx:repositoryCodeStagedCheck a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/staged.rs> ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_staged.py> .
+
+tx:repositoryCodeGraphPrCheck a tx:Capability ;
+    rdfs:label "Qualify a proposed code graph on macOS ARM64" ;
+    rdfs:comment "Pinned tools and disposable checkouts reject stale committed bytes before refresh, then check regeneration, proofs and graph semantics. Explicit bootstrap requires both trees to lack artifacts." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_reproducibility.py> ;
+    tx:partOf tx:repositoryCodeGraphReproducibility ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_reproducibility.py> .
