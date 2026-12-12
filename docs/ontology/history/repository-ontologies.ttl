@@ -323,7 +323,9 @@ tx:history tx:includes tx:repositoryCodeGraphModulesChange .
 
 tx:repositoryCodeGraphModulesChange a tx:PullRequest ;
     tx:number 294 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7e89460ac3526b38bd39cc164a4e8613ba44cf54 ;
+    tx:mergedAt "2026-12-12T09:37:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/294> ;
     rdfs:label "refactor(cli): render linked code modules and check owned output" ;
     rdfs:comment "Split Python and Markdown rendering from repository-code-ontology-graph-modules. Record the merge of PR 293." ;
@@ -332,3 +334,17 @@ tx:repositoryCodeGraphModulesChange a tx:PullRequest ;
     tx:follows tx:repositoryCodeSymbolModelChange ;
     tx:verification "Fixtures check deterministic output, file drift, ownership, unsafe paths and typed rejection before writes." ;
     tx:workItem "repository-code-module-renderer" .
+
+tx:history tx:includes tx:repositoryCodeIndexCommandChange .
+
+tx:repositoryCodeIndexCommandChange a tx:PullRequest ;
+    tx:number 295 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/295> ;
+    rdfs:label "feat(cli): refresh and check the local code ontology" ;
+    rdfs:comment "Expose the local renderer through the CLI and add profile-scoped Rust analysis. Record the merge of PR 294." ;
+    tx:affects tx:repositoryCodeGraphModules, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/295/files> ;
+    tx:follows tx:repositoryCodeGraphModulesChange, tx:repositoryRustSymbolModelChange ;
+    tx:verification "Fixtures check recorded SCIP, missing or failed analyzers and mixed-language indexing with the pinned analyzer. Build and proc-macro markers stay absent." ;
+    tx:workItem "repository-code-ontology-graph-modules" .

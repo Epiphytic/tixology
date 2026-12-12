@@ -188,7 +188,7 @@ tx:repositoryRustSymbolModel a tx:Capability ;
 
 tx:repositoryCodeGraphModules a tx:Capability ;
     rdfs:label "Render and check code graph modules" ;
-    rdfs:comment "The library reads working-copy bytes for tracked Python and Markdown sources. Refresh writes deterministic linked Turtle modules under docs/ontology/code. Check compares file membership and bytes without writing graph files. Both reject unsafe paths and foreign output. Tracked Rust source returns UnsupportedRust before writes." ;
+    rdfs:comment "The local tix code index command reads working-copy bytes for tracked Python, Markdown and Rust sources. Refresh writes deterministic linked Turtle under docs/ontology/code. Check is the default and compares file membership and bytes without writing graph files. Both reject unsafe paths and foreign output. Rust analysis uses the required rust-analyzer 1.96.1 version on a private copy and records Cargo profiles and incomplete coverage. An unavailable, mismatched or failed analyzer stops generation before graph writes." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
