@@ -1035,6 +1035,11 @@ fn dispatch_with_context(
                 .rdf_retrieval(action)
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["imports", "validate"]) if req.route == path => {
+            return operation
+                .validate_candidate()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["schemas", "read"]) if req.route == path => {
             return operation
                 .read_schema()

@@ -116,6 +116,26 @@ impl Schema {
         subject: &str,
         terms: &[(String, String)],
     ) -> Result<Vec<Finding>, Failure> {
+        self.check_subjects([(subject, terms)])
+    }
+
+    pub(crate) fn check_subjects<'a>(
+        &self,
+        subjects: impl IntoIterator<Item = (&'a str, &'a [(String, String)])>,
+    ) -> Result<Vec<Finding>, Failure> {
+        let mut report = Report::default();
+        for (subject, terms) in subjects {
+            self.evaluate_subject(subject, terms, &mut report)?;
+        }
+        Ok(report.findings)
+    }
+
+    fn evaluate_subject(
+        &self,
+        subject: &str,
+        terms: &[(String, String)],
+        report: &mut Report,
+    ) -> Result<(), Failure> {
         if terms.len() > MAX_ROWS {
             return Err(limit());
         }
@@ -144,7 +164,6 @@ impl Schema {
                 .or_default()
                 .insert(object, value);
         }
-        let mut report = Report::default();
         let empty = Values::new();
         for target in targets {
             let class = target.as_str();
@@ -155,7 +174,7 @@ impl Schema {
                 }
             }
         }
-        Ok(report.findings)
+        Ok(())
     }
 }
 

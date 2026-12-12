@@ -131,6 +131,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
     method == "GET"
         || (method == "POST"
             && (route == "/imports/rdf-mirror/status"
+                || route == "/imports/validate"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
                 || route == "/schemas/history"
@@ -148,4 +149,17 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                         | "/imports/rdf-stage/checksum/part"
                         | "/imports/rdf-stage/version"
                 )))
+}
+
+#[test]
+fn schema_validation_is_an_exact_read_route() {
+    assert!(is_read_only("POST", "/imports/validate"));
+    assert!(!is_rdf_cursor_query("/imports/validate"));
+    for route in [
+        "/imports",
+        "/imports/validate?q=1",
+        "/imports/validate/other",
+    ] {
+        assert!(!is_read_only("POST", route));
+    }
 }
