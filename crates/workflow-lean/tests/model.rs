@@ -172,6 +172,24 @@ fn lean(dir: &Path, arguments: &[&str]) -> Vec<u8> {
     assert_success(output)
 }
 
+fn prepare_semantics(dir: &Path) {
+    fs::write(dir.join("Workflow.lean"), SEMANTICS).unwrap();
+    fs::write(
+        dir.join("lean-toolchain"),
+        include_str!("../lean/lean-toolchain"),
+    )
+    .unwrap();
+    assert_eq!(
+        lean(dir, &["--short-version"]),
+        format!("{LEAN_VERSION}\n").as_bytes()
+    );
+    assert_eq!(
+        lean(dir, &["--githash"]),
+        format!("{LEAN_COMMIT}\n").as_bytes()
+    );
+    lean(dir, &["-t", "0", "-o", "Workflow.olean", "Workflow.lean"]);
+}
+
 fn prepared_model(scratch: &Scratch, source: &str, name: &str) -> PathBuf {
     let (result, dir) = generate(&scratch.0, source, name);
     assert_success(result);
@@ -180,21 +198,7 @@ fn prepared_model(scratch: &Scratch, source: &str, name: &str) -> PathBuf {
         value(&manifest, "semantics_lean_sha256"),
         hex(&Sha256::digest(SEMANTICS.as_bytes()))
     );
-    fs::write(dir.join("Workflow.lean"), SEMANTICS).unwrap();
-    fs::write(
-        dir.join("lean-toolchain"),
-        include_str!("../lean/lean-toolchain"),
-    )
-    .unwrap();
-    assert_eq!(
-        lean(&dir, &["--short-version"]),
-        format!("{LEAN_VERSION}\n").as_bytes()
-    );
-    assert_eq!(
-        lean(&dir, &["--githash"]),
-        format!("{LEAN_COMMIT}\n").as_bytes()
-    );
-    lean(&dir, &["-t", "0", "-o", "Workflow.olean", "Workflow.lean"]);
+    prepare_semantics(&dir);
     lean(
         &dir,
         &["-t", "0", "-o", "Generated.olean", "Generated.lean"],
@@ -549,4 +553,89 @@ fn working_preview_gate_parity_checks_all_guard_constructors() {
         lean(&dir, &["-t", "0", "--run", "Cases.lean"]),
         expected.as_bytes()
     );
+}
+
+#[test]
+fn handoff_model_replays_in_the_pinned_lean_kernel() {
+    let scratch = Scratch::new();
+    let dir = &scratch.0;
+    prepare_semantics(dir);
+
+    for module in ["Handoff", "HandoffCases"] {
+        let source = format!("{module}.lean");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("lean")
+                .join(&source),
+            dir.join(&source),
+        )
+        .unwrap();
+        let reports = lean(
+            dir,
+            &[
+                "-t",
+                "0",
+                "-DwarningAsError=true",
+                "-o",
+                &format!("{module}.olean"),
+                &source,
+            ],
+        );
+        if module == "HandoffCases" {
+            check_handoff_axioms(&String::from_utf8(reports).unwrap());
+        }
+    }
+
+    let prefix = String::from_utf8(lean(dir, &["--print-prefix"])).unwrap();
+    let root = Path::new(prefix.trim_end());
+    let bin = root.join("bin");
+    assert_success(
+        Command::new(bin.join("leanchecker"))
+            .current_dir(dir)
+            .env("PATH", &bin)
+            .env("LEAN_SYSROOT", root)
+            .env("LEAN_PATH", dir)
+            .args(["--fresh", "HandoffCases"])
+            .output()
+            .expect("run leanchecker from the pinned Lean distribution"),
+    );
+}
+
+fn check_handoff_axioms(reports: &str) {
+    const THEOREMS: [&str; 5] = [
+        "singleSuccessor",
+        "replayOnly",
+        "generationFenced",
+        "expiredGenerationFenced",
+        "occupiedSlotCannotCommit",
+    ];
+    let mut lines = reports.lines().peekable();
+    for theorem in THEOREMS {
+        let prefix = format!("'Tixology.Workflow.Handoff.{theorem}' ");
+        let report = lines
+            .next()
+            .and_then(|line| line.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("missing axiom report for {theorem}"));
+        if report == "does not depend on any axioms" {
+            continue;
+        }
+        let mut axioms = report
+            .strip_prefix("depends on axioms: [")
+            .unwrap_or_else(|| panic!("unexpected axiom report for {theorem}: {report}"))
+            .to_owned();
+        while !axioms.ends_with(']') {
+            let continuation = lines
+                .next_if(|line| line.starts_with(' '))
+                .unwrap_or_else(|| panic!("incomplete axiom report for {theorem}"));
+            axioms.push_str(continuation);
+        }
+        axioms.pop();
+        for axiom in axioms.split(',').map(str::trim) {
+            assert!(
+                matches!(axiom, "propext" | "Classical.choice" | "Quot.sound"),
+                "{theorem} depends on unexpected axiom {axiom}"
+            );
+        }
+    }
+    assert!(lines.next().is_none(), "unexpected axiom report: {reports}");
 }
