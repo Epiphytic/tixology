@@ -132,3 +132,31 @@ It requires valid task-scoped authority at decision time.
 The host supplies authenticated actor identities, active authority, durable state and head changes.
 Checking that real integration operations enforce the modeled binding remains a separate host requirement.
 This local command produces proof evidence for an operator and grants no admission, activation or project authority.
+
+## Handoff pilot
+
+The [handoff model](lean/Handoff.lean) consumes the same typed selector as the differential tests.
+It adds one receipt slot for one workflow attempt and sequence.
+The host must serialize operations on that slot.
+The host must authenticate the actor and check the current scope before it returns a receipt.
+It must bind the actor, request ID, package digest, attempt and evidence bytes to the request.
+A changed payload with the same operation key must fail the host check.
+The model has no database or remote artifact store.
+
+| Property | Check |
+| --- | --- |
+| One successor | For fixed inputs, two successful selections give the same receipt. An occupied slot cannot commit a second transition. |
+| Replay | An exact request for an occupied slot returns the original receipt, even after lease expiry. A different event cannot replace the receipt. |
+| Lease fence | A supplied generation must match the lease at the logical clock time. The upper time limit is exclusive. A supplied generation fails at expiry. |
+
+The [example cases](lean/HandoffCases.lean) use one build step with a required artifact.
+They test the issue time, expiry, stale revision, sequence overflow and changed request data.
+Two different requests can each commit against the same empty snapshot.
+This counterexample shows why the host needs one atomic transaction for selection and receipt storage.
+The signed [recovery matrix](../../qa/workflow_handoff_recovery_matrix.py) tests contention on the real storage adapters.
+The proof cannot certify those adapters, the availability of a patch or the remote merge.
+
+Keep the receipt model separate from the approval qualification manifest.
+Extend it when the typed selector or the receipt identity changes.
+Keep the storage, signing and network failure tests on the two hosts.
+This limits the extra model to the receipt slot and reuses the selector tests to detect drift.
