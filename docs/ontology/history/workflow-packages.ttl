@@ -4691,7 +4691,9 @@ tx:history tx:includes tx:workflowLargeArtifactAttachmentsChange .
 
 tx:workflowLargeArtifactAttachmentsChange a tx:PullRequest ;
     tx:number 282 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:bd8fd8a53b1bac7795467f69d0f487da738bdd7e ;
+    tx:mergedAt "2026-12-12T01:25:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/282> ;
     rdfs:label "feat(workflow): transfer large reviewed patches in verified parts" ;
     rdfs:comment "Add signed staged artifact parts and scoped readback for the qualified merge recovery pin. Preserve the raw patch digest as the artifact identity through the exact Git review and integration workflow. Update both ontology graphs and reconcile the merge of PR 281." ;

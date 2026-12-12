@@ -1,3 +1,12 @@
+-- Remove phase scheduling before the task and role lease ledgers.
+DROP TRIGGER IF EXISTS workflow_schedule_role_capacity;
+DROP TRIGGER IF EXISTS workflow_schedule_staged_started;
+DROP TRIGGER IF EXISTS workflow_schedule_ordinary_started;
+DROP VIEW IF EXISTS workflow_schedule_phase_leases;
+DROP TABLE IF EXISTS workflow_schedule_listeners;
+DROP TABLE IF EXISTS workflow_schedule_started;
+DROP TABLE IF EXISTS workflow_phase_schedule_policy;
+
 DROP TABLE IF EXISTS workflow_working_artifact_attachments;
 DROP TABLE IF EXISTS workflow_working_artifact_parts;
 

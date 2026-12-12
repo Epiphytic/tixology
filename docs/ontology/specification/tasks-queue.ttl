@@ -239,7 +239,8 @@ tx:queue a tx:Capability ;
     rdfs:comment "A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.",
         "On schema 67, a direct dependency on a staged 0.5.0-preview tix stays blocked after signed integration reconciliation. Signed staged closeout produces the ordinary completion that satisfies the dependency.",
         "GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
-    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+    rdfs:seeAlso tx:boundedPhaseScheduling,
+        tx:acknowledgeClaimedTicketRevisions,
         tx:deterministicClaimConformanceChange,
         tx:phaseAcceptanceGates,
         tx:proposeAcceptedPhaseGates,
@@ -306,3 +307,22 @@ tx:tasks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
+tx:boundedPhaseScheduling a tx:Capability ;
+    rdfs:label "Reserve build, review and integration leases inside phase limits" ;
+    rdfs:comment "A project administrator sets an accepted phase's signed schedule policy. Overall capacity is 1 to 64 live leases. Each stage limit is bounded by that overall limit. The policy applies through every enclosing phase and counts ordinary build leases with supported staged builder, reviewer and integrator leases. Configurations that conflict with current occupancy or contain open pins without scheduled leases are refused. A successful claim and its capacity reservation share the write transaction. Current lease fences include renewals and retirements. Handoff, retirement, expiry or completion releases the applicable slot.",
+        "A signed phase schedule read requires phase read access and returns policy, occupancy, idle listeners, scoped staged readiness and expiry alerts. Readiness examines at most 512 open, accepted staged pins and uses the signed workflow step for the current revision, digest, role and expected state. Listener heartbeats last 1 to 300 seconds. The idle count excludes actors holding a live slot in the phase. Registration does not reserve capacity. A bound of 1 to 16 successive unsuccessful expiries for a staged role raises an alert and blocks a new claim.",
+        "Before a candidate ages, the ordered snapshot prefers integration, review, then build, followed within a stage by an already-started owning phase, earlier acceptance and canonical path. After the configured 1 to 3,600 second threshold, aged candidates rank first by queue time, acceptance and path. The ordinary unpinned queue keeps its priority ordering after removing capacity-blocked tasks. A named lease claim checks role scope, capacity and expiry but can take a slot ahead of the staged snapshot order." ;
+    rdfs:seeAlso tx:agentWorkflows,
+        tx:boundedPhaseSchedulingChange,
+        tx:phaseAcceptanceGates,
+        tx:workflowPhasedCoordinatorPreview,
+        tx:workflowStagedProfileDispatch ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/src/workflow_schedule.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/migrations/0092_workflow_phase_schedule.sql> ;
+    tx:partOf tx:queue ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/crates/domain/tests/workflow_schedule_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/06ad4e89d59a1d0f9c6ec8c4494fc1f831277089/qa/workflow_schedule.py> .

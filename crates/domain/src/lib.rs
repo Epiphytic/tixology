@@ -63,6 +63,7 @@ mod workflow_managed_activation;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
+mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_review_role_preview;
 mod workflow_reviews;
@@ -221,6 +222,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0089_workflow_reviewed_merge_recovery.sql"),
     include_str!("../../../migrations/0090_workflow_staged_task_coverage.sql"),
     include_str!("../../../migrations/0091_workflow_large_artifacts.sql"),
+    include_str!("../../../migrations/0092_workflow_phase_schedule.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -956,6 +958,13 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["phases", id, "schedule"]) if req.route == path => {
+            return operation.read_phase_schedule(id).map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["phases", _, "schedule"] | ["phases", _, "schedule", "listeners"])
+            if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
         (
@@ -1134,6 +1143,10 @@ fn dispatch_with_context(
         ["tasks", id, "coverage"] => operation.record_task_coverage(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "coverage-authority"] => operation.designate_task_coverage(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", id, "schedule"] => operation.set_phase_schedule(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", id, "schedule", "listeners"] => operation.record_phase_schedule_listener(id),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),

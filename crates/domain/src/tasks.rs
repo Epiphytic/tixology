@@ -60,6 +60,14 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
       SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
   )
   AND NOT EXISTS (
+      SELECT 1 FROM workflow_phase_members member
+      JOIN workflow_phase_schedule_policy policy USING (phase_id)
+      JOIN workflow_schedule_phase_leases lease USING (phase_id)
+      WHERE member.task_id = n.id AND lease.expires_at > ?8
+      GROUP BY policy.phase_id
+      HAVING count(*) >= policy.parallelism OR sum(lease.stage = 'build') >= policy.build_limit
+  )
+  AND NOT EXISTS (
       SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
       WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
   )
@@ -388,6 +396,7 @@ impl Operation<'_> {
                         json!(cursor),
                         json!(usize::from(limit) - tasks.len()),
                         json!(priority),
+                        json!(self.now_micros),
                     ],
                 )?;
                 remaining = rest;
@@ -697,6 +706,7 @@ impl Operation<'_> {
                 return Err(not_ready());
             }
         }
+        self.require_schedule_capacity(id, crate::workflow_schedule::ScheduleStage::Build, force)?;
         let lease = self
             .query(
                 "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at, generation, claim_grant_id, claim_lineage)
