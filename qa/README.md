@@ -772,3 +772,8 @@ Both checkouts are removed. To exercise the small real-CLI fixture, set
 
 Stage the generated files. Run `tix code index check --staged` or enable
 the pre-commit check with `TIX_CODE_INDEX_STAGED=1`.
+
+For the local macOS ARM64 PR gate, build tix from HEAD with Cargo 1.96.1,
+`--locked --offline`. Add `--pr-base <local-base>` and
+`--rustc "$(rustup which --toolchain 1.96.1 rustc)"` above. Use
+`--allow-bootstrap` only when both trees lack the corpus.

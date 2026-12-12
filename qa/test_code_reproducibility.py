@@ -12,8 +12,10 @@ from unittest.mock import patch
 
 if __package__:
     from . import code_reproducibility as repro
+    from . import test_code_staged as staged_fixture
 else:
     import code_reproducibility as repro
+    import test_code_staged as staged_fixture
 
 
 class ReproducibilityTests(unittest.TestCase):
@@ -109,6 +111,87 @@ class ReproducibilityTests(unittest.TestCase):
             binary.chmod(0o700)
             with self.assertRaisesRegex(repro.VerificationError, "CLI SHA-256"):
                 repro.pin_cli(binary, "0" * 64)
+
+
+class PrTreeTests(staged_fixture.Repository):
+    def commit(self):
+        self.git("commit", "--allow-empty", "--no-verify", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD").decode().strip()
+
+    def corpus(self):
+        for file in ("index.ttl", repro.ROOT):
+            self.write(repro.OUTPUT / file, "{}\n")
+        self.git("add", "--", str(repro.OUTPUT))
+        return self.commit()
+
+    def test_bootstrap_and_deletion(self):
+        empty = self.commit()
+        with self.assertRaisesRegex(repro.VerificationError, "--allow-bootstrap"):
+            repro.pr_state(self.root, empty, empty, False)
+        self.assertIsNone(repro.pr_state(self.root, empty, empty, True))
+        complete = self.corpus()
+        self.git("rm", "-r", "--", str(repro.OUTPUT))
+        deleted = self.commit()
+        for allow in (False, True):
+            with self.assertRaisesRegex(repro.VerificationError, "deleted.*corpus"):
+                repro.pr_state(self.root, deleted, complete, allow)
+
+    def test_raw_committed_bytes_and_partial_membership(self):
+        commit = self.corpus()
+        report = repro.pr_state(self.root, commit, commit, False)
+        self.write(repro.OUTPUT / "index.ttl", "ignored working edit")
+        self.assertEqual(repro.pr_state(self.root, commit, commit, False), report)
+        self.git("rm", "--cached", "--", str(repro.OUTPUT / "index.ttl"))
+        with self.assertRaisesRegex(repro.VerificationError, "missing.*index.ttl"):
+            repro.pr_state(self.root, self.commit(), commit, True)
+
+    def test_invalid_base_and_case_collision(self):
+        commit = self.corpus()
+        unrelated = self.git("commit-tree", "-m", "unrelated", f"{commit}^{{tree}}").decode().strip()
+        for base in (unrelated, "nonexistent"):
+            with self.assertRaisesRegex(repro.VerificationError, "merge base"):
+                repro.pr_state(self.root, commit, base, True)
+        oid = self.git("rev-parse", f"HEAD:{repro.OUTPUT}/index.ttl").strip().decode()
+        self.git("-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo",
+                 f"100644,{oid},{repro.OUTPUT}/INDEX.TTL")
+        with self.assertRaisesRegex(repro.VerificationError, "case-colliding"):
+            repro.pr_state(self.root, self.commit(), commit, False)
+
+    def test_foreign_and_non_regular_committed_output(self):
+        base = self.corpus()
+        foreign = self.root / repro.OUTPUT / "foreign.ttl"
+        foreign.write_text("unexpected")
+        for expected in ("foreign", "non-regular"):
+            self.git("add", "--", str(repro.OUTPUT))
+            with self.assertRaisesRegex(repro.VerificationError, expected):
+                repro.pr_state(self.root, self.commit(), base, False)
+            if expected == "foreign":
+                foreign.unlink()
+                index = foreign.with_name("index.ttl")
+                index.unlink()
+                index.symlink_to(repro.ROOT)
+
+    @unittest.skipUnless(os.environ.get("TIX_CODE_REPRO_CLI"), "set TIX_CODE_REPRO_CLI")
+    def test_stale_pr_bypasses_hook_but_fails_gate(self):
+        binary = os.environ["TIX_CODE_REPRO_CLI"]
+        command = [binary, "code", "index"]
+        self.write("sample.py", "def initial(): pass\n")
+        self.git("add", "--", "sample.py")
+        self.invoke([*command, "refresh"])
+        self.git("add", "--", str(repro.OUTPUT))
+        base = self.commit()
+        repro.check_committed(command, self.root, repro.pr_state(self.root, base, base, False))
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\nexec "{binary}" code index check --staged\n')
+        hook.chmod(0o700)
+        self.write("sample.py", "def new(): pass\n")
+        self.git("add", "--", "sample.py")
+        refused = self.invoke(["git", "commit", "-qm", "blocked"], ok=False)
+        self.assertIn(b"code index differs", refused.stderr)
+        head = self.commit()
+        with self.assertRaisesRegex(repro.VerificationError, "code index differs"):
+            repro.check_committed(command, self.root, repro.pr_state(self.root, head, base, False))
 
 
 CLI = os.environ.get("TIX_CODE_REPRO_CLI")
