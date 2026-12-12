@@ -566,3 +566,14 @@ tx:rdfSchemaWritesV1 a tx:Capability ;
     tx:partOf tx:rdfSchemaActivationV1 ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/schema_enforce.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/schema_registry_upgrade.py> .
+
+tx:stagedRdfProposals rdfs:comment "Run tix approvals advance ID for one signed validation step. A true validated flag means the scan finished, even if it found a violation. Approval requires a separate decision. Only the exact schema recheck response on HTTP 428 prompts the reviewer to advance. It never triggers another approval request. During retained work recovery an unfamiliar 428 leaves a pending outcome unresolved." ;
+    rdfs:seeAlso tx:executionTraceReports ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/approval.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs> .
+
+tx:stagedRdfValidation rdfs:comment "When staged validation is enabled, only an exact HTTP 409 schema change conflict for the same source at commit triggers one revalidation and at most one more commit. Both passes share 512 advance steps. Stop on a second conflict or an exhausted budget. Transport recovery has a separate deadline." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs> .
