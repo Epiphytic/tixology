@@ -947,6 +947,7 @@ impl Operation<'_> {
                 "previously claimed task cannot be assigned a workflow",
             ));
         }
+        self.require_qualified_managed_workflow(digest)?;
         let built_in = builtin(digest)?;
         #[cfg(feature = "workflow-role-preview")]
         let staged_profile = self.qualified_staged_profile(digest)?;

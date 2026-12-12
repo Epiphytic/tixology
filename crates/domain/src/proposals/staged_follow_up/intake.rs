@@ -265,6 +265,7 @@ impl Operation<'_> {
             }
             return selection_response(prior);
         }
+        self.require_qualified_managed_workflow(&input.workflow_digest)?;
         self.require_unselected_suggestion(&node, input.expected_revision)?;
         if node.version != input.expected_revision {
             return Err(stale_approval());

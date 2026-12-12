@@ -633,3 +633,124 @@ fn catalog_upgrade_preview_and_absent_consent_leave_no_files() {
         assert!(!home.path().join("tixology").exists());
     }
 }
+
+fn previous_release(home: &Path) -> Value {
+    let installed = install(home);
+    let mut prior = installed.clone();
+    let mut entry = installed["entries"][0].clone();
+    let source = entry["source"]
+        .as_str()
+        .unwrap()
+        .replace("w:version \"1.0.0\"", "w:version \"0.9.0\"");
+    let fixture = home.join("previous-release.ttl");
+    fs::write(&fixture, &source).unwrap();
+    let parsed: Value = serde_json::from_slice(&success(tix(
+        home,
+        &["workflow", "validate", fixture.to_str().unwrap()],
+    )))
+    .unwrap();
+    entry["source"] = json!(source);
+    entry["digest"] = parsed["digest"].clone();
+    entry["version"] = parsed["version"].clone();
+    prior["entries"][0] = entry;
+    fs::write(
+        home.join("tixology/workflow-catalog.json"),
+        serde_json::to_vec(&prior).unwrap(),
+    )
+    .unwrap();
+    prior
+}
+
+fn installed_consent(home: &Path, prior: &Value) {
+    let mut consent: Value = serde_json::from_slice(&success(tix(
+        home,
+        &["workflow", "catalog", "consent", "enable"],
+    )))
+    .unwrap();
+    for field in ["version", "digest"] {
+        consent["baselines"][0][field] = prior["entries"][0][field].clone();
+    }
+    fs::write(
+        home.join("tixology/workflow-catalog-consent.json"),
+        serde_json::to_vec(&consent).unwrap(),
+    )
+    .unwrap();
+}
+
+fn pubkey(home: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .env("XDG_CONFIG_HOME", home)
+        .env(
+            "TIXOLOGY_SECRET_KEY",
+            "0000000000000000000000000000000000000000000000000000000000000003",
+        )
+        .current_dir(home)
+        .arg("pubkey")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn ordinary_cli_use_applies_only_preapproved_bundle_updates() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let prior = previous_release(home);
+    let path = home.join("tixology/workflow-catalog.json");
+    let original = fs::read(&path).unwrap();
+    let key = success(pubkey(home));
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    success(tix(
+        home,
+        &[
+            "--origin",
+            "https://example.test",
+            "--project",
+            "p",
+            "workflow",
+            "catalog",
+            "select",
+            OFFICIAL_ID,
+            "0.9.0",
+        ],
+    ));
+    let preferences = home.join("tixology/workflow-preferences.json");
+    let pinned = fs::read(&preferences).unwrap();
+
+    installed_consent(home, &prior);
+    assert!(!tix(home, &["pubkey"]).status.success());
+    success(catalog(home, "inspect"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(success(pubkey(home)), key);
+    let upgraded: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let entries = upgraded["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(entries.contains(&prior["entries"][0]));
+    assert_eq!(entries[2]["version"], "1.0.0");
+    assert_eq!(fs::read(preferences).unwrap(), pinned);
+}
+
+#[test]
+fn ordinary_cli_use_survives_failed_updates_and_respects_revocation() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let prior = previous_release(home);
+    installed_consent(home, &prior);
+    let path = home.join("tixology/workflow-catalog.json");
+    let original = fs::read(&path).unwrap();
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(path.with_extension("json.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    let output = pubkey(home);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("workflow catalog"));
+    let key = success(output);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    drop(lock);
+
+    success(tix(home, &["workflow", "catalog", "consent", "revoke"]));
+    assert_eq!(success(pubkey(home)), key);
+    assert_eq!(fs::read(&path).unwrap(), original);
+}

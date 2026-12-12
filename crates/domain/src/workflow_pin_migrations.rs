@@ -110,6 +110,9 @@ impl Operation<'_> {
 
     pub(super) fn migrate_workflow_pin(&self, id: &str) -> Result<Value, Failure> {
         self.require_project_administrator()?;
+        if self.requires_managed_workflow_qualification()? {
+            self.require_signed_workflow_administration()?;
+        }
         validate_id(id)?;
         let input: Migration = self.parse()?;
         validate_id(&input.idempotency_key)?;
@@ -197,6 +200,7 @@ impl Operation<'_> {
                 "target workflow activation is stale or missing",
             ));
         }
+        self.require_qualified_managed_workflow(&input.target_workflow_digest)?;
         let new = self.pinned_workflow_package(&input.target_workflow_digest)?;
         if qualified_family(&old).is_none()
             || qualified_family(&new).is_none()

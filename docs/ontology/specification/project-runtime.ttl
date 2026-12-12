@@ -63,6 +63,7 @@ tx:migrations a tx:Capability ;
         "Version 77 records immutable explicit ontology-review hold witnesses and projects lease retirement through the review-hold events. Older ontology and technical expiry receipts retain their signed representation.",
         "Version 78 records staged follow-up approval provenance and prevents a legacy suggestion event from consuming it. The upgrade preserves prior proposal approvals and intake receipts.",
         "Version 79 records explicit technical-review hold witnesses bound to the preceding signed ontology approval. The upgrade preserves open ontology holds and the automatic-review receipt paths from versions 77 and 78.",
+        "Version 86 records durable managed workflow enrollment and append-only qualification reports bound to exact activation generations. For enrolled projects, insert guards require a qualification record for new pins and migration receipts. Request handling separately checks that the report remains current for the running build. Prior pins and receipts remain available.",
         "A disposable mirror-fixture build applies rdf_mirror_delivery_fixture.sql outside the production migration sequence. Initial delivery storage requires a fresh project database and an explicit IPv4 loopback GitHub fixture URL. The fixture SQL adds delivery checkpoints and a field for the accepting identity. In a fixture build, rdf_mirror_retry_fixture.sql adds retry storage when the database has delivery storage. It also applies to an existing M2 fixture database and preserves its checkpoints and queue. Both fixture SQL files leave the installed schema version unchanged." ;
     rdfs:seeAlso tx:detachedReleaseReceiptByClaim,
         tx:immutableRdfRevisionIndex,
@@ -99,7 +100,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/migrations/0035_workflow_changed_head_rework.sql>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/migrations/0036_workflow_phase_child_integration.sql>,
@@ -166,7 +168,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
         <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/qa/workflow_staged_changed_head.py>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/tests/workflow_integration_storage/changed_head.rs>,

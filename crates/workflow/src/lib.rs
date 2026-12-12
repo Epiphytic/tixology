@@ -408,6 +408,32 @@ impl AdapterOperation {
     }
 }
 
+/// An input supplied by the caller from the current task context.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum AdapterArgument {
+    /// The task identifier from the scoped request.
+    TaskId,
+    /// The unsigned work revision checked by the adapter.
+    WorkRevision,
+}
+
+impl AdapterArgument {
+    fn parse(iri: &str) -> Result<Self, ValidationError> {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
+            Some("taskId") => Ok(Self::TaskId),
+            Some("workRevision") => Ok(Self::WorkRevision),
+            _ => Err(ValidationError::Schema),
+        }
+    }
+}
+
+/// A binding to a known operation and its typed context arguments.
+#[derive(Debug)]
+pub struct AdapterBinding {
+    pub operation: AdapterOperation,
+    pub arguments: BTreeSet<AdapterArgument>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Denied {
     Unavailable,
@@ -603,7 +629,7 @@ pub struct Transition {
     event_kind: EventKind,
     evidence: BTreeSet<Evidence>,
     boundary_fixtures: BTreeSet<BoundaryFixture>,
-    operation: Option<AdapterOperation>,
+    adapter: Option<AdapterBinding>,
     require_true: GuardMask,
     require_false: GuardMask,
 }
@@ -630,7 +656,11 @@ impl Transition {
     }
 
     pub fn operation(&self) -> Option<AdapterOperation> {
-        self.operation
+        self.adapter().map(|binding| binding.operation)
+    }
+
+    pub fn adapter(&self) -> Option<&AdapterBinding> {
+        self.adapter.as_ref()
     }
 
     #[cfg(feature = "lean-model")]
@@ -791,9 +821,17 @@ impl Package {
                 .iter()
                 .map(|iri| BoundaryFixture::parse(iri))
                 .collect::<Result<_, _>>()?;
-            let operation = match node.iris("operation")?.as_slice() {
-                [] => None,
-                [iri] => Some(AdapterOperation::parse(iri)?),
+            let arguments = node
+                .iris("argument")?
+                .iter()
+                .map(|iri| AdapterArgument::parse(iri))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let adapter = match node.iris("operation")?.as_slice() {
+                [] if arguments.is_empty() => None,
+                [iri] if event_kind == EventKind::Signed => Some(AdapterBinding {
+                    operation: AdapterOperation::parse(iri)?,
+                    arguments,
+                }),
                 _ => return Err(ValidationError::Schema),
             };
             let require_true = node.guards("requireTrue")?;
@@ -808,7 +846,6 @@ impl Package {
                 || !roles.contains(&role)
                 || !node.properties.is_empty()
                 || require_true & require_false != 0
-                || (event_kind == EventKind::Automatic && operation.is_some())
             {
                 return Err(ValidationError::Schema);
             }
@@ -839,7 +876,7 @@ impl Package {
                 event_kind,
                 evidence,
                 boundary_fixtures,
-                operation,
+                adapter,
                 require_true,
                 require_false,
             });

@@ -113,7 +113,7 @@ fn configure_global(options: &Options) -> Result<()> {
         ));
     }
     let path = global_path()?;
-    let _lock = lock_for(&path)?;
+    let lock = lock_for(&path)?;
     let mut config = open_config(&path)?;
     let directory = path.parent().expect("configuration has a parent");
     let (origin, profile, credentials, cold_profile, cold_keychain, expected_cold) =
@@ -189,6 +189,10 @@ fn configure_global(options: &Options) -> Result<()> {
     config.set(&deployment_key(&origin, "EPOCH_PROFILE"), &profile)?;
     config.set(&deployment_key(&origin, "EPOCH_PUBLIC_KEY"), &public_key)?;
     config.save(&path)?;
+    drop(lock);
+    if let Err((_, error)) = workflow_catalog::after_local_init(directory) {
+        eprintln!("Warning: workflow catalog update: {error}");
+    }
     println!("Configured deployment {origin} with epoch profile {profile}.");
     Ok(())
 }

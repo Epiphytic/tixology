@@ -224,3 +224,24 @@ pub(super) fn run(
     };
     preferences.print(&target)
 }
+
+pub(super) fn export(
+    directory: &Path,
+    target: &Target,
+    iri: &str,
+    read_catalog: impl FnOnce() -> Result<Catalog>,
+) -> Result<()> {
+    let preferences = Preferences::read(&directory.join(NAME))?;
+    let catalog = read_catalog()?;
+    preferences.validate(&catalog, target)?;
+    let selection = preferences
+        .selections
+        .iter()
+        .find(|selection| target.matches(selection) && selection.iri == iri)
+        .ok_or_else(|| invalid(format!("no local selection for workflow {iri}")))?;
+    let source = &installed(&catalog, iri, &selection.version)?.source;
+    io::stdout()
+        .lock()
+        .write_all(source.as_bytes())
+        .map_err(failure)
+}

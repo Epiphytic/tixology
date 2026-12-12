@@ -88,3 +88,65 @@ fn validation_respects_the_workflow_role_preview_feature() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn qualification_report_rejects_a_fifo_without_waiting_for_a_writer() {
+    use std::{
+        ffi::CString,
+        os::unix::ffi::OsStrExt,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("qualification.fifo");
+    let fifo = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // The CString owns the terminated path for the duration of the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .env("XDG_CONFIG_HOME", home.path())
+        .env(
+            "TIXOLOGY_SECRET_KEY",
+            "0000000000000000000000000000000000000000000000000000000000000001",
+        )
+        .current_dir(home.path())
+        .args([
+            "--origin",
+            "http://127.0.0.1:1",
+            "--project",
+            "fixture",
+            "workflow",
+            "activate",
+            "https://tixology.dev/workflows/predetermined-tree",
+            "--digest",
+            "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c",
+            "--expected-generation",
+            "0",
+            "--operation-key",
+            "fixture",
+            "--qualification-report",
+        ])
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while cli.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            cli.kill().unwrap();
+            cli.wait().unwrap();
+            panic!("the CLI waited for a writer on the qualification report FIFO");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let output = cli.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("qualification report must be a regular file"),
+        "{stderr}"
+    );
+}

@@ -459,3 +459,48 @@ fn stale_preferences_are_project_scoped_and_replaceable() {
         TREE
     );
 }
+
+#[test]
+fn export_uses_the_exact_selected_package_and_rejects_unpinned_workflows() {
+    let fixture = Fixture::new();
+    success(fixture.run(&["install"]));
+    rejected(
+        fixture.target(ORIGIN, "one", &["export", TREE]),
+        "no local selection",
+    );
+
+    let source =
+        include_str!("../../workflow/packages/predetermined-tree.ttl").replace(TREE, LOCAL);
+    let path = fixture.home.path().join("custom.ttl");
+    fs::write(&path, &source).unwrap();
+    let add = ["add", path.to_str().unwrap()];
+    success(fixture.run(&add));
+    success(fixture.target(ORIGIN, "one", &["select", LOCAL, "1.0.0"]));
+    let newer = source.replace("w:version \"1.0.0\"", "w:version \"1.1.0\"");
+    fs::write(&path, &newer).unwrap();
+    success(fixture.run(&add));
+
+    let export = |expected: &str| {
+        let output = fixture.target(ORIGIN, "one", &["export", LOCAL]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected.as_bytes());
+    };
+    export(&source);
+    success(fixture.target(ORIGIN, "one", &["select", LOCAL, "1.1.0"]));
+    export(&newer);
+    success(fixture.target(ORIGIN, "one", &["select", LOCAL, "1.0.0"]));
+    export(&source);
+
+    let path = fixture.preferences();
+    let mut preferences: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    preferences["selections"][0]["digest"] = json!("0".repeat(64));
+    fs::write(path, serde_json::to_vec(&preferences).unwrap()).unwrap();
+    rejected(
+        fixture.target(ORIGIN, "one", &["export", LOCAL]),
+        "selection digest",
+    );
+}

@@ -722,6 +722,7 @@ tx:workflowHandoffNotifications a tx:Capability ;
 tx:workflowPackageValidation a tx:Capability ;
     rdfs:label "Bounded validation and digest of named Turtle workflow packages" ;
     rdfs:comment "The contract digest uses SHA-256 with the prefix tixology-workflow-contract-v1 and a zero byte. It uses the same canonical lines with only the workflow version triple removed. The immutable package digest uses the prefix tixology-workflow-turtle-v1 and a zero byte. It includes the version triple and continues to identify each exact version.",
+        "A signed transition with a registered operation may declare w:argument w:taskId or w:workRevision. These name the scoped task identifier and unsigned work revision the caller supplies. The parser rejects unknown arguments, literals, and argument declarations without a registered signed operation. Both digests include the declarations. Existing operation-only packages keep their identities.",
         "The nondefault workflow-role-preview feature adds startBuildExecution and dispatchCommittedArtifact operations and builderStart and committedArtifact evidence for preview.7.",
         "The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The same feature adds the preview.5 operations requestBuilderHold, acknowledgeBuilderHold and resumeBuilderHold, their hold evidence types, and independentHoldController. The default validator rejects the preview terms.",
         "The same feature adds requestTaskAuthorization, approveTaskAuthorization and rejectTaskAuthorization operations and taskAuthorizationRequest, taskAuthorizationDecision and approvedTaskAuthorization evidence for preview.6.",
@@ -744,7 +745,8 @@ tx:workflowPackageValidation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/workflow/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/tests/workflow_package.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/workflow_package.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/crates/workflow/tests/workflow_package.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/workflow/tests/changed_head_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/workflow/tests/workflow_package.rs>,
         <https://github.com/Epiphytic/tixology/blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/crates/workflow/tests/workflow_package.rs>,
@@ -858,7 +860,7 @@ tx:workflowPinMigration a tx:Capability ;
     rdfs:comment "A successful migration atomically adds one immutable receipt, changes the pin digest and increments its migration generation. Acceptance, stage, work revision, enrollment issuer, authority and legacy queue fencing stay the same. Competing migrations with the same expected generation can advance it only once. The original signed intake receipt and its private evidence stay unchanged.",
         "After the administrator check, exact replay of the original project and task route, signer, body bytes and operation key returns the original migration receipt, including after a later migration or activation. A different task route or body with the same signer and key in that project returns 409. Replay of the original signed intake uses the stored typed request fingerprint and requires current tix read scope and live workflow approval. An archived digest cannot authorize a new task event.",
         "At the initial state, the tix must have zero transition receipts. At enrollment, the tix must have exactly one valid completed independent intake receipt at the current revision. The receipt must record the qualified phase or suggestion transition from its initial state to enrollment. It must match the current digest or be linked by the current migration generation. The same original receipt follows successive eligible migrations. A stale guard, an ineligible pin, a later stage, an artifact or a previously pinned target digest returns 409.",
-        "Match the current pin digest, state, effective work revision and migration generation. Use the node version if a work revision does not exist. Match the target digest to the current explicit activation and its generation. Both packages must qualify for the same workflow IRI and contract digest. The source and target states must be identical.",
+        "Match the current pin digest, state, effective work revision and migration generation. Use the node version if a work revision does not exist. Match the target digest to the current explicit activation and its generation. Both packages must qualify for the same workflow IRI and contract digest. A managed project requires a current qualification for the activated target. The source and target states must be identical.",
         "Provisioning and enrollment use the original independent reviewer and authority lineage. The private enrollment evidence records the migration generation and event ID, the original intake event ID, and the original package and evidence digests.",
         "Scoped GET /tasks/{id}/workflow returns pin_migration_generation and ordered pin_migrations after the first migration. A migration receipt records the task and workflow IDs, old and new digests, state, work revision, activation and migration generations, actor, event ID and time. A reviewed migration also shows the source transition, source event ID and original workflow digest. Private approval evidence, authority lineage, evidence digests, operation keys and request fingerprints stay in server storage.",
         "Signed POST /projects/{project}/tasks/{id}/workflow/migrate requires current project administrator authority. The request supplies expected_workflow_digest, expected_state, expected_work_revision, expected_migration_generation, expected_activation_generation, target_workflow_digest, target_state and idempotency_key. The tix must be open and accepted. It must have no pending work revision, current lease, prior claim acquisition or enrollment grant record, including a revoked grant.",
@@ -871,12 +873,14 @@ tx:workflowPinMigration a tx:Capability ;
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowCredentialEnrollment,
         tx:workflowLegacyFencing,
+        tx:workflowManagedQualification,
         tx:workflowPhaseIntake,
         tx:workflowProjectActivation,
         tx:workflowProjectPackageAdmission,
         tx:workflowReworkRoleLeasePreview,
         tx:workflowSuggestionIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_pin_migrations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_enrollment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
@@ -885,7 +889,8 @@ tx:workflowPinMigration a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0024_workflow_pin_migrations.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0025_workflow_reviewed_pin_migrations.sql> ;
     tx:partOf tx:workflowRuntimePinning ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_activation.rs>,
@@ -1063,7 +1068,7 @@ tx:workflowProjectActivation a tx:Capability ;
     rdfs:comment "In the preproduction draft, signed GET and POST /projects/{project}/workflow/activations require project administrator authority. A designated task approver can accept eligible tix within the designated scope under the existing approval rules. That designation gives no authority to list or change project activations.",
         "Migration 0022 adds append-only activation rows. Each non-null digest references an immutable package for the same workflow IRI. The server stores the package and activation in one transaction. The GET response lists the latest generation for each workflow in workflow IRI order. The list includes deactivations. Each active row includes its version and the sorted transition IDs that have no adapter. Deactivated rows report a null version and an empty list. Activation provides package eligibility. New explicit pins also require a preview host. Generic dispatch has no implementation in this draft.",
         "The POST body gives workflow, digest, expected_generation and idempotency_key. An explicit null digest deactivates the workflow. The initial expected generation is zero. Each successful change appends the next generation. A stale generation or a different request with the same operation key returns 409. After the administrator check, the server can return the original receipt for byte-exact signed request body replay by the same actor, even after a later generation. The key is unique to that actor in the project across all workflows.",
-        "The server accepts qualified built-in digests and digests admitted to the same project for the requested workflow IRI. Local catalog installation, consent and selection give no server authority. Activation controls first acceptance with an explicit workflow digest on a workflow-role-preview host and supplies the target for signed pin migration. An alternate digest requires a matching current activation. When the project has no activation record for that workflow IRI, only the qualified built-in digest can be used. When a record exists, a new explicit pin must match its active digest. An explicit deactivation blocks new explicit pins for that workflow. Acceptance without a digest, existing pins and their acceptance and transition replays retain their existing rules." ;
+        "The server accepts qualified built-in digests and digests admitted to the same project for the requested workflow IRI. A managed project additionally requires a current approved qualification for that digest and activation generation. Local catalog installation, consent and selection give no server authority. Activation controls first acceptance with an explicit workflow digest on a workflow-role-preview host and supplies the target for signed pin migration. An alternate digest requires a matching current activation. An unmanaged project without an activation record for that workflow IRI can use the qualified built-in digest. When a record exists, a new explicit pin must match its active digest. An explicit deactivation blocks new explicit pins for that workflow. Acceptance without a digest, existing pins and their acceptance and transition replays retain their existing rules." ;
     rdfs:seeAlso tx:agentWorkflows,
         tx:authority,
         tx:cliWorkflowCatalogConsent,
@@ -1073,21 +1078,45 @@ tx:workflowProjectActivation a tx:Capability ;
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowLifecycleDefaultAdmission,
         tx:workflowLifecycleStagedAdmission,
+        tx:workflowManagedQualification,
         tx:workflowPinMigration,
         tx:workflowProjectPackageAdmission,
         tx:workflowReviewRoleLeasePreview,
         tx:workflowReworkRoleLeasePreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/crates/domain/src/workflow_activations.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_activations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql>,
+        <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/crates/domain/src/workflow_activations.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/domain/src/workflow_activations.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/domain/src/workflow_packages.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/migrations/0022_workflow_activations.sql> ;
     tx:partOf tx:workflowRuntimePinning ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/native/src/store.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_cli_pin_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/qa/tests/workflow_activation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_activation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_preview_default.rs> .
+
+tx:workflowManagedQualification a tx:Capability ;
+    rdfs:label "Require exact build qualification for managed workflow activation" ;
+    rdfs:comment "A build operator enrolls a project with TIXOLOGY_MANAGED_WORKFLOW_POLICY and allowlists exact qualification report hashes. The first successful write on a configured host records the enrollment. The server keeps it across restart and host replacement. Removing the policy blocks new explicit pins and fresh migrations for enrolled projects. Projects never enrolled retain unmanaged behavior.",
+        "A project administrator activates an eligible package using a signed request body and the exact UTF-8 qualification report text. The server checks the approved report hash, project, canonical package digest, harness version and artifact digest, engine version and build input digest. A report supplies one case per canonical transition, with expected and fail-closed trace hashes for both gate modes on both SQLite and workerd. Trace hashes must be distinct. The operator verifies that the traces substantiate the report before approving it. The server checks coverage and identity without running the fixtures.",
+        "The server appends qualification and activation records in one transaction. The activation receipt includes the report hash. Administrators can read the active report hash and whether it still matches the build policy. A declined qualification preserves the active generation. A report that still qualifies can reactivate an earlier digest for future pins. Existing task digests and evidence remain in storage. Authorized exact replay keeps the prior receipt after a policy change. Managed migrations are still restricted to compatible early-stage pins that can preserve existing review evidence." ;
+    rdfs:seeAlso tx:cliWorkflowProjectActivation,
+        tx:qualifyPluginsBeforeManagedActivation,
+        tx:workflowPinMigration,
+        tx:workflowPluginQualification,
+        tx:workflowProjectPackageAdmission ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_activations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/w2b-managed-activation.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql> ;
+    tx:partOf tx:workflowProjectActivation ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py> .
 
 tx:workflowPackageEvaluation a tx:Capability ;
     rdfs:label "Deterministic evaluation of signed and automatic workflow events" ;
@@ -1099,7 +1128,7 @@ tx:workflowPackageEvaluation a tx:Capability ;
         "Preview.7 adds a signed builder start self-edge at artifact-ready requiring builderStart evidence, currentRevision, phaseReady and activeRoleLease. The builder submit transition additionally requires builderStart evidence and moves to artifact-committed. A signed phase-reviewer dispatch moves artifact-committed to ontology-ready using committedArtifact evidence, currentRevision, phaseReady and independentReviewer.",
         "Preview.8 keeps those build and dispatch transitions and requires verifiedTaskSingleParentIntegration evidence for the signed integrator transition to closeout-ready. The five preview.4 integration facts still apply.",
         "Preview.9 adds a signed integrator transition from closeout-ready to terminal done. The closeout operation requires verifiedTaskCloseout evidence and the currentRevision, phaseReady and independentIntegrator facts. Its guards require current authority and permit closeout after the original integration lease ends.",
-        "The evaluator looks up rules for the caller-supplied state, role and event, checks the event kind, selects the unique transition whose registered Boolean guards match, then checks that all required registered evidence kinds are present. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps. Both packages require the phaseReady fact at enrollment.",
+        "The evaluator looks up rules for the caller-supplied state, role and event, checks the event kind, selects the unique transition whose registered Boolean guards match, then checks that all required registered evidence kinds are present. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation with declared typed context arguments for signed events. Arguments describe adapter inputs. The graph cannot install an adapter or give it permission to execute. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps. Both packages require the phaseReady fact at enrollment.",
         "The exact phase rework preview adds two signed request-changes transitions and one signed replacement enrollment transition. Each checks its own role, facts and evidence. At the attempt limit, the request-changes transitions are unavailable and approval remains available.",
         "The same input gives the same transition, next state and operation. In both shipped paths, the repeated event is unavailable when the caller supplies the next state. The shipped packages leave rejection events to the existing reviewer workflow." ;
     rdfs:seeAlso tx:proposeValidatedWorkflowPackages,
@@ -1231,7 +1260,7 @@ tx:workflowRuntimePinning a tx:Capability ;
     rdfs:label "Preproduction workflow pinning and scoped readback" ;
     rdfs:comment "A default host verifies a stored preview package as archive data by matching its workflow IRI, version and canonical digest. Scoped status preserves the pin, current work revision, legacy receipts and stored builder attempts, claims and submission receipts. For each current step, unavailable is preview_host_required and required_host_feature is workflow-role-preview. Project activation readback retains the digest and version and reports the unadapted transitions. Exact existing activation, acceptance, phase intake and enrollment replays retain their current authority checks. Fresh preview execution and preview-specific routes require the opt-in host.",
         "In a preview build, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a qualified built-in package or an active admitted package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. The build-qualified staged predetermined-tree lifecycle package also permits an explicit preview pin. New pins ordinarily require no recorded acceptance or past claim acquisition, including after phase registration clears implicit acceptance. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject package updates and deletes. They reject pin deletion and changes to the pin task ID. A workflow transition can update the pin state. For a preview pin with an attempt, the exact attempt receipt must apply the state change. A pin digest can change only through a signed migration backed by a receipt. Migration applies at the initial state or after one completed independent intake at enrollment. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Packages before preview.4 report integration as missing_adapter.",
-        "New workflow pins require a Native or Workerd build with the workflow-role-preview Cargo feature. On otherwise eligible acceptance with a qualified built-in digest or a currently activated admitted digest, a default build returns 409 and leaves the tix unaccepted and unpinned. An unknown digest or an alternate digest without a matching activation returns 400. Acceptance without a digest follows ordinary unpinned admission. A default build can read a supported existing pin and replay an exact supported receipt under current read scope and live authority.",
+        "New workflow pins require a Native or Workerd build with the workflow-role-preview Cargo feature. On otherwise eligible acceptance with a qualified built-in digest or a currently activated admitted digest, a default build returns 409 and leaves the tix unaccepted and unpinned. An unknown digest or an alternate digest without a matching activation returns 400. Acceptance without a digest follows ordinary unpinned admission. A managed project requires a current qualification for a new explicit pin. A later activation or lost qualification leaves existing pins, scoped status and authorized receipt replay available. A default build can read a supported existing pin and replay an exact supported receipt under current read scope and live authority.",
         "Preview.10 adds integration_invalidations to scoped workflow status. Status checks the current authorization, attempt limit and the reader’s independent maintainer authority for invalidation. Replacement enrollment uses the exact recorded cause at the current effective revision.",
         "Preview.11 can bind a new frozen integration target and pin to an explicitly accepted child of the nearest containing phase. Scoped workflow status reports the owning phase and gives its acceptance details to readers with read authority on that phase.",
         "Preview.4 binds the exact integration target during signed standalone tix acceptance. This route may convert untouched implicit standalone acceptance to explicit acceptance. Scoped pin readback includes the stored target and reports the integration proof requirement.",
@@ -1264,6 +1293,7 @@ tx:workflowRuntimePinning a tx:Capability ;
         tx:workflowHandoffNotifications,
         tx:workflowLegacyFencing,
         tx:workflowLifecycleAdmissionRollback,
+        tx:workflowManagedQualification,
         tx:workflowPackageEvaluation,
         tx:workflowPackageValidation,
         tx:workflowPhaseChildPreview,
@@ -1320,7 +1350,9 @@ tx:workflowRuntimePinning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0033_workflow_single_parent_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0034_workflow_terminal_closeout.sql> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_cli_pin_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/qa/workflow_phase_child_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/tests/workflow_integration_storage/phase_coverage.rs>,
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/qa/workflow_phase_coverage_preview.py>,
