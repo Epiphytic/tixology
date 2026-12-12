@@ -488,3 +488,32 @@ tx:arbitrateScopedDispatchWithCurrentDemand a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/d3dd0aaf17a310d284ae598c0fcce63d088204f5/qa/workflow_dispatch.py> ;
     tx:recordedIn tx:scopedWorkflowDispatchChange ;
     tx:supersedes tx:proposeStageDispatch .
+
+tx:history tx:includes tx:workflowPilotBuildGuardChange .
+
+tx:workflowPilotBuildGuardChange a tx:PullRequest ;
+    tx:number 285 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/285> ;
+    rdfs:label "fix(workflow): fence repeat pilot builds before claiming a lease" ;
+    rdfs:comment "Add a one-shot pilot guard and operator procedure for obtaining an initial build lease. Reconcile PR 284 against its merge on main." ;
+    tx:affects tx:repositoryOntologies,
+        tx:scopedWorkflowDispatch,
+        tx:workflowPilotBuildGuard ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/285/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md#reserve-a-single-pilot-build>,
+        commit:ae9daf8aa675b53f191b34b29f1ef5b5fee86f11 ;
+    tx:follows tx:scopedWorkflowDispatchChange,
+        tx:workflowFreshProcessReplayChange ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_build_guard.py> ;
+    tx:verification "The Python tests check exact claim inputs and recorded request bytes, unsafe snapshot refusal, phase and task-revision collisions, competing invocations, and retained reservations after timeout or invalid receipt." ;
+    tx:workItem "workflow-w5-dispatch-guard" .
+
+tx:reservePilotBuildBeforeClaim a tx:Decision ;
+    rdfs:label "Reserve the pilot locally before submitting the lease request" ;
+    rdfs:comment "Use separate signed schedule and builder readiness reads. Keep the reservations after an uncertain claim outcome and require operator investigation before recovery." ;
+    tx:affects tx:workflowPilotBuildGuard ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md#reserve-a-single-pilot-build> ;
+    tx:recordedIn tx:workflowPilotBuildGuardChange .

@@ -2521,7 +2521,9 @@ tx:history tx:includes tx:codexInstallerFixtureMarketplaceRegistrationChange .
 
 tx:codexInstallerFixtureMarketplaceRegistrationChange a tx:PullRequest ;
     tx:number 284 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:ae9daf8aa675b53f191b34b29f1ef5b5fee86f11 ;
+    tx:mergedAt "2026-12-12T07:07:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/284> ;
     rdfs:label "test(codex): register checkout marketplaces in fresh installer homes" ;
     rdfs:comment "The installer fixture clones a local checkout before installing the first plugin version. The existing manifest caused the fixture to skip marketplace registration even though the temporary Codex home was fresh. Track successful registration per fixture so native Codex can resolve agent-turn@tixology on first install. This change also records the verified merge of PR 283 and updates the repository ontologies." ;
