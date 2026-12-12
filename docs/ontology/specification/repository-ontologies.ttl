@@ -270,3 +270,10 @@ tx:repositoryCodeSearch a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search/rank.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search/tests.rs> .
+
+tx:repositoryCodePerformance a tx:Capability ;
+    rdfs:label "Measure code index performance against budgets" ;
+    rdfs:comment "On pinned disposable macOS ARM64 checkouts, measure warm search, installed post-edit hooks with offline comments, indexing and sampled storage. Report 250 ms search and 100 ms hook p95 targets separately from compatible baseline regression budgets." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_performance_budgets.py> ;
+    tx:partOf tx:repositoryCodeGraphReproducibility ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_performance_budgets.py> .

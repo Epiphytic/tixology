@@ -539,9 +539,22 @@ tx:repositoryCodeSearchMetadataChange a tx:PullRequest ;
 tx:history tx:includes tx:repositoryCodeSearchRankingChange .
 tx:repositoryCodeSearchRankingChange a tx:PullRequest ;
     rdfs:label "feat(cli): rank code search and report verified positions" ;
-    tx:number 309 ; tx:state "open" ;
+    tx:number 309 ; tx:state "merged" ;
+    tx:mergeCommit commit:c04c5584d8450293f163158a181ea2c290e4c787 ;
+    tx:mergedAt "2026-12-12T14:04:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/309> ;
     tx:affects tx:repositoryCodeSearch, tx:repositoryOntologies ;
     rdfs:comment "Update five CLI coverage pins." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/309/files> ;
     tx:workItem "repository-code-ontology-search-ranking" .
+
+tx:history tx:includes tx:repositoryCodePerformanceChange .
+tx:repositoryCodePerformanceChange a tx:PullRequest ;
+    rdfs:label "test(qa): measure code index and installed hook budgets" ;
+    tx:number 310 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/310> ;
+    tx:affects tx:repositoryCodePerformance, tx:repositoryOntologies ;
+    tx:verification "The macOS ARM64 baseline recorded 40 warm queries at 221.65 ms p95 and 40 installed hooks at 98.82 ms p95 with offline comments (2 stub polls, 38 throttled). The post-edit query reused 777 of 778 parsed modules." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/310/files>,
+        <https://github.com/Epiphytic/tixology/blob/7ed663623f08c133f678dc53229d1211b37a8abd/qa/code_performance_baseline.json> ;
+    tx:workItem "repository-code-ontology-performance-budgets" .
