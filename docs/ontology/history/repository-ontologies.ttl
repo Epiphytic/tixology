@@ -564,10 +564,23 @@ tx:repositoryCodePerformanceChange a tx:PullRequest ;
 tx:history tx:includes tx:repositoryCodeSearchBenchmarkChange .
 tx:repositoryCodeSearchBenchmarkChange a tx:PullRequest ;
     rdfs:label "test(qa): benchmark ranked code search against Semble" ;
-    tx:number 311 ; tx:state "open" ;
+    tx:number 311 ; tx:state "merged" ;
+    tx:mergeCommit commit:87223168dafa5bbd3946e60528d8ee4733df6d5a ;
+    tx:mergedAt "2026-12-12T14:37:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/311> ;
     tx:affects tx:repositoryCodeSearchBenchmark, tx:repositoryOntologies ;
     tx:verification "64 warm samples. Tested identifiers, headings and typos qualified. Concept and capability cases missed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/311/files>,
         <https://github.com/Epiphytic/tixology/blob/f2afeb17c513b2fc55aef5289a21d77f0de3c8ac/qa/code_search_results.json> ;
     tx:workItem "repository-code-ontology-search-benchmark" .
+
+tx:history tx:includes tx:repositoryCodeSearchGuidanceChange .
+tx:repositoryCodeSearchGuidanceChange a tx:PullRequest ;
+    rdfs:label "feat(plugin): gate code search on local qualification" ;
+    tx:number 312 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/312> ;
+    tx:affects tx:repositoryCodeSearchGuidance, tx:repositoryOntologies ;
+    tx:verification "Installed 0.15.0 qualified locally with warm search 224.82 ms and hook 95.02 ms p95, 40 each. Repeat reservation and disabled opt-in fell back." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/312/files>,
+        <https://github.com/Epiphytic/tixology/blob/2707dfee0f46290dd8d9394fc8bb0b5b386a7b6f/qa/code_performance_baseline.json> ;
+    tx:workItem "repository-code-ontology-agent-guidance" .
