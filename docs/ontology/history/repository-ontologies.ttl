@@ -258,3 +258,16 @@ tx:keepMarkdownSourceSpelling a tx:Decision ;
     tx:affects tx:repositoryMarkdownExtraction ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/markdown.rs> ;
     tx:recordedIn tx:repositoryMarkdownExtractionChange .
+
+tx:history tx:includes tx:repositoryPythonExtractionChange .
+
+tx:repositoryPythonExtractionChange a tx:PullRequest ;
+    tx:number 289 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/289> ;
+    rdfs:label "feat(cli): extract Python source records" ;
+    rdfs:comment "Pin Tree-sitter for Python extraction and reconcile PR 288." ;
+    tx:affects tx:repositoryOntologies, tx:repositoryPythonExtraction ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/289/files> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/python.rs> ;
+    tx:workItem "repository-code-ontology-python-extraction" .

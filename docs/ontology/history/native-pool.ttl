@@ -3288,7 +3288,9 @@ tx:history tx:includes tx:nativePoolObserverExactClaimJoinChange .
 
 tx:nativePoolObserverExactClaimJoinChange a tx:PullRequest ;
     tx:number 288 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:17652b754cd6fc4c13db551fe47dec0e96bbdb1e ;
+    tx:mergedAt "2026-12-12T08:16:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/288> ;
     rdfs:label "fix(pool): match host exits to the signed claim generation" ;
     rdfs:comment "Match signed claim identity to the local binding in both observer layouts. Record the verified merge of PR 287." ;

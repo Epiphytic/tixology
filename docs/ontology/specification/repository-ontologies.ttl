@@ -157,3 +157,10 @@ tx:repositoryMarkdownExtraction a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/markdown.rs> ;
     tx:partOf tx:repositoryOntologies ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/markdown.rs> .
+
+tx:repositoryPythonExtraction a tx:Capability ;
+    rdfs:label "Extract Python source records" ;
+    rdfs:comment "The Rust library reads UTF-8 Python without executing it. It returns module, class, function, method and import records with byte spans and source coordinates. A bare call can resolve to one earlier unconditional binding in the same scope. Ambiguous and dynamic calls stay distinct. Extract marks incomplete definitions and gives deterministic diagnostics. Strict check rejects any issue." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/python.rs> ;
+    tx:partOf tx:repositoryOntologies ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/python.rs> .
