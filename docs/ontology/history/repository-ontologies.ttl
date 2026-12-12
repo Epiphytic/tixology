@@ -527,9 +527,21 @@ tx:repositoryCodeSearchChange a tx:PullRequest ;
 tx:history tx:includes tx:repositoryCodeSearchMetadataChange .
 tx:repositoryCodeSearchMetadataChange a tx:PullRequest ;
     rdfs:label "feat(cli): index bounded search metadata" ;
-    tx:number 308 ; tx:state "open" ;
+    tx:number 308 ; tx:state "merged" ;
+    tx:mergeCommit commit:770785c912f4b973c87e587ac14bfb625b99858e ;
+    tx:mergedAt "2026-12-12T13:44:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/308> ;
     tx:affects tx:repositoryCodeSearch, tx:repositoryOntologies ;
     rdfs:comment "Refresh five CLI and three QA coverage pins." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/308/files> ;
     tx:workItem "repository-code-ontology-search-metadata" .
+
+tx:history tx:includes tx:repositoryCodeSearchRankingChange .
+tx:repositoryCodeSearchRankingChange a tx:PullRequest ;
+    rdfs:label "feat(cli): rank code search and report verified positions" ;
+    tx:number 309 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/309> ;
+    tx:affects tx:repositoryCodeSearch, tx:repositoryOntologies ;
+    rdfs:comment "Update five CLI coverage pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/309/files> ;
+    tx:workItem "repository-code-ontology-search-ranking" .
