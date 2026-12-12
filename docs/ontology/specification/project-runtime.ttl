@@ -288,12 +288,14 @@ tx:projectPurpose a tx:Capability ;
 tx:localWorkerdFixtureIsolation a tx:Capability ;
     rdfs:label "Separate inspector bindings for concurrent local Workerd fixtures" ;
     rdfs:comment "Each local test harness launch asks workerd to allocate an inspector proxy port at bind time. Concurrent Wrangler fixtures with separate state directories can serve HTTP requests independently. Restarting one fixture leaves the other running. Stopping either session closes its HTTP listener.",
-        "The make runtime target runs the overlapping fixture check." ;
+        "The make runtime overlap check runs the pinned Wrangler version command once with a 90-second timeout before launching either fixture. Preparation failure stops the check before launch. The make unit target checks the launch order and failure path offline." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/80/files>,
         tx:poolWorkerdInspectorIsolationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/test_fixture_overlap.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
 tx:runtime a tx:Capability ;

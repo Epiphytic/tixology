@@ -3,6 +3,7 @@
 check: unit runtime
 
 unit:
+	python3 -B crates/worker/tests/test_fixture_overlap.py
 	python3 qa/agent_turn.py
 	python3 qa/agent_activity.py
 	python3 qa/test_command_activity.py

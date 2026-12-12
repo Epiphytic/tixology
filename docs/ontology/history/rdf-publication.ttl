@@ -1807,7 +1807,9 @@ tx:history tx:includes tx:schemaMirrorCaptureChange .
 tx:schemaMirrorCaptureChange a tx:PullRequest ;
     rdfs:label "feat(mirror): capture published schema versions" ;
     rdfs:comment "Add immutable registry publications to the mirror queue in the publication transaction. Use a reserved source prefix so a schema cannot collide with an import. Preserve prior queues and history on upgrade. Pin the mixed delivery evidence to the merge of PR 338." ;
-    tx:number 339 ; tx:state "open" ;
+    tx:number 339 ; tx:state "merged" ;
+    tx:mergeCommit commit:4c502cc4a4805fd46dc5d5855057b6b285637423 ;
+    tx:mergedAt "2026-12-12T21:33:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/339> ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/339/files> ;
     tx:verification "The initial fixture missed a newly published schema. Signed SQLite and local workerd runs then covered baseline capture, source separation, replay, conflict, rollback, quota interruption, rebind and revocation. On both hosts the loopback GitHub fixture preserved the previous head through upgrade and appended one commit with the exact new Turtle bytes. All 27 coverage counts matched the updated pins." ;

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from local import request, running
+from local import ROOT, WRANGLER, request, running
 
 
 def fixture(config, state):
@@ -58,6 +58,11 @@ def assert_closed(port):
 
 
 def main():
+    # Finish any cold npx install before both children try to execute workerd.
+    subprocess.run(
+        WRANGLER + ["--version"], cwd=ROOT, check=True, timeout=90, stdin=subprocess.DEVNULL,
+        env={**os.environ, "WRANGLER_SEND_METRICS": "false"},
+    )
     with tempfile.TemporaryDirectory(prefix="tixology-fixture-overlap-") as directory:
         root = Path(directory)
         config = root / "wrangler.toml"
