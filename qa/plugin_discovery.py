@@ -59,7 +59,9 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("result", detail, detail)
         plugin = detail["result"]["plugin"]
         self.assertEqual(plugin["marketplaceName"], "tixology")
-        self.assertIn("agent-turn:worktree-setup", [skill["name"] for skill in plugin["skills"]])
+        skills = {s["name"] for s in plugin["skills"]}
+        self.assertIn("agent-turn:worktree-setup", skills)
+        self.assertIn("agent-turn:code-search", skills)
 
 
 if __name__ == "__main__":

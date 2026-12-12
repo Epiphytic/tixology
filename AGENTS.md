@@ -127,6 +127,17 @@ The index is built on first run and cached automatically. If `semble` is not on 
 6. Use Grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
 <!-- SEMBLE_END -->
 
+## Qualified local code search
+
+Semble is the default. Use the [code-search skill](integrations/agent-turn/skills/code-search/SKILL.md)
+only on explicit request. Require an active, bound edit recorder and a verified
+local index. Run `qa/code_search_guidance.py` with the two local reports.
+Only after this check passes, use `tix code search` first for a known identifier
+or an exact Markdown heading. Open the returned source at the indicated line.
+Confirm the match. Follow the skill for one bounded refresh on stale data.
+Use Semble for unavailable data, uncertain matches, typos and other queries.
+Keep Grep for exhaustive literal searches.
+
 ## Branch finishing preference
 
 After successful verification, always push the feature branch and create a
