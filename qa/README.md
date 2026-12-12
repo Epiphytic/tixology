@@ -271,7 +271,16 @@ For signature-verification costs in isolation, run `cargo test --release --locke
 
 Run `python3 -B qa/rdf_mirror_mutations.py native` and `python3 -B qa/rdf_mirror_mutations.py workerd` from the repository root. Use `--native PATH` or `--worker-config PATH` for prebuilt hosts.
 
-Each host repeats the same signed mutations with capture disabled and enabled. The fixture checks ordered snapshots through restart, including staged approval, local assertion and retraction, and deletion. A failed queue insert must roll back approval before a single successful retry. This covers RDF capture only. Schema registry publication and remote Git delivery require separate checks.
+Each host repeats the same signed mutations with capture disabled and enabled. The fixture checks ordered snapshots through restart, including staged approval, local assertion and retraction, and deletion. A failed queue insert must roll back approval before a single successful retry. Schema registry publication requires a separate check.
+
+For delivery, use hosts built with the `mirror-fixture` feature and point the following commands at the native binary and local Worker config.
+
+```sh
+python3 -B qa/rdf_mirror_delivery.py --mixed native --native "$NATIVE"
+python3 -B qa/rdf_mirror_delivery.py --mixed workerd --worker-config "$WORKER_CONFIG"
+```
+
+The loopback GitHub fixture blocks delivery during capture and drops the first commit response. Rate-limit and remote-unavailable messages are expected. The check matches eight commits to accepted events, verifies parent links, receipts and full file contents, and checks that a second restart preserves the confirmed head with no duplicates. A negative control drops the staged approval from a copy of the recorded history.
 
 ## Scoped import profile
 

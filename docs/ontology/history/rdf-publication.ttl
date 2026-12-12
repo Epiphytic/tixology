@@ -1788,3 +1788,15 @@ tx:rdfMirrorMutationsChange a tx:PullRequest ;
     tx:follows tx:localAssertionPatchesChange ;
     tx:affects tx:rdfMirrorCapture, tx:localAssertionPatches, tx:stagedRdfProposals, tx:repositoryOntologies ;
     tx:workItem "phase-j-mixed-capture" .
+
+tx:history tx:includes tx:rdfMirrorMixedDeliveryChange .
+tx:rdfMirrorMixedDeliveryChange a tx:PullRequest ;
+    rdfs:label "test(mirror): verify mixed commit delivery across restarts" ;
+    rdfs:comment "Replay the mixed capture fixture against a loopback GitHub recorder. Match each accepted event to its commit parent, receipt, accepting principal, message digest and complete file tree. Keep schema registry publication outside this test." ;
+    tx:number 338 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/338> ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/338/files> ;
+    tx:verification "Both hosts detected removal of the staged approval at sequence 3. With rate limiting and a lost first commit response, the signed mixed scenario confirmed eight commits in 3.83 seconds on SQLite and 4.54 seconds on local workerd. A second restart preserved the confirmed head with no backlog or duplicate commits. Disabled capture produced no commits." ;
+    tx:follows tx:rdfMirrorMutationsChange ;
+    tx:affects tx:rdfMirrorDelivery, tx:rdfMirrorCapture, tx:rdfMirrorOperations, tx:repositoryOntologies ;
+    tx:workItem "phase-j-mixed-delivery" .
