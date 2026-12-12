@@ -600,3 +600,163 @@ fn refresh_and_check_remove_stale_owned_partitions() {
 
 #[path = "source_io_tests.rs"]
 mod source_io;
+
+fn manifest_settings() -> manifest::Settings {
+    manifest::Settings {
+        generator: "code-1".into(),
+        extractors: vec!["python-1".into()],
+        analyzer: "analyzer-1".into(),
+        profiles: vec!["profile-1".into()],
+    }
+}
+
+fn manifest_json(output: &Modules, path: &str) -> serde_json::Value {
+    serde_json::from_str(&output[path]).unwrap()
+}
+
+#[test]
+fn input_settings_change_the_root_without_changing_turtle_or_generated_digest() {
+    let graph = ontology(&format!("{NS}index"));
+    let turtle = Modules::from([("index.ttl".into(), graph.clone())]);
+    let files = Files::from([("a.md".into(), b"# original".to_vec())]);
+    let settings = manifest_settings();
+    let mut first = turtle.clone();
+    let head = manifest::build(&mut first, &files, &settings).unwrap();
+    let root = manifest_json(&first, manifest::ROOT);
+    for update in 0..5 {
+        let mut output = turtle.clone();
+        let mut files = files.clone();
+        let mut settings = settings.clone();
+        match update {
+            0 => settings.generator.push('2'),
+            1 => settings.extractors.push("other-1".into()),
+            2 => settings.analyzer.push('2'),
+            3 => settings.profiles.push("preview".into()),
+            _ => files.get_mut("a.md").unwrap().extend(b"\r\n"),
+        }
+        assert_ne!(
+            head,
+            manifest::build(&mut output, &files, &settings).unwrap()
+        );
+        assert_eq!(output["index.ttl"], graph);
+        let result = manifest_json(&output, manifest::ROOT);
+        assert_ne!(root["input_digest"], result["input_digest"]);
+        assert_eq!(root["generated"], result["generated"]);
+    }
+    let mut repeat = turtle;
+    assert_eq!(
+        head,
+        manifest::build(&mut repeat, &files, &settings).unwrap()
+    );
+    assert_eq!(repeat, first);
+}
+
+struct ProofFixture {
+    dir: tempfile::TempDir,
+    trusted: String,
+    target: String,
+    parent: String,
+    leaf: String,
+    sibling: String,
+}
+
+fn proof_path(i: usize) -> String {
+    format!("markdown/{i:064x}.ttl")
+}
+
+fn selective_fixture() -> ProofFixture {
+    let dir = tempfile::tempdir().unwrap();
+    let mut output = (0..72)
+        .map(proof_path)
+        .map(|path| {
+            let text = ontology(&module_id(&path));
+            (path, text)
+        })
+        .collect();
+    let trusted = manifest::build(&mut output, &Files::new(), &manifest_settings()).unwrap();
+    let node_path =
+        |digest: &serde_json::Value| format!("manifest/{}.json", digest.as_str().unwrap());
+    let parent = node_path(&manifest_json(&output, manifest::ROOT)["generated"]["digest"]);
+    let branch = manifest_json(&output, &parent);
+    let child = |i: usize| node_path(&branch["node"]["children"][i]["digest"]);
+    for (path, text) in output {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    ProofFixture {
+        dir,
+        trusted,
+        parent,
+        target: proof_path(0),
+        leaf: child(0),
+        sibling: child(1),
+    }
+}
+
+#[test]
+fn selective_proof_does_not_read_sibling_nodes_or_outputs() {
+    let f = selective_fixture();
+    let root = f.dir.path();
+    fs::remove_file(root.join(proof_path(71))).unwrap();
+    let sibling = root.join(f.sibling);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&sibling, fs::Permissions::from_mode(0o000)).unwrap();
+        manifest::verify(root, &f.trusted, &f.target).unwrap();
+    }
+    fs::remove_file(sibling).unwrap();
+    manifest::verify(root, &f.trusted, &f.target).unwrap();
+    for (path, expected) in [
+        ("../outside.ttl", "invalid"),
+        (&proof_path(99), "membership"),
+    ] {
+        let error = manifest::verify(root, &f.trusted, path).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn selective_proof_detects_independent_root_parent_and_file_tampering() {
+    let f = selective_fixture();
+    let root = f.dir.path();
+    let expect_error = |trusted: &str, expected: &str| {
+        let error = manifest::verify(root, trusted, &f.target).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    };
+    for (rel, expected) in [
+        (f.target.as_str(), "file digest"),
+        (&f.parent, "node digest"),
+        (manifest::ROOT, "root digest"),
+    ] {
+        let path = root.join(rel);
+        let original = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{original}\n")).unwrap();
+        expect_error(&f.trusted, expected);
+        fs::write(&path, original).unwrap();
+    }
+    let leaf = root.join(&f.leaf);
+    let mut node: serde_json::Value = serde_json::from_slice(&fs::read(&leaf).unwrap()).unwrap();
+    node["node"]["entries"].as_array_mut().unwrap().remove(0);
+    fs::write(leaf, serde_json::to_string(&node).unwrap() + "\n").unwrap();
+    expect_error(&f.trusted, &format!("{}: manifest node digest", f.leaf));
+    let root_file = root.join(manifest::ROOT);
+    let raw = fs::read_to_string(&root_file).unwrap() + "\n";
+    fs::write(&root_file, &raw).unwrap();
+    expect_error(&manifest::root_digest(raw.as_bytes()), "canonical");
+    fs::write(root_file, "x".repeat(manifest::NODE_BYTES + 1)).unwrap();
+    expect_error(&f.trusted, "limit");
+}
+
+#[test]
+#[cfg(unix)]
+fn selective_proof_rejects_symlinked_output_root() {
+    let checkout = fixture(&[("page.md", "# Page")]);
+    let f = selective_fixture();
+    let output = checkout.path().join(OUTPUT);
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(f.dir.path(), output).unwrap();
+    let error = verify_checkout(checkout.path(), &f.trusted, &f.target).unwrap_err();
+    assert!(error.contains("unsafe path"), "{error}");
+}

@@ -27,7 +27,7 @@ pub enum Mode {
     /// Compare generated files with tracked source
     #[default]
     Check,
-    /// Update generated files
+    /// Update generated files and print the manifest root SHA-256
     Refresh,
 }
 
@@ -36,9 +36,22 @@ pub enum CodeCommand {
     /// Check or refresh the local code ontology
     Index {
         #[command(subcommand)]
-        action: Option<Mode>,
+        action: Option<IndexAction>,
         #[arg(long, global = true, default_value = "rust-analyzer")]
         rust_analyzer: PathBuf,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum IndexAction {
+    #[command(flatten)]
+    Build(Mode),
+    /// Prove membership of one generated file against a trusted root SHA-256
+    Verify {
+        #[arg(long)]
+        root_sha256: String,
+        /// Turtle file path relative to docs/ontology/code
+        path: String,
     },
 }
 
@@ -48,8 +61,17 @@ impl CodeCommand {
             action,
             rust_analyzer,
         } = self;
-        let root = std::env::current_dir().map_err(|e| e.to_string())?;
-        run(&root, action.unwrap_or_default(), rust_analyzer)
+        let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
+        let mode = match action {
+            Some(IndexAction::Verify { root_sha256, path }) => {
+                return verify_checkout(&checkout, root_sha256, path);
+            }
+            Some(IndexAction::Build(mode)) => *mode,
+            None => Mode::Check,
+        };
+        let digest = run_with_limits(&checkout, mode, rust_analyzer, bounds::Limits::CODE)?;
+        println!("{digest}");
+        Ok(())
     }
 }
 
@@ -157,6 +179,14 @@ fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
         && after.is_file()
         && before.len() == after.len()
         && before.modified().ok() == after.modified().ok()
+}
+
+fn read_limited(root: &Path, relative: &str, limit: usize) -> Result<Vec<u8>> {
+    let bytes = read_capped(root, relative, limit)?;
+    if bytes.len() > limit {
+        return Err(format!("{relative}: byte limit exceeded"));
+    }
+    Ok(bytes)
 }
 
 fn cargo_name(path: &str) -> Option<&str> {
@@ -269,6 +299,7 @@ fn captures(
     files: &Files,
     symbols: &mut symbols::Builder,
     output: &mut Modules,
+    settings: &mut manifest::Settings,
 ) -> Result<BTreeMap<String, String>> {
     if !files.keys().any(|path| path.ends_with(".rs")) {
         return Ok(BTreeMap::new());
@@ -354,6 +385,7 @@ fn captures(
         let path_for = |path: &str| dir.join(path).into_os_string().into_string().unwrap();
         for profile in selected {
             let description = serde_json::json!({"target": profile.target, "features": profile.features, "noDefault": profile.no_default_features}).to_string();
+            settings.profiles.push(format!("{manifest} {description}"));
             fs::write(&config, serde_json::json!({
                 "cargo": {"target": profile.target, "features": profile.features, "noDefaultFeatures": profile.no_default_features,
                     "extraArgs": ["--locked","--offline"], "buildScripts": {"enable": false, "overrideCommand": ["/usr/bin/true"]}},
@@ -414,8 +446,12 @@ fn captures(
     Ok(crates)
 }
 
-fn generate(root: &Path, analyzer: &Path, limits: bounds::Limits) -> Result<Modules> {
-    let files = tracked(root)?;
+fn generate(
+    files: &Files,
+    analyzer: &Path,
+    limits: bounds::Limits,
+    settings: &mut manifest::Settings,
+) -> Result<Modules> {
     let mut output = Modules::new();
     let root_iri = format!("{NS}index");
     let mut root_graph = ontology(&root_iri);
@@ -426,9 +462,9 @@ fn generate(root: &Path, analyzer: &Path, limits: bounds::Limits) -> Result<Modu
     }
     output.insert("index.ttl".into(), root_graph);
     let mut builder = symbols::Builder::default();
-    let crates = captures(analyzer, &files, &mut builder, &mut output)?;
+    let crates = captures(analyzer, files, &mut builder, &mut output, settings)?;
     let mut graph_for = BTreeMap::new();
-    for (path, bytes) in &files {
+    for (path, bytes) in files {
         if cargo_name(path).is_some() || path == REVIEWED_LINKS {
             continue;
         }
@@ -595,21 +631,28 @@ fn existing(root: &Path) -> Result<Modules> {
                 .unwrap()
                 .to_str()
                 .ok_or("invalid UTF-8 in code output")?;
-            if kind.is_dir() && LANGUAGES.contains(&rel) {
+            if kind.is_dir() && (LANGUAGES.contains(&rel) || rel == manifest::DIR) {
                 pending.push(path);
                 continue;
             }
-            if !kind.is_file() || !turtle_path(rel) {
+            let (stamp, limit) = if manifest::manifest_path(rel) {
+                (manifest::STAMP, manifest::NODE_BYTES)
+            } else if turtle_path(rel) {
+                (STAMP, bounds::Limits::CODE.bytes)
+            } else {
+                return Err(format!("foreign or unsafe code output {rel}"));
+            };
+            if !kind.is_file() {
                 return Err(format!("foreign or unsafe code output {rel}"));
             }
-            let limit = bounds::Limits::CODE.bytes;
             let bytes = read_capped(&base, rel, limit)?;
-            if !bytes.starts_with(STAMP.as_bytes()) {
+            if !bytes.starts_with(stamp.as_bytes()) {
                 return Err(format!("foreign code output {rel}"));
             }
-            // Mark drift in old owned output without reading past the cap.
+            // An old owned file may exceed the current cap. A stamp-only
+            // placeholder marks drift without reading its full contents.
             let text = if bytes.len() > limit {
-                STAMP.into()
+                stamp.into()
             } else {
                 String::from_utf8(bytes).map_err(|e| contextual(e, rel))?
             };
@@ -625,9 +668,15 @@ fn checkout_root(checkout: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(path.strip_suffix('\n').unwrap_or(path)))
 }
 
-/// Refresh owned Turtle modules or check their exact bytes and membership.
+fn verify_checkout(checkout: &Path, trusted: &str, path: &str) -> Result<()> {
+    let root = checkout_root(checkout)?;
+    let output = safe_path(&root, OUTPUT, false)?.ok_or("code output is missing")?;
+    manifest::verify(&output, trusted, path)
+}
+
+/// Refresh owned files or check their exact bytes and membership.
 pub fn run(checkout: &Path, mode: Mode, analyzer: &Path) -> Result<()> {
-    run_with_limits(checkout, mode, analyzer, bounds::Limits::CODE)
+    run_with_limits(checkout, mode, analyzer, bounds::Limits::CODE).map(|_| ())
 }
 
 fn run_with_limits(
@@ -635,11 +684,27 @@ fn run_with_limits(
     mode: Mode,
     analyzer: &Path,
     limits: bounds::Limits,
-) -> Result<()> {
+) -> Result<String> {
     let root = checkout_root(checkout)?;
     let root = root.as_path();
     let old = existing(root)?;
-    let new = generate(root, analyzer, limits)?;
+    let files = tracked(root)?;
+    let mut settings = manifest::Settings {
+        generator: "tix-code-index-v1".into(),
+        extractors: [
+            "pulldown-cmark=0.13.6",
+            "tree-sitter=0.25.10",
+            "tree-sitter-python=0.25.0",
+            "scip-decoder-v1",
+            symbols::SCHEME,
+        ]
+        .map(str::to_owned)
+        .into(),
+        analyzer: ANALYZER.into(),
+        profiles: Vec::new(),
+    };
+    let mut new = generate(&files, analyzer, limits, &mut settings)?;
+    let digest = manifest::build(&mut new, &files, &settings)?;
     let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let drift: Vec<_> = paths
         .into_iter()
@@ -673,10 +738,11 @@ fn run_with_limits(
             fs::remove_file(&path).map_err(|e| contextual(e, path.display()))?;
         }
     }
-    Ok(())
+    Ok(digest)
 }
 
 mod bounds;
+mod manifest;
 
 #[cfg(test)]
 mod tests;

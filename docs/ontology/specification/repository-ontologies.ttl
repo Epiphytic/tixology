@@ -205,3 +205,10 @@ tx:repositoryCodeGraphModuleBounds a tx:Capability ;
 
 tx:repositoryCodeGraphModules rdfs:comment "Select Cargo inputs by exact basename and include tracked docs/ontology/code-links.json. Exclude the generated tree from source inputs. Cap reads of owned Turtle and reject changes detected during a read. Check reports oversized stamped files as drift. Refresh can replace or remove those files." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/source_io_tests.rs> .
+
+tx:repositoryCodeManifest a tx:Capability ;
+    rdfs:label "Verify bounded code graph manifests" ;
+    rdfs:comment "A versioned SHA-256 root binds inputs and settings separately from Turtle. Check compares generated membership and bytes. Check and refresh print the root digest. Verify proves membership against a trusted root by reading only the selected node chain and file." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/manifest.rs> ;
+    tx:partOf tx:repositoryCodeGraphModules ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/tests.rs> .
