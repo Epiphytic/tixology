@@ -96,7 +96,7 @@ tx:workflowPluginQualification a tx:Capability ;
         "The authorization harness also uses a preview.3 pin, which has no task authorization gate. The server rejects a task authorization request for this pin with 409. Signed phase intake moves the pin to enrollment and an exact retry gives the original receipt.",
         "The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.",
         "The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.",
-        "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. The W2c signed interruption fixture covers the selected registered predetermined-tree working paths in both gate modes. Its checks include unread receipt recovery, concurrent replay and same-signer claim races, stable signed readback and role-specific revocation. Individual fault fixtures continue to check failures during notification writes, expired leases and exceptional handoffs. The W2b activation gate checks report coverage for each transition of a qualified built-in or project-admitted package, bound to its exact digest and the harness and engine artifact identities. The deployment operator qualifies the package and authorizes the report hash. The server validates report coverage and identity. The signed activation fixture uses synthetic trace hashes to test those checks. W5 plans the full qualification suite. The offline Lean pilot verifies receipt replay and lease fencing for one serialized handoff slot under explicit host assumptions.",
+        "The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. The W2c signed interruption fixture covers the selected registered predetermined-tree working paths in both gate modes. Its checks include unread receipt recovery, concurrent replay and same-signer claim races, stable signed readback and role-specific revocation. Individual fault fixtures continue to check failures during notification writes, expired leases and exceptional handoffs. The W2b activation gate checks report coverage for each transition of a qualified built-in or project-admitted package, bound to its exact digest and the harness and engine artifact identities. The deployment operator qualifies the package and authorizes the report hash. The server validates report coverage and identity. The signed activation fixture uses synthetic trace hashes to test those checks. The fresh-client and contention fixtures supply additional W5 evidence for the selected profiles. Managed activation requires separate release qualification. The offline Lean pilot verifies receipt replay and lease fencing for one serialized handoff slot under explicit host assumptions.",
         "The offline workflow model tooling supplies the package-derived Lean selector and manifest. The selector comparison uses the same validated package representation as Rust and gives the proof pilot a reproducible starting point.",
         "The reviewed-build approval profile has a local Lean qualification check. A successful result binds the executable package to the pinned toolchain and approval proof. A package operator verifies this result before preparing an install or update. Signed host tests continue to verify authorization and storage.",
         "The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.",
@@ -116,6 +116,7 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowBoundaryFixtureDeclarations,
         tx:workflowBuildDispatchPreview,
         tx:workflowBuilderReadyPreview,
+        tx:workflowFreshProcessReplayChange,
         tx:workflowHandoffConformanceChange,
         tx:workflowHandoffNotifications,
         tx:workflowInterruptedHandoffQualification,
@@ -130,12 +131,15 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowSuggestionPoolReplayQualificationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/w2b-managed-activation.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#qualify-workflow-packages-and-harness-plugins>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md#plugin-conformance-and-proof-pilot> ;
     tx:partOf tx:agentWorkflows ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
         <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/qa/tests/workflow_runtime.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_build_dispatch_storage.rs>,
@@ -155,16 +159,22 @@ tx:workflowInterruptedHandoffQualification a tx:Capability ;
     rdfs:label "Qualify interrupted working-role handoffs and exact replay" ;
     rdfs:comment "The signed SQLite and local workerd harness follows the registered predetermined-tree working profiles through thirteen ungated and nineteen gated role transitions. Intake, enrollment, builder start and commit, artifact dispatch, ontology and technical review, integration and closeout are common. The gated profile includes a separate approval decision, explicit delegated hold and checkpoint, controller resume and independent successor integration claim. The ungated run leaves approval request and decision storage empty.",
         "The fixture kills an actor during an incomplete signed request and confirms that the durable project state stays unchanged. It also kills a successful delivery actor before the receipt body is read and kills a standby after it reads the committed handoff. After restarting the same host schema, two concurrent exact signed replays return the same receipt bytes. Signed workflow and ready projections and project evidence rows stay stable. The comparison excludes authentication event consumption.",
-        "Builder, ontology, technical and integration claim races use separate operation keys and the same eligible signer. They produce one winner, one conflict and one lease. The losing key remains refused after restart. The gated hold keeps the lease active while pending, retires it at checkpoint and requires a new generation after resume. Revoking the delegated controller and closer grants refuses replay without rewriting stored handoffs. Other fixtures cover request-changes, expiry, changed-head handling and transaction rollback during notification writes." ;
+        "Builder, ontology, technical and integration claim races use separate operation keys and the same eligible signer. They produce one winner, one conflict and one lease. The losing key remains refused after restart. The gated hold keeps the lease active while pending, retires it at checkpoint and requires a new generation after resume. Revoking the delegated controller and closer grants refuses replay without rewriting stored handoffs. Other fixtures cover request-changes, expiry, changed-head handling and transaction rollback during notification writes.",
+        "The fresh-client fixture replays submission, ontology review, technical review, integration and closeout with the original operation body and synthetic signer. It uses a private temporary client home and a standalone copy of the selected CLI for loopback requests. It saves the receipt after successful exit and compares exact receipt bytes and the stored project snapshot. Optional model launchers exercise the same client check. The Codex mode also requires the expected hook reports.",
+        "A separate Linux guest on the same Mac verifies receipt and revision continuity against both schema 89 hosts. A separate authorized reader retrieves and verifies the exact inline artifact after submit and before dispatch. The guest checks cover the selected fixtures. Live dev activation requires release qualification." ;
     rdfs:seeAlso tx:proposeDurableRoleHandoffs,
+        tx:workflowFreshProcessReplayChange,
         tx:workflowHandoffNotifications,
         tx:workflowRuntimePinning,
         tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedWorkingTaskApproval ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_agent_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/w2c-handoff-recovery.md> ;
     tx:partOf tx:workflowPluginQualification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_replay.py> .
 
 tx:workflowLeanSelectorModel a tx:Capability ;
     rdfs:label "Generate a deterministic Lean selector model from a validated workflow package" ;

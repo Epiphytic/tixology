@@ -323,3 +323,42 @@ tx:bindLocalApprovalQualificationToPackageAndToolchain a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> ;
     tx:follows tx:generateLeanFromValidatedWorkflowPackage ;
     tx:recordedIn tx:workflowLeanApprovalQualificationChange .
+
+tx:history tx:includes tx:workflowFreshProcessReplayChange .
+
+tx:workflowFreshProcessReplayChange a tx:PullRequest ;
+    tx:number 283 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/283> ;
+    rdfs:label "test(workflow): verify fresh process replay and measure contested dispatch" ;
+    rdfs:comment "Extend the interrupted handoff matrix with fresh-client exact receipt replay and measure one-slot staged dispatch under contention. Record the separate Linux guest evidence and reconcile PR 275 against its merge on main. The evidence applies to disposable fixtures. Live dev activation requires release qualification." ;
+    tx:affects tx:repositoryOntologies,
+        tx:scopedWorkflowDispatch,
+        tx:workflowInterruptedHandoffQualification,
+        tx:workflowPluginQualification ;
+    tx:evidence commit:79ddf293d9ae31287848114dcf9a703265cd2746,
+        <https://github.com/Epiphytic/tixology/pull/283/files>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/docs/workflow/rollout-replay.md> ;
+    tx:follows tx:scopedWorkflowDispatchChange,
+        tx:workflowInterruptedHandoffQualificationChange,
+        tx:workflowScopedRoleStandbyChange ;
+    tx:verification "The schema 93 signed matrix passed 20 local fresh CLI replays across SQLite and local workerd with both gate settings. Six replay and four profile unit tests passed. The combined implementation passed 14 Lean and 105 workflow tests.",
+        "The schema 93 profile ran 20 measured races per host at each of 1, 8 and 32 tasks. All 120 races gave the first ranked tix one new lease and one resumption. The recorded wake and claim percentiles include the disposable client and host workload. The query counts cover statement preparation and the candidate SELECT on a stopped database.",
+        "On schema 89, the attested v0.31.0 Linux ARM64 CLI ran in a disposable Lima guest on the same Mac. Across two runs it returned 40 exact receipts with work revision 1. Four additional processes used an independent authorized reader to fetch the exact 32,768-byte inline patch after submit and before dispatch. Each read matched the submitted bytes and SHA-256. These are synthetic replay and readback cases." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/test_agent_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/test_dispatch_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_agent_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_dispatch_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_handoff_recovery_matrix.py> ;
+    tx:workItem "workflow-handoffs-5" .
+
+tx:checkWorkflowReplayWithFreshClients a tx:Decision ;
+    rdfs:label "Compare exact workflow receipts from fresh clients" ;
+    rdfs:comment "Use the recorded body and the synthetic role signer on a loopback fixture. Start a new client with a temporary home for each replay. Compare the signed receipt bytes and stored workflow snapshot. Read the deployed build and its qualification independently before changing a managed activation." ;
+    tx:affects tx:workflowInterruptedHandoffQualification,
+        tx:workflowPluginQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/docs/workflow/rollout-replay.md>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_agent_replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_handoff_recovery_matrix.py> ;
+    tx:follows tx:qualifyPluginsBeforeManagedActivation ;
+    tx:recordedIn tx:workflowFreshProcessReplayChange .
