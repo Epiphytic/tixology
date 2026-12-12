@@ -10,6 +10,7 @@ from threading import Barrier
 from time import monotonic, sleep, time
 from unittest.mock import patch
 
+from rdf_revision_index import latest_schema_version
 from run import native, worker
 from signing import OPERATOR, build_signer
 from workflow_lifecycle_first_event import BRANCH, BUILD, PACKAGES_ROUTE, PROJECT, QUALIFICATION, REVIEWER, request
@@ -203,10 +204,10 @@ def main():
                 started = monotonic()
                 state = root / f"{host.__name__}-nested"
                 nested = nested_limits(host, options, state, signer)
-                check_schema(state, 88)
+                check_schema(state, latest_schema_version())
                 state = root / f"{host.__name__}-stages"
                 result = cross_stage(host, options, state, signer)
-                check_schema(state, 88)
+                check_schema(state, latest_schema_version())
                 results.append((nested, result))
                 print(f"{host.__name__}: nested limits, signed stage reservations and restart passed "
                       f"in {monotonic() - started:.2f}s", flush=True)
