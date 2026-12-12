@@ -21,7 +21,7 @@ mod external_references;
 mod forest;
 mod history;
 mod imports;
-pub use imports::mirror_delivery;
+pub use imports::{mirror_delivery, schema_shapes};
 pub mod mirror_github;
 pub mod mirror_host;
 
