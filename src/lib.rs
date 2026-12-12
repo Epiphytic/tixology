@@ -133,6 +133,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
             && (route == "/imports/rdf-mirror/status"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
+                || route == "/schemas/history"
                 || is_rdf_cursor_query(path)
                 || matches!(
                     path,

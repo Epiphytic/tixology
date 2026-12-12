@@ -166,3 +166,22 @@ refuse the upgraded database.
 Send a signed POST to `/schemas/effective` with `branch`. The reply's
 `pin` is the nearest local or inherited activation. With READ at the
 requested branch, an absent or unreadable pin returns null.
+
+## Restore a pin or resume inheritance
+
+Managers send signed POSTs with `branch`, `id` and
+`expected_generation`. Activation rules apply. Preview on the
+destination branch.
+
+- `/schemas/rollback` takes `preview` and an earlier local
+  `source_generation`. It returns a new pin with the original mode.
+- `/schemas/clear` requires an active local pin. Supply `preview` for
+  the nearest inherited pin. Omit it if no ancestor has a pin. An
+  unreadable ancestor gives the same 409 as a missing preview. This
+  lets a manager infer that a pin exists. Success returns only
+  `generation` and `kind` (`clear`).
+
+Managers can POST a signed `branch` to `/schemas/history`. Each call
+scans up to 64 local generations in descending order. The `entries`
+omit unreadable pins. Gaps are possible. Pass a non-null `next` as
+`before` to continue even after an empty page.

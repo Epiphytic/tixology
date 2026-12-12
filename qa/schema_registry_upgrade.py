@@ -1,4 +1,4 @@
-"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 or 95, default 93."""
+"""Run with host, predecessor and current binaries or TOMLs. Append predecessor version 94 to 96, default 93."""
 
 import sys
 from pathlib import Path
@@ -13,6 +13,7 @@ def exercise(open_host, old, new, state, signer, previous_version):
     graph = b"<urn:original> <urn:p> <urn:o> .\n"
     lookup = {**KEY, "branch": KEY["scope"]}
     preview = {**lookup, "id": "upgrade", "step": 0}
+    activation = {**lookup, "mode": "enforce", "expected_generation": 0, "id": "call", "preview": "upgrade"}
     export = {**binding, "mode": "import"}
 
     def publish(origin, source):
@@ -30,8 +31,10 @@ def exercise(open_host, old, new, state, signer, previous_version):
         publish(origin, binding["source"])
         if previous_version >= 94:
             saved = signed_post(origin, signer, PUBLISH, {**KEY, "turtle": COMPANY})
-            if previous_version == 95:
+            if previous_version >= 95:
                 assert signed_post(origin, signer, "/schemas/preview", preview)["complete"]
+                if previous_version == 96:
+                    original = signed_post(origin, signer, "/schemas/activate", activation)
             else:
                 signed_post(origin, signer, "/schemas/preview", preview, 404)
         else:
@@ -45,10 +48,10 @@ def exercise(open_host, old, new, state, signer, previous_version):
             report = signed_post(origin, signer, "/schemas/preview", preview)
             assert report["digest"] == saved["digest"] and report["done"] and report["complete"]
             assert report["subjects"] == 1 and report["findings"] == 0
-        if previous_version == 95:
-            pin = signed_post(origin, signer, "/schemas/activate", {
-                **lookup, "mode": "enforce", "expected_generation": 0, "id": "call", "preview": "upgrade",
-            })
+        if previous_version >= 95:
+            pin = signed_post(origin, signer, "/schemas/activate", activation)
+            if previous_version == 96:
+                assert pin == original
             assert pin == {**lookup, "mode": "enforce", "generation": 1, "digest": saved["digest"]}
         publish(origin, "unconfigured")
     with open_host(state, old) as origin:
@@ -57,15 +60,17 @@ def exercise(open_host, old, new, state, signer, previous_version):
         assert signed_post(origin, signer, READ, lookup) == {**receipt, "turtle": COMPANY}
         if previous_version >= 94:
             signed_post(origin, signer, "/schemas/preview", preview, 409)
-        if previous_version == 95:
+        if previous_version >= 95:
             assert signed_post(origin, signer, "/schemas/effective", {"branch": KEY["scope"]}) == {"pin": pin}
+        if previous_version == 96:
+            assert signed_post(origin, signer, "/schemas/activate", activation) == original
         for source in ("legacy", "unconfigured"):
             assert signed_post(origin, signer, "/exports/turtle", {**export, "source": source}) == graph
 
 
 if __name__ == "__main__":
     host, previous, current, *version = sys.argv[1:]
-    assert version in ([], ["94"], ["95"])
+    assert version in ([], ["94"], ["95"], ["96"])
     start = {"native": lambda s, p: native(s, executable=p),
              "workerd": lambda s, p: worker(s, config=p)}[host]
     with TemporaryDirectory() as temp:
