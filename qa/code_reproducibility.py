@@ -39,7 +39,7 @@ SETTINGS = {
     "analyzer": ANALYZER,
 }
 
-# Pinned disposable coverage from #301, domain measured at 834b39c0.
+# Pinned disposable coverage from #301, domain measured at 65b6f51e.
 PINNED_PROFILES = (
     ('Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 76),
     ('Cargo.toml {"features":["rdf"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 453),
@@ -48,9 +48,9 @@ PINNED_PROFILES = (
     ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-apple-darwin"}', 26743),
     ('crates/cli/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 27090),
     ('crates/cli/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 30480),
-    ('crates/domain/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 29611),
-    ('crates/domain/Cargo.toml {"features":["mirror-fixture"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 29618),
-    ('crates/domain/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 45438),
+    ('crates/domain/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 29730),
+    ('crates/domain/Cargo.toml {"features":["mirror-fixture"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 29737),
+    ('crates/domain/Cargo.toml {"features":["workflow-role-preview"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 45557),
     ('crates/identity/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 1772),
     ('crates/native/Cargo.toml {"features":[],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 2971),
     ('crates/native/Cargo.toml {"features":["mirror-fixture"],"noDefault":false,"target":"x86_64-unknown-linux-gnu"}', 2984),
