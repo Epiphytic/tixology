@@ -803,7 +803,7 @@ fn online_backup_restores_nodes_grants_and_the_search_index() {
     let snapshot = snapshots.path().join("snapshot.sqlite3");
     assert!(
         Command::new("sqlite3")
-            .arg("-bail")
+            .args(["-bail", "-cmd", ".timeout 5000"])
             .arg(&project)
             .arg(format!(".backup '{}'", snapshot.display()))
             .status()
