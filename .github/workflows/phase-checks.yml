@@ -1,0 +1,116 @@
+name: Phase checks
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/phase-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  # These workflows also run as standalone PR checks. On release, run both
+  # against the exact main commit even when only the release notes changed.
+  release-checks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release-checks.yml
+  workflow-handoffs:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/workflow-handoffs.yml
+
+  quality:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id)
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [check, lean]
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ matrix.suite }}
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUST_TEST_THREADS: '2'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - run: apt-get update -qq && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.suite == 'check'
+        env:
+          TAR_OPTIONS: --no-same-owner
+        with:
+          node-version: '22'
+      - name: Run the selected suite and keep its output
+        id: suite
+        run: |
+          set -eo pipefail
+          (
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            test "$(git rev-parse HEAD)" = "$REVISION"
+            df -h . "$RUNNER_TEMP"
+            if [[ "$SUITE" == lean ]]; then
+              bash .github/scripts/install-ci-deps.sh build-essential curl zstd
+            else
+              bash .github/scripts/install-ci-deps.sh build-essential curl dbus-daemon gnome-keyring \
+                libsecret-tools libssl-dev pkg-config procps jq sqlite3 python3-cryptography \
+                python3-venv python3-yaml openssl
+            fi
+            source .github/scripts/runner-rust.sh
+            rustup component add rustfmt clippy
+            if [[ "$SUITE" == lean ]]; then
+              archive=lean-4.36.0-linux.tar.zst
+              digest=2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb
+              curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+                "https://github.com/leanprover/lean4/releases/download/v4.36.0/$archive" -o "$rust_home/$archive"
+              printf '%s  %s\n' "$digest" "$rust_home/$archive" | sha256sum --check
+              tar --zstd --no-same-owner -xf "$rust_home/$archive" -C "$rust_home"
+              export TIX_WORKFLOW_LEAN="$rust_home/lean-4.36.0-linux/bin/lean"
+              cargo fmt --manifest-path crates/workflow-lean/Cargo.toml -- --check
+              cargo clippy --locked --manifest-path crates/workflow-lean/Cargo.toml --all-targets -- -D warnings
+              cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml
+            else
+              python3 -m venv --system-site-packages "$rust_home/py"
+              export PATH="$rust_home/py/bin:$PATH"
+              python3 -m pip install --no-cache-dir rdflib==7.4.0
+              rustup target add wasm32-unknown-unknown
+              cargo install worker-build --version 0.9.0 --locked
+              make check
+              make profile
+            fi
+          ) 2>&1 | tee "$RUNNER_TEMP/suite.log"
+      - name: Report the revision and measurements
+        if: always()
+        env:
+          OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          {
+            printf '### %s at `%s` — %s\n\n' "$SUITE" "$REVISION" "$OUTCOME"
+            if [[ -f "$RUNNER_TEMP/suite.log" ]]; then
+              sed -n -E '/^(native|worker) signed .* p95=/s/^/    /p' "$RUNNER_TEMP/suite.log"
+            fi
+          } | tee "$RUNNER_TEMP/result.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: phase-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/result.md
+            ${{ runner.temp }}/suite.log
+          if-no-files-found: error
+          retention-days: 30

@@ -133,7 +133,8 @@ tx:stackIntegrationEvidenceVerification a tx:Capability ;
 
 tx:workflowHandoffsConcurrency a tx:Capability ;
     rdfs:label "Concurrency groups for Workflow handoffs" ;
-    rdfs:comment "A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.",
+    rdfs:comment "A phase release uses a separate group for its run ID. It runs the handoff suite at the main merge SHA even if the release PR only adds notes.",
+        "A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.",
         "GitHub Actions puts first attempts in a Workflow handoffs concurrency group for the pull request number. When a first attempt enters the group, it replaces a pending first attempt and requests cancellation of an in-progress first attempt in the same group. Each pull request has a separate group.",
         "Workflow handoffs reports the handoffs job on pull requests that target main. The job uses the exact pull request head SHA and runs only when the head and base repositories have the same ID." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/155/files>,
@@ -308,7 +309,8 @@ tx:privateRunnerFleetRecovery a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
+    rdfs:comment "The phase release runs make check, make profile, workflow Lean tests, release checks and workflow handoff tests at the same revision. GitHub Actions reports the check and Lean results in job summaries and log artifacts, including failures.",
+        "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
         "Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.",
         "For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.",
         "Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.",
@@ -333,7 +335,8 @@ tx:verification a tx:Capability ;
         tx:workflowHandoffsConcurrency,
         tx:workflowOntologyHandoffsPlan,
         tx:workflowPluginQualification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
@@ -342,7 +345,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/federation.rs>,

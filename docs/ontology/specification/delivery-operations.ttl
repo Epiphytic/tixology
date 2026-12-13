@@ -188,20 +188,27 @@ tx:siteSetup a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:cliReleasePublication a tx:Capability ;
-    rdfs:label "Versioned, attested CLI releases from pull request merges" ;
-    rdfs:comment "A main-branch push triggers the workflow for that SHA. Release eligibility requires a GitHub-confirmed pull request merge at the push tip and a net change to a shipped CLI build input. Version selection retries while merge metadata is still indexing and fails visibly if GitHub does not confirm it. The active main ruleset requires pull requests and prohibits non-fast-forward updates and deletion. Version selection calculates the next version from the 0.1.0 seed or a prior published stable tag on main. File-level matches include the compiled CLI, local dependencies and embedded inputs. Changes to compiler setup or the binary build recipe also qualify. On eligible pull requests, release checks build the locked tix target and fail when its Cargo dependency file lists a repository-tracked input missing from the selector. Only a qualifying PR consumes a version increment, including when its original release workflow awaits a retry. Within it the highest increment among its merged commit messages wins. Documentation, ontologies, test-only files, host-only code and publication-only changes alone skip the binary builds and release. An Angular feature increments the minor version, an incompatible change marker increments the major version, and other changes increment the patch version. The epiphytic-ci runner group builds the locked tix binary with that version for x86-64 and ARM64 macOS and GNU/Linux. The Linux builds use Ubuntu 22.04 containers to retain the glibc 2.35 baseline. Apple Silicon builds both macOS architectures and verifies the Mach-O slice. The Intel version smoke test runs when Rosetta is available. Publication requires GitHub build attestations for every binary, an exact tag-to-commit match, and a draft with the complete checked asset set. Retries preserve published assets. GitHub publishes the build attestations for the public repository.",
-        "The CLI release selector includes crates/workflow/packages as a build input. A net change to either embedded Turtle file qualifies under the existing release rules." ;
+    rdfs:label "Publish attested CLI binaries for a completed phase" ;
+    rdfs:comment "Start release preparation manually on main. The action creates a release branch. The operator opens the labeled pull request. The preview checks the label, the source branch, the changed paths and the exact notes at the pull request head. The release notes list first-parent commits since the last stable release. The strongest Angular change in the phase sets one version increment. A breaking change increments the major version. A feature increments the minor version. Other changes increment the patch version.",
+        "A push to main that changes releases/v*.md starts selection. Confirm the phase-release label, the release branch in this repository and the merge SHA against GitHub. Check the notes against the previous stable tag and the phase commits. Reject changes outside the versioned notes and the repository ontology Turtle files. A change to a CLI build input alone does not start a release.",
+        "Run the phase checks at the merge SHA before the binary builds. The epiphytic-ci runner group builds the locked tix binary for x86-64 and ARM64 on macOS and GNU/Linux. Ubuntu 22.04 containers retain the glibc 2.35 baseline. Apple Silicon builds and checks both Mach-O architectures. The Intel version check runs when Rosetta is available.",
+        "Verify the four GitHub build attestations, the tag target and the complete draft asset set before publication. Include the repository notes and the verification run link in the release. Preserve published assets on retry." ;
     rdfs:seeAlso tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
         tx:stackIntegrationEvidenceVerification,
         tx:w2bInitialSourceInventoryChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-preview.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
         <https://github.com/Epiphytic/tixology/rules/28706046> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
@@ -303,7 +310,8 @@ tx:operations a tx:Capability ;
 
 tx:pullRequestReleaseCheckConcurrency a tx:Capability ;
     rdfs:label "Concurrency for pull request release checks" ;
-    rdfs:comment "A rerun uses a separate group with its original run ID and its attempt number. GitHub uses the revision from the original run for the rerun.",
+    rdfs:comment "Phase release checks use the run ID and attempt number. A new pull request run cannot cancel these checks.",
+        "A rerun uses a separate group with its original run ID and its attempt number. GitHub uses the revision from the original run for the rerun.",
         "Release checks use the pull request number to group first attempts. A new first attempt in the group can cancel an earlier queued or active run. First attempts for other pull requests use different groups." ;
     rdfs:seeAlso tx:cliReleasePublication ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> ;
@@ -718,16 +726,19 @@ tx:cliWorkflowStatus a tx:Capability ;
 
 tx:release a tx:Capability ;
     rdfs:label "Release tooling and operations" ;
-    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. A main-branch PR merge that changes a shipped CLI build input triggers publication of four attested CLI binaries built on the Epiphytic self-hosted fleet with an Angular-style version increment. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Pre-merge release checks use the pull_request event. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. An operator starts a release at the end of a build phase. After the labeled release PR merges into main, the checks must pass before the fleet builds four attested CLI binaries. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Pre-merge release checks use the pull_request event. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
     rdfs:seeAlso tx:privateRunnerFleetRecovery,
         tx:pullRequestReleaseCheckConcurrency ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/scripts/baseline.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .

@@ -1,0 +1,45 @@
+name: Prepare phase release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: apt-get update -qq && apt-get install -y --no-install-recommends ca-certificates curl git jq python3-yaml
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/runner-gh.sh
+      - id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 .github/scripts/phase.py
+      - name: Push a new branch for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.notes.outputs.tag }}
+        run: |
+          git add "releases/$TAG.md"
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -m "chore(release): complete phase $TAG"
+          branch="release/$TAG"
+          git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          echo "Review the notes. Open the PR with this command." >> "$GITHUB_STEP_SUMMARY"
+          echo "    gh pr create --base main --head $branch --label phase-release --fill" >> "$GITHUB_STEP_SUMMARY"
