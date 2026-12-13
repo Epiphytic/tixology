@@ -2541,7 +2541,9 @@ tx:history tx:includes tx:phaseReleaseAutomation .
 
 tx:phaseReleaseAutomation a tx:PullRequest ;
     rdfs:label "ci: gate phase releases on full verification and reviewed notes" ;
-    tx:number 349 ; tx:state "open" ;
+    tx:number 349 ; tx:state "merged" ;
+    tx:mergeCommit commit:99a5d3027673f8de16d50f85dbbeb6f3c07fe95c ;
+    tx:mergedAt "2026-12-13T22:59:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/349> ;
     rdfs:comment "Prepare the release notes on request. Check the labeled PR and notes at merge. Run the verification suite before the four CLI builds. Link published results to the release. Reconcile PR 247 and update the release specification and decision history.",
         "Resolve Rust 1.100.1 lint failures with fixed-size byte arrays in staged RDF validation. Keep the rejection of odd manifest lengths and the existing window remainder handling. Use a byte string for the same padding bytes in the signed import fixture." ;
