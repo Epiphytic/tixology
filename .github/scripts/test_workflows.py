@@ -143,6 +143,18 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
 
 
 class HandoffWorkflow(unittest.TestCase):
+    def test_private_session_bounds_parallel_requests_to_one_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp, "dbus-run-session")
+            stub.write_text('#!/bin/bash\nprintf "%s" "$RUST_TEST_THREADS"\n')
+            stub.chmod(0o700)
+            result = subprocess.check_output(
+                ["bash", WORKFLOWS.parents[1] / "qa/ordinary-handoff.sh", "/bin/sh", "/bin/sh"],
+                env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                         RUST_TEST_THREADS="32"), text=True)
+            self.assertEqual(result, "2")
+
+
     def test_ordinary_runs_coalesce_per_pr_and_reruns_keep_their_own_group(self):
         handoffs = workflow("workflow-handoffs.yml")
         self.assertEqual(handoffs["concurrency"], {
