@@ -310,6 +310,7 @@ tx:privateRunnerFleetRecovery a tx:Capability ;
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
     rdfs:comment "The phase release runs make check, make profile, workflow Lean tests, release checks and workflow handoff tests at the same revision. The release also runs the signed workflow preview and compares suggestion pool replay on SQLite and local workerd. Each check and Lean job writes its summary and log to phase-results. GitHub Actions uploads the directory on success or failure.",
+        "The native online backup test sets a 5000 ms busy timeout on the sqlite3 backup connection. The test still verifies restored nodes, grants and the search index.",
         "The private handoff test session sets RUST_TEST_THREADS to 2. It overrides the caller setting to limit concurrent requests to the shared local test host.",
         "For the rustup installer download, curl allows 15 seconds to connect. It can start up to six retries within a 180-second retry window.",
         "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
