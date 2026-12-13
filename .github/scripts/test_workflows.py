@@ -62,6 +62,8 @@ class PhaseWorkflow(unittest.TestCase):
         run = next(step for step in steps if step.get("id") == "suite")["run"]
         self.assertIn("make check", run)
         self.assertIn("make profile", run)
+        self.assertIn("python3 qa/run.py --workflow-role-preview", run)
+        self.assertIn("python3 qa/run.py --suggestion-pool-parity", run)
         self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml", run)
         self.assertLess(run.index("sha256sum --check"), run.index("tar --zstd"))
         self.assertIn("TIX_WORKFLOW_LEAN", run)
@@ -73,14 +75,14 @@ class PhaseWorkflow(unittest.TestCase):
         self.assertTrue(steps[-1]["with"]["name"].startswith("phase-"))
         self.assertIn("matrix.suite", steps[-1]["with"]["name"])
         self.assertIn("github.run_attempt", steps[-1]["with"]["name"])
-
+        self.assertEqual(steps[-1]["with"]["path"], "${{ runner.temp }}/phase-results")
 
     def test_toolchain_download_survives_a_negative_dns_cache_interval(self):
         script = (WORKFLOWS.parent / "scripts/runner-rust.sh").read_text()
         self.assertIn("--retry 6 --retry-max-time 180", script)
         self.assertIn("--connect-timeout 15", script)
 
-    def test_failed_commands_block_publication_and_release_the_toolchain(self):
+    def test_quality_keeps_logs_and_results_and_releases_the_toolchain(self):
         steps = workflow("phase-checks.yml")["jobs"]["quality"]["steps"]
         command = next(step["run"] for step in steps if step.get("id") == "suite")
         with tempfile.TemporaryDirectory() as tmp:
@@ -99,6 +101,7 @@ case "${0##*/}" in
   git) echo "$REVISION";;
   curl) touch "${!#}";;
   sha256sum) cat >/dev/null;;
+  make) if [[ "$1" == profile ]]; then echo "native signed read n=100 p95=2 ms"; fi;;
 esac
 if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
 """)
@@ -108,11 +111,16 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
                 ("check", "make profile", ""),
                 ("lean", "sha256sum --check", "tar --zstd"),
                 ("lean", "cargo test", ""),
+                ("check", "", ""),
             ]:
                 with self.subTest(failure=failure):
                     (root / "calls").write_text("")
+                    results = root / "phase-results"
+                    for file in results.glob("*"):
+                        file.unlink()
+                    outcome = "failure" if failure else "success"
                     env = dict(PATH=f"{tmp}:/usr/bin:/bin", GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp,
-                               SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME="failure",
+                               SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME=outcome,
                                GITHUB_STEP_SUMMARY=str(root / "summary"))
 
                     def run(script):
@@ -120,13 +128,18 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
                                               cwd=tmp, env=env, capture_output=True, text=True)
 
                     result = run(command)
-                    self.assertEqual(result.returncode, 17, result)
+                    self.assertEqual(result.returncode, 17 if failure else 0, result)
                     self.assertFalse(list(root.glob("rust.*")))
-                    self.assertIn("fixture failed", (root / "suite.log").read_text())
                     if blocked:
                         self.assertNotIn(blocked, (root / "calls").read_text())
                     self.assertEqual(run(steps[-2]["run"]).returncode, 0)
-                    self.assertIn("failure", (root / "result.md").read_text())
+                    self.assertEqual({file.name for file in results.iterdir()}, {"suite.log", "result.md"})
+                    report = (results / "result.md").read_text()
+                    self.assertIn(outcome, report)
+                    if failure:
+                        self.assertIn("fixture failed", (results / "suite.log").read_text())
+                    else:
+                        self.assertIn("native signed read n=100 p95=2 ms", report)
 
 
 class HandoffWorkflow(unittest.TestCase):

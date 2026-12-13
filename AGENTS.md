@@ -192,7 +192,8 @@ Use a squash merge or a merge commit.
 The main push starts the release only for changes to release notes.
 The selector checks the merged PR and the notes against the previous tag.
 The workflow must pass the installer, RDF, handoff, Lean, `make check`
-and `make profile` jobs before it builds the binaries. Read the summaries
+`make profile`, workflow preview and suggestion pool parity checks before
+it builds the binaries. Read the summaries
 and the log artifacts in the run. Maintain `RELEASE_INPUTS` in
 `.github/scripts/release.py` for compiler dependency checks.
 

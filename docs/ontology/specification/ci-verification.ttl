@@ -309,7 +309,7 @@ tx:privateRunnerFleetRecovery a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "The phase release runs make check, make profile, workflow Lean tests, release checks and workflow handoff tests at the same revision. GitHub Actions reports the check and Lean results in job summaries and log artifacts, including failures.",
+    rdfs:comment "The phase release runs make check, make profile, workflow Lean tests, release checks and workflow handoff tests at the same revision. The release also runs the signed workflow preview and compares suggestion pool replay on SQLite and local workerd. Each check and Lean job writes its summary and log to phase-results. GitHub Actions uploads the directory on success or failure.",
         "For the rustup installer download, curl allows 15 seconds to connect. It can start up to six retries within a 180-second retry window.",
         "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
         "Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn and phased worker tests with umask 0002. The binding fixtures set file mode 0600 explicitly.",
@@ -347,7 +347,9 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
