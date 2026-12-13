@@ -33,6 +33,9 @@ class PhaseWorkflow(unittest.TestCase):
         phase = workflow("phase-checks.yml")
         self.assertEqual(phase["permissions"], {"contents": "read"})
         self.assertIn("workflow_call", phase["on"])
+        self.assertIn("github.run_id", phase["concurrency"]["group"])
+        self.assertEqual(phase["concurrency"]["cancel-in-progress"],
+                         "${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}")
         self.assertIn(".github/workflows/phase-checks.yml", phase["on"]["pull_request"]["paths"])
         for name in ("release-checks", "workflow-handoffs"):
             job = phase["jobs"][name]
@@ -70,6 +73,60 @@ class PhaseWorkflow(unittest.TestCase):
         self.assertTrue(steps[-1]["with"]["name"].startswith("phase-"))
         self.assertIn("matrix.suite", steps[-1]["with"]["name"])
         self.assertIn("github.run_attempt", steps[-1]["with"]["name"])
+
+
+    def test_toolchain_download_survives_a_negative_dns_cache_interval(self):
+        script = (WORKFLOWS.parent / "scripts/runner-rust.sh").read_text()
+        self.assertIn("--retry 6 --retry-max-time 180", script)
+        self.assertIn("--connect-timeout 15", script)
+
+    def test_failed_commands_block_publication_and_release_the_toolchain(self):
+        steps = workflow("phase-checks.yml")["jobs"]["quality"]["steps"]
+        command = next(step["run"] for step in steps if step.get("id") == "suite")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / ".github/scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "install-ci-deps.sh").write_text("exit 0")
+            (scripts / "runner-rust.sh").write_bytes((WORKFLOWS.parent / "scripts/runner-rust.sh").read_bytes())
+            # Stand in for network and compilation. Exercise the real shell pipeline,
+            # its EXIT trap, and the summary step under the runner's Bash flags.
+            for tool in ("git", "curl", "rustup", "python3", "cargo", "make", "sha256sum", "tar"):
+                path = root / tool
+                path.write_text("""#!/bin/bash
+echo "${0##*/} ${1:-}" >> "$RUNNER_TEMP/calls"
+case "${0##*/}" in
+  git) echo "$REVISION";;
+  curl) touch "${!#}";;
+  sha256sum) cat >/dev/null;;
+esac
+if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
+""")
+                path.chmod(0o700)
+            for suite, failure, blocked in [
+                ("check", "make check", "make profile"),
+                ("check", "make profile", ""),
+                ("lean", "sha256sum --check", "tar --zstd"),
+                ("lean", "cargo test", ""),
+            ]:
+                with self.subTest(failure=failure):
+                    (root / "calls").write_text("")
+                    env = dict(PATH=f"{tmp}:/usr/bin:/bin", GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp,
+                               SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME="failure",
+                               GITHUB_STEP_SUMMARY=str(root / "summary"))
+
+                    def run(script):
+                        return subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                                              cwd=tmp, env=env, capture_output=True, text=True)
+
+                    result = run(command)
+                    self.assertEqual(result.returncode, 17, result)
+                    self.assertFalse(list(root.glob("rust.*")))
+                    self.assertIn("fixture failed", (root / "suite.log").read_text())
+                    if blocked:
+                        self.assertNotIn(blocked, (root / "calls").read_text())
+                    self.assertEqual(run(steps[-2]["run"]).returncode, 0)
+                    self.assertIn("failure", (root / "result.md").read_text())
 
 
 class HandoffWorkflow(unittest.TestCase):

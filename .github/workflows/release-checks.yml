@@ -79,6 +79,7 @@ jobs:
       - name: Test agent-turn fixtures with a group-writable umask
         run: |
           umask 0002
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_phased_worker.py
           PYTHONDONTWRITEBYTECODE=1 python3 qa/agent_turn.py
           PYTHONDONTWRITEBYTECODE=1 python3 qa/agent_activity.py
           PYTHONDONTWRITEBYTECODE=1 python3 qa/test_command_activity.py

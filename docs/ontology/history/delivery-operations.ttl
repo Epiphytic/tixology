@@ -2539,15 +2539,20 @@ tx:codexInstallerFixtureMarketplaceRegistrationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:phaseReleaseAutomation .
 
-tx:phaseReleaseAutomation a tx:Change ;
-    rdfs:label "Prepare and verify a CLI release for a completed phase" ;
+tx:phaseReleaseAutomation a tx:PullRequest ;
+    rdfs:label "ci: gate phase releases on full verification and reviewed notes" ;
+    tx:number 349 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/349> ;
     rdfs:comment "Prepare the release notes on request. Check the labeled PR and notes at merge. Run the verification suite before the four CLI builds. Link published results to the release. Reconcile PR 247 and update the release specification and decision history." ;
     tx:workItem "tixology-se5" ;
-    tx:verification "The phase tests check one version increment, notes for the reviewed range, exact merge selection, rejection of other changes and job dependencies. The publication fixture checks the notes and run link. The workflow tests check the revision, runner group, Lean archive digest check and result uploads." ;
+    tx:verification "The phase tests check one version increment, notes for the reviewed range, exact merge selection, rejection of other changes and job dependencies. The publication fixture checks the notes and run link. The shell fixture injects failures in the checks, profiling, digest verification and Lean tests. It checks failure propagation, summary output and temporary toolchain removal. The tests check the rustup download retry settings. The phased worker fixture sets binding mode 0600 under umask 0002." ;
     tx:follows tx:cliBuildInputReleaseGate ;
     tx:affects tx:release, tx:cliReleasePublication, tx:verification,
         tx:pullRequestReleaseCheckConcurrency, tx:workflowHandoffsConcurrency, tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/349/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/runner-rust.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>,

@@ -199,7 +199,9 @@ and the log artifacts in the run. Maintain `RELEASE_INPUTS` in
 Let the workflow create the tag and publish the release. Check the merge
 SHA, the tag and the four binary attestations. If a job fails, inspect the
 logs. Retry a transient failure on the original run. Preserve the original
-tag and published asset bytes. Resolve the failure before the next phase.
+tag and published asset bytes. For a code failure before tag creation,
+merge the fix and prepare a new PR from main. Delete the old release
+branch first. Resolve the failure before the next phase.
 
 Run release and installer checks on the Epiphytic self-hosted fleet defined in [Epiphytic/.github](https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml). Use the `epiphytic-ci` runner group with the appropriate platform labels. The release workflow builds both macOS architectures on Apple Silicon. Keep the installer's signed provenance checks aligned with the release workflow and runner policy.
 

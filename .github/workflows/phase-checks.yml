@@ -10,6 +10,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' && github.run_attempt == 1
+    && format('phase-trial-{0}', github.event.pull_request.number)
+    || format('phase-suite-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   # These workflows also run as standalone PR checks. On release, run both
   # against the exact main commit even when only the release notes changed.
