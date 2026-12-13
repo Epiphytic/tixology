@@ -227,11 +227,13 @@ class ReleaseWorkflows(unittest.TestCase):
         action = workflow("../actions/rust-cache/action.yml")
         cache = next(s for s in action["runs"]["steps"] if s.get("uses","").startswith("actions/cache@"))
         self.assertRegex(cache["uses"], r"@[a-f0-9]{40}$")
-        for field in ("key", "restore-keys"):
-            for term in ("github.event_name", "github.ref", "runner.arch", "inputs.image",
-                         "inputs.suite", "Cargo.lock"):
-                self.assertIn(term, cache["with"][field])
-        self.assertIn("github.sha", cache["with"]["key"])
+        key = cache["with"]["key"]
+        for term in ("github.event_name", "github.ref", "runner.arch", "inputs.image",
+                     "inputs.suite", "Cargo.lock", "Cargo.toml"):
+            self.assertIn(term, key)
+        self.assertNotIn("github.sha", key)
+        self.assertNotIn("restore-keys", cache["with"])
+        self.assertNotIn("github.run", key)
         self.assertEqual(set(cache["with"]["path"].splitlines()),
                          {"/opt/cargo/registry", "/opt/cargo/git", "/opt/ci-cache/sccache"})
         self.assertIn("RUSTC_WRAPPER=sccache", str(action))

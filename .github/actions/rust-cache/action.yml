@@ -16,11 +16,12 @@ runs:
         {
           echo 'RUSTC_WRAPPER=sccache'
           echo 'SCCACHE_DIR=/opt/ci-cache/sccache'
-          echo 'SCCACHE_CACHE_SIZE=512M'
+          echo 'SCCACHE_CACHE_SIZE=256M'
           echo 'CARGO_INCREMENTAL=0'
           echo 'CARGO_PROFILE_DEV_DEBUG=0'
           echo 'CARGO_PROFILE_TEST_DEBUG=0'
         } >> "$GITHUB_ENV"
+    # Keep one dependency snapshot per manifest set. sccache checks each compiler input.
     # Keep credentials, binaries and test outcomes outside the cache.
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
@@ -28,6 +29,4 @@ runs:
           /opt/cargo/registry
           /opt/cargo/git
           /opt/ci-cache/sccache
-        key: rust-v1-${{ github.event_name }}-${{ github.ref }}-${{ runner.arch }}-${{ inputs.image }}-${{ inputs.suite }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
-        restore-keys: |
-          rust-v1-${{ github.event_name }}-${{ github.ref }}-${{ runner.arch }}-${{ inputs.image }}-${{ inputs.suite }}-${{ hashFiles('**/Cargo.lock') }}-
+        key: rust-v2-${{ github.event_name }}-${{ github.ref }}-${{ runner.arch }}-${{ inputs.image }}-${{ inputs.suite }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
