@@ -364,3 +364,17 @@ tx:checkWorkflowReplayWithFreshClients a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/79ddf293d9ae31287848114dcf9a703265cd2746/qa/workflow_handoff_recovery_matrix.py> ;
     tx:follows tx:qualifyPluginsBeforeManagedActivation ;
     tx:recordedIn tx:workflowFreshProcessReplayChange .
+
+tx:history tx:includes tx:composableWorkflowFederationPlan .
+
+tx:composableWorkflowFederationPlan a tx:Change ;
+    rdfs:label "docs: plan composable workflows and independent registry federation" ;
+    rdfs:comment "Assess the existing worker, package, verification and graph capabilities. Propose twelve phases for role-bound execution, governed delivery, measured optimization and independent registries. Link the plan from the worker specification and reconcile PR 247. Runtime contracts and verification links remain unchanged." ;
+    tx:affects tx:agentWorkflows, tx:hostTurnHooks, tx:scopedWorkflowDispatch,
+        tx:workflowRuntimePinning, tx:workflowPluginQualification, tx:rdfMirrorCapture,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md>,
+        commit:822ebf41ec184afc9d7f649b3a3d22920dc2caeb ;
+    tx:verification "Check the four module links, phase order, repository references and both ontology graphs." ;
+    tx:workItem "composable-workflows-and-federation-plan" .

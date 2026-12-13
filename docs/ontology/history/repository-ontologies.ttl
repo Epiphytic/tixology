@@ -591,7 +591,9 @@ tx:history tx:includes tx:repositoryCodeOntologySearchPlan .
 
 tx:repositoryCodeOntologySearchPlan a tx:PullRequest ;
     rdfs:label "docs: plan repository code ontology and search" ;
-    tx:number 247 ; tx:state "open" ;
+    tx:number 247 ; tx:state "merged" ;
+    tx:mergeCommit commit:822ebf41ec184afc9d7f649b3a3d22920dc2caeb ;
+    tx:mergedAt "2026-12-12T23:06:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/247> ;
     rdfs:comment "Preserve the original three-part proposal as historical context. Link the implementation across 24 merged PRs and distinguish generated local output from the proposed tracked corpus. Document the opt-in staged check, the unverified hosted gate and the narrower search guidance. Reconcile PR 213." ;
     tx:follows tx:repositoryCodeSearchGuidanceChange ;
