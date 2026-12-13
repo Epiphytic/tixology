@@ -745,3 +745,28 @@ tx:phaseVExecutionReviewChange a tx:PullRequest ;
     tx:verification "Five synthetic tests passed after the initial HTTP class and metric checks failed. Two aggregate outputs were byte-identical. The 62 completed histories contained 807 transitions, 61 standard paths and one integration successor. Elapsed claim to close had median 844.010 seconds and p95 1,484.717 seconds. The separate CLI sample contained 774 calls and 1,069 HTTP attempts with zero recorded retries. Missing host and phase attribution, known drops and evictions limit inference." ;
     tx:affects tx:executionTraceReports, tx:verification, tx:repositoryOntologies ;
     tx:workItem "phase-v-execution-report" .
+
+tx:history tx:includes tx:phaseCiImageBuildChange .
+
+tx:phaseCiImageBuildChange a tx:PullRequest ;
+    rdfs:label "ci: build and smoke test native phase images" ;
+    tx:number 351 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/351> ;
+    rdfs:comment "Build and test the two architectures separately. Report image digests for later use. Reconcile PR 349 and record the image publication contract." ;
+    tx:workItem "tixology-8p1" ;
+    tx:follows tx:phaseReleaseAutomation ;
+    tx:affects tx:phaseCiImages, tx:verification, tx:repositoryOntologies ;
+    tx:verification "A Docker fixture checks both publication paths and an ARM64 failure. It checks the build input, image tag, digest report, registry credential scope and temporary directory cleanup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/351/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/ci/Dockerfile>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py>,
+        commit:99a5d3027673f8de16d50f85dbbeb6f3c07fe95c .
+
+tx:verifyPhaseImageBeforePush a tx:Decision ;
+    rdfs:label "Check each image offline before publication" ;
+    rdfs:comment "Use the same local image for offline tests and publication. Supply registry authorization only to the publication step. Keep the checkout outside the build context. Identify the published content by registry digest because a recipe tag alone cannot identify all downloaded dependencies." ;
+    tx:recordedIn tx:phaseCiImageBuildChange ;
+    tx:affects tx:phaseCiImages ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py> .
