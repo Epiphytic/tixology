@@ -1,0 +1,116 @@
+name: Build phase CI images
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/ci/Dockerfile
+      - .github/workflows/ci-images.yml
+
+permissions: {}
+
+concurrency:
+  group: phase-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            labels: [self-hosted, Linux, X64, bel-ci]
+          - arch: arm64
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build on the native worker and test offline
+        id: build
+        run: |
+          set -euo pipefail
+          recipe=.github/ci/Dockerfile
+          image="ghcr.io/epiphytic/tixology-ci:$ARCH-$(sha256sum "$recipe" | cut -d' ' -f1)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker.XXXXXXXX")
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          # The rootless fleet can have the static Docker CLI without Buildx.
+          if ! docker buildx version; then
+            case "$ARCH" in
+              amd64) sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 ;;
+              arm64) sha=05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 ;;
+              *) exit 1 ;;
+            esac
+            plugin="$DOCKER_CONFIG/cli-plugins/docker-buildx"
+            mkdir -p "$DOCKER_CONFIG/cli-plugins"
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 5 \
+              "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-$ARCH" -o "$plugin"
+            echo "$sha  $plugin" | sha256sum --check
+            chmod 700 "$plugin"
+            docker buildx version
+          fi
+          # stdin supplies only the Dockerfile. There is no checkout context.
+          docker build --provenance=false --tag "$image" - < "$recipe"
+          docker run --rm --network none -e ARCH "$image" bash -euo pipefail -c '
+            test "$(dpkg --print-architecture)" = "$ARCH"
+            rustc --version | grep -F "rustc 1.100.1 "
+            rustup target list --installed | grep -Fx wasm32-unknown-unknown
+            cargo clippy --version
+            cargo fmt --version
+            test "$(worker-build --version)" = 0.9.0
+            sccache --version
+            gh --version
+            node --version | grep "^v22\."
+            python3 -c "import rdflib, yaml, cryptography; assert rdflib.__version__ == \"7.4.0\""
+            env -i HOME=/tmp PATH="$PATH" RUSTUP_HOME="$RUSTUP_HOME" cargo --version
+            env -i HOME=/tmp PATH="$PATH" WRANGLER_SEND_METRICS=false npx --offline --yes wrangler@4.170.0 --version
+            if [[ "$ARCH" == amd64 ]]; then "$TIX_WORKFLOW_LEAN" --version | grep -F 4.36.0; fi
+          '
+      - name: Publish the verified image and report the immutable digest
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker.XXXXXXXX")
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          export PATH="$DOCKER_CONFIG:$PATH"
+          # Read the step token only when the Docker client requests GHCR.
+          printf '%s\n' '{"credHelpers":{"ghcr.io":"phase"}}' > "$DOCKER_CONFIG/config.json"
+          cat > "$DOCKER_CONFIG/docker-credential-phase" <<'PY'
+          #!/usr/bin/env python3
+          import json, os, sys
+          if sys.argv[1:] != ["get"] or sys.stdin.read().strip() != "ghcr.io":
+              sys.exit(1)
+          print(json.dumps({"Username": os.environ["GITHUB_ACTOR"], "Secret": os.environ["GH_TOKEN"]}))
+          PY
+          chmod 700 "$DOCKER_CONFIG/docker-credential-phase"
+          docker push "$IMAGE" | tee "$DOCKER_CONFIG/push.log"
+          digest=$(sed -nE 's/^.*digest: (sha256:[a-f0-9]{64}) size: [0-9]+$/\1/p' "$DOCKER_CONFIG/push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '### %s\n\nTag `%s`\n\nPin `%s@%s`\n' "$ARCH" "$IMAGE" "${IMAGE%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the local tag
+        if: always() && steps.build.outputs.image != ''
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: docker image rm "$IMAGE"
