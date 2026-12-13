@@ -1,0 +1,35 @@
+name: Validate release notes
+on:
+  pull_request:
+    branches: [main]
+    paths: ['releases/v*.md']
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - run: apt-get update -qq && apt-get install -y --no-install-recommends ca-certificates curl git jq python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/runner-gh.sh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 .github/scripts/phase.py

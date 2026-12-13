@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from release import merged_pulls, Commit, bump, checkpoint, plan_release
+from release import merged_pulls, bump, checkpoint
 
 
 class ReleaseVersionTests(unittest.TestCase):
@@ -34,40 +34,6 @@ class ReleaseVersionTests(unittest.TestCase):
             (2, 0, 0),
         )
 
-    def test_non_merge_main_commits_do_not_affect_versions(self):
-        commits = [
-            Commit("direct", None, ["feat!: direct push"]),
-            Commit("first", 11, ["feat: add command"]),
-            Commit("second", 12, ["fix: correct typo"]),
-        ]
-        self.assertIsNone(plan_release(commits[:1], 1))
-        self.assertEqual(plan_release(commits[:2], 1), "v0.2.0")
-        self.assertEqual(plan_release(commits, 1), "v0.2.1")
-
-    def test_later_merge_counts_unpublished_predecessor(self):
-        commits = [
-            Commit("first", 11, ["feat!: change CLI"]),
-            Commit("second", 12, ["feat(cli): add install"]),
-        ]
-        self.assertEqual(plan_release(commits[:1], 1), "v1.0.0")
-        self.assertEqual(plan_release(commits, 1), "v1.1.0")
-
-    def test_multi_merge_push_is_reported(self):
-        commits = [
-            Commit("first", 11, ["feat: add command"]),
-            Commit("second", 12, ["fix: correct typo"]),
-        ]
-        with self.assertRaisesRegex(ValueError, "multiple merged PRs"):
-            plan_release(commits, 2)
-
-    def test_merge_followed_by_direct_commit_is_reported(self):
-        commits = [
-            Commit("first", 11, ["feat: add command"]),
-            Commit("second", None, ["fix: correct typo"]),
-        ]
-        with self.assertRaisesRegex(ValueError, "push tip"):
-            plan_release(commits, 2)
-
     def test_checkpoint_is_latest_preceding_first_parent_release(self):
         history = ["first", "second", "third", "tip"]
         tagged = {
@@ -78,6 +44,3 @@ class ReleaseVersionTests(unittest.TestCase):
         }
         self.assertEqual(checkpoint(history, tagged, "third"), ("third", (1, 0, 0)))
         self.assertEqual(checkpoint(history, tagged, "second"), ("first", (0, 2, 0)))
-        self.assertEqual(
-            plan_release([Commit("tip", 42, ["chore: update"])], 1, (1, 0, 0)), "v1.0.1"
-        )

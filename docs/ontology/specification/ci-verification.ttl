@@ -133,7 +133,8 @@ tx:stackIntegrationEvidenceVerification a tx:Capability ;
 
 tx:workflowHandoffsConcurrency a tx:Capability ;
     rdfs:label "Concurrency groups for Workflow handoffs" ;
-    rdfs:comment "A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.",
+    rdfs:comment "A phase release uses a separate group for its run ID. It runs the handoff suite at the main merge SHA even if the release PR only adds notes.",
+        "A rerun uses a separate group for its original run ID. This permits historical requalification without cancellation between a rerun and a first attempt. Release workflows use separate groups or no group.",
         "GitHub Actions puts first attempts in a Workflow handoffs concurrency group for the pull request number. When a first attempt enters the group, it replaces a pending first attempt and requests cancellation of an in-progress first attempt in the same group. Each pull request has a separate group.",
         "Workflow handoffs reports the handoffs job on pull requests that target main. The job uses the exact pull request head SHA and runs only when the head and base repositories have the same ID." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/155/files>,
@@ -308,8 +309,12 @@ tx:privateRunnerFleetRecovery a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
-        "Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.",
+    rdfs:comment "The phase release runs make check, make profile, workflow Lean tests, release checks and workflow handoff tests at the same revision. The release also runs the signed workflow preview and compares suggestion pool replay on SQLite and local workerd. Each check and Lean job writes its summary and log to phase-results. GitHub Actions uploads the directory on success or failure.",
+        "The native online backup test sets a 5000 ms busy timeout on the sqlite3 backup connection. The test still verifies restored nodes, grants and the search index.",
+        "The private handoff test session sets RUST_TEST_THREADS to 2. It overrides the caller setting to limit concurrent requests to the shared local test host.",
+        "For the rustup installer download, curl allows 15 seconds to connect. It can start up to six retries within a 180-second retry window.",
+        "Changes in deploy/native-pool or integrations/native-pool select the hosted handoff tests. The job runs the observer stop tests. It also runs the signed observer signer tests on native SQLite and local workerd.",
+        "Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn and phased worker tests with umask 0002. The binding fixtures set file mode 0600 explicitly.",
         "For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.",
         "Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.",
         "Use a disposable checkout for a local check or review of an exact revision when the work needs no enrolled Git worktree. Give each linked worktree an owner who removes it when its work ends.",
@@ -333,7 +338,10 @@ tx:verification a tx:Capability ;
         tx:workflowHandoffsConcurrency,
         tx:workflowOntologyHandoffsPlan,
         tx:workflowPluginQualification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/runner-rust.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
@@ -342,7 +350,11 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/federation.rs>,

@@ -3,10 +3,11 @@ name: Release CLI
 on:
   push:
     branches: [main]
+    paths: ['releases/v*.md']
 
 permissions: {}
 
-# Distinct merges must each get a run. A retry can only contend with its own SHA.
+# A retry can only contend with its own release SHA.
 concurrency:
   group: release-${{ github.sha }}
   cancel-in-progress: false
@@ -47,10 +48,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: 1
           GIT_CONFIG_KEY_0: safe.directory
-        run: GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" python3 .github/scripts/release.py
+        run: GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" python3 .github/scripts/phase.py
+
+  checks:
+    needs: select
+    permissions:
+      contents: read
+    uses: ./.github/workflows/phase-checks.yml
 
   build:
-    needs: select
+    needs: [select, checks]
     if: needs.select.outputs.tag != ''
     strategy:
       fail-fast: false
