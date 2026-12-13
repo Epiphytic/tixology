@@ -145,7 +145,8 @@ impl Stage {
 
 fn manifest(text: &str) -> Result<ManifestV1, Failure> {
     let invalid = || Failure::bad_request("invalid staged RDF manifest");
-    if !text.len().is_multiple_of(2) {
+    let (pairs, remainder) = text.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err(invalid());
     }
     let nibble = |byte| match byte {
@@ -153,10 +154,9 @@ fn manifest(text: &str) -> Result<ManifestV1, Failure> {
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         _ => Err(invalid()),
     };
-    let bytes = text
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| Ok(nibble(pair[0])? * 16 + nibble(pair[1])?))
+    let bytes = pairs
+        .iter()
+        .map(|&[high, low]| Ok(nibble(high)? * 16 + nibble(low)?))
         .collect::<Result<Vec<u8>, Failure>>()?;
     ManifestV1::decode(&bytes).map_err(|_| invalid())
 }
