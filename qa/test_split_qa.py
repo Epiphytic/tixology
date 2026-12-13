@@ -1,0 +1,119 @@
+"""Check that the independent phase jobs retain the local test contract."""
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import deployment
+import run
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def commands(*targets):
+    # Ignore the parent make's flags and job server when checking the plan.
+    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    return subprocess.check_output(["make", "-n", *targets], cwd=ROOT, env=env, text=True)
+
+
+class SplitQA(unittest.TestCase):
+    def test_ordinary_targets_cover_all_independent_checks_once(self):
+        self.assertEqual(commands("unit"), commands("unit-tests") + commands("lint"))
+        self.assertIn("python3 qa/agent_turn.py", commands("unit-tests"))
+        self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
+        self.assertIn("cargo test --locked", commands("unit-tests"))
+        self.assertNotIn("cargo test", commands("lint"))
+        self.assertIn("--target wasm32-unknown-unknown", commands("lint"))
+        self.assertEqual(commands("check"), commands("unit") + commands("runtime"))
+        self.assertEqual(commands("runtime"), commands("conformance-native") + commands("conformance-worker"))
+        for host in ("native", "worker"):
+            ordinary = commands("conformance-" + host)
+            self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
+            self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
+            for fixture in ("fixture_overlap.py", "local.py"):
+                self.assertEqual(ordinary.count("crates/worker/tests/" + fixture), int(host == "worker"))
+            self.assertEqual(commands("preview-" + host).strip(),
+                             "python3 qa/run.py --host " + host + " --workflow-role-preview")
+        self.assertEqual(commands("parity").strip(), "python3 qa/run.py --suggestion-pool-parity")
+        self.assertEqual(commands("profile").strip(), "python3 qa/profile.py")
+
+    def test_semantic_checks_use_only_requested_hosts(self):
+        with patch("rdf_semantic_revisions.build_signer"), patch("rdf_semantic_revisions.exercise") as exercise:
+            for flags, expected in [([], ["native", "workerd"]), (["--host", "native"], ["native"]),
+                                    (["--host", "worker"], ["workerd"])]:
+                exercise.reset_mock()
+                run.main(["--rdf-semantic-only", *flags])
+                self.assertEqual([call.args[0] for call in exercise.call_args_list], expected)
+
+    def test_parity_never_runs_with_only_one_host(self):
+        with patch.dict(os.environ), \
+                patch.object(run, "native", return_value=nullcontext("sqlite")), \
+                patch.object(run, "worker", return_value=nullcontext("workerd")), \
+                patch.object(subprocess, "run") as execute:
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                run.main(["--host", "native", "--suggestion-pool-parity"])
+            self.assertEqual(error.exception.code, 2)
+            execute.assert_not_called()
+            run.main(["--suggestion-pool-parity"])
+            execute.assert_called_once()
+            env = execute.call_args.kwargs["env"]
+            self.assertEqual((env["TIXOLOGY_TEST_URL"], env["TIXOLOGY_TEST_WORKER_URL"]), ("sqlite", "workerd"))
+
+    def test_cold_worker_compilation_precedes_startup_deadline(self):
+        for preview in (False, True):
+            with self.subTest(preview=preview), patch.object(subprocess, "run") as command, \
+                    patch.object(subprocess, "Popen") as start, patch.object(sys, "path", list(sys.path)):
+                start.side_effect = RuntimeError("reached listener")
+                with self.assertRaisesRegex(RuntimeError, "reached listener"):
+                    with run.worker("state", workflow_role_preview=preview):
+                        self.fail("unexpected listener")
+                commands = [call.args[0] for call in command.call_args_list]
+                build = next(cmd for cmd in commands if cmd[0] == "worker-build")
+                self.assertIn("--locked", build)
+                self.assertEqual("workflow-role-preview" in build, preview)
+                self.assertTrue(any(cmd[0] == "npx" and "--version" in cmd for cmd in commands))
+
+    def test_restart_reuses_only_a_successful_build_for_the_same_suite_and_variant(self):
+        builds = []
+
+        def compile_once(command, **kwargs):
+            if command[0] == "worker-build":
+                builds.append("workflow-role-preview" in command)
+                if len(builds) == 1:
+                    raise subprocess.CalledProcessError(1, command)
+
+        def launch(host, preview=False):
+            with self.assertRaisesRegex(RuntimeError, "listener"):
+                with host("state", workflow_role_preview=preview):
+                    self.fail("unexpected listener")
+
+        with patch.object(sys, "path", list(sys.path)), patch.object(subprocess, "run", side_effect=compile_once), \
+                patch.object(subprocess, "Popen", side_effect=RuntimeError("listener")):
+            host = run.suite_worker()
+            with self.assertRaises(subprocess.CalledProcessError):
+                with host("state"):
+                    self.fail("failed compilation reached listener")
+            launch(host)
+            launch(host)
+            self.assertEqual(builds, [False, False])
+            launch(host, True)
+            launch(host, True)
+            self.assertEqual(builds, [False, False, True])
+            launch(run.suite_worker(), True)
+            launch(run.worker, True)
+            launch(run.worker, True)
+            self.assertEqual(builds, [False, False, True, True, True, True])
+
+    def test_deployment_uses_the_selected_build_directory(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, CARGO_TARGET_DIR=temp), \
+                patch.object(subprocess, "check_output", return_value="key") as key, \
+                patch.object(subprocess, "run") as command:
+            deployment.exercise(lambda *a, **kw: nullcontext("host"), profile=False)
+            self.assertEqual(key.call_args.args[0][0], Path(temp).resolve() / "debug/tixology-sign")
+            self.assertEqual(command.call_count, 6)
+            self.assertEqual(command.call_args.kwargs["env"]["TIXOLOGY_TEST_CLI"], str(Path(temp).resolve() / "debug/tixology"))

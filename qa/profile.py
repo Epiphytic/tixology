@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from run import ROOT, native, worker
+from run import ROOT, native, suite_worker
 
 SECRET = f"{1:064x}"  # Disposable fixture operator, used only on loopback.
 
@@ -150,7 +150,7 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
     pubkey = subprocess.check_output([signer, "pubkey"], env=env, text=True).strip()
-    with tempfile.TemporaryDirectory(prefix="tixology-profile-") as state, (native(state, release=True) if host is native else worker(state)) as origin:
+    with tempfile.TemporaryDirectory(prefix="tixology-profile-") as state, (native(state, release=True) if host is native else host(state)) as origin:
         address = urlsplit(origin)
         client = http.client.HTTPConnection(address.hostname, address.port, timeout=10)
 
@@ -224,7 +224,7 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
 
 def profile_federated(host):
     with tempfile.TemporaryDirectory(prefix="tixology-federated-profile-") as state:
-        run_host = native(state, release=True) if host is native else worker(state)
+        run_host = native(state, release=True) if host is native else host(state)
         with run_host as origin:
             before = server_rss_kib(host)
             print(f"{host.__name__} federated HTTP at {origin}, baseline RSS {before} KiB", flush=True)
@@ -293,11 +293,12 @@ if __name__ == "__main__":
     if args.host or args.native or args.worker_config or args.sizes:
         parser.error("RDF profile options require --rdf-publication or --rdf-edges")
     print(platform.platform(), flush=True)
+    hosts = (native, suite_worker())
     if not args.federated_only:
         subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
-        for host in (native, worker):
+        for host in hosts:
             measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports, args.phase_acceptance)
     if args.federated or args.federated_only:
-        for host in (native, worker):
+        for host in hosts:
             profile_federated(host)
         profile_artifact_sizes(args.baseline_cli, args.baseline_worker)

@@ -1,8 +1,13 @@
-.PHONY: check unit runtime profile
+.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile
+
+UNIT_CRATES := . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 
-unit:
+unit: unit-tests lint
+
+unit-tests:
+	python3 -m unittest discover -s qa -p test_split_qa.py
 	python3 -B crates/worker/tests/test_fixture_overlap.py
 	python3 qa/agent_turn.py
 	python3 qa/agent_activity.py
@@ -15,9 +20,13 @@ unit:
 	python3 qa/test_review_apply.py
 	python3 qa/test_role_guidance.py
 	python3 qa/test_native_pool_observer_stop_gate.py
-	@set -e; for crate in . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli; do \
-		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
+	@set -e; for crate in $(UNIT_CRATES); do \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
+	done
+
+lint:
+	@set -e; for crate in $(UNIT_CRATES); do \
+		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
 	done
 	cargo fmt --manifest-path qa/Cargo.toml -- --check
@@ -25,11 +34,26 @@ unit:
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings
 
-runtime:
+runtime: conformance-native conformance-worker
+
+conformance-native:
+	python3 qa/run.py --host native
+	python3 qa/deployment.py native
+
+conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
 	python3 crates/worker/tests/local.py
-	python3 qa/run.py
-	python3 qa/deployment.py
+	python3 qa/run.py --host worker
+	python3 qa/deployment.py worker
+
+preview-native:
+	python3 qa/run.py --host native --workflow-role-preview
+
+preview-worker:
+	python3 qa/run.py --host worker --workflow-role-preview
+
+parity:
+	python3 qa/run.py --suggestion-pool-parity
 
 profile:
 	python3 qa/profile.py

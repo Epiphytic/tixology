@@ -31,7 +31,7 @@ HEAD = "${{ github.event.pull_request.head.sha || github.sha }}"
 class PhaseWorkflow(unittest.TestCase):
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
-        self.assertEqual(phase["permissions"], {"contents": "read"})
+        self.assertEqual(phase["permissions"], {"contents": "read", "packages": "read"})
         self.assertIn("workflow_call", phase["on"])
         self.assertIn("github.run_id", phase["concurrency"]["group"])
         self.assertEqual(phase["concurrency"]["cancel-in-progress"],
@@ -52,22 +52,37 @@ class PhaseWorkflow(unittest.TestCase):
 
     def test_quality_suite_uses_checked_compiler_and_publishes_failures(self):
         job = workflow("phase-checks.yml")["jobs"]["quality"]
-        self.assertEqual(job["if"], TRUSTED)
-        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
-        self.assertEqual(job["strategy"], {"fail-fast": "false", "matrix": {"suite": ["check", "lean"]}})
+        self.assertEqual(job["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        self.assertEqual(job["runs-on"]["group"], "epiphytic-ci")
+        self.assertEqual(job["runs-on"]["labels"], "${{ matrix.labels }}")
+        self.assertEqual(job["strategy"]["fail-fast"], "false")
+        rows = job["strategy"]["matrix"]["include"]
+        self.assertCountEqual([row["suite"] for row in rows], [
+            "unit-tests", "lint", "conformance-native", "conformance-worker", "preview-native",
+            "preview-worker", "parity", "lean", "profile"])
+        self.assertGreaterEqual(sum(row["labels"] == LINUX_ARM for row in rows), 3)
+        for row in rows:
+            if row["suite"] in ("lean", "profile"):
+                self.assertEqual(row["labels"], BEL)
+            self.assertIn(row["labels"], [BEL, LINUX_ARM])
+            self.assertRegex(row["image"], r"^ghcr.io/epiphytic/tixology-ci@sha256:[0-9a-f]{64}$")
+        self.assertEqual(job["container"]["image"], "${{ matrix.image }}")
         steps = job["steps"]
         checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(checkout["with"]["ref"], HEAD)
+        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
-        run = next(step for step in steps if step.get("id") == "suite")["run"]
-        self.assertIn("make check", run)
-        self.assertIn("make profile", run)
-        self.assertIn("python3 qa/run.py --workflow-role-preview", run)
-        self.assertIn("python3 qa/run.py --suggestion-pool-parity", run)
-        self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml", run)
-        self.assertLess(run.index("sha256sum --check"), run.index("tar --zstd"))
-        self.assertIn("TIX_WORKFLOW_LEAN", run)
-        self.assertIn("pipefail", run)
+        run = next(step for step in steps if step.get("id") == "suite")
+        self.assertIn('make "$SUITE"', run["run"])
+        self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml", run["run"])
+        self.assertIn("pipefail", run["run"])
+        self.assertIn("HEAD^{tree}", run["run"])
+        self.assertIn("matrix.image", job["env"]["IMAGE"])
+        self.assertIn("packages", workflow("release.yml")["jobs"]["checks"]["permissions"])
+        smoke = workflow("phase-checks.yml")["jobs"]["smoke"]
+        self.assertIn("github.event_name == 'pull_request'", smoke["if"])
+        self.assertEqual(len(smoke["strategy"]["matrix"]["include"]), 4)
+        self.assertNotIn("make check", str(smoke))
+        self.assertNotIn("apt-get", str(job))
         for step in steps[-2:]:
             self.assertEqual(step["if"], "always()")
         self.assertIn("GITHUB_STEP_SUMMARY", steps[-2]["run"])
@@ -81,37 +96,35 @@ class PhaseWorkflow(unittest.TestCase):
         script = (WORKFLOWS.parent / "scripts/runner-rust.sh").read_text()
         self.assertIn("--retry 6 --retry-max-time 180", script)
         self.assertIn("--connect-timeout 15", script)
+        self.assertIn("--default-toolchain 1.100.1", script)
+        for name, job in (("release.yml", "build"), ("release-checks.yml", "rdf-preflight")):
+            for row in workflow(name)["jobs"][job]["strategy"]["matrix"]["include"]:
+                if row["labels"][1] == "Linux":
+                    self.assertRegex(row["image"], r"^ubuntu:22\.04@sha256:[a-f0-9]{64}$")
+
 
     def test_quality_keeps_logs_and_results_and_releases_the_toolchain(self):
         steps = workflow("phase-checks.yml")["jobs"]["quality"]["steps"]
         command = next(step["run"] for step in steps if step.get("id") == "suite")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            scripts = root / ".github/scripts"
-            scripts.mkdir(parents=True)
-            (scripts / "install-ci-deps.sh").write_text("exit 0")
-            (scripts / "runner-rust.sh").write_bytes((WORKFLOWS.parent / "scripts/runner-rust.sh").read_bytes())
-            # Stand in for network and compilation. Exercise the real shell pipeline,
-            # its EXIT trap, and the summary step under the runner's Bash flags.
-            for tool in ("git", "curl", "rustup", "python3", "cargo", "make", "sha256sum", "tar"):
+            for tool in ("git", "cargo", "make", "sccache"):
                 path = root / tool
                 path.write_text("""#!/bin/bash
 echo "${0##*/} ${1:-}" >> "$RUNNER_TEMP/calls"
 case "${0##*/}" in
   git) echo "$REVISION";;
-  curl) touch "${!#}";;
-  sha256sum) cat >/dev/null;;
   make) if [[ "$1" == profile ]]; then echo "native signed read n=100 p95=2 ms"; fi;;
 esac
 if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
 """)
                 path.chmod(0o700)
             for suite, failure, blocked in [
-                ("check", "make check", "make profile"),
-                ("check", "make profile", ""),
-                ("lean", "sha256sum --check", "tar --zstd"),
+                ("unit-tests", "make unit-tests", "make profile"),
+                ("profile", "make profile", ""),
+                ("lean", "cargo clippy", "cargo test"),
                 ("lean", "cargo test", ""),
-                ("check", "", ""),
+                ("profile", "", ""),
             ]:
                 with self.subTest(failure=failure):
                     (root / "calls").write_text("")
@@ -120,7 +133,7 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
                         file.unlink()
                     outcome = "failure" if failure else "success"
                     env = dict(PATH=f"{tmp}:/usr/bin:/bin", GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp,
-                               SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME=outcome,
+                               SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME=outcome, IMAGE="test@sha256:digest",
                                GITHUB_STEP_SUMMARY=str(root / "summary"))
 
                     def run(script):
@@ -172,7 +185,7 @@ class HandoffWorkflow(unittest.TestCase):
         handoffs = workflow("workflow-handoffs.yml")
         self.assertEqual(handoffs["name"], "Workflow handoffs")
         self.assertEqual(handoffs["on"], {"workflow_call": "", "pull_request": {"branches": ["main"]}})
-        self.assertEqual(handoffs["permissions"], {"contents": "read"})
+        self.assertEqual(handoffs["permissions"], {"contents": "read", "packages": "read"})
         job = handoffs["jobs"]["handoffs"]
         self.assertEqual(job["if"], TRUSTED)
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
@@ -198,21 +211,30 @@ class ReleaseWorkflows(unittest.TestCase):
         job = checks["jobs"]["install"]
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
         self.assertEqual(job["if"], TRUSTED)
-        self.assertEqual(checks["permissions"], {"contents": "read"})
+        self.assertEqual(checks["permissions"], {"contents": "read", "packages": "read"})
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], HEAD)
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
 
-    def test_bel_jobs_share_the_ubuntu_dependency_setup(self):
-        for filename, name in (("release-checks.yml", "install"), ("workflow-handoffs.yml", "handoffs")):
-            with self.subTest(job=name):
-                steps = workflow(filename)["jobs"][name]["steps"]
-                checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
-                self.assertIn("git ca-certificates", steps[0]["run"])
-                self.assertTrue(any(
-                    step.get("run", "").startswith("bash .github/scripts/install-ci-deps.sh ")
-                    for step in steps[checkout + 1:]
-                ))
+    def test_prebuilt_jobs_use_scoped_registry_and_compiler_caches(self):
+        for filename, name in (("release-checks.yml", "install"), ("workflow-handoffs.yml", "handoffs"),
+                               ("phase-checks.yml", "quality"), ("phase-checks.yml", "smoke")):
+            job = workflow(filename)["jobs"][name]
+            self.assertIn("credentials", job["container"])
+            self.assertNotIn("runner-rust.sh", str(job))
+            self.assertNotIn("apt-get", str(job))
+            self.assertTrue(any(s.get("uses") == "./.github/actions/rust-cache" for s in job["steps"]))
+        action = workflow("../actions/rust-cache/action.yml")
+        cache = next(s for s in action["runs"]["steps"] if s.get("uses","").startswith("actions/cache@"))
+        self.assertRegex(cache["uses"], r"@[a-f0-9]{40}$")
+        for field in ("key", "restore-keys"):
+            for term in ("github.event_name", "github.ref", "runner.arch", "inputs.image",
+                         "inputs.suite", "Cargo.lock"):
+                self.assertIn(term, cache["with"][field])
+        self.assertIn("github.sha", cache["with"]["key"])
+        self.assertEqual(set(cache["with"]["path"].splitlines()),
+                         {"/opt/cargo/registry", "/opt/cargo/git", "/opt/ci-cache/sccache"})
+        self.assertIn("RUSTC_WRAPPER=sccache", str(action))
 
     def test_handoff_workflow_changes_trigger_the_shared_dependency_check(self):
         paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
@@ -291,8 +313,8 @@ class ReleaseWorkflows(unittest.TestCase):
             row["target"]: (row["labels"], row.get("image"))
             for row in build["strategy"]["matrix"]["include"]
         }, {
-            "x86_64-unknown-linux-gnu": (BEL, "ubuntu:22.04"),
-            "aarch64-unknown-linux-gnu": (LINUX_ARM, "ubuntu:22.04"),
+            "x86_64-unknown-linux-gnu": (BEL, "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"),
+            "aarch64-unknown-linux-gnu": (LINUX_ARM, "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"),
             "x86_64-apple-darwin": (MAC, None),
             "aarch64-apple-darwin": (MAC, None),
         })

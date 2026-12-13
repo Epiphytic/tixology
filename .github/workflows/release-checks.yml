@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   # First attempts share a group for each PR. Each rerun has its own group.
@@ -51,30 +52,30 @@ jobs:
     runs-on:
       group: epiphytic-ci
       labels: [self-hosted, Linux, X64, bel-ci]
-    container: ubuntu:24.04
+    container:
+      image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
     defaults:
       run:
         shell: bash
     timeout-minutes: 30
     steps:
-      - run: apt-get update -qq && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Linux build and keyring dependencies
-        run: |
-          bash .github/scripts/install-ci-deps.sh \
-            build-essential ca-certificates curl dbus-daemon git gnome-keyring libsecret-tools procps jq python3-yaml python3-cryptography python3-venv openssl gpg gpg-agent
+      - uses: ./.github/actions/rust-cache
+        with:
+          image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          suite: release-checks
       - name: Test dependency downloads with a signed APT fixture
         run: python3 .github/scripts/check-apt-mirror.py
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - name: Test the Cloudflare deployment tools
         run: |
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/deploy-python"
-          # Match the publisher's inline script dependency.
-          "$RUNNER_TEMP/deploy-python/bin/python" -m pip install 'rdflib==7.4.0'
-          PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/deploy-python/bin/python" -m unittest discover -s deploy/cloudflare/tests
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudflare/tests
       - run: PYTHONDONTWRITEBYTECODE=1 python3 qa/test_keychain_fixture.py
       - name: Test agent-turn fixtures with a group-writable umask
         run: |
@@ -88,7 +89,6 @@ jobs:
         env:
           TIX_RELEASE_VERSION: 9.8.7
         run: |
-          source .github/scripts/runner-rust.sh
           export CARGO_TARGET_DIR="$RUNNER_TEMP/cli-target"
           cargo test --locked --manifest-path crates/workflow/Cargo.toml
           cargo test --locked --manifest-path crates/cli/Cargo.toml --test workflow
@@ -128,10 +128,10 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            image: ubuntu:22.04
+            image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             labels: [self-hosted, Linux, X64, bel-ci]
           - target: aarch64-unknown-linux-gnu
-            image: ubuntu:22.04
+            image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             labels: [self-hosted, Linux, ARM64, laptop-ci]
           - target: x86_64-apple-darwin
             labels: [self-hosted, macOS, ARM64, laptop-ci]
