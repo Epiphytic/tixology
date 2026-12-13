@@ -47,10 +47,10 @@ Attach new evidence to an existing tix when its acceptance condition is the same
 | C | A, B | Assign roles dynamically. Two competing schedulers respect one shared budget. A stalled ticket escalates once and other work proceeds. |
 | D | Baseline | Resolve packages into a reproducible lock. Reject cycles, ambiguous providers and undeclared authority. Reproduce a previous installation offline. |
 | E | D | Connect existing reviewers and CI. Verify signed results against exact inputs. Reject stale, duplicated and unauthorized evidence. |
-| F | D, E | Evaluate policy and governance. Rust and Lean agree on the covered decisions. An amendment cannot approve itself. |
+| F | D, E | Evaluate absolute targets, net gains, regression limits and governance. Rust and Lean agree on the covered decisions. An amendment cannot approve itself. |
 | G | C, E, F | Exercise merge, release and deployment separately. Recover a lost response after each action without repeating it. |
 | H | A, D | Correlate attempts, events and outcomes. Show missing data explicitly. Start collecting the minimum fields in A. |
-| I | F, H | Replay a proposed change, conduct a bounded trial and demonstrate rollback. A separate authority approves adoption. |
+| I | F, H | Replay a proposed change, test the quality ratchet, conduct a bounded trial and demonstrate rollback. A separate authority approves adoption. |
 | J | D, F | Install a private registry. Publish, search and install a package with outside connectivity disabled. |
 | K | J, I | Publish an approved finding and consume it on a second independent service. Reject an unauthorized publication. |
 | L | K | Test three registries, selective replication, revocation, disconnected recovery and a cycle. No implicit third-party trust. |

@@ -81,6 +81,71 @@ test blocks both. Record the input digests, exact computation, rule failures
 and final decision. A changed head invalidates the prior decision. Recheck
 base-sensitive evidence after the target branch moves.
 
+### Accept measurable improvement below a target
+
+For existing projects, recommend **absolute or improvement** with mandatory
+gates and limits on regressions in protected dimensions. For new projects,
+recommend an absolute target until a comparable baseline exists. Configure
+merge, release, deployment and optimization decisions independently. The
+profiles above illustrate absolute targets.
+
+Use the same scoring scale for the baseline and candidate. Compute the change
+as the candidate score minus the baseline score. A gain from 5.0 to 5.5 is
+0.5 points on a ten-point scale. Use exact values for comparisons.
+
+| Mode | Condition for passing the score check |
+| --- | --- |
+| `absolute` | Meet or exceed the target. |
+| `improvement` | Gain at least the configured positive number of points. |
+| `non_regression` | Lose no more than the configured tolerance, which defaults to zero. |
+| `absolute_or_improvement` | Meet the target or gain at least the required number of points. |
+| `absolute_and_non_regression` | Meet the target and satisfy the non-regression rule. |
+| `ratcheting` | Meet the last confirmed minimum. Advance it only after [sustained gains](optimization.md). |
+
+Every mode must also meet the configured absolute floor and each protected
+dimension's regression limit. A documentation gain cannot offset a prohibited
+correctness loss. No score overrides a failed mandatory check or approval.
+
+This example permits a gain of 0.2 points to qualify a PR below 8.0.
+
+```yaml
+quality:
+  mode: absolute_or_improvement
+  minimum_score: 8.0
+  minimum_improvement: 0.2
+  absolute_floor: 4.0
+  baseline: target_branch
+  scope: capability
+  regression_limits:
+    correctness: 0.0
+```
+
+Assume all required gates pass and correctness stays constant.
+
+| Baseline | Candidate | Decision | Reason |
+| --- | --- | --- | --- |
+| 5.0 | 5.5 | Pass | The gain exceeds 0.2. |
+| 7.5 | 7.6 | Fail | Neither threshold is met. |
+| 7.5 | 7.7 | Pass | The gain equals 0.2. |
+| 7.9 | 8.0 | Pass | The candidate meets the target. |
+| 9.0 | 8.5 | Pass | The target is met. Use the combined non-regression mode to prevent this drop. |
+| 3.0 | 3.5 | Fail | The candidate remains below the floor. |
+
+For a PR, pin the target branch commit and evaluate the proposed merge result
+against that commit. Select the repository, capability, module or changed code
+as the scope. Use the same scope on both sides. For changed code, record how
+old and new paths correspond. Compare the same provider version, configuration,
+rubric, weights and units. Recompute both measurements if the base moves.
+A new file has no implicit baseline of zero.
+
+For variable measurements, pin the repetition count, aggregation rule and
+uncertainty tolerance before the run. Route inconclusive comparisons to
+review. If evidence cannot be compared, disable the improvement path. Allow
+an absolute decision only if that path is configured and all required
+comparisons, including protected dimensions, are available. Otherwise hold.
+Record both revisions, scores, per-dimension changes, policy digest and the
+rule that decided the result in the signed receipt.
+
 ## Govern the rules
 
 Resolve organization, project, workflow and artifact policy in that order.
