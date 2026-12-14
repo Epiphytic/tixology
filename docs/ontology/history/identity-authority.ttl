@@ -589,14 +589,18 @@ tx:pr3 a tx:PullRequest ;
 
 tx:history tx:includes tx:verifyWorkflowEvidenceChange .
 
-tx:verifyWorkflowEvidenceChange a tx:Change ;
-    rdfs:label "Verify scoped Tix decisions and GitHub artifact attestations" ;
+tx:verifyWorkflowEvidenceChange a tx:PullRequest ;
+    tx:number 362 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/362> ;
+    rdfs:label "feat(identity): verify scoped in-toto decisions and upstream attestations" ;
     tx:workItem "cw-e1", "tixology-2rc" ;
-    tx:follows tx:rehearseWorkflowCompositionChange ;
-    rdfs:comment "Expose a typed decision profile, publish independent signature vectors and add a GitHub CLI adapter with a unit suite fixture. Link the implementation from the delivery plan, update both ontology graphs and reconcile PR 360." ;
+    tx:follows tx:recoverAcknowledgedStopChange ;
+    rdfs:comment "Expose a typed decision profile, publish independent signature vectors and add a GitHub CLI adapter with a unit suite fixture. Link the implementation from the delivery plan, update both ontology graphs and reconcile PR 361." ;
     tx:affects tx:workflowEvidence, tx:authority, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The missing evidence module initially prevented compilation. Four integration tests and an independent signature comparison passed. GitHub CLI 2.92.0 verified the Apple Silicon v1.36.0 binary with SHA-256 9c8c544b29cbd37cf899654ee646139821fc3ce2eab36598746d46b859113739 from run 49183392091 attempt 1 at bf5a50f98cbd04d2a8235d31dad0c6001638c7a3 and rejected a changed source commit." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1>,
+    tx:verification "The missing evidence module initially prevented compilation. All identity tests passed, including four evidence integration tests and an independent signature comparison. The rebased unit target retains both the GitHub adapter fixture and the Stop supervisor suite. All 14 supervisor tests passed. GitHub CLI 2.92.0 verified the Apple Silicon v1.36.0 binary with SHA-256 9c8c544b29cbd37cf899654ee646139821fc3ce2eab36598746d46b859113739 from run 49183392091 attempt 1 at bf5a50f98cbd04d2a8235d31dad0c6001638c7a3 and rejected a changed source commit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/362/files>,
+        commit:f011db69301f1c064d6b958189824d4622894425,
+        <https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/verify_upstream.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md> .

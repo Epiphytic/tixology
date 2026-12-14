@@ -3341,7 +3341,9 @@ tx:retainWorkerPackagesAcrossRollback a tx:Decision ;
 tx:history tx:includes tx:recoverAcknowledgedStopChange .
 
 tx:recoverAcknowledgedStopChange a tx:PullRequest ;
-    tx:number 361 ; tx:state "open" ;
+    tx:number 361 ; tx:state "merged" ;
+    tx:mergeCommit commit:b6a142ef4960367d1b4292493c484cba6fb4bdda ;
+    tx:mergedAt "2026-12-14T08:49:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/361> ;
     rdfs:label "feat(workflow): resume a verified Stop checkpoint once" ;
     tx:workItem "cw-b1", "tixology-87p" ;

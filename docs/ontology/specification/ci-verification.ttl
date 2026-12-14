@@ -340,7 +340,7 @@ tx:parallelPhaseChecks a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "The unit suite exercises the GitHub artifact attestation adapter with a controlled verifier.",
+    rdfs:comment "The unit suite runs the Stop supervisor tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI.",
         "Use the digests from the two Linux image builds in a separate PR. Update the image and cache inputs together. Run the make check targets, profiling, Lean, workflow preview, signed replay parity and release checks at the same release revision.",
         "The native online backup test sets a 5000 ms busy timeout on the sqlite3 backup connection. The test still verifies restored nodes, grants and the search index.",
         "The private handoff test session sets RUST_TEST_THREADS to 2. It overrides the caller setting to limit concurrent requests to the shared local test host.",
