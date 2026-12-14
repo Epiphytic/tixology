@@ -438,3 +438,28 @@ class ReleaseWorkflows(unittest.TestCase):
                 with self.subTest(workflow=file.name, job=name):
                     self.assertNotIn(job.get("environment"), ("dev", "prod"))
                     self.assertNotIn("secrets.CLOUDFLARE", str(job))
+
+
+class HistoricalReleaseCheckout(unittest.TestCase):
+    def test_release_script_suites_fetch_history_and_trust_the_checked_out_workspace(self):
+        for filename, job, invocation in (
+            ("release-checks.yml", "install", "unittest discover -s .github/scripts"),
+            ("release.yml", "select", "unittest discover -s .github/scripts"),
+            ("phase-checks.yml", "smoke", "unittest test_workflows test_phase"),
+        ):
+            with self.subTest(workflow=filename, job=job):
+                steps = workflow(filename)["jobs"][job]["steps"]
+                suite = next(step for step in steps if invocation in step.get("run", ""))
+                preceding = steps[:steps.index(suite)]
+                checkout = next(step for step in preceding if step.get("uses", "").startswith("actions/checkout@"))
+                self.assertEqual(checkout["with"].get("fetch-depth"), "0")
+                self.assertEqual(checkout["with"]["persist-credentials"], "false")
+                env = suite.get("env", {})
+                trusted = (env.get("GIT_CONFIG_COUNT") == "1"
+                           and env.get("GIT_CONFIG_KEY_0") == "safe.directory"
+                           and env.get("GIT_CONFIG_VALUE_0") == "${{ github.workspace }}")
+                trusted = trusted or any(
+                    'git config --global --add safe.directory "$GITHUB_WORKSPACE"' in step.get("run", "")
+                    for step in preceding
+                )
+                self.assertTrue(trusted, "the release suite needs the exact workspace as a Git safe directory")

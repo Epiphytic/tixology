@@ -1,0 +1,333 @@
+{
+  "repository": "Epiphytic/tixology",
+  "previous": {
+    "tag": "v1.35.2",
+    "commit": "524459ab20f9d2ae7bd01ec6cffcf49f9701190b"
+  },
+  "pull": {
+    "number": 353,
+    "id": 5811702883,
+    "merged_at": "2026-12-14T00:11:53Z",
+    "merge_commit_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+    "base": {
+      "sha": "0a938b88a05b1bb4b37e95aff56c750bae557864",
+      "ref": "main"
+    },
+    "head": {
+      "sha": "67af3d0278ebdccb19bb727189f458090ceb3314",
+      "ref": "release/v1.36.0",
+      "repo": {
+        "full_name": "Epiphytic/tixology"
+      },
+      "tree": "9632b8a68dbf6bf81969f37b664d4ded39f4c3d2"
+    },
+    "labels": [
+      {
+        "name": "phase-release"
+      }
+    ]
+  },
+  "notes_sha256": "9862791869fb3d0dd167d7c9e3c4b6845921d85da59e3a1a4b1950e1471de65d",
+  "run": {
+    "id": 49183392091,
+    "run_attempt": 1,
+    "event": "push",
+    "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+    "path": ".github/workflows/release.yml",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "jobs": [
+    {
+      "id": 151301333818,
+      "name": "select",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301693977,
+      "name": "checks / quality (preview-worker, self-hosted, Linux, X64, bel-ci, ghcr.io/epiphytic/tixology-ci@sha256:a7...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301693985,
+      "name": "checks / quality (conformance-native, self-hosted, Linux, ARM64, laptop-ci, ghcr.io/epiphytic/tixology-ci@...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301693996,
+      "name": "checks / quality (preview-native, self-hosted, Linux, ARM64, laptop-ci, ghcr.io/epiphytic/tixology-ci@sha2...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694005,
+      "name": "checks / quality (conformance-worker, self-hosted, Linux, X64, bel-ci, ghcr.io/epiphytic/tixology-ci@sha25...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694021,
+      "name": "checks / quality (lean, self-hosted, Linux, X64, bel-ci, ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694032,
+      "name": "checks / quality (profile, self-hosted, Linux, X64, bel-ci, ghcr.io/epiphytic/tixology-ci@sha256:a7467472f...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694036,
+      "name": "checks / quality (parity, self-hosted, Linux, X64, bel-ci, ghcr.io/epiphytic/tixology-ci@sha256:a7467472fb...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694043,
+      "name": "checks / quality (lint, self-hosted, Linux, ARM64, laptop-ci, ghcr.io/epiphytic/tixology-ci@sha256:ec565ec...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694056,
+      "name": "checks / quality (unit-tests, self-hosted, Linux, ARM64, laptop-ci, ghcr.io/epiphytic/tixology-ci@sha256:e...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694161,
+      "name": "checks / release-checks / install",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694224,
+      "name": "checks / workflow-handoffs / handoffs",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694239,
+      "name": "checks / release-checks / rdf-preflight (x86_64-unknown-linux-gnu, ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694253,
+      "name": "checks / release-checks / rdf-preflight (aarch64-unknown-linux-gnu, ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb846...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694269,
+      "name": "checks / release-checks / rdf-preflight (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301694344,
+      "name": "checks / release-checks / rdf-preflight (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151301695039,
+      "name": "checks / smoke",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "skipped"
+    },
+    {
+      "id": 151325613745,
+      "name": "build (x86_64-unknown-linux-gnu, ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e233...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151325613831,
+      "name": "build (aarch64-unknown-linux-gnu, ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e23...",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151325613844,
+      "name": "build (aarch64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151325613892,
+      "name": "build (x86_64-apple-darwin, self-hosted, macOS, ARM64, laptop-ci)",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 151330509653,
+      "name": "publish",
+      "head_sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "release": {
+    "id": 480989425,
+    "tag_name": "v1.36.0",
+    "target_commitish": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+    "draft": false,
+    "prerelease": false,
+    "tag": {
+      "sha": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3",
+      "type": "commit"
+    },
+    "assets": [
+      {
+        "id": 877264760,
+        "name": "tix-aarch64-apple-darwin",
+        "digest": "sha256:9c8c544b29cbd37cf899654ee646139821fc3ce2eab36598746d46b859113739",
+        "size": 14482672,
+        "attestation": {
+          "repository_id": 1481722192,
+          "subject": [
+            {
+              "name": "tix-aarch64-apple-darwin",
+              "digest": {
+                "sha256": "9c8c544b29cbd37cf899654ee646139821fc3ce2eab36598746d46b859113739"
+              }
+            }
+          ],
+          "invocation": "https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1",
+          "workflow": {
+            "ref": "refs/heads/main",
+            "repository": "https://github.com/Epiphytic/tixology",
+            "path": ".github/workflows/release.yml"
+          },
+          "inputs": [
+            {
+              "uri": "git+https://github.com/Epiphytic/tixology@refs/heads/main",
+              "digest": {
+                "gitCommit": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": 877264757,
+        "name": "tix-aarch64-unknown-linux-gnu",
+        "digest": "sha256:3c3b824ec4381f4dc075c4ff4fe127088c99f7bce5519dea5609c2f076aeeb8b",
+        "size": 19980000,
+        "attestation": {
+          "repository_id": 1481722192,
+          "subject": [
+            {
+              "name": "tix-aarch64-unknown-linux-gnu",
+              "digest": {
+                "sha256": "3c3b824ec4381f4dc075c4ff4fe127088c99f7bce5519dea5609c2f076aeeb8b"
+              }
+            }
+          ],
+          "invocation": "https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1",
+          "workflow": {
+            "ref": "refs/heads/main",
+            "repository": "https://github.com/Epiphytic/tixology",
+            "path": ".github/workflows/release.yml"
+          },
+          "inputs": [
+            {
+              "uri": "git+https://github.com/Epiphytic/tixology@refs/heads/main",
+              "digest": {
+                "gitCommit": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": 877264752,
+        "name": "tix-x86_64-apple-darwin",
+        "digest": "sha256:f82c8bb6a6672cd8b5d8e1f76e59936e4a555c2a5b713fee4b5c174c5bbc028e",
+        "size": 15411264,
+        "attestation": {
+          "repository_id": 1481722192,
+          "subject": [
+            {
+              "name": "tix-x86_64-apple-darwin",
+              "digest": {
+                "sha256": "f82c8bb6a6672cd8b5d8e1f76e59936e4a555c2a5b713fee4b5c174c5bbc028e"
+              }
+            }
+          ],
+          "invocation": "https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1",
+          "workflow": {
+            "ref": "refs/heads/main",
+            "repository": "https://github.com/Epiphytic/tixology",
+            "path": ".github/workflows/release.yml"
+          },
+          "inputs": [
+            {
+              "uri": "git+https://github.com/Epiphytic/tixology@refs/heads/main",
+              "digest": {
+                "gitCommit": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": 877264758,
+        "name": "tix-x86_64-unknown-linux-gnu",
+        "digest": "sha256:4956a2b2b45c97740b4701082449462776f6423eb91ae1f62093b3787659fe61",
+        "size": 21612936,
+        "attestation": {
+          "repository_id": 1481722192,
+          "subject": [
+            {
+              "name": "tix-x86_64-unknown-linux-gnu",
+              "digest": {
+                "sha256": "4956a2b2b45c97740b4701082449462776f6423eb91ae1f62093b3787659fe61"
+              }
+            }
+          ],
+          "invocation": "https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1",
+          "workflow": {
+            "ref": "refs/heads/main",
+            "repository": "https://github.com/Epiphytic/tixology",
+            "path": ".github/workflows/release.yml"
+          },
+          "inputs": [
+            {
+              "uri": "git+https://github.com/Epiphytic/tixology@refs/heads/main",
+              "digest": {
+                "gitCommit": "bf5a50f98cbd04d2a8235d31dad0c6001638c7a3"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

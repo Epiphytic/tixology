@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/rust-cache
         with:
@@ -37,7 +38,12 @@ jobs:
           suite: release-checks
       - name: Test dependency downloads with a signed APT fixture
         run: python3 .github/scripts/check-apt-mirror.py
-      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
+      - name: Test CI and release scripts
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: ${{ github.workspace }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - name: Test the Cloudflare deployment tools
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudflare/tests

@@ -647,7 +647,9 @@ tx:reusePinnedProviderResults a tx:Decision ;
 tx:history tx:includes tx:publishRegistryManifestChange .
 
 tx:publishRegistryManifestChange a tx:PullRequest ;
-    tx:number 375 ; tx:state "open" ;
+    tx:number 375 ; tx:state "merged" ;
+    tx:mergeCommit commit:6c8bdd0dc84e36c81103af777bd69006627d0370 ;
+    tx:mergedAt "2026-12-14T11:36:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/375> ;
     rdfs:label "feat(registry): publish signed immutable manifests with scoped access" ;
     tx:workItem "cw-j1", "tixology-27y" ;

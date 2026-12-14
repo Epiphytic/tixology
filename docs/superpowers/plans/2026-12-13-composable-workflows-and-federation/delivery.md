@@ -368,6 +368,46 @@ It covers a lost CLI reply, a concurrent operation key, protection drift,
 explicit retry after definite rejection, ambiguous provider failure and
 conflicting readback.
 
+### Phase release rehearsal
+
+Use the existing [prepare workflow](../../../../.github/workflows/prepare-release.yml)
+and the `phase-release` label. Check the generated notes against the previous
+stable tag. Run qualification on the exact merge commit. Keep the run ID,
+attempt, source tree and four binary attestations with the release evidence.
+
+The [offline rehearsal](../../../../.github/scripts/test_phase.py) uses the
+archived Git objects and public records for v1.36.0. It regenerates the notes
+from v1.35.2. It checks the labeled PR and selects the exact squash merge.
+PR #353 and its merge have the same tree. Run 49183392091, attempt 1, qualified
+that merge. The fixture compares the four recorded attestation subjects and
+their source commits with the recorded asset digests and tag.
+[Release PR](https://github.com/Epiphytic/tixology/pull/353)
+[Qualification run](https://github.com/Epiphytic/tixology/actions/runs/49183392091)
+[Published release](https://github.com/Epiphytic/tixology/releases/tag/v1.36.0)
+
+The [release workflow](../../../../.github/workflows/release.yml) serializes
+publication for each merge SHA. Before upload, the [publisher](../../../../.github/scripts/publish.sh)
+checks the tag target. It saves the four asset names, sizes and SHA-256 digests
+in a hidden comment in the draft notes. The draft also identifies the release
+PR and the original qualification run. Retries check the same release ID,
+publisher, notes and digest list. They keep each existing matching upload and
+send only missing binaries. The publisher checks the complete asset set
+before publication and reads it again after publication.
+
+After a transient failure, rerun the failed jobs for the original run.
+Keep the original build artifacts. A change to any asset bytes holds the
+release. A draft without a digest list also holds the release. A published
+release from before this check can pass readback when the original notes,
+tag and all four asset digests match. If the tag is temporarily unavailable,
+wait for readback before continuing. If an asset has the `starter` state,
+inspect it before clearing an incomplete placeholder. Preserve every
+completed asset.
+
+The [publication tests](../../../../.github/scripts/test_publish.py) use a
+local provider fixture without credentials. They lose the reply after tag
+creation, draft creation, upload and publication. They check one tag, one
+draft, one publication and the same four asset IDs and digests.
+
 Model gate precedence, signature scope assumptions, revision changes,
 budget bounds and replay in Lean. Compare the Rust decisions with the model.
 Use independent host tests for identity checks, network failures and actual
