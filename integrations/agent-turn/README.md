@@ -116,6 +116,33 @@ After a proven closeout or handoff following recovery, the supervisor keeps a
 Review its signed closeout and live users before removing it. Native in-session
 compaction and reset acknowledgment are handled separately from this restart path.
 
+### Native host recovery check
+
+Use an ephemeral Codex `exec` or a fresh Claude Code print session with the
+plugin hooks enabled. Claude Code's `--bare` option disables its opening hooks
+and is rejected for managed launches. A Codex bootstrap session receives the
+checkpoint pointer through its SessionStart context. Claude Code receives it
+in the scoped appended prompt file.
+
+Run the native trials from a checkout with the corresponding CLI installed.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B qa/native_host_lifecycle.py codex
+PYTHONDONTWRITEBYTECODE=1 python3 -B qa/native_host_lifecycle.py claude
+```
+
+The trials target Codex 0.177.1 and Claude Code 2.1.332. They create private
+homes, enable the working-tree plugin, and use scripted loopback providers.
+A local service double supplies claim, Stop, handoff, and review receipts.
+Each trial admits at most 12 provider requests of 128 KiB each.
+An ordinary session with an inherited binding overlaps the build. The trial
+compares actual provider requests and checks that the ordinary session makes
+zero Tix calls. It interrupts the verified build process after a fixture Stop
+receipt, probes compaction of the dead session, checks the persisted B1 restart
+reservation, and reviews the exact Git commit from a fresh checkout.
+These noninteractive modes recover by starting a new process when the old
+session cannot acknowledge compaction.
+
 ## Install
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.

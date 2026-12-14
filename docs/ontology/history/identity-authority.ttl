@@ -590,7 +590,9 @@ tx:pr3 a tx:PullRequest ;
 tx:history tx:includes tx:verifyWorkflowEvidenceChange .
 
 tx:verifyWorkflowEvidenceChange a tx:PullRequest ;
-    tx:number 362 ; tx:state "open" ;
+    tx:number 362 ; tx:state "merged" ;
+    tx:mergeCommit commit:7184a36be8fea70f9faa1ad0372c2e3a61b48f48 ;
+    tx:mergedAt "2026-12-14T08:53:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/362> ;
     rdfs:label "feat(identity): verify scoped in-toto decisions and upstream attestations" ;
     tx:workItem "cw-e1", "tixology-2rc" ;

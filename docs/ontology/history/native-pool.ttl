@@ -3369,3 +3369,31 @@ tx:reserveStopRestartBeforeLaunch a tx:Decision ;
     tx:affects tx:acknowledgedStopRecovery, tx:supervisedWorkerLoop ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
+
+tx:history tx:includes tx:exerciseNativeStopRecoveryChange .
+
+tx:exerciseNativeStopRecoveryChange a tx:PullRequest ;
+    tx:number 363 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/363> ;
+    rdfs:label "feat(workflow): qualify interrupted Codex and Claude Code sessions" ;
+    tx:workItem "cw-b2", "tixology-6qv" ;
+    tx:follows tx:recoverAcknowledgedStopChange ;
+    rdfs:comment "Share checkpoint guidance across bootstrap and prompt intake, reject managed Claude Code bare mode and update both agent-turn manifests to 0.18.0. Isolate marketplace installation and app-server helpers in disposable process groups. Add opt-in native trials, include unit fixtures in selected PR and release checks, update both ontology graphs and reconcile PR 362." ;
+    tx:affects tx:nativeStopRecovery, tx:acknowledgedStopRecovery, tx:boundHostIntake,
+        tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Five unit tests passed. Codex 0.177.1 and Claude Code 2.1.332 each exercised interrupted Stop, unavailable reset, fresh process recovery, overlapping ordinary use and independent fixture review with scripted loopback providers and synthetic Tix receipts. Concurrent independent reruns took 33.940 seconds for Codex and 29.219 seconds for Claude Code. Each recorded one restart reservation, two fixture Stop receipts, an accepted independent fixture review and zero Tix calls from the ordinary session. No live grant was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/363/files>,
+        commit:cf58832795e19aceee58cbf722a2c98b0449531d,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#native-host-recovery-check>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/host_lifecycle_service.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:verifyFreshHostAfterInterruptedStop a tx:Decision ;
+    rdfs:label "Verify fresh assignment context at the provider boundary" ;
+    rdfs:comment "An unavailable compaction acknowledgment cannot establish a reset. Exercise the supervisor restart with a fresh process and compare provider requests across all four sessions to check assignment isolation and checkpoint delivery." ;
+    tx:follows tx:reserveStopRestartBeforeLaunch ;
+    tx:recordedIn tx:exerciseNativeStopRecoveryChange ;
+    tx:affects tx:nativeStopRecovery, tx:boundHostIntake ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#native-host-recovery-check> .

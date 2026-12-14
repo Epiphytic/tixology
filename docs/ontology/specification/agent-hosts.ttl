@@ -154,14 +154,16 @@ tx:boundHostIntake a tx:Capability ;
         "The agent-turn 0.13.9 supervisor checks local CLI support for --linked-intake. The CLI checks signed host support before it claims work and stores the selected format in the private binding. A CLI without the option uses legacy intake. The CLI also uses legacy intake if the host returns HTTP 404 with route not found or gives a valid capability response without rdf-neighborhood-v1. An authorization or service failure during negotiation stops the request. With linked intake, the supervisor checks the complete pinned context and the claim identifiers. The private snapshot gives the first neighborhood page or its recognized availability status. The startup guidance gives a signed continuation command when the page has a cursor. It also gives selectors for available pinned specifications and related decisions. If the linked page would make the snapshot exceed 192 KiB, the snapshot keeps the assignment and gives status 413 and a smaller on-demand query. Startup stops if the reduced snapshot still exceeds 192 KiB.",
         "For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker." ;
     rdfs:comment "New managed launches require a binding with claim, signer and generation and a service supporting the signed linked-context and status reads. Preserve the previous installation until its dependent sessions exit. A changed lease requires a new launch." ;
-    rdfs:seeAlso tx:currentOntologyIntake,
+    rdfs:comment "Managed Claude Code launches reject --bare because it disables opening hooks. For checkpoint recovery, the Codex bootstrap and Claude Code prompt both describe the current assignment and direct the fresh worker to the checkpoint." ;
+    rdfs:seeAlso tx:nativeStopRecovery, tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntake,
         tx:freshTixIntakeChange,
         tx:linkedOntologyIntake,
         tx:resumableRdfPublication,
         tx:supervisedWorkerLoop,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
@@ -170,7 +172,9 @@ tx:boundHostIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:hostTurnHooks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,

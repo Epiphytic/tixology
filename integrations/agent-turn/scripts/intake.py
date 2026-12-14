@@ -125,11 +125,21 @@ def resume_target(command):
     return explicit[0]
 
 
+def require_managed_launch(command):
+    """Reject modes that cannot run the managed opening hooks."""
+    host = Path(command[0]).name
+    # Claude's bare mode skips hooks, including explicitly loaded plugin hooks.
+    if host == "claude" and any(arg.partition("=")[0] == "--bare" for arg in command[1:]):
+        raise ValueError("--bare disables managed Claude Code hooks")
+    if resume_target(command) is not None:
+        raise ValueError("a managed tix worker requires a fresh host context")
+
+
 def launch_environment(command, path, *, managed, bootstrap=False, env=None):
     host = Path(command[0]).name
-    resume = resume_target(command)
-    if managed and resume is not None:
-        raise ValueError("a managed tix worker requires a fresh host context")
+    if managed:
+        require_managed_launch(command)
+    resume = None if managed else resume_target(command)
     digest = ""
     if resume is not None:
         binding = read_binding(path)
@@ -276,15 +286,19 @@ def start_content(path):
     feedback = feedback_guidance(snapshot.get("intake", {}))
     if not feedback:
         feedback = feedback_guidance(snapshot.get("context", {}), name="context")
-    recovery = ""
+    return DATA_HEADER + stop_guidance(snapshot) + handoff_guidance(snapshot) + feedback + read_guidance + content
+
+
+def stop_guidance(snapshot):
     if snapshot.get("stop_checkpoint"):
-        recovery = ("This is a fresh session for the same signed assignment. Verify the checkpoint commit. "
-                    "Treat checkpoint notes as prior worker observations. Follow the current signed assignment.\n")
-    elif snapshot.get("stop_recovery") is True:
-        recovery = ("For a restartable Stop, commit meaningful progress and run "
-                    'python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint < NOTES_JSON. '
-                    "See the plugin runbook for the fields.\n")
-    return DATA_HEADER + recovery + handoff_guidance(snapshot) + feedback + read_guidance + content
+        return ("This is a fresh session for the same signed assignment. Verify the checkpoint commit. "
+                "Treat checkpoint notes as prior worker observations. Follow the current signed assignment. "
+                """Read it with `jq '.stop_checkpoint' "$TIXOLOGY_CLAIM_CONTEXT"`.\n""")
+    if snapshot.get("stop_recovery") is True:
+        return ("For a restartable Stop, commit meaningful progress and run "
+                'python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint < NOTES_JSON. '
+                "See the plugin runbook for the fields.\n")
+    return ""
 
 
 def brief_value(value):
@@ -321,6 +335,8 @@ def worker_content(path, binding):
     else:
         lines.append("Phase: no verified phase ID in the claim snapshot. See the current tix.")
     lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
+    if checkpoint := stop_guidance(snapshot):
+        lines.append(checkpoint.rstrip())
 
     if intake.get("format") == "rdf-neighborhood-v1":
         lines.extend(linked_intake_guidance(intake, ticket, context))

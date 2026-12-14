@@ -317,7 +317,7 @@ tx:phaseCiImages a tx:Capability ;
 tx:parallelPhaseChecks a tx:Capability ;
     rdfs:label "Run independent phase checks on one release revision" ;
     rdfs:comment "For selected changes to main from this repository, run one Linux ARM64 smoke job with a 20-minute limit. Check out and verify the exact pull request head. Select tests from the NUL-delimited merge-base diff with rename detection disabled. For a selected release merge, run nine jobs. ARM64 runs unit tests, lint, native conformance and native preview. AMD64 runs Worker conformance, Worker preview, signed replay parity, Lean and profiling. Parity requires both hosts. Installer, RDF preflight and handoff checks also gate the release.",
-        "Each selected PR checks the suite split, plan dependencies and overlapping synthetic hooks. Changes under .github add CI script tests. Changes to agent-turn or its selected tests add targeted plugin fixtures, including the Stop supervisor suite. The release unit job also runs this suite. The signed composable trial runs during full conformance on SQLite and local workerd.",
+        "Each selected PR checks the suite split, plan dependencies and overlapping synthetic hooks. Changes under .github add CI script tests. Changes to agent-turn or its selected tests add targeted plugin fixtures, including Stop supervisor and native host lifecycle unit tests. The release unit job also runs these tests. The signed composable trial runs during full conformance on SQLite and local workerd.",
         "The selector deduplicates existing Rust manifests for affected inputs. Run locked cargo check on all targets for the selected crates, using the rdf feature at the root and a wasm32 build instead of all targets for the Worker. Selected workflow and CLI crates enable workflow-role-preview during cargo check. Only Rust checks use the PR compiler cache.",
         "Use the image digest for the selected architecture. Each suite records the source tree, image and suite name. Keep summaries and logs for each attempt. A retry of failed jobs keeps successful jobs from that run.",
         "Cache Cargo registry and Git sources. Limit the sccache directory to 256M. Use one immutable cache entry per event, ref, architecture, image, suite and hash of all Cargo.toml and Cargo.lock files. Restore only the exact key. Exclude credentials and test results.",
@@ -331,7 +331,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
@@ -340,7 +341,7 @@ tx:parallelPhaseChecks a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "The unit suite runs the Stop supervisor tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI.",
+    rdfs:comment "The unit suite runs the Stop supervisor and host lifecycle unit tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI.",
         "Use the digests from the two Linux image builds in a separate PR. Update the image and cache inputs together. Run the make check targets, profiling, Lean, workflow preview, signed replay parity and release checks at the same release revision.",
         "The native online backup test sets a 5000 ms busy timeout on the sqlite3 backup connection. The test still verifies restored nodes, grants and the search index.",
         "The private handoff test session sets RUST_TEST_THREADS to 2. It overrides the caller setting to limit concurrent requests to the shared local test host.",
@@ -385,7 +386,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,

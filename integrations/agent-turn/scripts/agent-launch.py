@@ -19,7 +19,7 @@ from command_activity import Capture as CommandCapture, enabled as capture_comma
 from detached_handoff import load as load_handoff
 from intake import (
     CONTEXT, HOST, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
-    require_startup, resume_target, save_payload,
+    require_managed_launch, require_startup, save_payload,
 )
 from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
@@ -269,8 +269,8 @@ def main(arguments):
     if options.expected_signer is not None:
         verify_enrolled_signer(binary, options.expected_signer)
     host_name = Path(host[0]).name
-    if options.loop and host_name != "codex" and resume_target(host):
-        raise ValueError("a managed tix worker requires a fresh host context")
+    if options.loop and host_name != "codex":
+        require_managed_launch(host)
     if supervised:
         bootstrap = False
         if host_name == "codex":

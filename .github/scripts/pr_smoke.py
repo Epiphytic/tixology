@@ -10,7 +10,10 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROOT_RUST = {"Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml"}
 CRATE_INPUTS = {"Cargo.toml", "Cargo.lock"}
-PLUGIN_TESTS = {"qa/agent_turn.py", "qa/test_phased_worker.py", "qa/test_stop_supervisor.py"}
+PLUGIN_TESTS = {
+    "qa/agent_turn.py", "qa/test_phased_worker.py", "qa/test_stop_supervisor.py",
+    "qa/test_host_lifecycle.py", "qa/native_host_lifecycle.py", "qa/host_lifecycle_service.py",
+}
 
 
 def select(paths):
