@@ -3340,15 +3340,19 @@ tx:retainWorkerPackagesAcrossRollback a tx:Decision ;
 
 tx:history tx:includes tx:recoverAcknowledgedStopChange .
 
-tx:recoverAcknowledgedStopChange a tx:Change ;
-    rdfs:label "Recover a supervised assignment from one acknowledged Stop" ;
+tx:recoverAcknowledgedStopChange a tx:PullRequest ;
+    tx:number 361 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/361> ;
+    rdfs:label "feat(workflow): resume a verified Stop checkpoint once" ;
     tx:workItem "cw-b1", "tixology-87p" ;
     tx:follows tx:stagePluginDuringAssignmentChange ;
-    rdfs:comment "Introduce opt-in Stop checkpoint recovery in agent-turn 0.17.0. Verify the retained work and signed acknowledgment before one fresh launch. Add a separate settlement command, document limitations and include the supervisor fixture in selected PR and release unit checks. Update both ontology graphs and reconcile PR 360." ;
+    rdfs:comment "Introduce opt-in Stop checkpoint recovery in agent-turn 0.17.0. Verify the retained work and signed acknowledgment before one fresh launch. Keep a signed settlement audit for armed handoffs across supervisor restarts and allow exact release reconciliation after cancellation before a launch receipt. Sync private evidence and archive directories. Add a separate settlement command, document limitations and include the supervisor fixture in selected PR and release unit checks. Update both ontology graphs and reconcile PR 360." ;
     tx:affects tx:acknowledgedStopRecovery, tx:supervisedWorkerLoop, tx:hostTurnHooks,
         tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Disposable fixtures first reproduced and then passed the lost acknowledgment, cancellation and checkout cases. The supervisor fixtures simulate host launch and signed reads. Native adapter qualification remains separate." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+    tx:verification "Disposable fixtures first reproduced and then passed the lost acknowledgment, cancellation and checkout cases. At 416d23dc all 120 agent-turn tests passed in 118.177 seconds. All 14 supervisor, 18 assignment inventory and 22 workflow script tests passed. An independent run of the 32 supervisor and inventory checks against the matching cache and real Codex preflight and replay passed. The supervisor fixtures simulate host launch and signed reads. Native adapter qualification remains separate." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/361/files>,
+        commit:416d23dcbeaf720587f44991dfffb41e1af6c693,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#recover-a-supervisor-stop-checkpoint>,
