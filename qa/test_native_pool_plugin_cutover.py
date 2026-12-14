@@ -614,15 +614,22 @@ os.waitpid(pid, 0)
         binding = dict(ticket="fixture", claim="a" * 64, generation="b" * 64, signer=key,
                        project="tixology", origin="https://tix.dev.epiphytic.org")
         write_json(prior, binding)
-        write_json(path / "guardian-recovery.json", dict(binding=str(prior), owner=key, attempt=1, **binding))
+        write_json(path / "guardian-recovery.json", dict(binding=str(prior), owner=key, attempt=1, path="/task/fixture/", **binding))
         status = self.root / "status"
-        write_json(status, dict(id="fixture", status="claimed", claimant=key,
+        write_json(status, dict(id="fixture", path="/task/fixture/", status="claimed", claimant=key,
                                 generation=binding["generation"], expires_at=int(time.time()) + 900))
         command = [sys.executable, self.pool / "recover-slot.py", "1", "restart"]
         env = self.worker_env(key, identity)
         env.update(FIXTURE_STATUS=str(status), FIXTURE_BINDING=str(prior))
         self.call(command, env=dict(env, TIXOLOGY_FIXTURE_OWNER="f" * 64), cwd=path / "work", success=False)
         self.assertFalse(self.trace.exists())
+        if "status_scope_matches" in (self.pool / "recover-slot.py").read_text():
+            status_data = json.loads(status.read_text())
+            write_json(status, {name: value for name, value in status_data.items() if name != "path"})
+            missing = self.call(command, env=env, cwd=path / "work", success=False)
+            self.assertIn("recovery task scope", missing.stderr)
+            self.assertFalse(self.trace.exists())
+            write_json(status, status_data)
         fixture = """
 import os, guardian
 slot = guardian.root / "slot-1"

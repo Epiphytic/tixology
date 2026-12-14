@@ -131,6 +131,12 @@ They have no activation for the ordinary turn outbox.
 
 Let active turns finish before you update the plugin. Close each Codex session that uses the plugin. This applies to marketplace updates and updates with `setup.sh --codex-plugin`. Codex can remove the previous plugin directory during an update. A turn that still uses that directory can report `No such file or directory (os error 2)` when it runs a hook.
 
+For a native pool worker that is still assigned, stage a reviewed release
+under a separate alias in its existing Codex home. Activate or restore the
+worker selection at a signed clean handoff. Keep the original and candidate
+packages available while any host or retained handoff uses them.
+[Native pool cutover](../../deploy/native-pool/plugin-cutover.md)
+
 If a hook reports a missing file after an update, check the result of the interrupted turn before you repeat its work. For a claimed tix, read its signed status and turn updates first.
 
 1. Close each Codex session that uses the plugin.

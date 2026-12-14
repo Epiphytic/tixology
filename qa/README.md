@@ -569,6 +569,20 @@ Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the 
 
 Install `lsof` to test the setup guard. Run `python3 qa/codex_hook_upgrade.py --installer`. The test uses a temporary Codex home and a mock GitHub CLI. It checks setup deferral during native terminal and app-server sessions. It pauses attestation and starts overlapping terminal sessions in two Codex homes. It checks that a second installer for the same home defers and a second installer for a different home reaches attestation. It checks that late deferral preserves the cache and trust and that the original hooks run. The test then retries setup after the old sessions exit. It checks that the new hooks require native approval.
 
+Run `python3 -B qa/test_assignment_upgrade.py` for the assignment upgrade
+and rollback fixtures. The release handoff job uses a full-history checkout
+to exercise historical plugin versions and A2 at
+`10247beeb266fd92b7ea3f2f0149a25bda3bb1f3`. The fixture uses a synthetic
+broker and preserves the same enrollment, worktree, signing configuration
+and handoff operation during a rollback. It tests deferral while the
+submission is awaiting its exact receipt.
+
+Set `TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1` for the native Codex fixture. It
+uses one disposable home and a loopback provider. It holds a verified A2
+host turn while adding a reviewed candidate alias, runs the candidate and
+the restored original selection in that same home, and retires the
+disposable alias after the dependent processes have exited.
+
 Run `python3 qa/phased_worker_upgrade.py` in a full-history checkout with Codex installed to exercise a native 0.13.6 upgrade and reinstall. Two fixture workers retain distinct enrollment data. The installed launcher accepts each original signer and refuses a swapped signer before launch.
 
 At commit `017310e408c956745d5ab3347dedc17d7fafd390`, `python3 qa/agent_turn.py` passed all 117 adapter tests in 122.747 seconds. Development qualification on 2026-12-09 used agent-turn 0.13.7, Git package tree `0c2037b6d95ff9de5506b6c68e725570c6a08683`, and Codex 0.174.0. The operator compared the installed package with its source, opened each worker’s own scoped signing session, and ran `agent-launch.py --expected-signer PUBLIC_KEY -- /usr/bin/touch MARKER`. Each trial used a fresh marker. The table records exit status and whether the host created it.

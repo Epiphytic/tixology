@@ -3,6 +3,9 @@
 Use this procedure for the worker plugin that requires `--expected-signer`.
 Use the installed operator sources with the builder roster already installed.
 The operator patch works with a roster of three or five builders.
+Apply the provider-capacity and retained-heartbeat operator changes before
+installing cutover. Install cutover last so its snapshot includes those
+recovery paths.
 
 ## Prepare the release
 
@@ -61,6 +64,31 @@ python3 deploy/native-pool/install-plugin-cutover.py "$POOL" restore-operator
 The installer checks every source against its original and patched bytes and
 permissions before restoring any file. It retains the private snapshot so
 you can repeat an interrupted restore or reinstall the same release.
+
+## Stage a candidate during a live assignment
+
+The ordinary installer defers an upgrade when Codex is using the home. Use
+the code-only stage operation on the native pool when a worker must finish
+its current assignment before switching.
+
+```sh
+python3 deploy/native-pool/install-plugin-cutover.py "$POOL" stage \
+  "$SLOT" "$REVIEWED_REVISION" "$HOOK_TRUST"
+```
+
+Stage adds the reviewed package and its revision-specific cache alias to
+the worker's existing home. It leaves the worker selection, configuration,
+authentication and signing state in place. A running host continues with
+the hook commands it opened at startup. Stage sets no trust for that host.
+Use the activation procedure below for a new launch.
+
+If rollback is needed during a handoff, keep the package and its alias.
+Restore requires a stopped worker and signed proof that its handoff is
+settled. Retry an uncertain submission with the original operation ID and
+signer. Start the restored plugin only after the receipt is verified. Before
+retiring an alias or package, verify that no slot selects it, any retained
+handoff has settled, and every host and recovery process using its hook
+paths has exited.
 
 ## Upgrade one worker
 

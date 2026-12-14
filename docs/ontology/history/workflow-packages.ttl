@@ -4820,7 +4820,9 @@ tx:separateDiscoveryFromWorkflowActivation a tx:Decision ;
 tx:history tx:includes tx:resolveWorkflowCompositionChange .
 
 tx:resolveWorkflowCompositionChange a tx:PullRequest ;
-    tx:number 358 ; tx:state "open" ;
+    tx:number 358 ; tx:state "merged" ;
+    tx:mergeCommit commit:bf03fd4d0d81dbd028d3b35c694b71511e769378 ;
+    tx:mergedAt "2026-12-14T08:12:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/358> ;
     rdfs:label "feat(workflow): resolve and verify offline composition locks" ;
     tx:workItem "cw-d2", "tixology-o79" ;
