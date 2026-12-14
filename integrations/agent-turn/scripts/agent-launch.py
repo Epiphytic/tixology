@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 import assignment
+import stop_supervisor
 
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
@@ -125,7 +126,11 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             if descriptor is not None:
                 os.close(descriptor)
 
+    cancelled = None
+
     def forward(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
         if child.poll() is None:
             child.send_signal(signum)
 
@@ -155,7 +160,9 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             pin.unlink(missing_ok=True)
         if heartbeat is not None:
             os.close(read_fd)
-            heartbeat.record("review_required", child.pid, child.poll())
+            checkpoint_enabled = path.with_name(stop_supervisor.POLICY).exists()
+            exit_status = -cancelled if checkpoint_enabled and cancelled else child.poll()
+            heartbeat.record("review_required", child.pid, exit_status)
         command_coverage_saved = commands is None or commands.close()
         if not command_coverage_saved:
             activity.capture_gaps_enqueued = False
@@ -173,6 +180,8 @@ def launch_host(binary, runner, command, env, activity_host, binding):
                 print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
         except (OSError, subprocess.TimeoutExpired):
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
+    if heartbeat is not None and checkpoint_enabled and cancelled:
+        return 128 + cancelled
     if status == 0 and env is not None:
         require_startup(env)
         if binding is not None and load_handoff(path):
@@ -221,6 +230,11 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--loop", type=Path, metavar="PRIVATE_STATE_DIRECTORY")
     parser.add_argument("--max-tickets", type=int)
+    stop_policy = parser.add_mutually_exclusive_group()
+    stop_policy.add_argument("--resume-stop-once", action="store_true",
+                             help="permit one fresh launch from a verified, acknowledged Stop checkpoint")
+    stop_policy.add_argument("--reconcile-stop", action="store_true",
+                             help="verify signed settlement of a retained Stop without launching or claiming")
     parser.add_argument("--recover-review-handoff", nargs=3, metavar=("OPERATION", "REVISION", "HEAD"),
                         help="recover one rejected review on its original lease")
     parser.add_argument("--expected-signer", metavar="PUBLIC_KEY",
@@ -232,6 +246,10 @@ def main(arguments):
         parser.error("provide a host command after --")
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
+    if (options.resume_stop_once or options.reconcile_stop) and (not options.loop or options.recover_review_handoff):
+        parser.error("Stop recovery requires --loop and cannot recover a detached review")
+    if options.reconcile_stop and options.max_tickets is not None:
+        parser.error("--reconcile-stop cannot claim tickets")
     if options.recover_review_handoff and (not options.loop or options.max_tickets is not None):
         parser.error("--recover-review-handoff requires --loop and runs for one retained review")
     if options.loop and os.environ.get("TIXOLOGY_IDENTITY_FILE") and options.expected_signer is None:
@@ -270,7 +288,7 @@ def main(arguments):
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host, worker_hooks=True, expected_signer=options.expected_signer), launch_ticket,
-                     options.recover_review_handoff)
+                     options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")

@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+import assignment
+import stop_supervisor
+
 from codex_preflight import require_bound_claim_read
 from detached_handoff import (
     ENABLED, PROTOCOL, RECOVERY_ATTEMPT, StaleHandoff, arm, arm_replacement, begin_replacement,
@@ -17,10 +20,11 @@ from detached_handoff import (
 )
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt, lock_host, require_idle_host
+from tix_command import workspace_directory
 from turn_binding import read_binding, remove_status_hint
 
 
-def serve(binary, directory, max_tickets, preflight, launch, recovery=None):
+def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False):
     if not directory.is_absolute():
         raise ValueError("worker state directory must be absolute")
     metadata = directory.stat()
@@ -29,7 +33,7 @@ def serve(binary, directory, max_tickets, preflight, launch, recovery=None):
     fd = os.open(directory, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return run_worker(binary, directory, max_tickets, preflight, launch, recovery)
+        return run_worker(binary, directory, max_tickets, preflight, launch, recovery, resume_stop, reconcile)
     finally:
         os.close(fd)
 
@@ -43,10 +47,12 @@ def clean(binding):
         for receipt in state.glob("activation-*.json"):
             if re.fullmatch(r"activation-[0-9a-f]{32}(?:\.session)?\.json", receipt.name):
                 remove_status_hint(receipt)
-        for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
+        resumed = state / "resumed-context.json"
+        for file in (context, context.with_suffix(".prompt"), startup_marker(context),
+                     resumed, resumed.with_suffix(".prompt"), startup_marker(resumed), session_receipt(binding),
                      binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), exit_receipt(binding),
-                     binding):
+                     state / stop_supervisor.POLICY, state / stop_supervisor.NOTES, binding):
             file.unlink(missing_ok=True)
         host_lock.unlink()
         if not any(state.iterdir()):
@@ -56,7 +62,7 @@ def clean(binding):
 
 def settle_bound(binary, binding, bound, handoff, env):
     try:
-        settle(binary, bound, handoff, env)
+        return settle(binary, bound, handoff, env)
     except StaleHandoff as error:
         retained = binding.parent
         archive = retained.with_name(retained.name.replace("claim-", "stale-", 1))
@@ -70,26 +76,90 @@ def settle_bound(binary, binding, bound, handoff, env):
         raise
 
 
+class IncompleteClaim(ValueError):
+    """The signed effective revision has no matching completion."""
+
+
+def effective_completion(binary, binding, revision, env):
+    if (not binding.get("generation") or not binding.get("signer")
+            or type(revision) is not int or revision < 1):
+        raise IncompleteClaim("the host did not finish with acknowledged completion")
+    ticket = binding["ticket"]
+    work = read_result([binary, "request", "GET", f"/tasks/{ticket}/revision/effective"], env=env)
+    completion = work.get("completion")
+    effective = work.get("revision")
+    if (type(effective) is not int or effective < revision or not isinstance(completion, dict)
+            or completion.get("generation") != binding["generation"]
+            or completion.get("owner") != binding["signer"]):
+        raise IncompleteClaim("the host did not finish with acknowledged completion")
+    return {"status": "completed", "revision": effective, "completion": completion}
+
+
 def confirm_completion(binary, binding, revision, updates, env):
     """Confirm completion and report whether any informational updates need retaining."""
-    ticket = binding["ticket"]
     unaccepted = any(update["delivery"] != "accepted" for update in updates)
     terminal_hook = updates and updates[-1]["state"] == "completed" and not unaccepted
     if not terminal_hook:
-        if (any(update["state"] is not None for update in updates)
-                or not binding.get("generation") or not binding.get("signer")
-                or type(revision) is not int or revision < 1):
-            raise ValueError("the host did not finish with acknowledged completion")
-        work = read_result([binary, "request", "GET", f"/tasks/{ticket}/revision/effective"], env=env)
-        completion = work.get("completion")
-        effective = work.get("revision")
-        if (type(effective) is not int or effective < revision or not isinstance(completion, dict)
-                or completion.get("generation") != binding["generation"]
-                or completion.get("owner") != binding["signer"]):
-            raise ValueError("the host did not finish with acknowledged completion")
-    if read_result([binary, "status", ticket], env=env)["status"] != "completed":
+        if any(update["state"] is not None for update in updates):
+            raise IncompleteClaim("the host did not finish with acknowledged completion")
+        effective_completion(binary, binding, revision, env)
+    if read_result([binary, "status", binding["ticket"]], env=env)["status"] != "completed":
         raise ValueError("the service did not confirm completion")
     return unaccepted
+
+
+def archive_stop(binding, bound, reason, evidence, preserve_outbox):
+    state = binding.parent
+    archive = state.with_name(state.name.replace("claim-", f"{reason}-", 1))
+    if archive.exists():
+        raise ValueError(f"{reason} claim archive already exists")
+    with lock_host(binding):
+        receipt = exit_receipt(binding)
+        require_idle_host(binding, recovery_binding=bound if receipt.exists() else None)
+        if read_binding(binding, activity=True) != bound:
+            raise ValueError("the worker binding changed before settlement")
+        stop_supervisor.save_settlement(binding, bound, evidence)
+        # Rename first so an interrupted cleanup cannot reopen a settled claim.
+        state.rename(archive)
+        stop_supervisor.sync_directory(state.parent)
+    if not preserve_outbox:
+        clean(archive / binding.name)
+
+
+def reconcile_stop(binary, binding, bound, context, env):
+    """Release a settled local hold using signed readback and without launching."""
+    policy = stop_supervisor.read_policy(binding, bound, context)
+    revision = policy["revision"]
+    ticket = bound["ticket"]
+    status = read_result([binary, "status", ticket], env=env)
+    if status.get("id") != ticket:
+        raise ValueError("signed status differs from the retained ticket")
+    evidence = None
+    if status.get("status") == "completed":
+        try:
+            evidence = effective_completion(binary, bound, revision, env)
+        except IncompleteClaim:
+            pass
+    if evidence is None:
+        route = f"/tasks/{ticket}/detached-review"
+        handoff = load_handoff(binding)
+        if handoff:
+            operation = handoff["operation_id"]
+        else:
+            release = read_result([binary, "request", "GET", route], env=env)
+            operation = release.get("handoff_operation_id")
+        if re.fullmatch(r"[0-9a-f]{64}", operation or ""):
+            receipt = read_result([binary, "request", "GET", f"{route}/receipts/{operation}"], env=env)
+            expected = {"released": True, "task_id": ticket, "claim_id": bound["claim"],
+                        "generation": bound["generation"], "revision": revision,
+                        "operation_id": operation, "owner": bound["signer"]}
+            if (receipt.get("state") in {"awaiting_review", "held"}
+                    and all(receipt.get(key) == value for key, value in expected.items())):
+                evidence = receipt
+    if evidence is None:
+        raise ValueError("retained Stop requires an exact terminal or release receipt")
+    # Keep unresolved delivery evidence for a later, explicitly signed review.
+    archive_stop(binding, bound, "settled", evidence, preserve_outbox=True)
 
 
 def recover_review(binary, directory, recovery, preflight, launch, hook):
@@ -184,7 +254,95 @@ def claimed_context(binary, claim, binding, env):
     return exposed_context, intake
 
 
-def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None):
+def finish_claim(binary, directory, binding, bound, revision, turn_env, hook, host_status, updates=None):
+    if read_binding(binding, activity=True) != bound:
+        raise ValueError("the worker binding changed before handoff")
+    state = binding.parent
+    preserve_updates = False
+    if updates is None:
+        updates = read_result([sys.executable, hook, "status"], env=turn_env)
+    handoff = load_handoff(binding)
+    if host_status:
+        raise ValueError("agent host failed")
+    if handoff:
+        if (not updates or any(update["delivery"] != "accepted" or update["state"] is not None
+                               for update in updates)):
+            raise ValueError("detached handoff requires acknowledged informational Stop delivery")
+        if handoff["revision"] != revision:
+            raise ValueError("detached handoff revision changed")
+        earlier = []
+        for retained in directory.glob("claim-*/binding.json"):
+            if retained == binding:
+                continue
+            previous = read_binding(retained, activity=True)
+            if previous["claim"] != bound["claim"]:
+                continue
+            if previous != bound:
+                raise ValueError("retained binding changed for the current claim")
+            older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
+            older = read_result([sys.executable, hook, "status"], env=older_env)
+            if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
+                raise ValueError("detached handoff requires acknowledged prior turn delivery")
+            name = retained.parent.name.replace("claim-", "acknowledged-", 1)
+            archive = retained.parent.with_name(name)
+            if archive.exists():
+                raise ValueError("acknowledged claim archive already exists")
+            earlier.append((retained.parent, archive))
+        arm(binding, handoff)
+        settle_bound(binary, binding, bound, handoff, turn_env)
+        for retained, archive in earlier:
+            retained.rename(archive)
+    else:
+        preserve_updates = confirm_completion(binary, bound, revision, updates, turn_env)
+        if preserve_updates:
+            archive = state.with_name(state.name.replace("claim-", "completed-", 1))
+            if archive.exists():
+                raise ValueError("completed claim archive already exists")
+            state.rename(archive)
+            print(f"Completion confirmed. Retained undelivered turn updates in {archive}.", file=sys.stderr)
+    return preserve_updates
+
+
+def resume_retained(binary, binding, bound, context, env, preflight, launch, hook):
+    preflight()
+    decision = stop_supervisor.reserve(binding, bound, context, env)
+    snapshot = json.loads(context.read_bytes())
+    snapshot["resumed"] = True
+    snapshot["stop_checkpoint"] = decision
+    resumed_context = binding.with_name("resumed-context.json")
+    save_payload(resumed_context, snapshot)
+    turn_env = {**env, CONTEXT: str(resumed_context)}
+    result = launch(turn_env, bound)
+    if result in {129, 130, 143}:
+        raise SystemExit(result)
+    preserve = finish_claim(binary, binding.parent.parent, binding, bound, snapshot["revision"],
+                            turn_env, hook, result)
+    if not preserve:
+        archive_stop(binding, bound, "resumed", {"status": "verified_closeout"}, preserve_outbox=False)
+    return True
+
+
+def finish_or_resume(binary, binding, bound, context, revision, env, preflight, launch, hook,
+                     host_status, resume_stop):
+    updates = None
+    if resume_stop:
+        if host_status in {129, 130, 143}:
+            raise SystemExit(host_status)
+        updates = read_result([sys.executable, hook, "status"], env=env)
+        if not load_handoff(binding) and not any(row["state"] is not None for row in updates):
+            try:
+                preserve = confirm_completion(binary, bound, revision, updates, env)
+            except IncompleteClaim:
+                pass
+            else:
+                if preserve:
+                    archive_stop(binding, bound, "completed", {"status": "verified_completion"}, preserve_outbox=True)
+                return preserve
+            return resume_retained(binary, binding, bound, context, env, preflight, launch, hook)
+    return finish_claim(binary, binding.parent.parent, binding, bound, revision, env, hook, host_status, updates)
+
+
+def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False):
     os.umask(0o077)
     subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
@@ -206,15 +364,51 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None)
     if recovery:
         return recover_review(binary, directory, recovery, preflight, launch, hook)
     for retained in sorted(directory.glob("claim-*/binding.json")):
+        if reconcile:
+            break
         handoff = load_handoff(retained, armed=True)
         if handoff:
             bound = read_binding(retained, activity=True)
-            settle_bound(binary, retained, bound, handoff,
-                         {**os.environ, "TIXOLOGY_TURN_BINDING": str(retained)})
-            clean(retained)
+            evidence = settle_bound(binary, retained, bound, handoff,
+                                    {**os.environ, "TIXOLOGY_TURN_BINDING": str(retained)})
+            if retained.with_name(stop_supervisor.POLICY).is_file():
+                archive_stop(retained, bound, "settled", evidence, preserve_outbox=False)
+            else:
+                clean(retained)
+    held = [path for path in sorted(directory.glob("claim-*/binding.json"))
+            if path.with_name(stop_supervisor.POLICY).exists()]
+    if reconcile and not held:
+        raise ValueError("no retained Stop recovery to reconcile")
+    if held:
+        if not (reconcile or resume_stop) or len(held) != 1:
+            raise ValueError("retained Stop recovery requires reconciliation before claiming more work")
+        binding = held[0]
+        bound = read_binding(binding, activity=True)
+        context = binding.with_name("context.json")
+        snapshot = json.loads(context.read_bytes())
+        env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding), CONTEXT: str(context),
+               "TIXOLOGY_TURN_HOOK": str(hook), "TIXOLOGY_TRACE_REVISION": str(snapshot["revision"])}
+        if snapshot.get("handoff_protocol") == PROTOCOL:
+            env[ENABLED] = "1"
+        if reconcile:
+            reconcile_stop(binary, binding, bound, context, env)
+            return 0
+        with lock_host(binding):
+            require_idle_host(binding, recovery_binding=bound)
+            host = assignment.private_json(exit_receipt(binding))
+        host_status = host.get("exit_status", 137)
+        if not finish_or_resume(binary, binding, bound, context, snapshot["revision"], env, preflight, launch,
+                                hook, host_status, resume_stop):
+            clean(binding)
+        launched += 1
+    workspace = Path(workspace_directory() or os.getcwd())
+    if max_tickets is not None and launched >= max_tickets:
+        return 0
     linked_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     while max_tickets is None or launched < max_tickets:
         preflight()
+        if resume_stop:
+            stop_supervisor.checkout(workspace)
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
         binding = state / "binding.json"
         context = state / "context.json"
@@ -239,54 +433,26 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None)
                 "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
                 "context": pinned, "intake": intake,
             }
+            if "assignment" in claim:
+                context_bundle["assignment"] = claim["assignment"]
             if bound.get("generation") and supported(binary, bound, turn_env):
                 turn_env[ENABLED] = "1"
                 context_bundle["handoff_protocol"] = PROTOCOL
+            if resume_stop:
+                context_bundle["stop_recovery"] = True
             save_payload(context, context_bundle)
             if type(revision) is int and revision > 0:
                 turn_env["TIXOLOGY_TRACE_REVISION"] = str(revision)
-            if launch(turn_env, bound) != 0:
+            if resume_stop:
+                if claim.get("resumed") is not False:
+                    raise ValueError("cannot restart a retained generation without its verified Stop checkpoint")
+                stop_supervisor.prepare(binding, bound, context, workspace)
+            host_status = launch(turn_env, bound)
+            if host_status and not resume_stop:
                 raise ValueError("agent host failed")
-            if read_binding(binding, activity=True) != bound:
-                raise ValueError("the worker binding changed before handoff")
-            updates = read_result([sys.executable, hook, "status"], env=turn_env)
-            handoff = load_handoff(binding)
-            if handoff:
-                if (not updates or any(update["delivery"] != "accepted" or update["state"] is not None
-                                       for update in updates)):
-                    raise ValueError("detached handoff requires acknowledged informational Stop delivery")
-                if handoff["revision"] != revision:
-                    raise ValueError("detached handoff revision changed")
-                earlier = []
-                for retained in directory.glob("claim-*/binding.json"):
-                    if retained == binding:
-                        continue
-                    previous = read_binding(retained, activity=True)
-                    if previous["claim"] != bound["claim"]:
-                        continue
-                    if previous != bound:
-                        raise ValueError("retained binding changed for the current claim")
-                    older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
-                    older = read_result([sys.executable, hook, "status"], env=older_env)
-                    if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
-                        raise ValueError("detached handoff requires acknowledged prior turn delivery")
-                    name = retained.parent.name.replace("claim-", "acknowledged-", 1)
-                    archive = retained.parent.with_name(name)
-                    if archive.exists():
-                        raise ValueError("acknowledged claim archive already exists")
-                    earlier.append((retained.parent, archive))
-                arm(binding, handoff)
-                settle_bound(binary, binding, bound, handoff, turn_env)
-                for retained, archive in earlier:
-                    retained.rename(archive)
-            else:
-                preserve_updates = confirm_completion(binary, bound, revision, updates, turn_env)
-                if preserve_updates:
-                    archive = state.with_name(state.name.replace("claim-", "completed-", 1))
-                    if archive.exists():
-                        raise ValueError("completed claim archive already exists")
-                    state.rename(archive)
-                    print(f"Completion confirmed. Retained undelivered turn updates in {archive}.", file=sys.stderr)
+            preserve_updates = finish_or_resume(
+                binary, binding, bound, context, revision, turn_env, preflight, launch, hook, host_status, resume_stop,
+            )
         except BaseException:
             if binding.exists():
                 print(f"Worker stopped. Retained binding {binding}. Review the exit receipt and signed tix status before resuming with the same signer.", file=sys.stderr)

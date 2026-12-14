@@ -16,6 +16,7 @@ import tempfile
 import time
 
 import assignment
+import stop_supervisor
 
 from activity import FLUSH_SECONDS, flush_bound
 from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
@@ -306,7 +307,7 @@ def request_completion(database, comment):
             raise ValueError("a different completion is already prepared for this binding")
 
 
-def enqueue(database, binding, host, turn_id, trace_env, proof=None):
+def enqueue(database, binding, host, turn_id, trace_env, proof=None, *, supervisor_path=None):
     comment = os.environ.get("TIXOLOGY_TURN_COMMENT") or f"{host} turn finished."
     state = None
     with database:
@@ -319,6 +320,10 @@ def enqueue(database, binding, host, turn_id, trace_env, proof=None):
             database.execute("DELETE FROM completion_request")
         elif not database.execute("SELECT 1 FROM updates WHERE state IS NOT NULL").fetchone():
             state = os.environ.get("TIXOLOGY_TURN_STATE") or None
+        if supervisor_path is not None and proof is not None and state is None:
+            checkpoint = stop_supervisor.freeze(database, supervisor_path, turn_id, proof, workspace_directory())
+            if checkpoint:
+                comment += f" [checkpoint {checkpoint}]"
         payload = {**binding, "turn_id": turn_id, "comment": comment}
         if state:
             payload["state"] = state
@@ -401,29 +406,6 @@ def deliver(database, path, retry, deadline):
     return status
 
 
-def signed_terminal_receipt(proof, payload, env, deadline):
-    """Recognize a lost acknowledgement without replaying a retired generation."""
-    binding = proof["binding"]
-    expected = {"kind": "turn_update", "task_id": binding["ticket"], "claim_id": binding["claim"],
-                "owner": binding["signer"], "turn_id": payload["turn_id"], "comment": payload["comment"],
-                "state": payload.get("state")}
-    cursor = 0
-    for _ in range(STATUS_MAX_PAGES):
-        page = assignment.signed_read(proof, env, deadline, "comments", binding["ticket"], "--after", str(cursor))
-        for row in page["updates"]:
-            if all(row.get(field) == value for field, value in expected.items()) and "review_ready" not in row:
-                if "revision" in payload and row.get("revision") != payload["revision"]:
-                    raise ValueError("signed turn receipt cannot prove the original revision")
-                return True
-        after = page["next_cursor"]
-        if after is None:
-            return False
-        if type(after) is not int or after <= cursor or after != page["cursor"]:
-            raise ValueError("invalid signed turn receipt cursor")
-        cursor = after
-    raise ValueError("signed turn receipt scan limit reached")
-
-
 def send_pending(database, path, binary, retry, observations, deadline):
     rejected = False
     while True:
@@ -443,7 +425,7 @@ def send_pending(database, path, binary, retry, observations, deadline):
                 assignment.verify_current(proof, path, delivery_env, min(deadline, recovery_deadline(3000)))
             except assignment.StaleAssignment as error:
                 try:
-                    landed = attempted and signed_terminal_receipt(proof, json.loads(payload), delivery_env, deadline)
+                    landed = attempted and stop_supervisor.signed_receipt(proof, json.loads(payload), delivery_env, deadline)
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     print("tix turn receipt remains pending. Run the hook with retry.", file=sys.stderr)
                     return 1
@@ -651,6 +633,21 @@ def run(mode, comment, evidence=None, registered=False):
                 print("{}")
                 return 0
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
+    if mode == "prepare-checkpoint":
+        activation = assignment.load(os.environ)
+        if activation is None:
+            raise ValueError("checkpoint requires an assigned supervised host")
+        path = Path(activation["binding_path"])
+        # Verify the pinned binding and context before accepting notes; resume
+        # still requires the independently acknowledged Stop of this attempt.
+        proof = assignment.delivery_proof(activation)
+        assignment.verify_current(proof, path, os.environ, recovery_deadline())
+        raw = sys.stdin.buffer.read(8193)
+        if len(raw) > 8192:
+            raise ValueError("checkpoint notes exceed 8 KiB")
+        stop_supervisor.prepare_notes(path, proof, json.loads(raw))
+        print(json.dumps({"prepared": True}))
+        return 0
     if mode in ("stop", "comments") and not selected:
         print("{}")
         return 0
@@ -739,7 +736,7 @@ def run(mode, comment, evidence=None, registered=False):
             if (trace_env and (trace_env[PROJECT] != binding["project"]
                                or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):
                 trace_env = None
-            enqueue(database, binding, *turn, trace_env, proof)
+            enqueue(database, binding, *turn, trace_env, proof, supervisor_path=path)
         status = deliver(database, path, mode == "retry", deadline)
     if mode == "stop" and status == 0:
         print("{}")
@@ -749,7 +746,7 @@ def run(mode, comment, evidence=None, registered=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
-                                         "prepare-completion", "review-ready", "review-status",
+                                         "prepare-completion", "prepare-checkpoint", "review-ready", "review-status",
                                          "prepare-review-handoff", "prepare-hold-handoff"))
     parser.add_argument(assignment.FLAG, action="store_true")
     parser.add_argument("comment", nargs="?")

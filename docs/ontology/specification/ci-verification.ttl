@@ -317,7 +317,7 @@ tx:phaseCiImages a tx:Capability ;
 tx:parallelPhaseChecks a tx:Capability ;
     rdfs:label "Run independent phase checks on one release revision" ;
     rdfs:comment "For selected changes to main from this repository, run one Linux ARM64 smoke job with a 20-minute limit. Check out and verify the exact pull request head. Select tests from the NUL-delimited merge-base diff with rename detection disabled. For a selected release merge, run nine jobs. ARM64 runs unit tests, lint, native conformance and native preview. AMD64 runs Worker conformance, Worker preview, signed replay parity, Lean and profiling. Parity requires both hosts. Installer, RDF preflight and handoff checks also gate the release.",
-        "Each selected PR checks the suite split, plan dependencies and overlapping synthetic hooks. Changes under .github add CI script tests. Changes to agent-turn or its selected tests add targeted plugin fixtures. The signed composable trial runs during full conformance on SQLite and local workerd.",
+        "Each selected PR checks the suite split, plan dependencies and overlapping synthetic hooks. Changes under .github add CI script tests. Changes to agent-turn or its selected tests add targeted plugin fixtures, including the Stop supervisor suite. The release unit job also runs this suite. The signed composable trial runs during full conformance on SQLite and local workerd.",
         "The selector deduplicates existing Rust manifests for affected inputs. Run locked cargo check on all targets for the selected crates, using the rdf feature at the root and a wasm32 build instead of all targets for the Worker. Selected workflow and CLI crates enable workflow-role-preview during cargo check. Only Rust checks use the PR compiler cache.",
         "Use the image digest for the selected architecture. Each suite records the source tree, image and suite name. Keep summaries and logs for each attempt. A retry of failed jobs keeps successful jobs from that run.",
         "Cache Cargo registry and Git sources. Limit the sccache directory to 256M. Use one immutable cache entry per event, ref, architecture, image, suite and hash of all Cargo.toml and Cargo.lock files. Restore only the exact key. Exclude credentials and test results.",
@@ -331,7 +331,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
