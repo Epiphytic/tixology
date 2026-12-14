@@ -342,6 +342,16 @@ fn is_stage(name: &std::ffi::OsStr) -> bool {
         })
 }
 
+struct RehearsalLock(fs::File);
+
+impl Drop for RehearsalLock {
+    fn drop(&mut self) {
+        // A concurrent fork can briefly retain a copy of this descriptor.
+        // Release the lock when the critical section ends.
+        let _ = self.0.unlock();
+    }
+}
+
 fn update(
     directory: &Path,
     expected_generation: u64,
@@ -352,7 +362,7 @@ fn update(
     let path = directory.join(STATE);
     let lock_path = path.with_extension("json.lock");
     check_path(&lock_path, false)?;
-    let _lock = lock_for_write(directory, &path, &lock_path)?;
+    let _lock = RehearsalLock(lock_for_write(directory, &path, &lock_path)?);
     let mut current = State::read(directory)?;
     if current.generation != expected_generation {
         return Err(invalid("rehearsal generation changed"));
