@@ -378,6 +378,15 @@ impl<'a> LocalGit<'a> {
         })
     }
 
+    pub(super) fn reviewed_head_tree(&self, base: &str, head: &str) -> Result<String> {
+        self.verify_review_base(base, head)?;
+        let tree = self.commit(head)?.tree;
+        if self.line(&["cat-file", "-t", &tree])? != "tree" {
+            return Err("reviewed Git head does not have an available tree".into());
+        }
+        Ok(tree)
+    }
+
     pub(super) fn verify_merge(
         &self,
         method: IntegrationMethod,

@@ -1634,6 +1634,14 @@ fn main() -> ExitCode {
             | Command::Dashboard(_)
             | Command::Workflow(WorkflowCommand::Catalog(_) | WorkflowCommand::Validate { .. })
     );
+    #[cfg(feature = "workflow-role-preview")]
+    let can_update_catalog = can_update_catalog
+        && !matches!(
+            options.command,
+            Command::Workflow(WorkflowCommand::Integration(
+                workflow_integration::IntegrationCommand::Merge(_)
+            ))
+        );
     #[cfg(target_os = "macos")]
     keystore::configure_interaction(allows_keychain_ui(
         &options.command,

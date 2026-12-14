@@ -1,5 +1,6 @@
 mod git;
 mod github;
+mod merge;
 mod observation;
 
 use super::*;
@@ -62,6 +63,13 @@ impl IntegrationMethod {
         }
     }
 
+    fn merge_method(self) -> &'static str {
+        match self {
+            Self::Classic => "merge",
+            Self::SingleParent(_) => "squash",
+        }
+    }
+
     fn verification(self) -> &'static str {
         match self {
             Self::Classic => "githubMergeCommitAttestation",
@@ -93,6 +101,8 @@ pub(super) enum IntegrationCommand {
     Authorize(Scope),
     /// Close an exact attempt using its applied integration receipt
     Closeout(CloseoutScope),
+    /// Check or submit one head-conditional merge for the authorized attempt
+    Merge(merge::Command),
     /// Inspect the authorized pull request without writing evidence
     Inspect(observation::Inspect),
     /// Invalidate an authorization after witnessing its exact changed open pull request head
@@ -307,7 +317,7 @@ impl AcceptTarget {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Target {
     provider: String,
     host: String,
@@ -400,6 +410,7 @@ struct Context {
     technical_event_id: String,
     authorization: Option<Authorization>,
     invalidation: Option<observation::StagedWitness>,
+    lease: Option<merge::Lease>,
 }
 
 #[derive(Deserialize)]
@@ -526,6 +537,9 @@ struct Proof<'a> {
 impl IntegrationCommand {
     pub(super) fn run(
         self,
+        origin: &str,
+        project: &str,
+        credentials: &Credentials,
         receipt_lookup: impl FnOnce(
             Request,
             &'static str,
@@ -536,6 +550,9 @@ impl IntegrationCommand {
             Self::Authorize(scope) => (scope, Action::Authorize),
             Self::Closeout(scope) => return scope.run(query),
             Self::Inspect(scope) => return scope.inspect(query),
+            Self::Merge(command) => {
+                return command.run(origin, project, credentials, receipt_lookup, query);
+            }
             Self::InvalidateHead(scope) => return scope.run(receipt_lookup, query),
             Self::Record {
                 scope,
@@ -803,5 +820,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(timed.to_string().contains("deadline"));
+    }
+}
+
+#[cfg(test)]
+mod conditional_merge_entry_tests {
+    use clap::Parser;
+
+    #[test]
+    fn integration_exposes_a_read_only_merge_preflight() {
+        let result = crate::Options::try_parse_from([
+            "tix",
+            "workflow",
+            "integration",
+            "merge",
+            "fixture",
+            "--attempt",
+            "1",
+            "--grant",
+            "integration",
+            "--operation-key",
+            "merge-fixture",
+            "--pr",
+            "7",
+            "--authorization-event",
+            &"a".repeat(64),
+            "--lease-generation",
+            "1",
+            "--check",
+        ]);
+        assert!(result.is_ok(), "{}", result.err().unwrap());
     }
 }

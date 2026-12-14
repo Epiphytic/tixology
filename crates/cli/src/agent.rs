@@ -564,6 +564,9 @@ pub(crate) fn dispatch(
         #[cfg(feature = "workflow-role-preview")]
         Command::Workflow(WorkflowCommand::Integration(integration)) => {
             let result = integration.run(
+                origin,
+                project,
+                credentials,
                 |lookup, missing| c.integration_receipt(lookup, missing),
                 |request| c.query(request),
             )?;

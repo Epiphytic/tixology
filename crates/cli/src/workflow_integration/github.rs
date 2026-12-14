@@ -64,6 +64,8 @@ pub(super) struct Pull {
     state: String,
     merged: bool,
     draft: Option<bool>,
+    mergeable: Option<bool>,
+    mergeable_state: Option<String>,
     merged_at: Option<String>,
     merge_commit_sha: Option<String>,
     base: Branch,
@@ -150,6 +152,18 @@ impl Pull {
             return Err("observation does not match the exact authorized open pull request".into());
         }
         self.open_details(target).map(PullObservation::Open)
+    }
+
+    pub(super) fn mergeable_open(self, target: &Target, authorized: &AuthorizedPull) -> Result<()> {
+        if self.draft != Some(false)
+            || self.mergeable != Some(true)
+            || self.mergeable_state.as_deref() != Some("clean")
+            || Decimal::from_number(self.id)? != authorized.id
+        {
+            return Err("conditional merge requires the exact clean non-draft pull request".into());
+        }
+        self.open(target, &authorized.base, &authorized.head)
+            .map(|_| ())
     }
 
     fn open_details(self, target: &Target) -> Result<AuthorizedPull> {
@@ -298,7 +312,7 @@ impl GitHub {
         })
     }
 
-    fn command(&self, path: &str) -> Command {
+    fn api_command(&self, method: &str) -> Command {
         let mut command = Command::new(&self.executable);
         command
             .env_clear()
@@ -313,13 +327,11 @@ impl GitHub {
                 "--hostname",
                 HOST,
                 "--method",
-                "GET",
+                method,
                 "--header",
                 "Accept: application/vnd.github+json",
                 "--header",
                 &format!("X-GitHub-Api-Version: {API_VERSION}"),
-                "--",
-                path,
             ]);
         command
     }
@@ -334,7 +346,11 @@ impl GitHub {
             .path()
             .strip_prefix('/')
             .ok_or("invalid GitHub API path")?;
-        let (status, bytes) = process_output(&mut self.command(path), MAX_RESPONSE, deadline)?;
+        let (status, bytes) = process_output(
+            self.api_command("GET").args(["--", path]),
+            MAX_RESPONSE,
+            deadline,
+        )?;
         if !status.success() {
             return Err("GitHub CLI GET failed; check the configured github.com credentials and repository access".into());
         }
@@ -376,3 +392,6 @@ impl GitHub {
         Ok((pull, tip))
     }
 }
+
+mod merge;
+pub(super) use merge::{DefiniteRejection, MergeReply};

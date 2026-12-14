@@ -319,6 +319,55 @@ matching effect once. Hold conflicting or unverifiable results. Test a
 successful merge followed by a crash during publication. Never restart the
 builder to recover an integration receipt.
 
+### Conditional GitHub merge preview
+
+Run `tix workflow integration merge TASK --attempt ATTEMPT --grant GRANT
+--operation-key KEY --pr NUMBER --authorization-event EVENT --lease-generation
+GENERATION --repo CHECKOUT --check` with the designated integrator. Review the
+reported base, head, tree, merge method and protection digest. Use the same
+arguments with `--protection-sha256 DIGEST` in place of `--check` to execute
+or recover the operation. This command uses the existing reviewed-build
+authorization, lease and integration receipt on supported preview pins.
+The checkout supplies the existing reviewed Git objects.
+
+The preview requires strict classic checks with at least one required check,
+a required PR approval, admin enforcement, disabled force pushes and no
+configured PR review bypass. It verifies that the active ruleset response
+is readable and empty. A ruleset-only branch or supplementary ruleset holds.
+The observed Tixology main ruleset requires a PR and zero approvals, and
+classic protection is unavailable. This branch holds under the preview.
+
+Before calling GitHub, the CLI saves the intent in the private
+`tixology/github-merge` directory under `XDG_STATE_HOME` or
+`~/.local/state`. Supervisors for a PR must use the same local state
+directory. The lock and durable journal cover the immutable repository ID
+and PR number, including concurrent operation keys. Keep this journal
+through recovery. GitHub receives the exact reviewed head as the merge
+condition. Its API exposes no equivalent condition for the base or branch
+protection. The preview checks the exact base and pinned protection before
+submission and holds a result with a different first parent or reviewed
+tree. A hold after submission leaves any existing GitHub effect for review.
+[GitHub merge API](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28#merge-a-pull-request)
+
+After a confirmed GitHub HTTP 405 or 409, an integrator can review the same
+candidate again and explicitly supply `--retry-rejected PREVIOUS_KEY` with a
+fresh key. The command rechecks the exact open PR, unchanged base and
+protection, and current authority before another call. The local journal
+retains up to eight prior rejections. Any interrupted or ambiguous attempt
+remains fenced. Reuse its key to read the existing GitHub effect and
+recover the Tix receipt. The check requires the exact merge commit, ordered
+parents, reviewed tree and ancestry on the pinned target. The signed Tix
+route enforces its existing integration lease and current authorization
+when recording a new receipt. An exact recorded receipt remains available
+through the scoped receipt route. Recovery reads existing evidence without
+starting a builder.
+
+The offline [conditional merge fixture](../../../../qa/workflow_conditional_merge.py)
+uses real local Git objects and signed requests against a disposable host.
+It covers a lost CLI reply, a concurrent operation key, protection drift,
+explicit retry after definite rejection, ambiguous provider failure and
+conflicting readback.
+
 Model gate precedence, signature scope assumptions, revision changes,
 budget bounds and replay in Lean. Compare the Rust decisions with the model.
 Use independent host tests for identity checks, network failures and actual
