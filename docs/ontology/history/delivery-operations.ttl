@@ -2625,3 +2625,28 @@ tx:reconcileAmbiguousMergeBeforeRetry a tx:Decision ;
     tx:recordedIn tx:recoverConditionalMergeChange ;
     tx:affects tx:cliWorkflowConditionalMerge ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/journal.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#conditional-github-merge-preview> .
+
+tx:history tx:includes tx:recoverPhasePublicationChange .
+
+tx:recoverPhasePublicationChange a tx:PullRequest ;
+    tx:number 376 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/376> ;
+    rdfs:label "fix(release): recover phase publication without replacing verified binaries" ;
+    tx:workItem "cw-g2", "tixology-blj" ;
+    tx:follows tx:phaseRelease1360 ;
+    rdfs:comment "Bind draft uploads to a digest list and verify the result after publishing. Rehearse PR 353 from v1.35.2 through the v1.36.0 merge and qualification run 49183392091 attempt 1. Supply history for the release script tests. Update both graphs and reconcile PR 375." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:verification, tx:repositoryOntologies ;
+    tx:verification "All 49 script tests passed. The offline fixture lost replies after tag creation, draft creation, upload and publication. Retries completed in 1.22 seconds with one tag, one draft, four uploads and one publication. The PR 353 rehearsal checked the notes digest and archived qualification and attestation metadata.",
+        "A separate read of the existing v1.36.0 release verified all four checksums and GitHub attestations for bf5a50f98cbd04d2a8235d31dad0c6001638c7a3. The verifier rejected a different source commit for every binary. This trial created no tag, draft or release. Verified SHA-256 values were tix-aarch64-apple-darwin 9c8c544b29cbd37cf899654ee646139821fc3ce2eab36598746d46b859113739, tix-aarch64-unknown-linux-gnu 3c3b824ec4381f4dc075c4ff4fe127088c99f7bce5519dea5609c2f076aeeb8b, tix-x86_64-apple-darwin f82c8bb6a6672cd8b5d8e1f76e59936e4a555c2a5b713fee4b5c174c5bbc028e, tix-x86_64-unknown-linux-gnu 4956a2b2b45c97740b4701082449462776f6423eb91ae1f62093b3787659fe61." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/376/files>, commit:b325bf999fac648e595c4e880c37805f6bc07d0e, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0.json>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0-head.txt>, <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>, <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/verify_upstream.py>, <https://github.com/Epiphytic/tixology/actions/runs/49183392091/attempts/1>, <https://github.com/Epiphytic/tixology/releases/tag/v1.36.0> .
+
+tx:retainCompletedUploadsOnRetry a tx:Decision ;
+    rdfs:label "Bind the full binary set before the first upload" ;
+    rdfs:comment "An interrupted upload can leave a partial draft. Retain the digest of every intended binary so that a retry detects changes even to files still missing on GitHub. Reuse matching uploads without replacing them." ;
+    tx:follows tx:enforceVerifiedPhaseRelease ;
+    tx:recordedIn tx:recoverPhasePublicationChange ;
+    tx:affects tx:cliReleasePublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal> .
