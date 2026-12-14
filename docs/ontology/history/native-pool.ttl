@@ -3307,7 +3307,9 @@ tx:nativePoolObserverExactClaimJoinChange a tx:PullRequest ;
 tx:history tx:includes tx:stagePluginDuringAssignmentChange .
 
 tx:stagePluginDuringAssignmentChange a tx:PullRequest ;
-    tx:number 359 ; tx:state "open" ;
+    tx:number 359 ; tx:state "merged" ;
+    tx:mergeCommit commit:5ee3ce40c15269aad302d98a5e03d3e9094143c9 ;
+    tx:mergedAt "2026-12-14T08:28:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/359> ;
     rdfs:label "fix(workflow): stage plugin upgrades during active assignments" ;
     tx:workItem "cw-a3", "tixology-e9u" ;

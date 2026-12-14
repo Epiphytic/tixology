@@ -1,5 +1,6 @@
 //! Discovery of the two bundled preview contracts for composing development and review.
 
+pub mod qualification;
 pub mod resolution;
 
 use sha2::{Digest, Sha256};

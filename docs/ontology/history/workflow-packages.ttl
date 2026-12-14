@@ -4847,3 +4847,34 @@ tx:verifyResolvedWorkflowBytes a tx:Decision ;
     tx:affects tx:workflowCompositionResolution, tx:cliWorkflowCatalog ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+
+tx:history tx:includes tx:rehearseWorkflowCompositionChange .
+
+tx:rehearseWorkflowCompositionChange a tx:PullRequest ;
+    tx:number 360 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/360> ;
+    rdfs:label "feat(workflow): rehearse offline activation and rollback" ;
+    tx:workItem "cw-d3", "tixology-jra" ;
+    tx:follows tx:resolveWorkflowCompositionChange ;
+    rdfs:comment "Exercise the bundled development and review handoff with synthetic inputs under both gate settings. Bind the report to the exact lock and fixture harness. Add a separate local rehearsal store with immutable execution pins and generation checks. Cover interrupted replacement in release unit tests. Update the guide and both graphs and reconcile PR 359." ;
+    tx:affects tx:workflowCompositionRehearsal, tx:cliWorkflowCatalog, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The CLI test first failed on the unrecognized rehearse command and then passed the offline lifecycle. It checks modified inputs, the reviewed digest, stale generations, pin preservation, rollback, repeat installation and unchanged project preferences and installed catalog. At 8709dc42 five composition tests and 21 catalog tests passed. Killing the writer before replacement left the previous snapshot intact. Killing it after replacement retained the new generation. Recovery, repeat install and rollback preserved the original execution pin. A separate limit check rejected a 33rd lock with unchanged state." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/360/files>,
+        commit:8709dc4262d659a4fa698c7f750bebfd9af7c519,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md#rehearse-qualification-installation-and-rollback>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:isolateWorkflowRehearsalState a tx:Decision ;
+    rdfs:label "Keep local rehearsal independent of project admission" ;
+    rdfs:comment "Verify selector behavior and recoverable local updates without invoking adapters or changing managed workflow selections. Host receipts and execution authority still require separate qualification." ;
+    tx:follows tx:verifyResolvedWorkflowBytes ;
+    tx:recordedIn tx:rehearseWorkflowCompositionChange ;
+    tx:affects tx:workflowCompositionRehearsal, tx:cliWorkflowCatalog ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .

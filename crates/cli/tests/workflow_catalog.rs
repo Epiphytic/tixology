@@ -1074,3 +1074,147 @@ fn refuses_invalid_preview_composition_requests() {
     unknown["script"] = json!("unused");
     reject(&unknown, "unknown field `script`");
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn rehearses_offline_composition_install_and_rollback_with_pins() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let run = |args: &[&str]| {
+        let mut command = vec!["workflow", "catalog"];
+        command.extend_from_slice(args);
+        tix(home, &command)
+    };
+    let inspect =
+        || -> Value { serde_json::from_slice(&success(run(&["rehearse", "inspect"]))).unwrap() };
+    assert_eq!(inspect()["generation"], 0);
+    assert_eq!(fs::read_dir(home).unwrap().count(), 0);
+    install(home);
+    success(tix(
+        home,
+        &[
+            "--origin",
+            "https://example.test",
+            "--project",
+            "offline-test",
+            "workflow",
+            "catalog",
+            "select",
+            "https://tixology.dev/workflows/predetermined-tree",
+            "1.0.0",
+        ],
+    ));
+    let preference_path = home.join("tixology/workflow-preferences.json");
+    let catalog_path = home.join("tixology/workflow-catalog.json");
+    let preferences = fs::read(&preference_path).unwrap();
+    let catalog = fs::read(&catalog_path).unwrap();
+
+    let request: Value = serde_json::from_slice(&success(run(&["resolve", "--template"]))).unwrap();
+    let make_candidate = |stem: &str, gate: bool| {
+        let mut request = request.clone();
+        request["approval_gate_enabled"] = json!(gate);
+        let input = format!("{stem}.json");
+        let lock = format!("{stem}.lock");
+        let qualification = format!("{stem}.qualification");
+        fs::write(home.join(&input), serde_json::to_vec(&request).unwrap()).unwrap();
+        let bytes = success(run(&["resolve", &input]));
+        let report: Value = serde_json::from_slice(&bytes).unwrap();
+        fs::write(home.join(&lock), bytes).unwrap();
+        let bytes = success(run(&["rehearse", "qualify", &input, &lock]));
+        let qualified: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(qualified["execution_authorized"], false);
+        assert_eq!(qualified["lock_digest"], report["lock_digest"]);
+        let trials = qualified["trials"].as_array().unwrap();
+        assert_eq!(trials.len(), 2);
+        for (trial, gate_name) in trials
+            .iter()
+            .zip(["#ready-to-push", "#approval-request-ready"])
+        {
+            assert!(
+                trial["handoff_state"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("#ontology-ready")
+            );
+            assert!(trial["output_state"].as_str().unwrap().ends_with(gate_name));
+            assert_eq!(trial["transitions"].as_array().unwrap().len(), 6);
+        }
+        fs::write(home.join(&qualification), bytes).unwrap();
+        (
+            input,
+            lock,
+            qualification,
+            report["lock_digest"].as_str().unwrap().to_owned(),
+        )
+    };
+    let baseline = make_candidate("baseline", false);
+    let successor = make_candidate("successor", true);
+    let install_candidate = |candidate: &(String, String, String, String), generation: &str| {
+        run(&[
+            "rehearse",
+            "install",
+            &candidate.0,
+            &candidate.1,
+            &candidate.2,
+            "--expected-lock-digest",
+            &candidate.3,
+            "--expected-generation",
+            generation,
+        ])
+    };
+    success(install_candidate(&baseline, "0"));
+    let state_before_invalid = inspect();
+    for artifact in [&successor.1, &successor.2] {
+        let path = home.join(artifact);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, [&original[..], b"\n"].concat()).unwrap();
+        let output = install_candidate(&successor, "1");
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("bytes do not match"));
+        assert_eq!(inspect(), state_before_invalid);
+        fs::write(path, original).unwrap();
+    }
+    let mut wrong_review = successor.clone();
+    wrong_review.3 = baseline.3.clone();
+    let refused = install_candidate(&wrong_review, "1");
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("reviewed digest"));
+    assert_eq!(inspect(), state_before_invalid);
+
+    success(run(&[
+        "rehearse",
+        "pin",
+        "existing-trial",
+        "--expected-generation",
+        "1",
+    ]));
+    success(install_candidate(&successor, "1"));
+    let refused = run(&[
+        "rehearse",
+        "pin",
+        "existing-trial",
+        "--expected-generation",
+        "2",
+    ]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("pin is immutable"));
+    assert!(!install_candidate(&baseline, "1").status.success());
+    success(run(&[
+        "rehearse",
+        "pin",
+        "new-trial",
+        "--expected-generation",
+        "2",
+    ]));
+    success(run(&["rehearse", "rollback", "--expected-generation", "2"]));
+    let before = inspect();
+    assert_eq!(before["generation"], 3);
+    assert_eq!(before["active"], baseline.3);
+    assert_eq!(before["pins"]["existing-trial"]["lock_digest"], baseline.3);
+    assert_eq!(before["pins"]["new-trial"]["lock_digest"], successor.3);
+    success(install_candidate(&baseline, "3"));
+    assert_eq!(inspect(), before);
+    assert_eq!(fs::read(&preference_path).unwrap(), preferences);
+    assert_eq!(fs::read(&catalog_path).unwrap(), catalog);
+}
