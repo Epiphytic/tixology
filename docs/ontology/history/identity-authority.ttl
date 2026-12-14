@@ -668,3 +668,25 @@ tx:preserveManifestReceiptAfterWithdrawal a tx:Decision ;
     tx:recordedIn tx:publishRegistryManifestChange ;
     tx:affects tx:manifestRegistry ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0104_manifest_registry.sql>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry> .
+
+tx:history tx:includes tx:mirrorSignedRegistryManifestChange .
+
+tx:mirrorSignedRegistryManifestChange a tx:PullRequest ;
+    tx:number 383 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/383> ;
+    rdfs:label "feat(registry): bound directional mirroring across three services" ;
+    tx:workItem "cw-l1", "tixology-mvx" ;
+    tx:follows tx:publishRegistryManifestChange ;
+    rdfs:comment "Add schema 105 and signed mirror rules, export, import and local read routes. Preserve each original publication and its first mirror receipt. Classify mirror reads and exports as read-only. Add three-service conformance, update both graphs and reconcile PR 382." ;
+    tx:affects tx:manifestRegistryMirror, tx:manifestRegistry, tx:runtime, tx:migrations, tx:cliHttpRecovery, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Three-site loopback fixtures passed on prebuilt SQLite and local workerd hosts with 32768 decoded payload bytes per hop. Export, import and replay respectively took 27.23, 28.34 and 53.29 ms on SQLite and 9.11, 8.19 and 9.53 ms on workerd. Each retained distinct origins and refused cycles and unauthorized forwarding. Original registry fixtures passed on both hosts. Domain tests passed 53 with two ignored. Read-only classification, six split QA tests, 23 workflow tests, formatting and strict preview Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/383/files>, commit:a04774b5a1fba9354b31e4dc06eee2b04ecb6472, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l1-mirror-an-exact-manifest-across-independent-registries>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:authorizeEachMirrorDirection a tx:Decision ;
+    rdfs:label "Authorize each transfer direction and original source independently" ;
+    rdfs:comment "A peer can forward another publisher's content. Bind the local grant to both peer and signed source to avoid extending trust through that peer. Retain the first accepted route for audit." ;
+    tx:recordedIn tx:mirrorSignedRegistryManifestChange ;
+    tx:affects tx:manifestRegistryMirror ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l1-mirror-an-exact-manifest-across-independent-registries> .
