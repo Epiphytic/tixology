@@ -237,6 +237,64 @@ rules to new work. Keep in-progress workflows pinned unless migrated.
 Enforce current revocations and emergency suspensions at execution time.
 Record the rule that determined the outcome.
 
+### Check a policy amendment
+
+Resolve verified policy layers with `tixology_workflow::governance::resolve`.
+Pass the layers in order, starting with the organization. A layer can pass
+only the delegation it received. Its mandatory gates and score floor stay in
+force for all lower layers. The result records the level and verified source
+revision and checksum of each setting. Role, permission, provider, execution,
+and upgrade settings refer to immutable rule artifacts by SHA-256.
+
+Build a `Change` from the current policy, proposed policy, and exact governance
+tix target. Its digest binds both policies, the activation time, the
+repository patch if present, and the affected work pins. The semantic diff
+shows the rule values, sources, delegation, and mandatory limits. A changed
+setting in an existing layer requires a new source revision and checksum.
+
+For a Tix edit, first check the repository and Tix base revision and checksum
+against the last agreed source. Use `RepoPatch` to export a Git unified diff.
+Review the old and proposed policy and the patch together. Check the revision
+and actual file bytes again before applying it. A conflict requires a new
+proposal from the accepted source. Export and application of the patch supply
+no activation authority.
+
+Build with the `governance-signatures` feature to verify E1 votes. The host
+must authenticate the current target and proposer, active policy, grant scope,
+stable principal, signing key, suspension, and revocations. Supply all recorded
+votes for the exact change. The verifier uses ordinary governance grants in
+the active policy for amendments and migrations. A signing key enrolled only
+by the replacement cannot approve it. The verifier counts a principal once,
+including during key rotation. The proposer cannot vote. The verifier rejects
+a change with a verified dissent.
+Bootstrap the first policy through separately authenticated repository
+ownership. Keep bootstrap and ordinary approval separate.
+
+A separately enrolled recovery quorum can replace a revoked ordinary key
+for the same principal. The new key must be eligible for use. A recovery
+operation cannot change a different rule. Use an ordinary amendment to
+change a lost recovery key or the composition of a quorum. A migration
+requires approval for the complete set of exact work pins. A stale pin stops
+the whole migration.
+
+Recheck current execution grants and revocations immediately before each
+effect. For pending work, require the union of the pinned and current gates
+and the higher score floor. For new work, use the current pin. The requirement
+record shows the policy, level, revision and checksum for each effective gate
+and the floor. A missing gate or breached floor identifies the controlling
+policy. Bind a reviewed F1 decision digest to the exact work in authenticated
+evidence. Supply the verified F1 inputs again at execution. The evaluator
+recalculates the result before it checks the floor.
+
+The library acts on caller-owned state only. Serialize production updates
+with the policy and grant store. Check the exact accepted source and the
+current evidence in that transaction. Preserve the returned receipt with its
+verified vote digests and activation time. This library does not install a
+live server route or publish a patch. The limits are four policy layers,
+64 required gates per policy, 64 signing keys across the two quorums, 64
+active grant and vote records per check, 128 affected work pins, and 64 KiB
+per policy file in a patch.
+
 ## Execute external actions once
 
 - **PR tix.** Track one PR with immutable revisions. For commit workflows,
