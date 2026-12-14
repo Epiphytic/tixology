@@ -613,3 +613,29 @@ tx:requireActivationBeforeHostEffects a tx:Decision ;
     tx:affects tx:hostTurnHooks, tx:workflowScopedRoleStandby ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#activate-hooks-for-an-assigned-host>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
+
+tx:history tx:includes tx:joinAssignmentAttemptsChange .
+
+tx:joinAssignmentAttemptsChange a tx:PullRequest ;
+    tx:number 370 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/370> ;
+    rdfs:label "feat(workflow): correlate managed attempts with accepted receipts" ;
+    tx:workItem "cw-h1", "tixology-78l" ;
+    tx:follows tx:consumeProviderEvidenceChange, tx:exerciseNativeStopRecoveryChange ;
+    rdfs:comment "Add optional supervisor observations, join managed Codex and Claude Code attempt IDs with host traces and correlate receipts and provider reports under a verified composition lock. Document source limits and include the telemetry tests in the unit suite. Update both graphs and reconcile PR 369." ;
+    tx:affects tx:assignmentAttemptTelemetry, tx:executionTraceReports, tx:agentTraceInputs, tx:providerEvidence,
+        tx:verification, tx:repositoryOntologies ;
+    tx:verification "Six assignment telemetry unit tests passed. The final checks also passed 18 inventory, 19 host lifecycle, six split QA and six provider tests. With synthetic loopback models, Codex 0.177.1 took 30.429 seconds and Claude Code 2.1.332 took 24.548 seconds. Each recorded two attempt journals, one restart, cancellation and injected cleanup failure. Signed receipt and provider correlation took 1.11 seconds on SQLite and 1.83 seconds on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/370/files>, commit:c35153192a57fe827d5798f0a3e76f125ccaf1b8,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/consume_providers.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/assignment_telemetry_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_lifecycle_service.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#join-observed-attempts>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:separateAttemptsFromAcceptedOperations a tx:Decision ;
+    rdfs:label "Separate supervisor observations from accepted operations" ;
+    rdfs:comment "A restarted host can create another attempt for the same assignment. Count accepted operations by receipt identity, distinguish repeated replies and surface unattributed usage and conflicting evidence as gaps." ;
+    tx:follows tx:aggregateObservedAgentExecution ;
+    tx:recordedIn tx:joinAssignmentAttemptsChange ;
+    tx:affects tx:assignmentAttemptTelemetry, tx:executionTraceReports ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#join-observed-attempts> .

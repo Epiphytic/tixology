@@ -22,13 +22,15 @@ tx:ciAptMirrorPayloadRecovery a tx:Capability ;
 tx:executionTraceReports a tx:Capability ;
     rdfs:label "Execution timing and coverage reports" ;
     rdfs:comment "Ring reports group observed calls and tix timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash tix and claim IDs. Queue, active and unobserved activity stay unknown." ;
-    rdfs:seeAlso tx:agentTraceInputs,
+    rdfs:seeAlso tx:assignmentAttemptTelemetry, tx:agentTraceInputs,
         tx:executionTraces,
         tx:recoveryReports ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs> ;
     tx:partOf tx:verification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/assignment_telemetry_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_report.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/trace.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
@@ -389,7 +391,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_matching.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>,
@@ -454,3 +457,14 @@ tx:executionTraceReports
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_v_report.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_phase_v_report.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md> .
+
+tx:assignmentAttemptTelemetry a tx:Capability ;
+    rdfs:label "Correlate observed attempts with assignment evidence" ;
+    tx:partOf tx:executionTraceReports ;
+    rdfs:seeAlso tx:agentTraceInputs, tx:providerEvidence, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#join-observed-attempts> ;
+    rdfs:comment "Agent-turn 0.20.0 can append preparation and exit observations to a private local file per managed attempt. Only managed Codex and Claude Code launches receive the attempt ID as a trace run ID during trace setup. Antigravity keeps its activation guard. The launcher removes the journal and lock selectors before host execution. Local observations can be altered by the same account. A process interval includes startup and idle time and cannot establish useful work.",
+        "The offline report requires a matching verified composition lock. Join supervisor observations to the claim, generation, revision and applicable workflow lease. Match host traces by attempt, ticket, claim and host. Count matching claim, release or role lease receipts once and report replays, conflicts and missing evidence. Count provider operations separately when their assignment, workflow context and operation match. The caller supplies authenticated server readback.",
+        "Usage requires a terminal record for a matching traced session. Codex input includes cache reads. Claude Code records uncached input separately from cache reads and creation. Unknown usage stays missing. The report omits raw prompts, commands, paths, credentials and provider responses." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/consume_providers.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/assignment_telemetry_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_lifecycle_service.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py> .
