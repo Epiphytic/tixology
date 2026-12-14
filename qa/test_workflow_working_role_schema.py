@@ -87,20 +87,36 @@ class WorkingRoleSchema(unittest.TestCase):
             db.execute("PRAGMA foreign_keys = ON")
             for migration in migrations:
                 db.executescript(migration.read_text())
-            before = db.execute(
-                "SELECT type, name, sql FROM sqlite_schema WHERE name LIKE 'workflow_working_%' ORDER BY name"
-            ).fetchall()
+            db.executescript("""
+                INSERT INTO nodes (id, path, title) VALUES ('retained', '/task/retained/', 'Retained');
+                INSERT INTO workflow_root_budgets VALUES ('retained', '{}', 1);
+                INSERT INTO workflow_budget_findings VALUES ('retained', 'finding', 'retained', NULL);
+                INSERT INTO workflow_budget_finding_evidence
+                    VALUES ('retained', 'finding', 'retained', 1, 'evidence', 'actor', 'event');
+                INSERT INTO registry_identity VALUES (1, 'https://fixture.invalid');
+                INSERT INTO registry_manifests VALUES
+                    ('digest', 'https://fixture.invalid', 'publisher', 'fixtures', 'sample', '1', '{}', '{}', '{}', '{}');
+                INSERT INTO registry_revocations VALUES ('digest', '{}');
+            """)
+            select = """
+                SELECT type, name, sql FROM sqlite_schema
+                WHERE name GLOB 'workflow_working_*' OR name GLOB 'workflow_budget_*'
+                   OR name GLOB 'workflow_dispatch_*' OR name GLOB 'registry_*'
+                   OR name IN ('workflow_root_budgets', 'rdf_local_sources')
+                ORDER BY name
+            """
+            before = db.execute(select).fetchall()
             self.assertTrue(before)
             db.executescript(fixture.read_text())
-            self.assertEqual(db.execute(
-                "SELECT name FROM sqlite_schema WHERE name LIKE 'workflow_working_%'"
-            ).fetchall(), [])
+            self.assertEqual(db.execute(select).fetchall(), [])
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
             for migration in migrations:
                 if migration.name >= "0026":
                     db.executescript(migration.read_text())
-            self.assertEqual(db.execute(
-                "SELECT type, name, sql FROM sqlite_schema WHERE name LIKE 'workflow_working_%' ORDER BY name"
-            ).fetchall(), before)
+            self.assertEqual(db.execute(select).fetchall(), before)
+            self.assertEqual(db.execute("SELECT id, title FROM nodes").fetchall(), [("retained", "Retained")])
+            for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_upgrade_preserves_previous_package_events_and_pin(self):

@@ -9,9 +9,15 @@ pub const MAX_DEPTH: u64 = 16;
 pub type Usage = [u64; 3];
 
 pub fn fits(total: Usage, charged: Usage, reserve: Usage) -> bool {
-    total.into_iter().zip(charged).zip(reserve).all(|((limit, used), next)| {
-        limit.checked_sub(used).is_some_and(|remaining| next <= remaining)
-    })
+    total
+        .into_iter()
+        .zip(charged)
+        .zip(reserve)
+        .all(|((limit, used), next)| {
+            limit
+                .checked_sub(used)
+                .is_some_and(|remaining| next <= remaining)
+        })
 }
 
 pub fn charge(reserved: Usage, usage: Option<Usage>) -> Usage {

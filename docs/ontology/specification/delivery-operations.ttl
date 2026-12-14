@@ -766,6 +766,7 @@ tx:cliWorkflowIntegrationPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_integration_preview.py> .
 
 tx:cliWorkflowStatus a tx:Capability ;
+    rdfs:comment "For ontology and tix approval transitions on the events route, the default CLI reports support. The workflow preview CLI excludes digests that require preview review." ;
     rdfs:label "Read the scoped workflow pin and explain a missing adapter" ;
     rdfs:comment "The tix workflow status ID command uses configured project authentication to request GET /tasks/{id}/workflow. It emits the same server response on standard output, including the effective work revision, step availability, public receipts, artifact metadata and recorded review evidence for pinned tix. HTTP failure and generic project GET retain their original output behavior.",
         "For a manual signed step with an explicit missing_adapter reason, the workflow status command reports a missing service adapter on standard error. For an authorized offered step with a canonical task-scoped route, it checks support in the current CLI build using the route, transition and pinned digest. An exact recognized pin with a matching signed transition, event and role can also identify a supported declaration without a route hint. Unsupported local actions receive a separate CLI diagnostic. Denied steps, automatic steps, invalid hints and unrecognized declarations missing a route do not produce local diagnostics. Diagnostics are escaped, bounded and deduplicated by transition. They issue no additional network request and have no authority or state effect.",
@@ -778,7 +779,8 @@ tx:cliWorkflowStatus a tx:Capability ;
         tx:workflowRuntimePinning,
         tx:workflowRuntimePinningChange,
         tx:workflowSuggestionIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/a39cf669c16f163660912523e78578bdab42fe29/crates/domain/src/workflow_packages.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a39cf669c16f163660912523e78578bdab42fe29/crates/domain/src/workflow_packages.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/crates/domain/src/workflow_packages.rs>,
         <https://github.com/Epiphytic/tixology/blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/src/workflow_status.rs>,
@@ -867,6 +869,7 @@ tx:cliWorkflowConditionalMerge a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
 
 tx:cliRegistrySync a tx:Capability ;
+    rdfs:comment "Only the sync arguments enter the online registry handler. Preview rehearsal continues to use offline dispatch." ;
     rdfs:label "Resume verified downloads from a pinned registry manifest" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:cliRegistryRehearsal, tx:manifestRegistry, tx:registryManifestEvidence, tx:cliHttpRecovery, tx:rdfNeighborhood, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j2-sync-and-traverse> ;

@@ -1,3 +1,16 @@
+-- Remove registry state before rewinding its grant and manifest dependencies.
+DROP TABLE IF EXISTS registry_mirror_checkpoints;
+DROP TABLE IF EXISTS registry_mirrored_manifests;
+DROP TABLE IF EXISTS registry_mirror_rules;
+DROP TABLE IF EXISTS registry_revocations;
+DROP TABLE IF EXISTS registry_manifests;
+DROP TABLE IF EXISTS registry_publishers;
+DROP TABLE IF EXISTS registry_identity;
+
+-- The budget trigger writes to the dispatch table. The budget ledger stays
+-- until its working lease fence view is removed below.
+DROP TRIGGER IF EXISTS workflow_budget_stall_notification;
+
 DROP TABLE IF EXISTS rdf_local_sources;
 
 -- Remove schema registry state (0094–0099) before rewinding its dependencies.
@@ -233,6 +246,15 @@ DROP TABLE IF EXISTS workflow_working_rework_bindings;
 DROP VIEW IF EXISTS workflow_working_rework_rounds;
 DROP TRIGGER IF EXISTS workflow_working_builder_hold_guard;
 DROP VIEW IF EXISTS workflow_working_lease_fences;
+DROP TABLE IF EXISTS workflow_budget_cleanup;
+DROP TABLE IF EXISTS workflow_budget_stalls;
+DROP TABLE IF EXISTS workflow_budget_stop_receipts;
+DROP TABLE IF EXISTS workflow_budget_usage_receipts;
+DROP TABLE IF EXISTS workflow_budget_finding_evidence;
+DROP TABLE IF EXISTS workflow_budget_findings;
+DROP TABLE IF EXISTS workflow_budget_finding_receipts;
+DROP TABLE IF EXISTS workflow_budget_reservations;
+DROP TABLE IF EXISTS workflow_root_budgets;
 DROP TABLE IF EXISTS workflow_working_technical_review_hold_proofs;
 DROP TABLE IF EXISTS workflow_working_review_hold_proofs;
 DROP TABLE IF EXISTS workflow_working_builder_hold_proofs;

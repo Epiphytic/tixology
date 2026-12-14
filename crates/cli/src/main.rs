@@ -2083,8 +2083,8 @@ fn run(
             options.profile.as_deref().or(site_profile.as_deref()),
         );
     }
-    if let Command::Registry(command) = options.command {
-        return registry_sync::run(command, &origin, &project, &credentials);
+    if let Command::Registry(registry_sync::Command::Sync(args)) = options.command {
+        return registry_sync::run(args, &origin, &project, &credentials);
     }
     match import {
         Some(ImportPreparation::Request(request)) => {
