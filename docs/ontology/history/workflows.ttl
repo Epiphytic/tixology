@@ -538,7 +538,9 @@ tx:preserveConfirmedFloorAcrossSeries a tx:Decision ;
 tx:history tx:includes tx:rehearseDeploymentApprovalChange .
 
 tx:rehearseDeploymentApprovalChange a tx:PullRequest ;
-    tx:number 378 ; tx:state "open" ;
+    tx:number 378 ; tx:state "merged" ;
+    tx:mergeCommit commit:e0da151e66174b6cc998cc5320fbe9761cc3921c ;
+    tx:mergedAt "2026-12-14T11:57:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/378> ;
     rdfs:label "test(deployment): rehearse scoped approval and independent rollback" ;
     tx:workItem "cw-g3", "tixology-g0i" ;
