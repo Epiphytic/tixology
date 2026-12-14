@@ -320,7 +320,7 @@ tx:agentWorkflows a tx:Capability ;
         "Operators can use the assignment inventory to distinguish direct host startup from an explicit launcher, supervised loop or recovery command. The unit suite checks ordinary and supervised events, stale assignments and successor isolation. Role standby and claim-bound hosts use separate authority.",
         "The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.",
         "The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer." ;
-    rdfs:seeAlso tx:workflowQualityRatchet, tx:workflowPolicyGovernance,
+    rdfs:seeAlso tx:recordFindingsGuidance, tx:workflowQualityRatchet, tx:workflowPolicyGovernance,
         tx:workflowQualityEvaluation,
         tx:composableWorkflowTrial,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md>,
@@ -349,7 +349,8 @@ tx:agentWorkflows a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowRuntimePinning,
         tx:workflowScopedRoleStandby ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/ratchet.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/ratchet.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>,
         <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
@@ -360,7 +361,8 @@ tx:agentWorkflows a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md> ;
     tx:partOf tx:tasks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/ratchet.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/ratchet.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,

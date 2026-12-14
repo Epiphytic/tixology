@@ -25,6 +25,7 @@ class SplitQA(unittest.TestCase):
     def test_ordinary_targets_cover_all_independent_checks_once(self):
         self.assertEqual(commands("unit"), commands("unit-tests") + commands("lint"))
         self.assertIn("python3 qa/agent_turn.py", commands("unit-tests"))
+        self.assertIn("python3 -B qa/plugin_discovery.py FindingGuidance", commands("unit-tests"))
         self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
         self.assertIn("cargo test --locked", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))

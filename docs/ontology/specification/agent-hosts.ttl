@@ -213,6 +213,7 @@ tx:boundHostActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
 
 tx:hostTurnHooks a tx:Capability ;
+    rdfs:comment "The record-findings skill guides the operator before handoff. Installing it grants no new authority and triggers no automatic writes." ;
     rdfs:label "Claim-bound turn updates from agent host hooks" ;
     rdfs:comment "After the outbox records an accepted completion, the hook runs credential cleanup within the time that remains before the shared deadline. If the deadline has already expired or the cleanup command times out, the hook reports that credential cleanup is pending. The accepted delivery stays in the outbox and an explicit retry skips that delivery.",
         "Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.",
@@ -225,7 +226,7 @@ tx:hostTurnHooks a tx:Capability ;
         "Startup pins one session. Resume requires the matching previous receipt. The first validated opening emits assignment_authorized with the attempt ID. This records authorization alone. OpenCode follow-up requires the exact acknowledged compaction. Other managed hosts require a fresh launch for reset. Antigravity callbacks outside the host process tree cannot activate. A managed Antigravity Stop requires the initial idle root execution with no continuation or error and a normal terminal reason." ;
     rdfs:comment "Stop validates the local receipt and queues the outcome with the original binding, attempt, revision and optional workflow proof even during a signing or service outage. Delivery and explicit retry recheck signed authority under the delivery lock. Unavailable checks leave the turn pending. A replacement binding cannot replay the old outbox. For a stale assignment, a matching signed turn receipt can settle a previously attempted send without resending. A conclusive mismatch rejects the turn. An inconclusive receipt read leaves it pending." ;
     rdfs:comment "With supervisor Stop recovery enabled, an eligible informational turn binds its frozen checkpoint digest to the signed comment. An acknowledgment alone cannot authorize another launch." ;
-    rdfs:seeAlso tx:nativeHostContinuation, tx:acknowledgedStopRecovery, tx:workflowProcedureInventory,
+    rdfs:seeAlso tx:recordFindingsGuidance, tx:nativeHostContinuation, tx:acknowledgedStopRecovery, tx:workflowProcedureInventory,
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
         tx:boundHostIntake,
@@ -279,3 +280,13 @@ tx:nativeHostContinuation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/native_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
+
+tx:recordFindingsGuidance a tx:Capability ;
+    rdfs:label "Record findings and new work in Tix" ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:seeAlso tx:reviewedProposals, tx:gitScopedIdentities, tx:repositoryCodeSearchGuidance, tx:phasedCoordinatorGuidance, tx:hostTurnHooks ;
+    rdfs:comment "Before handoff, use the bound workspace and signer. Preserve the current assignment. Check ticket status, the task tree and pending proposals for duplicates. Reuse active work or a pending proposal for a recurrence. Keep completed work as history. Ask an authorized coordinator to resolve incomplete visibility." ;
+    rdfs:comment "Record concise, redacted evidence on the relevant ticket and mark unverified observations. Route comments through the coordinator when the worker can only suggest. Request independent approval for versioned ticket edits and follow-ups with stable child IDs. Only an authorized coordinator can create work directly." ;
+    rdfs:comment "Read back the comment sequence and text, proposal outcome and ticket state. Reconcile a lost response before retrying. Check versions and duplicates again after a stale request. Unbound sessions gain no write authority from discovery or installation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .

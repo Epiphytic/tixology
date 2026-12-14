@@ -667,3 +667,25 @@ tx:keepMissingTelemetryUnknown a tx:Decision ;
     tx:recordedIn tx:reconcileTelemetryBaselineChange ;
     tx:affects tx:assignmentTelemetryBaseline ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#reconcile-a-pinned-cohort> .
+
+tx:history tx:includes tx:recordAgentFindingsChange .
+
+tx:recordAgentFindingsChange a tx:PullRequest ;
+    tx:number 390 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/390> ;
+    rdfs:label "feat(agent-turn): record findings and new work in Tix" ;
+    tx:workItem "agent-turn-record-findings", "tixology-a79" ;
+    rdfs:comment "Add the record-findings skill in agent-turn 0.22.0. Link it from the three existing skills and run its guidance checks in the unit suite. The change adds no automatic writes. Update both graphs and record the merge and release for PR 389." ;
+    tx:affects tx:recordFindingsGuidance, tx:agentWorkflows, tx:hostTurnHooks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Four discovery checks, a README check and a release wiring check failed before the fixes. Six plugin, seven telemetry and six split QA checks passed. The isolated Codex installation matched the source and listed all four skills. A Claude simulation exercised five cases including a pending recurrence and a lost reply." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/390/files>, commit:780ef87249dabdab1a26b2e48414dd555f5c8bbc,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>, <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:reconcileRecurringFindingsBeforeCreation a tx:Decision ;
+    rdfs:label "Check for recurring work before creating a ticket" ;
+    rdfs:comment "The ready queue omits blocked, leased and completed tickets. Reviewers can also miss their own pending proposals. Check known IDs and ask an independent reviewer to inspect the paged queue before creating work when visibility is incomplete." ;
+    tx:recordedIn tx:recordAgentFindingsChange ;
+    tx:affects tx:recordFindingsGuidance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py> .
