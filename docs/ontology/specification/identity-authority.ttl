@@ -164,15 +164,18 @@ tx:authority a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
 
 tx:workflowEvidence a tx:Capability ;
+    rdfs:comment "The private registry uses the shared DSSE verifier with a separate in-toto predicate for manifest commitments." ;
     rdfs:label "Scoped workflow decisions and upstream artifact attestations" ;
     rdfs:comment "The identity library signs typed decisions on native hosts. Verification checks one BIP-340 signature over the SHA-256 of DSSE pre-authentication encoding with the Nostr key supplied by trusted authority. It preserves the original envelope and payload. The decision profile limits envelope size to 16 KiB, decoded payload size to 8 KiB and scoped text fields to 512 bytes each. The in-toto Statement v1 must match the artifact name and SHA-256, project, workflow and policy digests, ticket and revision, artifact event, repository and commits, action, operation, environment, provider and version, grant and optional upstream receipt digest. A current vote must fit the authorized window. Each in-memory VoteSet counts a signer once per subject and decision context across grants and receipts. Hosts remain responsible for live authorization and durable admission.",
         "The GitHub adapter checks the artifact and trusted root digests and delegates bundle verification to gh attestation verify with explicit repository, certificate identity, issuer, predicate, source ref and commit. It checks the returned statement for the exact named subject and SHA-256 and reports the bundle digest." ;
     rdfs:comment "The native tixology-sign verify-decision command takes regular files for authority and envelope plus a Unix time. It verifies without a secret key and reports the signer, provider version, vote, times and receipt. A validity error exits with status 2." ;
     tx:partOf tx:authority ;
-    rdfs:seeAlso tx:providerEvidence, tx:nostr, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>,
+    rdfs:seeAlso tx:registryManifestEvidence, tx:providerEvidence, tx:nostr, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/verify_upstream.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/fixtures/decision-v1.json>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/decision_vectors.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py> .
 
@@ -190,3 +193,12 @@ tx:providerEvidence a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/assignment_telemetry_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/provider_review_vectors.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/fixtures/provider-review-v1.json> .
+
+tx:registryManifestEvidence a tx:Capability ;
+    rdfs:label "Sign and verify a registry manifest offline" ;
+    tx:partOf tx:workflowEvidence ;
+    rdfs:seeAlso tx:manifestRegistry, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry> ;
+    rdfs:comment "Use tixology-sign sign-registry-manifest to sign a version 1 manifest. The verify-registry-manifest command takes an independently selected publisher, origin and envelope file. Check one Schnorr signature and one in-toto subject over compact UTF-8 manifest JSON with sorted object keys. Return the manifest and its SHA-256 digest.",
+        "Allow a 16 KiB DSSE envelope and an 8 KiB statement. Commit to 1 through 16 relative paths, byte counts and SHA-256 digests totaling at most 32 KiB decoded. Allow up to 16 pinned dependencies and 16 evidence digests. Require unique sorted entries. The registry stores references without resolving dependencies or activating content." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
