@@ -950,6 +950,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tixology",
+ "tixology-identity",
  "tixology-workflow",
 ]
 

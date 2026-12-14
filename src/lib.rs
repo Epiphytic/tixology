@@ -135,6 +135,13 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
                 || route == "/schemas/history"
+                || matches!(
+                    route,
+                    "/registry/read"
+                        | "/registry/receipt"
+                        | "/registry/payload"
+                        | "/registry/discover"
+                )
                 || is_rdf_cursor_query(path)
                 || matches!(
                     path,

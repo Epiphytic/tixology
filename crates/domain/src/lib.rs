@@ -21,6 +21,7 @@ mod external_references;
 mod forest;
 mod history;
 mod imports;
+mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
 pub mod mirror_github;
 pub mod mirror_host;
@@ -238,6 +239,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0101_claim_schema.sql"),
     include_str!("../../../migrations/0102_local_sources.sql"),
     include_str!("../../../migrations/0103_workflow_root_budget.sql"),
+    include_str!("../../../migrations/0104_manifest_registry.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1096,6 +1098,25 @@ fn dispatch_with_context(
         (
             "POST",
             [
+                "registry",
+                action @ ("read" | "receipt" | "payload" | "discover"),
+            ],
+        ) if req.route == path => {
+            return match *action {
+                "payload" => operation.read_manifest_registry_payload(),
+                "discover" => operation.discover_manifest_registry(),
+                view => operation.read_manifest_registry(view == "receipt"),
+            }
+            .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["registry", "configure" | "authority" | "publish" | "revoke"])
+            if req.route == path =>
+        {
+            false
+        }
+        (
+            "POST",
+            [
                 "schemas",
                 "authority" | "publish" | "preview" | "activate" | "rollback" | "clear",
             ],
@@ -1184,11 +1205,13 @@ fn dispatch_with_context(
         _ => return Err(Failure::new(404, "route not found")),
     };
 
-    // Parts can acknowledge a consumed event only after checking current
-    // ownership and the manifest commitment.
+    // These handlers check current authority and exact content before returning
+    // a saved receipt. They consume the request event before the first write.
     if !matches!(
         parts.as_slice(),
-        ["imports", "rdf-stage", _, "parts", _] | ["imports", "rdf-stage", _, "commit"]
+        ["imports", "rdf-stage", _, "parts", _]
+            | ["imports", "rdf-stage", _, "commit"]
+            | ["registry", "publish" | "revoke"]
     ) {
         operation.consume_event()?;
     }
@@ -1217,6 +1240,10 @@ fn dispatch_with_context(
         ["schemas", "preview"] => operation.preview_schema(),
         ["schemas", op @ ("rollback" | "clear")] => operation.change_schema(op),
         ["schemas", "activate"] => operation.activate_schema(),
+        ["registry", "configure"] => operation.configure_manifest_registry(),
+        ["registry", "authority"] => operation.set_manifest_registry_authority(),
+        ["registry", "publish"] => operation.publish_manifest_registry(),
+        ["registry", "revoke"] => operation.revoke_manifest_registry(),
         ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
         ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
         ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),
