@@ -645,7 +645,9 @@ tx:separateAttemptsFromAcceptedOperations a tx:Decision ;
 tx:history tx:includes tx:reconcileTelemetryBaselineChange .
 
 tx:reconcileTelemetryBaselineChange a tx:PullRequest ;
-    tx:number 372 ; tx:state "open" ;
+    tx:number 372 ; tx:state "merged" ;
+    tx:mergeCommit commit:d89935bf7611a6bbdce2836fd4ce2e9211d63334 ;
+    tx:mergedAt "2026-12-14T10:55:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/372> ;
     rdfs:label "feat(workflow): report coverage and cost across assignment attempts" ;
     tx:workItem "cw-h2", "tixology-jal" ;
