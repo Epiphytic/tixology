@@ -2629,7 +2629,9 @@ tx:reconcileAmbiguousMergeBeforeRetry a tx:Decision ;
 tx:history tx:includes tx:recoverPhasePublicationChange .
 
 tx:recoverPhasePublicationChange a tx:PullRequest ;
-    tx:number 376 ; tx:state "open" ;
+    tx:number 376 ; tx:state "merged" ;
+    tx:mergeCommit commit:d892e9a0725c52a3009eb1f98a6d53e01bf07e1d ;
+    tx:mergedAt "2026-12-14T11:40:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/376> ;
     rdfs:label "fix(release): recover phase publication without replacing verified binaries" ;
     tx:workItem "cw-g2", "tixology-blj" ;
@@ -2650,3 +2652,25 @@ tx:retainCompletedUploadsOnRetry a tx:Decision ;
     tx:recordedIn tx:recoverPhasePublicationChange ;
     tx:affects tx:cliReleasePublication ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal> .
+
+tx:history tx:includes tx:syncRegistryModulesChange .
+
+tx:syncRegistryModulesChange a tx:PullRequest ;
+    tx:number 377 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/377> ;
+    rdfs:label "feat(registry): sync verified modules and enforce graph cursor revisions" ;
+    tx:workItem "cw-j2", "tixology-hlx" ;
+    tx:follows tx:publishRegistryManifestChange ;
+    rdfs:comment "Add signed registry sync, incremental local caching and registry read retries. Require retained source revisions on direct RDF neighborhood continuations. Keep historical revisions for linked intake. Add signed host conformance, update both graphs and reconcile PR 376." ;
+    tx:affects tx:cliRegistrySync, tx:cli, tx:cliHttpRecovery, tx:manifestRegistry, tx:rdfNeighborhood, tx:verification, tx:repositoryOntologies ;
+    tx:verification "SQLite and workerd each transferred 4096 decoded bytes before interruption, 4096 on resume, zero on unchanged sync and 4096 for one changed module. Unchanged sync took 43.04 ms and 23.90 ms respectively. Split and combined graphs returned equal visible results and digests with 1, 3 and 4 entities at depths 0, 1 and 2. Tests covered cycles, hidden sources, restart, cursor ownership, source replacement, withdrawal and revoked readers. The CLI suite passed 206 tests with 20 ignored. Nineteen neighborhood tests, two cache tests, six split QA checks and preview Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/377/files>, commit:5c1e1d2e78fdf8219e9b8d05921f10fbc34e388b, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j2-sync-and-traverse>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:bindDirectCursorToRetainedRevisions a tx:Decision ;
+    rdfs:label "Check direct cursor revisions independently of result equality" ;
+    rdfs:comment "A duplicate source can retire while another source still supplies every visible statement. Reject a direct continuation on that changed snapshot. Preserve the separate retention rule for linked intake." ;
+    tx:follows tx:retainLinkedIntakeSourceRevisions ;
+    tx:recordedIn tx:syncRegistryModulesChange ;
+    tx:affects tx:rdfNeighborhood ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j2-sync-and-traverse> .

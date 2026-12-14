@@ -21,6 +21,7 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "Treat the exact registry read, payload, discover and receipt POST routes as read-only requests for transport retries." ;
     rdfs:label "Bounded HTTP interruption recovery" ;
     rdfs:comment "The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables transient replay. An explicit OIDC DPoP nonce challenge still permits one protocol continuation. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Staged RDF reads and replayable stage mutations use the same recovery deadline. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous writes, authorized generic receipt observation can check current state but cannot prove that the write committed. The CLI preserves exit 3 and does not replay the write. A first retained-work HTTP 409 on a direct tix PUT returns an error. Archived tix revisions do not reconcile ambiguous CLI writes. A native approval can follow its own bounded recovery path." ;
     rdfs:seeAlso tx:claimResume,
@@ -28,11 +29,13 @@ tx:cliHttpRecovery a tx:Capability ;
         tx:cliApprovalRecovery,
         tx:recoveryReports,
         tx:resumableRdfPublication ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/src/main.rs> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs>,
         <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/src/retry/scenarios.rs>,
         <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/crates/cli/tests/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/recovery_budget.rs> .
@@ -805,10 +808,11 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:comment "The registry sync command reads one pinned publication into a private cache without updating the workflow catalog." ;
     rdfs:label "Agent CLI and transport behavior" ;
     rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract.",
         "The mirror status command sends POST /imports/rdf-mirror/status as a read-only request. The CLI and both hosts use the shared request classifier. The mirror retry command sends a signed write request with the binding generation." ;
-    rdfs:seeAlso tx:cliWorkflowCatalog,
+    rdfs:seeAlso tx:cliRegistrySync, tx:cliWorkflowCatalog,
         tx:cliWorkflowCatalogConsent,
         tx:cliWorkflowProjectChoice,
         tx:cliWorkflowPinMigration,
@@ -820,7 +824,8 @@ tx:cli a tx:Capability ;
         tx:profileRoadmapExecution,
         tx:proposeWorkflowPackageConsent,
         tx:rdfMirrorOperations ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
@@ -833,7 +838,8 @@ tx:cli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/tix.rs>,
         <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
+        <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
@@ -852,3 +858,13 @@ tx:cliWorkflowConditionalMerge a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/journal.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:cliRegistrySync a tx:Capability ;
+    rdfs:label "Resume verified downloads from a pinned registry manifest" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:manifestRegistry, tx:registryManifestEvidence, tx:cliHttpRecovery, tx:rdfNeighborhood, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j2-sync-and-traverse> ;
+    rdfs:comment "Use tix registry sync with a trusted logical origin, publisher, namespace, name, version and manifest digest. Read the current manifest under project authority on every invocation. Verify the DSSE signature and all pins before opening the cache or fetching payloads. A withdrawn manifest returns 410 even with a full cache.",
+        "Validate each cached blob by size and SHA-256. Fetch missing or corrupt content by manifest digest and path. Verify the returned metadata and decoded bytes. Write each verified blob atomically and save the envelope only after every file passes. Rerun the same command to reuse completed files. Report the manifest digest, file count, fetch count and decoded bytes fetched.",
+        "The cache can retain historical evidence after withdrawal. Sync does not follow dependencies, import RDF or activate content. Separate imports allow a neighborhood query to traverse visible named edges across module boundaries." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .

@@ -14,6 +14,7 @@ mod oidc;
 mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
+mod registry_sync;
 mod retry;
 mod scope_config;
 mod secrets_runtime;
@@ -324,6 +325,9 @@ enum Command {
     /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
+    /// Synchronize signed content from a private registry
+    #[command(subcommand)]
+    Registry(registry_sync::Command),
     /// View a task subtree in a local browser
     Dashboard(dashboard::Args),
     /// Track worker processes and collect retired credentials
@@ -937,6 +941,7 @@ impl Command {
                 unreachable!("integration command uses scoped HTTP")
             }
             Self::Trace(_)
+            | Self::Registry(_)
             | Self::Code(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
@@ -1632,6 +1637,7 @@ fn main() -> ExitCode {
             | Command::Init(_)
             | Command::Setup(_)
             | Command::Dashboard(_)
+            | Command::Registry(_)
             | Command::Workflow(WorkflowCommand::Catalog(_) | WorkflowCommand::Validate { .. })
     );
     #[cfg(feature = "workflow-role-preview")]
@@ -2072,6 +2078,9 @@ fn run(
             &credentials,
             options.profile.as_deref().or(site_profile.as_deref()),
         );
+    }
+    if let Command::Registry(command) = options.command {
+        return registry_sync::run(command, &origin, &project, &credentials);
     }
     match import {
         Some(ImportPreparation::Request(request)) => {

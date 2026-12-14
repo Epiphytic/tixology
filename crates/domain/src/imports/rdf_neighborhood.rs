@@ -542,6 +542,13 @@ impl Operation<'_> {
                 &ranges,
                 intake.is_some(),
             )?;
+            if intake.is_none() {
+                let pinned: Vec<String> = serde_json::from_str(&session.source_revisions)
+                    .map_err(|_| Failure::internal())?;
+                if sources != pinned {
+                    return Err(traversal_restart());
+                }
+            }
             (
                 sources,
                 ranges,
