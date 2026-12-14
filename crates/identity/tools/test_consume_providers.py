@@ -60,6 +60,18 @@ class Transport:
 
 
 class ProviderConsumption(unittest.TestCase):
+    def test_malformed_assignment_is_rejected_before_cache_or_transport(self):
+        with TemporaryDirectory(prefix="tix-invalid-provider-assignment-") as directory:
+            cache = Path(directory) / "cache.sqlite"
+            transport = Transport()
+            for assignment in (None, {"generation": "a" * 64}, {"lock_digest": "b" * 64},
+                               {"generation": "g" * 64, "lock_digest": "b" * 64},
+                               {"generation": "a" * 64, "lock_digest": "g" * 64}):
+                with self.subTest(assignment=assignment), self.assertRaises(ValueError):
+                    providers.consume({**request(), "assignment": assignment}, cache, NOW, transport=transport)
+            self.assertFalse(cache.exists())
+            self.assertEqual(transport.calls, [])
+
     def test_binds_exact_actions_attempt_and_replays_without_provider_calls(self):
         with TemporaryDirectory(prefix="tix-provider-test-") as directory:
             cache = Path(directory) / "cache.sqlite"

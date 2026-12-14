@@ -1,0 +1,246 @@
+{
+  "format": 1,
+  "window": {
+    "start_ms": 1000,
+    "end_ms": 2000
+  },
+  "assignments": [
+    {
+      "scope": {
+        "project": "tix-example",
+        "ticket": "fixture-0",
+        "root_task": "fixture-root",
+        "phase": "trial",
+        "role": "builder",
+        "revision": 1,
+        "generation": "1111111111111111111111111111111111111111111111111111111111111111",
+        "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "queued_ms": 1000,
+      "report": {
+        "format": 1,
+        "scope": {
+          "project": "tix-example",
+          "ticket": "fixture-0",
+          "root_task": "fixture-root",
+          "phase": "trial",
+          "role": "builder",
+          "revision": 1,
+          "generation": "1111111111111111111111111111111111111111111111111111111111111111",
+          "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "attempts": [
+          {
+            "attempt": "11111111111111111111111111111111",
+            "host": "codex",
+            "start_ms": 1100,
+            "end_ms": 1300,
+            "outcome": "exited",
+            "cleanup": "ok",
+            "host_observed": true,
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 5,
+              "cached_input_tokens": 4,
+              "input_basis": "includes_cache"
+            },
+            "prompt": "PRIVATE"
+          },
+          {
+            "attempt": "22222222222222222222222222222222",
+            "host": "codex",
+            "start_ms": 1400,
+            "end_ms": 1440,
+            "outcome": "cancelled",
+            "cleanup": "failed",
+            "host_observed": false,
+            "usage": null,
+            "prompt": "PRIVATE"
+          }
+        ],
+        "accepted_operations": 1,
+        "replayed_receipts": 1,
+        "provider_operations": 1,
+        "gaps": {
+          "unknown_usage": 1
+        },
+        "private": "PRIVATE"
+      },
+      "measures": [
+        {
+          "attempt": "11111111111111111111111111111111",
+          "useful_intervals_ms": [
+            [
+              1150,
+              1200
+            ]
+          ],
+          "cost": {
+            "micro_usd": 100,
+            "compute_ms": 50,
+            "reviewer_ms": 0
+          },
+          "evidence": "PRIVATE"
+        }
+      ],
+      "disposition": null,
+      "context": "PRIVATE"
+    },
+    {
+      "scope": {
+        "project": "tix-example",
+        "ticket": "fixture-1",
+        "root_task": "fixture-root",
+        "phase": "trial",
+        "role": "technical-reviewer",
+        "revision": 1,
+        "generation": "2222222222222222222222222222222222222222222222222222222222222222",
+        "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "queued_ms": 1100,
+      "report": {
+        "format": 1,
+        "scope": {
+          "project": "tix-example",
+          "ticket": "fixture-1",
+          "root_task": "fixture-root",
+          "phase": "trial",
+          "role": "technical-reviewer",
+          "revision": 1,
+          "generation": "2222222222222222222222222222222222222222222222222222222222222222",
+          "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "attempts": [
+          {
+            "attempt": "33333333333333333333333333333333",
+            "host": "claude",
+            "start_ms": 1300,
+            "end_ms": 1450,
+            "outcome": "exited",
+            "cleanup": "ok",
+            "host_observed": true,
+            "usage": {
+              "input_tokens": 10,
+              "cached_input_tokens": 2,
+              "cache_creation_input_tokens": 3,
+              "output_tokens": 4,
+              "input_basis": "excludes_cache"
+            },
+            "prompt": "PRIVATE"
+          }
+        ],
+        "accepted_operations": 1,
+        "replayed_receipts": 0,
+        "provider_operations": null,
+        "gaps": {
+          "unknown_usage": 0
+        },
+        "private": "PRIVATE"
+      },
+      "measures": [
+        {
+          "attempt": "33333333333333333333333333333333",
+          "useful_intervals_ms": [
+            [
+              1340,
+              1375
+            ]
+          ],
+          "cost": {
+            "micro_usd": 200,
+            "compute_ms": 35,
+            "reviewer_ms": 35
+          },
+          "evidence": "PRIVATE"
+        }
+      ],
+      "disposition": null,
+      "context": "PRIVATE"
+    },
+    {
+      "scope": {
+        "project": "tix-example",
+        "ticket": "fixture-2",
+        "root_task": "fixture-root",
+        "phase": "trial",
+        "role": "builder",
+        "revision": 1,
+        "generation": "3333333333333333333333333333333333333333333333333333333333333333",
+        "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "queued_ms": 1600,
+      "report": null,
+      "measures": [],
+      "disposition": "unclaimed",
+      "context": "PRIVATE"
+    },
+    {
+      "scope": {
+        "project": "tix-example",
+        "ticket": "fixture-3",
+        "root_task": "fixture-root",
+        "phase": "trial",
+        "role": "builder",
+        "revision": 1,
+        "generation": "4444444444444444444444444444444444444444444444444444444444444444",
+        "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "workflow_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "queued_ms": null,
+      "report": null,
+      "measures": [],
+      "disposition": null,
+      "context": "PRIVATE"
+    }
+  ],
+  "optimizer": [
+    {
+      "id": "measure-operator",
+      "observed_ms": 1600,
+      "cost": {
+        "micro_usd": 50,
+        "compute_ms": 80,
+        "reviewer_ms": 10,
+        "input_tokens": 4,
+        "output_tokens": 2
+      }
+    },
+    {
+      "id": "optimizer-unknown",
+      "observed_ms": 1700,
+      "cost": null
+    }
+  ],
+  "legacy": [
+    {
+      "run": "B3",
+      "trace_events": 0,
+      "detail": "cancelled-session-bytes"
+    },
+    {
+      "run": "E3",
+      "trace_events": 0,
+      "detail": "cancelled-session-bytes"
+    },
+    {
+      "run": "F1",
+      "trace_events": 0,
+      "detail": "cancelled-session-bytes"
+    },
+    {
+      "run": "C1",
+      "trace_events": 0,
+      "detail": "cancelled-session-bytes"
+    },
+    {
+      "run": "F2",
+      "trace_events": 0,
+      "detail": "cancelled-session-bytes"
+    }
+  ]
+}

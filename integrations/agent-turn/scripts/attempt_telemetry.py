@@ -198,8 +198,11 @@ def correlate(scope, lock, supervisor, trace, server_receipts, providers, usage)
         if row.get('kind') not in HOST_EVENTS:
             continue
         attempt = row.get('run_id')
-        if (attempt not in attempts or row.get('ticket_id') != scope['ticket']
-                or row.get('claim_generation') != scope['claim_id']
+        same_run = matches(ATTEMPT, attempt) and attempt in attempts
+        same_claim = row.get('ticket_id') == scope['ticket'] and row.get('claim_generation') == scope['claim_id']
+        if not (same_run or same_claim):
+            continue
+        if (not same_run or not same_claim
                 or not any(row.get('host') == host for host, _ in attempts[attempt])):
             gaps['unlinked_host_events'] += 1
         elif row['kind'] != 'gap':

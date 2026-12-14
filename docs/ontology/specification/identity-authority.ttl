@@ -177,6 +177,7 @@ tx:workflowEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/decision_vectors.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py> .
 
 tx:providerEvidence a tx:Capability ;
+    rdfs:comment "Reject a null or malformed optional assignment before cache access or provider requests." ;
     rdfs:label "Evaluate existing provider evidence for local workflow eligibility" ;
     tx:partOf tx:workflowEvidence ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md#consume-existing-provider-results>, tx:verification ;

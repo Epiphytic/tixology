@@ -25,7 +25,7 @@ PROVIDER = dict(format_version=1, operation_id=PR_OPERATION, execution_authorize
                 providers=[dict(outcome='positive', cache_hit=False, summary={'raw': 'PRIVATE'})])
 TRACE = {'events': [dict(run_id=ATTEMPT, ticket_id='build', claim_generation=B, kind='plugin_delivery',
                          host='codex', outcome='accepted', prompt='PRIVATE'),
-                    dict(run_id=NEXT, ticket_id='build', claim_generation=A, kind='plugin_delivery', host='codex')]}
+                    dict(run_id=NEXT, ticket_id='build', claim_generation=B, kind='plugin_delivery', host='codex')]}
 
 
 class AssignmentTelemetry(unittest.TestCase):
@@ -33,7 +33,21 @@ class AssignmentTelemetry(unittest.TestCase):
         plugin = Path(subject.__file__).resolve().parent.parent
         versions = [json.loads((plugin / manifest).read_text())['version']
                     for manifest in ('plugin.json', '.claude-plugin/plugin.json')]
-        self.assertEqual(versions, ['0.20.0', '0.20.0'])
+        self.assertEqual(versions, ['0.21.0', '0.21.0'])
+
+    def test_trace_gaps_ignore_other_assignments_but_keep_same_run_mismatches(self):
+        with tempfile.TemporaryDirectory() as root:
+            journal = Path(root)
+            subject.observe(journal, ACTIVATION, 'prepared', now=100, lock_digest=C)
+            rows = [json.loads(line) for line in (journal / (ATTEMPT + '.jsonl')).read_text().splitlines()]
+        trace = {'events': [*TRACE['events'],
+            dict(TRACE['events'][0], ticket_id='another-ticket'),
+            dict(TRACE['events'][0], run_id=NEXT, ticket_id='another-ticket'),
+            dict(TRACE['events'][0], run_id=NEXT, claim_generation=C),
+        ]}
+        report = subject.correlate(SCOPE, LOCK, rows, trace, [], [], {})
+        self.assertEqual(report['gaps']['unlinked_host_events'], 2)
+        self.assertTrue(report['attempts'][0]['host_observed'])
 
     def test_resolves_replay_cancellation_cleanup_and_unknown_usage(self):
         with tempfile.TemporaryDirectory() as root:

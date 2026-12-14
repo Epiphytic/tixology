@@ -641,3 +641,27 @@ tx:separateAttemptsFromAcceptedOperations a tx:Decision ;
     tx:recordedIn tx:joinAssignmentAttemptsChange ;
     tx:affects tx:assignmentAttemptTelemetry, tx:executionTraceReports ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#join-observed-attempts> .
+
+tx:history tx:includes tx:reconcileTelemetryBaselineChange .
+
+tx:reconcileTelemetryBaselineChange a tx:PullRequest ;
+    tx:number 372 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/372> ;
+    rdfs:label "feat(workflow): report coverage and cost across assignment attempts" ;
+    tx:workItem "cw-h2", "tixology-jal" ;
+    tx:follows tx:joinAssignmentAttemptsChange ;
+    rdfs:comment "Add an offline baseline report and its synthetic unit fixture. Document the hand calculation and historical coverage gap. Exclude unrelated host events in agent-turn 0.21.0 and verify rejection of malformed provider assignments. Update both graphs and reconcile PR 371." ;
+    tx:affects tx:assignmentTelemetryBaseline, tx:executionTraceReports, tx:assignmentAttemptTelemetry, tx:providerEvidence, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Nine baseline, seven correlation, seven provider and six split QA tests passed. Disposable installations exercised Codex 0.177.1 and Claude Code 2.1.332. The four synthetic assignments gave 300 ms of observed wait, 390 ms of supervisor intervals and 85 ms of useful work. Local decoding and aggregation took 11.63 ms for 1000 assignments and 45.07 ms for 4000." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/372/files>, commit:4e5019a83bb136baa93dc69eda9958d6fbbbb5ca,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_telemetry_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/assignment-baseline.json>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#reconcile-a-pinned-cohort>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:keepMissingTelemetryUnknown a tx:Decision ;
+    rdfs:label "Keep missing observations outside measured totals" ;
+    rdfs:comment "Five historical runs returned no trace events. Their usage, elapsed time and cost remain unknown. Keep these runs separate from the synthetic fixture so that a missing trace cannot imply savings." ;
+    tx:follows tx:separateAttemptsFromAcceptedOperations ;
+    tx:recordedIn tx:reconcileTelemetryBaselineChange ;
+    tx:affects tx:assignmentTelemetryBaseline ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#reconcile-a-pinned-cohort> .
