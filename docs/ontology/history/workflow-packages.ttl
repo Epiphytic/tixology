@@ -4819,14 +4819,18 @@ tx:separateDiscoveryFromWorkflowActivation a tx:Decision ;
 
 tx:history tx:includes tx:resolveWorkflowCompositionChange .
 
-tx:resolveWorkflowCompositionChange a tx:Change ;
-    rdfs:label "Resolve and verify offline workflow composition locks" ;
+tx:resolveWorkflowCompositionChange a tx:PullRequest ;
+    tx:number 358 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/358> ;
+    rdfs:label "feat(workflow): resolve and verify offline composition locks" ;
     tx:workItem "cw-d2", "tixology-o79" ;
     tx:follows tx:discoverBundledWorkflowContractsChange ;
-    rdfs:comment "Resolve the bundled preview declarations into a reproducible lock. Pin package and provider inputs, reject inconsistent authority or unreachable transitions and verify the exact bytes against a fresh resolution. Add the full preview CLI catalog suite to the release unit job. Update the catalog guide and both graphs and reconcile PR 356." ;
+    rdfs:comment "Resolve the bundled preview declarations into a reproducible lock. Pin package and provider inputs, reject inconsistent authority or unreachable transitions and verify the exact bytes against a fresh resolution. Add the full preview CLI catalog suite to the release unit job. Update the catalog guide and both graphs and reconcile PR 357." ;
     tx:affects tx:workflowCompositionResolution, tx:cliWorkflowCatalog, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The preview command test first failed on an unknown command and then passed. An independent check shuffled inputs 12 times per approval gate setting and reproduced both digests using Python. Contract and CLI fixtures cover reachability, input bindings, provider scopes and byte verification." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/resolution.rs>,
+    tx:verification "The preview command test first failed on an unknown command and then passed. All 20 preview CLI catalog tests and four composition tests passed. Independent checks used 40 shuffled requests and reproduced both digests using Python. Fixtures cover gate selection, priority changes, semantic step order, reachability, input bindings, provider scopes and exact bytes including the final line feed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/358/files>,
+        commit:a0886b28a365b9c4510b9553c7d30106ac4fa120,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/resolution.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,

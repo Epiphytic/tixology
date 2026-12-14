@@ -583,7 +583,9 @@ tx:phasePExecutionProfiler a tx:PullRequest ;
 tx:history tx:includes tx:supervisedHookAssignmentChange .
 
 tx:supervisedHookAssignmentChange a tx:PullRequest ;
-    tx:number 357 ; tx:state "open" ;
+    tx:number 357 ; tx:state "merged" ;
+    tx:mergeCommit commit:10247beeb266fd92b7ea3f2f0149a25bda3bb1f3 ;
+    tx:mergedAt "2026-12-14T08:09:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/357> ;
     rdfs:label "feat(workflow): gate managed hook effects on supervised assignments" ;
     tx:workItem "cw-a2", "tixology-a10" ;
