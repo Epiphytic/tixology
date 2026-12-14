@@ -41,7 +41,7 @@ elif "/git/matching-refs/" in args[1]:
         "object": {"sha": os.environ["GITHUB_SHA"], "type": "commit"},
     }]))
 elif args[1].endswith("/releases"):
-    assert "body=Release for #19 from commit " + os.environ["GITHUB_SHA"] + "." in args
+    assert any(a.startswith("body=# Notes\\n") and "actions/runs/123" in a for a in args)
     release = {"id": 1, "tag_name": "v0.2.0", "draft": True, "assets": []}
     state.write_text(json.dumps(release))
     print(json.dumps(release))
@@ -70,8 +70,11 @@ class PublishTests(unittest.TestCase):
         gh = self.path / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
+        (self.path / "releases").mkdir()
+        (self.path / "releases/v0.2.0.md").write_text("# Notes\n")
         self.env = {
             **os.environ,
+            "GITHUB_RUN_ID": "123",
             "PATH": os.pathsep.join([work.name, os.environ["PATH"]]),
             "TAG": "v0.2.0",
             "PULL": "19",

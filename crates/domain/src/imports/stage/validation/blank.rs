@@ -69,8 +69,9 @@ impl Fingerprint {
         hash.update(key.to_le_bytes());
         hash.update([position]);
         let hash = hash.finalize();
-        for (sum, word) in self.1.iter_mut().zip(hash.chunks_exact(8)) {
-            *sum = sum.wrapping_add(u64::from_le_bytes(word.try_into().unwrap()));
+        let (words, _) = hash.as_chunks::<8>();
+        for (sum, word) in self.1.iter_mut().zip(words) {
+            *sum = sum.wrapping_add(u64::from_le_bytes(*word));
         }
         self.0 += 1;
     }

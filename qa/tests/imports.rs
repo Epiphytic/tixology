@@ -1211,7 +1211,7 @@ fn staged_numbered_parts_preserve_exact_signed_bytes() {
     // signing broker JSON arrays. Fill the last bytes without splitting it.
     let mut part = prefix.to_vec();
     part.extend("\u{0800}".repeat(literal_bytes / 3).as_bytes());
-    part.extend([b'x'].repeat(literal_bytes % 3));
+    part.extend(b"x".repeat(literal_bytes % 3));
     part.extend(suffix);
     assert_eq!(part.len(), LIMIT);
 

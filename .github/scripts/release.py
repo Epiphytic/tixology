@@ -1,19 +1,15 @@
-"""Select the release for a GitHub push to main."""
+"""Shared release version, GitHub provenance and compiler input checks."""
 
 import json
-import os
 import re
 import shlex
 import subprocess
 import sys
 import time
 
-import yaml
-from dataclasses import dataclass
 from pathlib import Path
 
 SEED = (0, 1, 0)
-WORKFLOW = ".github/workflows/release.yml"
 RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 ANGULAR_HEADER = re.compile(r"([a-z]+)(?:\([^()\n]+\))?(!)?: .+")
 BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
@@ -38,15 +34,6 @@ RELEASE_INPUTS = (
 )
 
 
-def paths_changed(base, tip, paths):
-    root = git("rev-parse", "--show-toplevel")
-    result = subprocess.run(["git", "-C", root, "diff", "--quiet", "--no-ext-diff", "--no-renames",
-                             base, tip, "--", *paths])
-    if result.returncode in (0, 1):
-        return result.returncode == 1
-    result.check_returncode()
-
-
 def verify_dep_info(dep_file):
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     covered = set(git("-C", str(root), "ls-files", "-z", "--", *RELEASE_INPUTS).split("\0"))
@@ -55,38 +42,6 @@ def verify_dep_info(dep_file):
              if (p := Path(name).resolve()).is_relative_to(root)}
     if not local or local - covered:
         raise ValueError(f"check CLI release inputs against compiler dependencies: {sorted(local - covered)}")
-
-
-def build_recipe(revision):
-    if not git("ls-tree", "--full-tree", revision, "--", WORKFLOW):
-        return None
-    workflow = yaml.load(git("show", f"{revision}:{WORKFLOW}"), Loader=yaml.BaseLoader)
-    job = workflow["jobs"]["build"]
-    # Capture compiler setup, target images and commands up to the build.
-    # Publishing and provenance steps run after the binary already exists.
-    steps = []
-    for step in job["steps"]:
-        steps.append({k: v for k, v in step.items() if k not in ("name", "id")})
-        if step.get("id") == "compile" or step.get("name") == "Build and smoke-test release binary":
-            break
-    else:
-        raise ValueError("release workflow build job has no recognized compile step")
-    return (workflow.get("env"), workflow.get("defaults"), job.get("env"), job.get("defaults"),
-            job.get("container"), job["strategy"]["matrix"], steps)
-
-
-def release_inputs_changed(base, tip):
-    if paths_changed(base, tip, RELEASE_INPUTS):
-        return True
-    return paths_changed(base, tip, [WORKFLOW]) and build_recipe(base) != build_recipe(tip)
-
-
-@dataclass(frozen=True)
-class Commit:
-    sha: str
-    pull: int | None
-    messages: list[str]
-    changes_release: bool = True
 
 
 def severity(message):
@@ -111,24 +66,6 @@ def checkpoint(history, tagged, before):
         if tag := tagged.get(sha):
             return sha, tuple(map(int, RELEASE_TAG.fullmatch(tag).groups()))
     return None, SEED
-
-
-def plan_release(commits, pushed_count, version=SEED):
-    merged_this_push = [commit for commit in commits[-pushed_count:] if commit.pull is not None]
-    if not merged_this_push:
-        return None
-    if len(merged_this_push) > 1:
-        raise ValueError("push contains multiple merged PRs and has one attestable push tip")
-    if merged_this_push[0].sha != commits[-1].sha:
-        raise ValueError("merged PR is behind the push tip and cannot use its provenance")
-
-    if not merged_this_push[0].changes_release:
-        return None
-
-    for commit in commits:
-        if commit.pull is not None and commit.changes_release:
-            version = bump(version, commit.messages)
-    return "v" + ".".join(map(str, version))
 
 
 def git(*arguments):
@@ -175,69 +112,7 @@ def merged_pulls(repo, sha, require_tip):
     raise ValueError(f"GitHub has not confirmed the merged PR for {sha}; rerun this release job")
 
 
-def commits_for(repo, shas):
-    rebased_messages = {}
-    rebased_bases = {}
-    for sha in shas:
-        pulls = merged_pulls(repo, sha, require_tip=sha == shas[-1])
-        merged = [pull for pull in pulls if pull["merge_commit_sha"] == sha]
-        if len(merged) > 1:
-            raise ValueError(f"commit {sha} is the merge result of multiple pull requests")
-        parents = git("show", "-s", "--format=%P", sha).split()
-        messages = git("log", "--format=%B%x00", f"{sha}^1..{sha}").split("\0")[:-1]
-        messages = [message.lstrip("\n") for message in messages]
-        if not merged:
-            for pull in pulls:
-                rebased_bases.setdefault(pull["number"], parents[0])
-                rebased_messages.setdefault(pull["number"], []).extend(messages)
-            yield Commit(sha, None, messages)
-            continue
-        number = merged[0]["number"]
-        if len(parents) == 1:
-            messages.extend(rebased_messages.pop(number, []))
-        base = rebased_bases.pop(number, parents[0]) if len(parents) == 1 else parents[0]
-        yield Commit(sha, number, messages, release_inputs_changed(base, sha))
-
-
-def main():
-    tip = os.environ["GITHUB_SHA"]
-    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
-        before = json.load(event)["before"]
-
-    if not release_inputs_changed(before, tip):
-        print("Skipping release: no CLI build inputs changed.")
-        return
-
-    history = git("rev-list", "--first-parent", "--reverse", tip).splitlines()
-    added = git(
-        "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", WORKFLOW
-    ).splitlines()
-    if not added or before not in history:
-        raise ValueError("release workflow requires a push advancing the first-parent history of main")
-    shas = history[history.index(added[-1]):]
-    pushed_count = min(len(shas), len(history) - history.index(before) - 1)
-    if not pushed_count:
-        return
-
-    repo = os.environ["GITHUB_REPOSITORY"]
-    version = SEED
-    if before in shas:
-        prior, version = checkpoint(shas, published_tags(repo), before)
-        if prior:
-            shas = shas[shas.index(prior) + 1:]
-    commits = list(commits_for(repo, shas))
-    tag = plan_release(commits, pushed_count, version)
-    if tag:
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
-            print(f"tag={tag}", file=outputs)
-            print(f"pull={commits[-1].pull}", file=outputs)
-
-
 if __name__ == "__main__":
-    try:
-        if len(sys.argv) == 3 and sys.argv[1] == "--verify-dep-info":
-            verify_dep_info(Path(sys.argv[2]))
-        else:
-            main()
-    except (ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Release selection failed: {error}")
+    if len(sys.argv) != 3 or sys.argv[1] != "--verify-dep-info":
+        sys.exit("usage: release.py --verify-dep-info FILE")
+    verify_dep_info(Path(sys.argv[2]))

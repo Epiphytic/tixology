@@ -171,7 +171,9 @@ For critical transition invariants, consider a Lean model with a checked refinem
 
 ## Trigger a CLI release
 
-Open a pull request targeting `main`. Write Angular-style commit messages and use the intended release type in the PR title so it survives a squash merge. Include the breaking-change footer in the final squash message when applicable.
+Use Angular commit messages. Keep the change type in the squash title.
+Include the breaking-change footer when applicable. The highest change
+type since the last stable release sets one version increment for the phase.
 
 | Intended change | Example commit message | Version increment |
 | --- | --- | --- |
@@ -179,10 +181,46 @@ Open a pull request targeting `main`. Write Angular-style commit messages and us
 | New feature | `feat(cli): add a profile selector` | Minor |
 | Fix, maintenance, or documentation | `fix(cli): preserve the selected profile` or `docs: explain local setup` | Patch |
 
-A merge produces a release when its net diff changes a build input for the shipped `tix` binary. Documentation, repository ontologies, installer, plugin, host-only and publication-only changes alone skip the build, publication and version increment. Maintain `RELEASE_INPUTS` in `.github/scripts/release.py` when the CLI gains a local dependency, embedded file or build configuration. Changes to the compiler setup or binary build recipe also qualify. Unpublished qualifying merges retain their version increment. Rerun their original workflow to publish them. The selector compares files, so edits inside a compiled source file qualify even when confined to an inline test or comment. The highest increment in its merged commit messages wins. The initial version calculation starts at the existing Cargo version, `0.1.0`. The workflow supplies the release version to the binary at build time. Agents should leave tag creation and GitHub Release publication to the workflow.
+At the end of a build phase, run `gh workflow run prepare-release.yml --ref main`.
+Check the summary for the branch name. Inspect the notes in `releases/vX.Y.Z.md`.
+Use the command in the summary to open the PR with the `phase-release` label.
+Add the ontology records. Do not include other changes in the release PR.
+If main changes before merge, close the stale PR. Delete its branch and
+prepare a new PR. Check the label and the preview on the current base.
+Use a squash merge or a merge commit.
 
-Merge through GitHub under the branch finishing preference above. The main ruleset requires a pull request. After merging, check the release run for that merge SHA. For a qualifying merge, verify the published `vMAJOR.MINOR.PATCH` tag, and all four attested binaries. If publication fails, correct the cause and rerun the failed workflow for the original merge. Preserve the original tag and asset bytes on retry.
+The main push starts the release only for changes to release notes.
+The selector checks the merged PR and the notes against the previous tag.
+The workflow runs the full suite on the release commit. Separate jobs
+cover the installer, RDF preflight, handoffs, Lean, unit tests, lint,
+native and Worker conformance, preview on both hosts, parity and profiling.
+Read the summaries and log artifacts in the run. Maintain `RELEASE_INPUTS` in
+`.github/scripts/release.py` for compiler dependency checks.
+
+Let the workflow create the tag and publish the release. Check the merge
+SHA, the tag and the four binary attestations. If a job fails, inspect the
+logs. Use `gh run rerun RUN_ID --failed` for a transient failure.
+GitHub keeps the successful jobs for that run. Check the source tree
+and pinned image in the suite logs. Never transfer a result to a different
+commit, image or workflow. Preserve the original
+tag and published asset bytes. For a code failure before tag creation,
+merge the fix and prepare a new PR from main. Delete the old release
+branch first. Resolve the failure before the next phase.
 
 Run release and installer checks on the Epiphytic self-hosted fleet defined in [Epiphytic/.github](https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml). Use the `epiphytic-ci` runner group with the appropriate platform labels. The release workflow builds both macOS architectures on Apple Silicon. Keep the installer's signed provenance checks aligned with the release workflow and runner policy.
 
 The maintainer authorizes agents to diagnose, fix, and test the Epiphytic private runners whenever needed. Use the local runner configuration in `~/repos/Epiphytic/.github`. You can apply verified runner repairs without asking the maintainer again. Check that the fleet can admit and finish jobs after the repair. Record the cause, tests, and recovery result on the affected tix.
+
+## Refresh the Linux CI images
+
+Update `.github/ci/Dockerfile` in a PR. A merge starts `ci-images.yml`.
+Check the offline tests on both platforms. Copy the AMD64 and ARM64
+digests from the job summaries to a second PR. Update the image and
+cache inputs together. Keep Lean and profiling on AMD64.
+Use Ubuntu 22.04 for Linux release binaries and RDF platform tests.
+
+The Rust cache contains Cargo sources and compiler outputs. The event,
+Git ref, architecture, image, suite and lock files limit reuse. Do not put
+credentials or test results in this cache. Each phase job uses a fresh
+checkout. A Worker suite can reuse a successful build in the same process
+while the source and configuration stay fixed.

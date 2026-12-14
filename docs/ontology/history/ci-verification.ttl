@@ -745,3 +745,62 @@ tx:phaseVExecutionReviewChange a tx:PullRequest ;
     tx:verification "Five synthetic tests passed after the initial HTTP class and metric checks failed. Two aggregate outputs were byte-identical. The 62 completed histories contained 807 transitions, 61 standard paths and one integration successor. Elapsed claim to close had median 844.010 seconds and p95 1,484.717 seconds. The separate CLI sample contained 774 calls and 1,069 HTTP attempts with zero recorded retries. Missing host and phase attribution, known drops and evictions limit inference." ;
     tx:affects tx:executionTraceReports, tx:verification, tx:repositoryOntologies ;
     tx:workItem "phase-v-execution-report" .
+
+tx:history tx:includes tx:phaseCiImageBuildChange .
+
+tx:phaseCiImageBuildChange a tx:PullRequest ;
+    rdfs:label "ci: build and smoke test native phase images" ;
+    tx:number 351 ; tx:state "merged" ;
+    tx:mergeCommit commit:b6777bc3fb8366ddb1ae8823af834e4b029328a2 ;
+    tx:mergedAt "2026-12-13T23:28:40Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/351> ;
+    rdfs:comment "Build and test the two architectures separately. Report image digests for later use. Reconcile PR 349 and record the image publication contract." ;
+    tx:workItem "tixology-8p1" ;
+    tx:follows tx:phaseReleaseAutomation ;
+    tx:affects tx:phaseCiImages, tx:verification, tx:repositoryOntologies ;
+    tx:verification "A Docker fixture checks both publication paths and an ARM64 failure. It checks the build input, image tag, digest report, registry credential scope and temporary directory cleanup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/351/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/ci/Dockerfile>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py>,
+        commit:99a5d3027673f8de16d50f85dbbeb6f3c07fe95c .
+
+tx:verifyPhaseImageBeforePush a tx:Decision ;
+    rdfs:label "Check each image offline before publication" ;
+    rdfs:comment "Use the same local image for offline tests and publication. Supply registry authorization only to the publication step. Keep the checkout outside the build context. Identify the published content by registry digest because a recipe tag alone cannot identify all downloaded dependencies." ;
+    tx:recordedIn tx:phaseCiImageBuildChange ;
+    tx:affects tx:phaseCiImages ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py> .
+
+tx:history tx:includes tx:parallelPhaseChecksChange .
+
+tx:parallelPhaseChecksChange a tx:PullRequest ;
+    rdfs:label "ci: split phase checks and reuse native toolchain images" ;
+    tx:number 352 ; tx:state "merged" ;
+    tx:mergeCommit commit:0a938b88a05b1bb4b37e95aff56c750bae557864 ;
+    tx:mergedAt "2026-12-14T00:06:49Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/352> ;
+    tx:workItem "tixology-8p1" ;
+    tx:follows tx:phaseCiImageBuildChange ;
+    rdfs:comment "Use the images from PR 351 by digest. Separate targeted PR checks from full release verification. Distribute the nine phase suites across two architectures. Pin the release compiler and Linux base image. Reconcile PR 351 and update the verification contract." ;
+    tx:affects tx:verification, tx:parallelPhaseChecks, tx:phaseCiImages, tx:ciAptMirrorPayloadRecovery,
+        tx:cliReleasePublication, tx:release, tx:repositoryOntologies ;
+    tx:verification "Both image jobs published the digests in the phase matrix. Local checks covered 31 CI tests, six suite selection and reuse tests and a cold signed replay comparison. Two Worker starts in one local suite took 94.59 s and 2.31 s with one compilation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/352/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49178941559/job/151286950503>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49178941559/job/151286950724>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:reuseVerifiedPhaseDependencies a tx:Decision ;
+    rdfs:label "Reuse tools and compiler outputs across phase checks" ;
+    rdfs:comment "Use tested images for installer and handoff dependencies. Keep the signed mirror fixture. Separate PR and release cache entries. Use the Cargo manifest and lock file hash to avoid an upload for each commit. Let sccache check compiler inputs. Reuse a successful Worker build only within a suite on fixed inputs. Run all release checks for each candidate." ;
+    tx:recordedIn tx:parallelPhaseChecksChange ;
+    tx:supersedes tx:useAptMirrorForMissingCiPackages ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:ciAptMirrorPayloadRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/actions/rust-cache/action.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .

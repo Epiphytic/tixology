@@ -9,7 +9,8 @@ fixture=$(realpath "$(dirname "$0")/ordinary_handoff.py")
 private_dir=$(mktemp -d)
 trap 'rm -rf -- "$private_dir"' EXIT
 mkdir -m 700 "$private_dir/run"
-env -i PATH="$PATH" HOME="$private_dir" XDG_RUNTIME_DIR="$private_dir/run" \
+# One local host serves all Rust tests. Match the release suite's concurrency.
+env -i RUST_TEST_THREADS=2 PATH="$PATH" HOME="$private_dir" XDG_RUNTIME_DIR="$private_dir/run" \
   RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$private_dir/target}" TIX_QA_PRIVATE_SESSION=1 \
   dbus-run-session -- bash -seu -- "$cli" "$server" "$fixture" "$@" <<'SESSION'

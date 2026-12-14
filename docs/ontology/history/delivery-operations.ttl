@@ -2536,3 +2536,66 @@ tx:codexInstallerFixtureMarketplaceRegistrationChange a tx:PullRequest ;
         commit:965d13d16cd33509b5bd877dd5c4dd675d7416dc ;
     tx:follows tx:codexPluginActiveSessionDeferralChange ;
     tx:verification "Run uv run --no-project --with pyte --with ptyprocess python -B qa/codex_hook_upgrade.py --installer to exercise the native fixture with a temporary Codex home. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs." .
+
+tx:history tx:includes tx:phaseReleaseAutomation .
+
+tx:phaseReleaseAutomation a tx:PullRequest ;
+    rdfs:label "ci: gate phase releases on full verification and reviewed notes" ;
+    tx:number 349 ; tx:state "merged" ;
+    tx:mergeCommit commit:99a5d3027673f8de16d50f85dbbeb6f3c07fe95c ;
+    tx:mergedAt "2026-12-13T22:59:03Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/349> ;
+    rdfs:comment "Prepare the release notes on request. Check the labeled PR and notes at merge. Run the verification suite before the four CLI builds. Link published results to the release. Reconcile PR 247 and update the release specification and decision history.",
+        "Resolve Rust 1.100.1 lint failures with fixed-size byte arrays in staged RDF validation. Keep the rejection of odd manifest lengths and the existing window remainder handling. Use a byte string for the same padding bytes in the signed import fixture." ;
+    tx:workItem "tixology-se5" ;
+    tx:verification "The phase tests check one version increment, notes for the reviewed range, exact merge selection, rejection of other changes and job dependencies. The publication fixture checks the notes and run link. The shell fixture injects failures in the checks, profiling, digest verification and Lean tests. It checks failure propagation, the result files, a sample p95 measurement and temporary toolchain removal. The tests check the rustup download retry settings. The phased worker fixture sets binding mode 0600 under umask 0002.",
+        "At 9d766265 the phase trial passed make check, profiling, workflow preview, signed suggestion pool replay and Lean. The separate handoff job had 11 request timeouts in 10 seconds. The new session fixture confirms that the handoff script sets two Rust test threads when the caller requests 32.",
+        "At 99162944 the handoff suites passed 7 and 11 tests on each local host. The separate phase check failed when the online backup test found the SQLite database locked. A 300 ms exclusive lock reproduced the failure in WAL mode. Set a 5000 ms busy timeout only for the test backup command." ;
+    tx:follows tx:cliBuildInputReleaseGate ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:verification,
+        tx:pullRequestReleaseCheckConcurrency, tx:workflowHandoffsConcurrency, tx:repositoryOntologies,
+        tx:stagedRdfValidation, tx:resumableRdfPublication, tx:operations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/349/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49158672352/job/151222147315>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49158672284/job/151222147595>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49144759468/job/151177703882>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49147090700>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49147090231/job/151185212205>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
+        commit:f5e3297365b82c373b0a41d64fa123c0663727bc,
+        commit:dfc7a49be275fd55d4912e8a35d9fb835e328629,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/runner-rust.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        commit:822ebf41ec184afc9d7f649b3a3d22920dc2caeb .
+
+tx:releaseAfterPhaseChecks a tx:Decision ;
+    rdfs:label "Run the full release suite once per completed phase" ;
+    rdfs:comment "Group the changes since the last stable release into one reviewed version. This avoids four builds for each change to a CLI input. Verify the exact merge before publication. Keep the result artifacts separate from the four attested binaries." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:verification ;
+    tx:recordedIn tx:phaseReleaseAutomation ;
+    tx:supersedes tx:gateCliBuildsOnMergeInputs ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml> .
+
+tx:history tx:includes tx:phaseRelease1360 .
+
+tx:phaseRelease1360 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.36.0" ;
+    tx:number 353 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/353> ;
+    tx:workItem "tixology-se5" ;
+    tx:follows tx:parallelPhaseChecksChange ;
+    rdfs:comment "Prepare the v1.36.0 release notes from the 16 first-parent changes after v1.35.2 through PR 352. Apply the phase-release label and reconcile the merge of PR 352." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    tx:verification "Regeneration at 0a938b88 selected v1.36.0. All 2840 bytes matched the candidate notes. The SHA-256 was 9862791869fb3d0dd167d7c9e3c4b6845921d85da59e3a1a4b1950e1471de65d." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/353/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49182827109>,
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.36.0.md>,
+        commit:0a938b88a05b1bb4b37e95aff56c750bae557864 .

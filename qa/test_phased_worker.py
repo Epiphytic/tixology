@@ -114,6 +114,7 @@ class WorkerCredentialIsolation(unittest.TestCase):
 
             binding = Path(directory, "binding.json")
             binding.write_text(json.dumps({"project": "fixture", "ticket": "assigned", "claim": "lease"}))
+            binding.chmod(0o600)
             for bound in (False, True):
                 probe_env = dict(os.environ, TIXOLOGY_TURN_BINDING=str(binding)) if bound else None
                 log.unlink(missing_ok=True)

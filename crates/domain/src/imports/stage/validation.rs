@@ -76,8 +76,9 @@ pub(super) struct Head {
 
 fn decode_rdf_window(row: &Value) -> Result<Vec<u8>, Failure> {
     let text = row["raw"].as_str().ok_or_else(Failure::internal)?;
-    text.as_bytes()
-        .chunks_exact(2)
+    let (pairs, _) = text.as_bytes().as_chunks::<2>();
+    pairs
+        .iter()
         .map(|pair| {
             std::str::from_utf8(pair)
                 .ok()

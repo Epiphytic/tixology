@@ -1,0 +1,193 @@
+name: Phase checks
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/phase-checks.yml'
+      - '.github/actions/rust-cache/**'
+      - 'Makefile'
+      - 'qa/test_split_qa.py'
+      - 'qa/run.py'
+      - 'qa/deployment.py'
+      - 'qa/profile.py'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' && github.run_attempt == 1
+    && format('phase-trial-{0}', github.event.pull_request.number)
+    || format('phase-suite-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
+jobs:
+  # These workflows also run as standalone PR checks. On release, run both
+  # against the exact main commit even when only the release notes changed.
+  release-checks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release-checks.yml
+  workflow-handoffs:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/workflow-handoffs.yml
+
+  smoke:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: model
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          - suite: split
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: compiler
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: runtime
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    container:
+      image: ${{ matrix.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ matrix.suite }}
+      IMAGE: ${{ matrix.image }}
+      CARGO_BUILD_JOBS: ${{ matrix.labels[2] == 'ARM64' && '2' || '6' }}
+      RUST_TEST_THREADS: '2'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/rust-cache
+        with:
+          image: ${{ matrix.image }}
+          suite: ${{ matrix.suite }}
+      - name: Exercise the changed CI inputs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          case "$SUITE" in
+            model) "$TIX_WORKFLOW_LEAN" --version
+                   cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean ;;
+            split) python3 -m unittest discover -s qa -p test_split_qa.py ;;
+            compiler) cargo check --locked --manifest-path crates/workflow/Cargo.toml
+                      sccache --show-stats ;;
+            runtime) python3 crates/worker/tests/fixture_overlap.py ;;
+            *) exit 1 ;;
+          esac
+
+  quality:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: conformance-worker
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          - suite: unit-tests
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: conformance-native
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: preview-native
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: lint
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          - suite: preview-worker
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          - suite: parity
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          - suite: lean
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          - suite: profile
+            labels: [self-hosted, Linux, X64, bel-ci]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    container:
+      image: ${{ matrix.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ matrix.suite }}
+      IMAGE: ${{ matrix.image }}
+      CARGO_BUILD_JOBS: ${{ matrix.labels[2] == 'ARM64' && '2' || '6' }}
+      RUST_TEST_THREADS: '2'
+      WRANGLER_SEND_METRICS: 'false'
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/rust-cache
+        with:
+          image: ${{ matrix.image }}
+          suite: ${{ matrix.suite }}
+      - name: Run the selected suite and keep its output
+        id: suite
+        run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/phase-results"
+          (
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            test "$(git rev-parse HEAD)" = "$REVISION"
+            printf 'Tree %s, image %s, suite %s\n' "$(git rev-parse 'HEAD^{tree}')" "$IMAGE" "$SUITE"
+            if [[ "$SUITE" == lean ]]; then
+              cargo fmt --manifest-path crates/workflow-lean/Cargo.toml -- --check
+              cargo clippy --locked --manifest-path crates/workflow-lean/Cargo.toml --all-targets -- -D warnings
+              cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml
+            else
+              make "$SUITE"
+            fi
+            sccache --show-stats
+          ) 2>&1 | tee "$RUNNER_TEMP/phase-results/suite.log"
+      - name: Report the revision and measurements
+        if: always()
+        env:
+          OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/phase-results"
+          {
+            printf '### %s at `%s` — %s\n\n' "$SUITE" "$REVISION" "$OUTCOME"
+            if [[ -f "$RUNNER_TEMP/phase-results/suite.log" ]]; then
+              sed -n -E '/^(native|worker) signed .* p95=/s/^/    /p' "$RUNNER_TEMP/phase-results/suite.log"
+            fi
+          } | tee "$RUNNER_TEMP/phase-results/result.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: phase-${{ matrix.suite }}-${{ github.run_attempt }}
+          # Container path translation applies once to this action input.
+          path: ${{ runner.temp }}/phase-results
+          if-no-files-found: error
+          retention-days: 30

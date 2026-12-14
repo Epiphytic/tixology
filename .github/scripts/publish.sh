@@ -41,9 +41,11 @@ if [[ -n "$release" && $(jq -r '.draft' <<< "$release") == false ]]; then
 fi
 
 if [[ -z "$release" ]]; then
+  body=$(cat "releases/$TAG.md")
+  body+=$'\n\n'"Release PR #$PULL · [Verification results](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
   release=$(gh api "$repo/releases" -f tag_name="$TAG" -f name="$TAG" \
     -f target_commitish="$GITHUB_SHA" -F draft=true \
-    -f body="Release for #$PULL from commit $GITHUB_SHA.")
+    -f body="$body")
 fi
 if [[ $(jq -r '.draft' <<< "$release") != true ]]; then
   echo "::error::Expected a draft for $TAG"
