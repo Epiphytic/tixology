@@ -772,6 +772,56 @@ mod scheduler_tests {
     use serde_json::json;
 
     #[test]
+    fn root_budget_migration_preserves_existing_unbudgeted_claims() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        for migration in &MIGRATIONS[..102] {
+            db.execute_batch(migration).unwrap();
+        }
+        let original = (
+            "worker",
+            "token-before-budget",
+            150,
+            "generation-before-budget",
+        );
+        db.execute(
+            "INSERT INTO nodes (id,path,title) VALUES ('prior','/task/prior/','Prior work')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO task_leases (task_id,owner,token,expires_at,generation) VALUES ('prior',?1,?2,?3,?4)",
+            original,
+        ).unwrap();
+        db.pragma_update(None, "user_version", 102).unwrap();
+
+        assert_eq!(migrate(&mut db).unwrap(), 102);
+        assert_eq!(schema_version(&db).unwrap(), MIGRATIONS.len() as u32);
+        let actual: (String, String, i64, String) = db
+            .query_row(
+                "SELECT owner,token,expires_at,generation FROM task_leases WHERE task_id='prior'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                actual.0.as_str(),
+                actual.1.as_str(),
+                actual.2,
+                actual.3.as_str()
+            ),
+            original
+        );
+        let budgets: i64 = db
+            .query_row("SELECT count(*) FROM workflow_root_budgets", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(budgets, 0);
+    }
+
+    #[test]
     fn legacy_detached_release_lookup_survives_schema_upgrade_and_rejects_ambiguity() {
         const REVIEW: &str = "/tasks/historical/detached-review";
         const OWNER: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";

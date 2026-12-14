@@ -589,6 +589,13 @@ impl Operation<'_> {
             &[json!(node.id), json!(ROLE), json!(generation), json!(binding.digest), json!(binding.revision),
               json!(self.req.principal), json!(grant.id), json!(self.req.event_id), json!(self.now_micros), json!(expiration)],
         )?;
+        self.reserve_working_budget(
+            &node.id,
+            &node.path,
+            ROLE,
+            binding.revision,
+            input.lease_seconds,
+        )?;
         self.record_working(&binding, &event, true)
     }
 

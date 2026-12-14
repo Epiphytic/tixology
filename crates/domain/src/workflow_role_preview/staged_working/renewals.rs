@@ -115,6 +115,7 @@ impl Operation<'_> {
                 "working role renewal does not extend the live lease within its grant",
             ));
         }
+        self.bound_budget_renewal(&input.lease_event_id, deadline)?;
         self.query(
             "INSERT INTO workflow_working_role_renewals
              (task_id, role, generation, event_id, actor, request_id, request_digest, recorded_at, expires_at)

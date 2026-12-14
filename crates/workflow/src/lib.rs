@@ -11,6 +11,8 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use sha2::{Digest, Sha256};
 
+pub mod budget;
+
 #[cfg(feature = "workflow-role-preview")]
 pub mod composition;
 

@@ -36,6 +36,14 @@ macro_rules! legacy_workflow_gate {
 }
 pub(super) use legacy_workflow_gate;
 
+macro_rules! unbudgeted_workflow_gate {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM workflow_root_budgets budget JOIN nodes root ON root.id=budget.root_id
+                    WHERE substr(n.path,1,length(root.path))=root.path)"
+    };
+}
+pub(super) use unbudgeted_workflow_gate;
+
 pub(super) struct BuiltinPackage {
     digest: String,
     source: &'static str,

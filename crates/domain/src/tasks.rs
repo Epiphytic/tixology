@@ -361,6 +361,36 @@ impl Operation<'_> {
                 Ok((branch.as_str(), format!("{path}0")))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
+        // Subtract opt-in root ranges before scanning. A correlated path
+        // check in READY_TASKS changes SQLite's indexed seek into a scan.
+        let budget_paths = self.query(
+            "SELECT n.path FROM workflow_root_budgets budget CROSS JOIN nodes n ON n.id=budget.root_id ORDER BY n.path",
+            &[],
+        )?.into_iter().map(|row| {
+            let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+            let prefix = path.strip_suffix('/').ok_or_else(Failure::internal)?;
+            Ok((path.to_owned(), format!("{prefix}0")))
+        }).collect::<Result<Vec<_>, Failure>>()?;
+        let mut eligible = Vec::new();
+        for (lower, upper) in &ranges {
+            let mut start = *lower;
+            for (blocked, end) in &budget_paths {
+                if blocked >= upper {
+                    break;
+                }
+                if end.as_str() <= start {
+                    continue;
+                }
+                if start < blocked.as_str() {
+                    eligible.push((start, blocked.as_str()));
+                }
+                start = end;
+            }
+            if start < upper.as_str() {
+                eligible.push((start, upper.as_str()));
+            }
+        }
+        let ranges = eligible;
         let mut below = after_priority.unwrap_or(i64::from(u8::MAX)) + 1;
         let mut tasks = Vec::new();
         // Only visit occupied priority levels. The same index then seeks directly
@@ -383,8 +413,7 @@ impl Operation<'_> {
             } else {
                 ""
             };
-            let mut remaining =
-                &ranges[ranges.partition_point(|(_, upper)| upper.as_str() <= cursor)..];
+            let mut remaining = &ranges[ranges.partition_point(|(_, upper)| *upper <= cursor)..];
             while let Some(((lower, upper), rest)) = remaining.split_first() {
                 let page = self.query(
                     READY_TASKS,
@@ -414,8 +443,8 @@ impl Operation<'_> {
                         break;
                     };
                     let path = row["path"].as_str().ok_or_else(Failure::internal)?;
-                    remaining = &remaining
-                        [remaining.partition_point(|(_, upper)| upper.as_str() <= path)..];
+                    remaining =
+                        &remaining[remaining.partition_point(|(_, upper)| *upper <= path)..];
                 }
                 tasks.extend(page);
                 if tasks.len() == usize::from(limit) {
@@ -490,6 +519,8 @@ impl Operation<'_> {
                AND (s.assignee IS NULL OR s.assignee = l.owner)
                AND ",
                 legacy_workflow_gate!(),
+                " AND ",
+                crate::workflow_packages::unbudgeted_workflow_gate!(),
                 " AND ",
                 detached_review_gate!(),
                 "
@@ -684,6 +715,8 @@ impl Operation<'_> {
                 accepted_phase_gate!(),
                 " AND ",
                 legacy_workflow_gate!(),
+                " AND ",
+                crate::workflow_packages::unbudgeted_workflow_gate!(),
                 ") OR EXISTS (
                          SELECT 1 FROM edges e
                          LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
