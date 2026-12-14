@@ -2583,3 +2583,19 @@ tx:releaseAfterPhaseChecks a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml> .
+
+tx:history tx:includes tx:phaseRelease1360 .
+
+tx:phaseRelease1360 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.36.0" ;
+    tx:number 353 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/353> ;
+    tx:workItem "tixology-se5" ;
+    tx:follows tx:parallelPhaseChecksChange ;
+    rdfs:comment "Prepare the v1.36.0 release notes from the 16 first-parent changes after v1.35.2 through PR 352. Apply the phase-release label and reconcile the merge of PR 352." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    tx:verification "Regeneration at 0a938b88 selected v1.36.0. All 2840 bytes matched the candidate notes. The SHA-256 was 9862791869fb3d0dd167d7c9e3c4b6845921d85da59e3a1a4b1950e1471de65d." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/353/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49182827109>,
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.36.0.md>,
+        commit:0a938b88a05b1bb4b37e95aff56c750bae557864 .
