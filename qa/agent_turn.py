@@ -1033,6 +1033,25 @@ class AgentTurn(unittest.TestCase):
         self.assertEqual(len(deliveries), 2)
         self.assertNotEqual(deliveries[0][1]["turn_id"], deliveries[1][1]["turn_id"])
 
+    def test_antigravity_does_not_finish_on_continuation_cancel_or_child_stop(self):
+        transcript = self.directory / "agy-final.jsonl"
+        transcript.write_text(json.dumps({"type": "USER_INPUT", "step_index": 0,
+                                          "created_at": "23:50", "content": "fixture"}) + "\n")
+        event = {"hookEventName": "Stop", "conversationId": "root", "rootConversationId": "root",
+                 "transcriptPath": str(transcript), "fullyIdle": True,
+                 "executionNum": 0, "continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        for override in ({"executionNum": 1, "continuationActive": True},
+                         {"executionNum": 2},
+                         {"terminationReason": "USER_CANCELED"},
+                         {"terminationReason": "MAX_TOKEN_BUDGET_EXCEEDED"},
+                         {"conversationId": "child"}):
+            with self.subTest(override=override):
+                result = self.invoke({**event, **override})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.deliveries(), [])
+        self.assertEqual(self.invoke(event).returncode, 0)
+        self.assertEqual(len(self.deliveries()), 1)
+
     def child_budgets(self, command):
         path = Path(self.env["TEST_BUDGET_LOG"])
         if not path.exists():

@@ -143,6 +143,42 @@ reservation, and reviews the exact Git commit from a fresh checkout.
 These noninteractive modes recover by starting a new process when the old
 session cannot acknowledge compaction.
 
+### OpenCode and Antigravity
+
+OpenCode 2.4.6 supports a managed connection to a password-protected V2 server
+on `127.0.0.1`. Start `opencode serve` in the assigned worktree with
+`OPENCODE_PASSWORD` set, and set `TIXOLOGY_OPENCODE_URL` to the assigned local
+server URL. Pass `opencode --managed-http "Initial prompt" --follow-up "Next prompt"`
+as the host under `agent-launch.py`. Use a dedicated server for the worktree.
+The adapter checks the live signed assignment and opens a fresh native session.
+It sends no signer credentials to the local server. A follow-up requires the
+exact accepted Stop followed by the matching completed native compaction
+and an empty inbox. On SIGINT, SIGHUP, or SIGTERM the adapter interrupts the
+exact native session and waits for it to become idle. If it cannot verify
+that exit, code 78 holds the assignment before another host can launch.
+A failed compaction holds that conversation. A supervisor with an
+accepted B1 checkpoint may start a fresh session when policy permits it.
+Use `--require-compaction` with `--loop` and an explicit OpenCode follow-up
+when the assignment requires an acknowledged native reset.
+
+Antigravity 1.5.29 reports whether a Stop callback belongs to a continuation.
+A managed Stop requires a root conversation, initial execution, an idle hook,
+and a normal terminal reason. With `--resume-stop-once`, the launcher also
+waits for the clean host exit before delivering the tentative Stop. A later
+continuation holds that Stop and leaves the retained evidence available.
+The Antigravity maintenance command for stored conversations does not
+acknowledge a live in-session reset. Required live compaction holds before
+the supervisor claims work.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B qa/native_other_host_lifecycle.py opencode
+PYTHONDONTWRITEBYTECODE=1 python3 -B qa/native_other_host_lifecycle.py agy
+```
+
+Both trials use private client homes and synthetic loopback providers.
+The OpenCode trial also checks a native compaction failure, a fresh
+fallback session, and the real launcher using a local Tix CLI fixture.
+
 ## Install
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.

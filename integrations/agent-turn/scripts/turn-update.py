@@ -20,7 +20,9 @@ import stop_supervisor
 
 from activity import FLUSH_SECONDS, flush_bound
 from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
-from intake import CONTEXT, require_startup
+from intake import CONTEXT, HOST, require_startup
+from lease_heartbeat import exit_receipt
+from process_identity import process_start
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
 )
@@ -42,17 +44,28 @@ class OutboxBindingMismatch(ValueError):
         self.stored = stored
 
 
-def host_turn(event):
+def host_turn(event, *, managed=False):
     if event.get("hook_event_name") == "Stop":
+        if "opencode_message_id" in event:
+            return "OpenCode", "opencode:" + identifier(event, "opencode_message_id")
         if "turn_id" in event:
             return "Codex", "codex:" + identifier(event, "turn_id")
         session = identifier(event, "session_id")
         prompt = identifier(event, "prompt_id")
         return "Claude Code", f"claude:{session}:{prompt}"
     if event.get("hookEventName") == "Stop":
-        if event.get("fullyIdle") is not True or event.get("error"):
+        if managed and not {"executionNum", "continuationActive", "rootConversationId", "terminationReason"} <= event.keys():
+            return None
+        execution = event.get("executionNum", 0)
+        reason = event.get("terminationReason", "NO_TOOL_CALL")
+        if (event.get("fullyIdle") is not True or event.get("error")
+                or event.get("continuationActive", False) is not False
+                or type(execution) is not int or execution != 0
+                or reason not in {"NO_TOOL_CALL", "TERMINAL_STEP_TYPE", "model_stop"}):
             return None
         session = identifier(event, "conversationId")
+        if event.get("rootConversationId", session) != session:
+            return None
         log = Path(identifier(event, "transcriptPath")).expanduser()
         if not log.is_absolute() or not log.is_file():
             raise ValueError("Antigravity transcript is unavailable")
@@ -70,6 +83,40 @@ def host_turn(event):
         index = latest["step_index"]
         return "Antigravity", f"antigravity:{session}:{index}:{created}"
     raise ValueError("expected a host Stop event")
+
+
+def record_agy_stop(database, status):
+    with database:
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS agy_stop_gate (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), status TEXT NOT NULL
+            )
+        """)
+        database.execute("""
+            INSERT INTO agy_stop_gate VALUES (1, ?)
+            ON CONFLICT(singleton) DO UPDATE SET status=excluded.status WHERE excluded.status='held'
+        """, (status,))
+
+
+def agy_can_deliver(database):
+    present = database.execute("SELECT 1 FROM sqlite_master WHERE name='agy_stop_gate'").fetchone()
+    return not present or database.execute("SELECT status FROM agy_stop_gate").fetchone() == ("exited",)
+
+
+def accept_agy_exit(database):
+    with database:
+        if (not database.execute("SELECT 1 FROM sqlite_master WHERE name='agy_stop_gate'").fetchone()
+                or database.execute("UPDATE agy_stop_gate SET status='exited' WHERE status='awaiting_exit'").rowcount != 1):
+            raise ValueError("Antigravity held because its terminal Stop or continuation is unconfirmed")
+
+
+def verify_agy_exit(path):
+    receipt = assignment.private_json(exit_receipt(path))
+    if (os.environ.get(HOST) != "agy" or receipt.get("supervisor_pid") != os.getppid()
+            or receipt.get("binding") != read_binding(path, activity=True)
+            or receipt.get("state") != "review_required" or receipt.get("exit_status") != 0
+            or process_start(receipt.get("pid")) != ""):
+        raise ValueError("Antigravity Stop requires a verified clean supervisor exit")
 
 
 def bind_outbox(database, binding, selection):
@@ -608,7 +655,7 @@ def run(mode, comment, evidence=None, registered=False):
     proof = None
     activation = None
     deadline = None
-    if mode in ("stop", "retry", "comments"):
+    if mode in ("stop", "retry", "comments", "confirm-agy-exit"):
         deadline = recovery_deadline(4000) if mode == "comments" else recovery_deadline()
     if registered:
         activation = assignment.load(os.environ)
@@ -617,6 +664,8 @@ def run(mode, comment, evidence=None, registered=False):
             return 0
         event = json.load(sys.stdin)
         if mode == "stop":
+            if ("opencode_message_id" in event) != (activation["host"] == "opencode"):
+                raise ValueError("Stop event host differs from the authorized assignment")
             assignment.validate_local(activation, event, os.environ)
             assignment.correlate(activation, os.environ)
             authorized = activation["binding"]
@@ -656,12 +705,20 @@ def run(mode, comment, evidence=None, registered=False):
     path = Path(selected)
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
+    agy_deferred = (mode == "stop" and activation is not None and activation["host"] == "agy"
+                    and path.with_name(stop_supervisor.POLICY).exists())
+    if mode == "confirm-agy-exit":
+        verify_agy_exit(path)
     if mode == "stop":
         require_startup(os.environ)
         if event is None:
             event = json.load(sys.stdin)
-        turn = host_turn(event)
+        turn = host_turn(event, managed=activation is not None)
         if turn is None:
+            if agy_deferred and (event.get("fullyIdle") is True or event.get("continuationActive") is True):
+                os.umask(0o077)
+                with closing(sqlite3.connect(path.with_suffix(".json.sqlite3"), timeout=8)) as database:
+                    record_agy_stop(database, "held")
             print("{}")
             return 0
     if authorized is not None and read_binding(path, activity=True) != authorized:
@@ -736,7 +793,16 @@ def run(mode, comment, evidence=None, registered=False):
             if (trace_env and (trace_env[PROJECT] != binding["project"]
                                or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):
                 trace_env = None
+            if agy_deferred:
+                record_agy_stop(database, "awaiting_exit")
             enqueue(database, binding, *turn, trace_env, proof, supervisor_path=path)
+            if agy_deferred:
+                print("{}")
+                return 0
+        if mode == "confirm-agy-exit":
+            accept_agy_exit(database)
+        if not agy_can_deliver(database):
+            raise ValueError("Antigravity Stop is awaiting a verified clean exit")
         status = deliver(database, path, mode == "retry", deadline)
     if mode == "stop" and status == 0:
         print("{}")
@@ -745,7 +811,7 @@ def run(mode, comment, evidence=None, registered=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
+    parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments", "confirm-agy-exit",
                                          "prepare-completion", "prepare-checkpoint", "review-ready", "review-status",
                                          "prepare-review-handoff", "prepare-hold-handoff"))
     parser.add_argument(assignment.FLAG, action="store_true")

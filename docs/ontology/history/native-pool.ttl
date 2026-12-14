@@ -3399,3 +3399,32 @@ tx:verifyFreshHostAfterInterruptedStop a tx:Decision ;
     tx:recordedIn tx:exerciseNativeStopRecoveryChange ;
     tx:affects tx:nativeStopRecovery, tx:boundHostIntake ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#native-host-recovery-check> .
+
+tx:history tx:includes tx:qualifyNativeHostContinuationChange .
+
+tx:qualifyNativeHostContinuationChange a tx:PullRequest ;
+    tx:number 365 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/365> ;
+    rdfs:label "feat(workflow): qualify OpenCode compaction and Antigravity continuation" ;
+    tx:workItem "cw-b3", "tixology-h92" ;
+    tx:follows tx:exerciseNativeStopRecoveryChange ;
+    rdfs:comment "Add a managed OpenCode V2 adapter and defer Antigravity checkpoint delivery until verified exit in agent-turn 0.19.0. Hold unconfirmed native exits in the worker loop. Supply the managed root execution fields in the assignment inventory fixture. Add selected PR and release unit checks, document native trials, update both graphs and reconcile PR 366. Protect OpenCode startup and interruption from cancellation races and preserve exit 78 through the launcher and supervisor." ;
+    tx:affects tx:nativeHostContinuation, tx:hostTurnHooks, tx:boundHostIntake, tx:acknowledgedStopRecovery,
+        tx:workflowProcedureInventory, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "A byte-matched disposable installation passed all 14 lifecycle tests after the cancellation fix. Both native trials passed again. The earlier run also passed 19 host and Stop regressions. All 18 assignment inventory tests passed with the stricter Antigravity fixture. OpenCode 2.4.6 used ten loopback requests in 1.721 seconds including two managed fixture receipts and a failed reset. Antigravity 1.5.29 used three requests in 0.476 seconds and demonstrated continuation suppression and a fresh session. Both trials used synthetic providers." ;
+    tx:evidence commit:9316f273f0a7218713501b1f07c18e5998f99d44, commit:6bb070128364acd3da9e011a269c5f64c02b09c9, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/pull/365/files>, commit:c93c8a4e4ed5521e255e29afeb9372910c1cbd46,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#opencode-and-antigravity>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/opencode_adapter.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/native_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:requireExactNativeAcknowledgment a tx:Decision ;
+    rdfs:label "Distinguish native compaction from idle and tentative Stop callbacks" ;
+    rdfs:comment "Match the exact OpenCode compaction operation before follow-up. Resolve an in-flight session ID before interrupting it. Keep the assignment on hold when native exit is uncertain so a second worker cannot start on the same assignment. Antigravity may report a continuation after an idle callback, so retain the pending checkpoint until the clean exit is verified and keep a continuation on hold." ;
+    tx:follows tx:verifyFreshHostAfterInterruptedStop ;
+    tx:recordedIn tx:qualifyNativeHostContinuationChange ;
+    tx:affects tx:nativeHostContinuation, tx:acknowledgedStopRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/opencode_adapter.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py> .

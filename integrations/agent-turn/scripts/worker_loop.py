@@ -12,6 +12,7 @@ import tempfile
 
 import assignment
 import stop_supervisor
+from opencode_adapter import EXIT_UNCONFIRMED
 
 from codex_preflight import require_bound_claim_read
 from detached_handoff import (
@@ -313,7 +314,7 @@ def resume_retained(binary, binding, bound, context, env, preflight, launch, hoo
     save_payload(resumed_context, snapshot)
     turn_env = {**env, CONTEXT: str(resumed_context)}
     result = launch(turn_env, bound)
-    if result in {129, 130, 143}:
+    if result in {EXIT_UNCONFIRMED, 129, 130, 143}:
         raise SystemExit(result)
     preserve = finish_claim(binary, binding.parent.parent, binding, bound, snapshot["revision"],
                             turn_env, hook, result)
@@ -325,6 +326,8 @@ def resume_retained(binary, binding, bound, context, env, preflight, launch, hoo
 def finish_or_resume(binary, binding, bound, context, revision, env, preflight, launch, hook,
                      host_status, resume_stop):
     updates = None
+    if host_status == EXIT_UNCONFIRMED:
+        raise SystemExit(EXIT_UNCONFIRMED)
     if resume_stop:
         if host_status in {129, 130, 143}:
             raise SystemExit(host_status)
@@ -448,7 +451,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
                     raise ValueError("cannot restart a retained generation without its verified Stop checkpoint")
                 stop_supervisor.prepare(binding, bound, context, workspace)
             host_status = launch(turn_env, bound)
-            if host_status and not resume_stop:
+            if host_status and host_status != EXIT_UNCONFIRMED and not resume_stop:
                 raise ValueError("agent host failed")
             preserve_updates = finish_or_resume(
                 binary, binding, bound, context, revision, turn_env, preflight, launch, hook, host_status, resume_stop,
