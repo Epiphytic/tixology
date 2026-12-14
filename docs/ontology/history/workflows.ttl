@@ -461,7 +461,9 @@ tx:separateSimulatedConsentFromHostApproval a tx:Decision ;
 tx:history tx:includes tx:evaluateWorkflowQualityChange .
 
 tx:evaluateWorkflowQualityChange a tx:PullRequest ;
-    tx:number 367 ; tx:state "open" ;
+    tx:number 367 ; tx:state "merged" ;
+    tx:mergeCommit commit:521f24255a406e594ec99caadcd47a456ecf20e9 ;
+    tx:mergedAt "2026-12-14T09:57:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/367> ;
     rdfs:label "feat(workflow): evaluate comparable quality evidence with exact scores" ;
     tx:workItem "cw-f1", "tixology-jzf" ;

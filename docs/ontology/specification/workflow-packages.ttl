@@ -1533,7 +1533,8 @@ tx:workflowStagedBuilderHold a tx:Capability ;
         tx:workflowLifecycleQualification,
         tx:workflowStagedBuilderHoldChange,
         tx:workflowStagedOntologyHoldResume ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/crates/domain/src/lib.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/builder_hold.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/crates/domain/src/workflow_role_preview/staged_working.rs>,
         <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/crates/domain/src/workflow_role_preview/staged_working/builder_hold.rs>,
         <https://github.com/Epiphytic/tixology/blob/ee8537f25838993f745a7094dd010823bfc7699f/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
@@ -1758,6 +1759,7 @@ tx:workflowStagedIntegratorHoldRecovery a tx:Capability ;
         "Signed workflow status offers POST /tasks/{id}/workflow/working-integrator-resume to an eligible independent hold controller with a current observation. The controller binds the observation event and exact hold scope. The resume records a receipt and moves the same approved artifact to ready-to-push. A successor uses a fresh lease and must pass grant-lineage independence checks against controllers and prior lease holders for the artifact.",
         "An open observation permits ordinary integration after the successor claim. A merged observation permits the successor to record the exact pinned proof through the existing integration event. The service records reconciliation evidence. A separately eligible closer can then complete the tix.",
         "An exact authorized retry preserves the original observation, resume, expiry and claim receipts. A stale or expired observation cannot authorize a new resume. The local fixtures check recovery on fresh schema 73 and after upgrade from a schema 72 hold on SQLite and workerd." ;
+    rdfs:comment "A merged provider observation preserves its nested integration proof across JSON decoding and encoding." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedIntegrationReconciliation,
@@ -1768,7 +1770,8 @@ tx:workflowStagedIntegratorHoldRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/readback.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py> .
 
 tx:workflowStagedDisabledApprovalFence a tx:Capability ;
     rdfs:label "Enforce disabled approval for qualified staged working pins" ;

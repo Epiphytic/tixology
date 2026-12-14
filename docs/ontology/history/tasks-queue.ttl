@@ -519,3 +519,30 @@ tx:reservePilotBuildBeforeClaim a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_build_guard.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md#reserve-a-single-pilot-build> ;
     tx:recordedIn tx:workflowPilotBuildGuardChange .
+
+tx:history tx:includes tx:matchWorkflowRoleStagesChange .
+
+tx:matchWorkflowRoleStagesChange a tx:PullRequest ;
+    tx:number 368 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/368> ;
+    rdfs:label "feat(workflow): match eligible stages in one atomic dispatch" ;
+    tx:workItem "cw-c1", "tixology-4m1" ;
+    tx:follows tx:scopedWorkflowDispatchChange ;
+    rdfs:comment "Extend signed preview dispatch and the CLI to select one eligible role lease across requested stages. Check live grants before selecting work or recording demand. Prioritize verified expiry recovery behind aged work. Document the CLI selector and run paired role matching tests during release parity, update both graphs and reconcile PR 367. Correct the parity smoke test to exercise both fixtures on both hosts. Group lifecycle inputs into a snapshot, combine the builder checkpoint guards and box the merged observation proof while preserving its JSON form." ;
+    tx:affects tx:queue, tx:boundedPhaseScheduling, tx:scopedWorkflowDispatch, tx:verification,
+        tx:workflowLifecycleFirstPhaseEvent, tx:workflowStagedBuilderHold, tx:workflowStagedIntegratorHoldRecovery, tx:repositoryOntologies ;
+    tx:verification "The make parity run took 14.53 seconds on native SQLite with a 648 ms race and 4.06 seconds on local workerd with a 35 ms race. On each host two eligible reviewers contended for one review lease, a former builder remained excluded after proof key rotation and a waiting CLI with only build authority acquired eligible work after capacity was released. An aged build replaced stale review demand for the same actor. Domain preview tests recorded 95 passes and three fixture-dependent skips. Six split QA tests passed after correcting the host stubs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/builder_hold.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integrator_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/pull/368/files>, commit:7d9594e65d0b5b3c7c8bb93ac9a5505afbab6564, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md>, <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md#qualify-mixed-stage-claims>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_matching.py> .
+
+tx:matchOnlyExecutableWorkflowRoles a tx:Decision ;
+    rdfs:label "Rank work across eligible stages under the caller's current authority" ;
+    rdfs:comment "A stage preference grants no role. Recheck role grants before selecting work and count a waiting actor once per multi-stage poll. Keep aged work ahead of recovery so repeated expiries cannot starve it." ;
+    tx:follows tx:arbitrateScopedDispatchWithCurrentDemand ;
+    tx:recordedIn tx:matchWorkflowRoleStagesChange ;
+    tx:affects tx:boundedPhaseScheduling, tx:scopedWorkflowDispatch ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_matching.py> .
