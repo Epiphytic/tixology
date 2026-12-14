@@ -3303,3 +3303,35 @@ tx:nativePoolObserverExactClaimJoinChange a tx:PullRequest ;
     tx:verification "Legacy and roster fixtures check claim identity, expiry, old snapshots, receipt mismatch and independent alerts." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> ;
     tx:workItem "pool-observer-slot4-cross-generation-alert" .
+
+tx:history tx:includes tx:stagePluginDuringAssignmentChange .
+
+tx:stagePluginDuringAssignmentChange a tx:PullRequest ;
+    tx:number 359 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/359> ;
+    rdfs:label "fix(workflow): stage plugin upgrades during active assignments" ;
+    tx:workItem "cw-a3", "tixology-e9u" ;
+    tx:follows tx:supervisedHookAssignmentChange ;
+    rdfs:comment "Add code-only staging to the native pool installer. Adapt the hook alias and recovery signer checks to supported source variants. Exercise rollback with a pending handoff and add synthetic upgrade tests to the release handoff job. Update the operating and verification guidance and reconcile PR 358." ;
+    tx:affects tx:nativePoolPhasedPluginCutover, tx:supervisedWorkerLoop, tx:workflowHandoffsConcurrency,
+        tx:repositoryOntologies ;
+    tx:verification "On disposable copies of the operator sources, 11 of 12 cases failed before the repair and all 12 passed afterward. Five offline upgrade tests passed. A missing operator stopped staging before publication. A synthetic broker returned 404 for the pending operation. Rollback remained blocked until the receipt matched the original task, claim, generation, signer, operation and revision. A separate opt-in trial held a real Codex host at a loopback provider during staging. The original, synthetic candidate and restored sessions each produced one accepted turn effect. Only the disposable fixture retired its alias and candidate after dependent processes exited." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/359/files>,
+        commit:53480641eb8ff8ccd13ee2e006b67bc28d93af7e,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-plugin-cutover.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-hook-alias.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:retainWorkerPackagesAcrossRollback a tx:Decision ;
+    rdfs:label "Keep staged code available through recovery" ;
+    rdfs:comment "A running hook or handoff retry can still require a previously selected package. Separate staging, selection and retirement. Preserve the worker identity and the handoff operation across selection changes." ;
+    tx:follows tx:selectWorkerPluginPerProcess ;
+    tx:recordedIn tx:stagePluginDuringAssignmentChange ;
+    tx:affects tx:nativePoolPhasedPluginCutover ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py> .

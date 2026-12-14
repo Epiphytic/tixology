@@ -131,12 +131,15 @@ tx:stackIntegrationEvidenceVerification a tx:Capability ;
 tx:workflowHandoffsConcurrency a tx:Capability ;
     rdfs:label "Concurrency groups for Workflow handoffs" ;
     rdfs:comment "The phase workflow calls the reusable handoff suite for the main release commit even when the release PR only changes notes. Attempts share a group for the run ID. The workflow leaves cancellation of active handoffs disabled. Ordinary PRs do not run this suite." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/155/files>,
+    rdfs:comment "The full-history release handoff job exercises staging of historical plugin archives and rollback during a synthetic pending submission. Running the native Codex upgrade trial requires a separate opt-in with TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1." ;
+    rdfs:seeAlso tx:nativePoolPhasedPluginCutover,
+        <https://github.com/Epiphytic/tixology/pull/155/files>,
         tx:prHandoffQueueConcurrencyChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml> ;
     tx:partOf tx:verification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:belHandoffRetryEvidence a tx:Capability ;
     rdfs:label "Check the Bel handoff retry" ;

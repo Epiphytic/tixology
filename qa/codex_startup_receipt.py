@@ -38,6 +38,8 @@ class Provider(BaseHTTPRequestHandler):
             for content in message.get("content", [])
         ]
         self.server.observations.append((any(TASK in item for item in text), text.count(PROMPT)))
+        if self.server.before_response is not None:
+            self.server.before_response()
         response = {"type": "response.completed", "response": {"id": "resp_fixture", "output": []}}
         wire = f"data: {json.dumps(response)}\n\n".encode()
         self.send_response(200)
@@ -51,9 +53,10 @@ class Provider(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def fixture_provider():
+def fixture_provider(before_response=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         server.observations = []
+        server.before_response = before_response
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -119,7 +122,8 @@ def fake_turn_service(root):
     return binary, database
 
 
-def run_assigned_host(host, workspace, env, binding):
+@contextmanager
+def assigned_host(host, workspace, env, binding):
     command = prepare_command(host, env)
     with chdir(workspace):
         receipt_path, receipt = assignment.prepare(env, json.loads(binding.read_text()))
@@ -138,9 +142,7 @@ def run_assigned_host(host, workspace, env, binding):
                 assert identity
                 assignment.publish(receipt_path, receipt, child.pid, identity)
                 os.write(write_fd, b"1")
-                stdout, stderr = child.communicate(timeout=30)
-                if child.returncode:
-                    raise subprocess.CalledProcessError(child.returncode, host, stdout, stderr)
+                yield child
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -149,6 +151,14 @@ def run_assigned_host(host, workspace, env, binding):
         os.close(write_fd)
         receipt_path.unlink(missing_ok=True)
         assignment.session_pin(receipt_path).unlink(missing_ok=True)
+
+
+def run_assigned_host(host, workspace, env, binding):
+    with assigned_host(host, workspace, env, binding) as child:
+        stdout, stderr = child.communicate(timeout=30)
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, host, stdout, stderr)
+    return stdout, stderr
 
 
 def main():

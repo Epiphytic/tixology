@@ -77,6 +77,25 @@ def source_image(path):
     return path.read_bytes(), path.stat().st_mode & 0o777
 
 
+def patch_recovery(path):
+    """Port the signer fence across the supported native recovery source variants."""
+    original = path.read_bytes()
+    imported = b"from detached_release import armed, signed_release\n"
+    old_check = b"assert subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()==exact['owner']\n"
+    new_check = (
+        b"expected=verify_broker(slot,tix)\n"
+        b"if expected is None:\n"
+        b"    expected=subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()\n"
+        b"if expected!=exact['owner'] or original.get('signer',expected)!=expected:\n"
+        b"    raise SystemExit('recovery signer differs from the retained lease')\n"
+    )
+    if (original.count(imported) != 1 or original.count(old_check) != 1
+            or b"from plugin_cutover import verify_broker" in original):
+        raise ValueError("unsupported native recovery source for the cutover signer fence")
+    path.write_bytes(original.replace(imported, imported + b"from plugin_cutover import verify_broker\n")
+                     .replace(old_check, new_check))
+
+
 def install_operator(pool, restore=False):
     state = pool / STATE
     digest = hashlib.sha256(PATCH.read_bytes()).hexdigest()
@@ -103,7 +122,10 @@ def install_operator(pool, restore=False):
                     raise ValueError("unexpected installed operator source")
                 shutil.copy2(source, before / name)
                 shutil.copy2(source, after / name)
-            subprocess.run(["git", "apply", str(PATCH)], cwd=after, check=True)
+            # Apply this fence by exact anchors because newer recovery sources
+            # pin the status call's environment and import provider extensions.
+            subprocess.run(["git", "apply", "--exclude=recover-slot.py", str(PATCH)], cwd=after, check=True)
+            patch_recovery(after / "recover-slot.py")
             for name in SCRIPTS:
                 shutil.copymode(before / name, after / name)
             shutil.copy2(SOURCE, after / SOURCE.name)
@@ -264,13 +286,10 @@ def verify_clean_handoff(slot, guardian, identity):
             raise ValueError("verify a signed clean handoff before changing the plugin")
 
 
-def activate(pool, slot, runtime, owner, revision, receipt, trust):
-    if (slot / "pending-plugin-runtime.json").exists():
-        raise ValueError("settle the existing pending plugin selection first")
-    original, _, _ = runtime.original_runtime(pool, slot)
-    trust_values = reviewed_hooks(read(trust))
+def stage_release(slot, original, revision, trust_values):
+    """Publish only an immutable package alias. Leave launch selection untouched."""
     name = alias(revision)
-    with tempfile.TemporaryDirectory(dir=pool, prefix=".stage-plugin-") as directory:
+    with tempfile.TemporaryDirectory(dir=slot.parent, prefix=".stage-plugin-") as directory:
         stage = Path(directory) / name
         package = stage / "cache/agent-turn/package"
         archive_plugin(revision, package)
@@ -284,12 +303,6 @@ def activate(pool, slot, runtime, owner, revision, receipt, trust):
         }
         publish(package / "native-pool-hook-trust.json", json.dumps(metadata, sort_keys=True).encode())
         files = package_files(package)
-        marker = slot / MARKER
-        value = dict(revision=revision, version=version, owner=owner, receipt=receipt, files=files,
-                     original_home=str(original), hook_trust=trust_values)
-        current = selection(slot)
-        if current is not None and current != value:
-            raise ValueError("restore the previous selection before changing the cutover")
         release, link, destination = release_paths(slot, original, revision, version)
         if release.resolve() != release or link.parent.resolve() != link.parent:
             raise ValueError("unexpected symbolic link in the plugin cache path")
@@ -307,8 +320,25 @@ def activate(pool, slot, runtime, owner, revision, receipt, trust):
             link.symlink_to(release / "cache", target_is_directory=True)
         if not link.is_symlink() or link.resolve() != release / "cache":
             raise ValueError("plugin alias is already in use")
-        if current is None:
-            publish(marker, (json.dumps(value, sort_keys=True) + "\n").encode())
+    return version, files
+
+
+def activate(pool, slot, runtime, owner, revision, receipt, trust):
+    if (slot / "pending-plugin-runtime.json").exists():
+        raise ValueError("settle the existing pending plugin selection first")
+    original, _, _ = runtime.original_runtime(pool, slot)
+    trust_values = reviewed_hooks(read(trust))
+    current = selection(slot)
+    launch = dict(revision=revision, owner=owner, receipt=receipt,
+                  original_home=str(original), hook_trust=trust_values)
+    if current is not None and any(current.get(key) != value for key, value in launch.items()):
+        raise ValueError("restore the previous selection before changing the cutover")
+    version, files = stage_release(slot, original, revision, trust_values)
+    launch.update(version=version, files=files)
+    if current is None:
+        publish(slot / MARKER, (json.dumps(launch, sort_keys=True) + "\n").encode())
+    elif current != launch:
+        raise ValueError("restore the previous selection before changing the cutover")
 
 
 def admitted(pool, guardian, number):
@@ -328,6 +358,11 @@ def main():
     hooks = commands.add_parser("inspect-hooks")
     hooks.add_argument("reviewed_revision")
     hooks.add_argument("--codex", default=shutil.which("codex"))
+
+    stage = commands.add_parser("stage", help="stage a reviewed package without changing the worker launch selection")
+    stage.add_argument("slot", type=int)
+    stage.add_argument("reviewed_revision")
+    stage.add_argument("reviewed_hook_trust", type=Path)
 
     upgrade = commands.add_parser("activate")
     upgrade.add_argument("slot", type=int)
@@ -349,6 +384,14 @@ def main():
         else:
             guardian, runtime = load_operator(pool)
             slot = admitted(pool, guardian, args.slot)
+            if args.action == "stage":
+                original_runtime = getattr(runtime, "original_runtime", None)
+                if not callable(original_runtime):
+                    raise ValueError("Install the native pool cutover operator before staging a release")
+                home, _, _ = original_runtime(pool, slot)
+                trust = reviewed_hooks(read(args.reviewed_hook_trust))
+                stage_release(slot, home, args.reviewed_revision, trust)
+                return
             with stopped(slot):
                 marker = slot / MARKER
                 current = selection(slot)

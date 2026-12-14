@@ -46,6 +46,7 @@ jobs:
           python3 -m unittest discover -s qa -p test_live_codex_credentials.py
           python3 -m unittest discover -s qa -p test_phased_worker.py
           python3 qa/test_codex_hook_upgrade.py
+          python3 -B qa/test_assignment_upgrade.py
           python3 qa/agent_turn.py
           python3 qa/agent_activity.py
           python3 qa/test_command_activity.py
