@@ -86,12 +86,84 @@ PYTHONPATH=crates/native/scripts python3 -B qa/assignment_telemetry_hosts.py \
   --cli "$CLI" --native "$NATIVE" --signer "$SIGNER"
 ```
 
-On one local run, SQLite completed in 0.95 seconds and workerd in 1.64 seconds.
-The native host lifecycle fixture used disposable homes and loopback model
-providers. Codex 0.177.1 completed in 76.29 seconds and Claude Code 2.1.332
-in 63.75 seconds. Both recorded an interrupted attempt and a restarted
-attempt, joined both host trace IDs, detected injected cleanup failures,
-counted one accepted replayed handoff and saw no journal from ordinary sessions.
+The initial H1 qualification took 0.95 seconds on SQLite and 1.64 seconds on
+workerd. The final H1 run took 1.11 and 1.83 seconds. The native lifecycle
+fixture uses disposable homes and loopback model providers. The initial native
+run took 76.29 seconds on Codex 0.177.1 and 63.75 seconds on Claude Code
+2.1.332. The final H1 run took 30.43 and 24.55 seconds. Both hosts recorded
+an interrupted attempt and a restarted attempt, joined both host trace IDs,
+detected injected cleanup failures, counted one accepted replayed handoff
+and saw no journal from ordinary sessions. These are elapsed fixture times.
+
+### Reconcile a pinned cohort
+
+Keep the cohort roster and raw reports private. Record an explicit observation
+window before looking at results. Include every eligible assignment in the
+roster, including unclaimed work and assignments with missing reports. Each
+roster row uses the H1 `scope`, optionally carries the exact H1 `report` and
+records `queued_ms` from its queue evidence. Set `disposition` to `unclaimed`
+only when the source verifies that it was unclaimed. Each `measures` entry
+names an observed attempt and supplies optional `useful_intervals_ms` and costs
+from independent evidence. The `optimizer` roster names each optimization
+operation, its `observed_ms`, and any observed `cost` or token charges. A missing
+measure stays unknown. Optimizer token charges use normalized total input
+and output tokens. The fixture shows the private input shape using invented
+values. [Assignment baseline fixture](../../../../qa/fixtures/assignment-baseline.json)
+
+```sh
+python3 -B qa/telemetry_baseline.py qa/fixtures/assignment-baseline.json
+python3 -B qa/test_telemetry_baseline.py
+```
+
+The aggregate contains no assignment identifiers or source text. For each
+measure it gives a denominator, observed count, unknown count and observed
+subtotal. The subtotal is null when no observation exists. Waiting comes
+from the queue timestamp and first observed attempt inside the window. A
+supervisor interval includes startup, activity and cleanup. Useful work comes
+from the union of explicit in-attempt intervals. An explicit empty interval
+list records observed idle time. An abandoned start is an observed failure,
+cancellation or failed start. Unknown and unconfirmed outcomes remain in the
+denominator. Attempts that start within the window can include a known outcome
+observed after the window, while their duration and costs stay unknown. Starts
+outside the window are counted separately. H1 server totals and gap observations
+use the assignment roster across each supplied report's lifetime. The H1
+reports carry no timestamps for those counts. An absent gap counter stays
+unknown. Trace ring loss counters can be shared by multiple assignments.
+The report records their coverage and leaves cohort-wide drop and eviction
+counts unknown.
+
+Codex input is inclusive of cache reads. Claude input is normalized by adding
+uncached input, reads and cache creation only when all three counters are
+available. Output can remain measurable when normalized input is unknown.
+Record spending in integer micro-US dollars and compute and reviewer time in
+milliseconds. Reviewer measurements in the review subtotal also appear in
+all-attempt cost. Optimizer costs have a separate roster and denominator.
+
+Hand reconciliation of the synthetic 1000–2000 ms window gives the following
+counts. The build row has two supervisor attempts and one cancellation, while
+the review row has one normally ended attempt. The other two roster entries
+have no H1 report. One is explicitly unclaimed.
+
+| Measure | Calculation | Observed / denominator |
+| --- | --- | ---: |
+| Queue wait | (1100 − 1000) + (1300 − 1100) = 300 ms | 2 / 4 assignments |
+| Supervisor interval | 200 + 40 + 150 = 390 ms | 3 / 3 attempts |
+| Useful work | 50 + 35 = 85 ms | 2 / 3 attempts |
+| Tokens | 20 + (10 + 2 + 3) = 35 input and 5 + 4 = 9 output | 2 / 3 attempts |
+| Review cost | 200 micro-US dollars and 35 reviewer ms | 1 / 1 review attempt |
+| Optimizer cost | 50 micro-US dollars and 80 compute ms | 1 / 2 optimizer operations |
+| Server receipts | 2 accepted operations and 1 replay | 2 / 4 assignments |
+
+In the historical B3, E3, F1, C1 and F2 sample, five runs returned zero trace
+events. Lifecycle, usage, waiting and cost for those runs remain unknown.
+The missing traces provide no estimate of event loss or savings. The five
+historical runs are separate from the synthetic attempt and cost denominators.
+
+One local Python timing measured JSON decoding and aggregation at 0.12 ms
+for the four-assignment fixture. Repeating its four roster rows with distinct
+ticket, generation and attempt identifiers took 11.63 ms for 1,000 assignments
+and 45.07 ms for 4,000. Those inputs were 1.07 MB and 4.26 MB. The measurements
+exclude CLI startup and disk I/O. The CLI bounds each input at 16 MiB.
 
 ## Track sustained gains
 
