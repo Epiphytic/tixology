@@ -368,7 +368,9 @@ tx:checkWorkflowReplayWithFreshClients a tx:Decision ;
 tx:history tx:includes tx:composableWorkflowFederationPlan .
 
 tx:composableWorkflowFederationPlan a tx:PullRequest ;
-    tx:number 350 ; tx:state "open" ;
+    tx:number 350 ; tx:state "merged" ;
+    tx:mergeCommit commit:1bf90f622958e8638d5bb3ab6374c083ad6e202f ;
+    tx:mergedAt "2026-12-14T06:55:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/350> ;
     rdfs:label "docs: plan composable workflows and independent registry federation" ;
     rdfs:comment "Assess the existing worker, package, verification and graph capabilities. Propose twelve phases for role-bound execution, governed delivery, measured optimization and independent registries. Describe absolute and relative score gates, protected dimensions and a quality ratchet for sustained gains. Add a 30-ticket backlog and supervised rollout with recovery rules. Exercise import replay, eligibility and simulated human review on selected pull requests and in the ordinary host suites. Update both ontology graphs and reconcile PR 353." ;
@@ -398,3 +400,32 @@ tx:reuseProviderEvidenceForWorkflowTrials a tx:Decision ;
     tx:recordedIn tx:composableWorkflowFederationPlan ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
+
+tx:history tx:includes tx:assignmentEntryInventoryChange .
+
+tx:assignmentEntryInventoryChange a tx:PullRequest ;
+    tx:number 354 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/354> ;
+    rdfs:label "test(workflow): characterize ordinary and managed assignment entry points" ;
+    rdfs:comment "Map the agent-turn manifests and launchers, document the limits of the available adapters and add synthetic hook tests to the unit suite and the split PR smoke job. Select phase checks for inventory or test changes. Reconcile PR 350. Record the legacy binding and explicit launcher behavior for A2. Preserve current runtime behavior. Update the workflow specification and history." ;
+    tx:workItem "cw-a1", "tixology-0uc" ;
+    tx:follows tx:composableWorkflowFederationPlan ;
+    tx:affects tx:workflowProcedureInventory, tx:agentWorkflows, tx:hostTurnHooks, tx:parallelPhaseChecks,
+        tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/pull/354/files>,
+        commit:1c9234a6abb1c9068393f1a1790bfd372d8ffbff ;
+    tx:verification "Run python3 -B qa/test_assignment_inventory.py and cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory. For each declaration, pause the managed hook at its first binding read while the ordinary hook handles the same synthetic event. Check empty ordinary output, unchanged fixture files, denial probes, managed transport calls and activation gaps. Live host qualification remains separate. The 33 workflow script tests and 14 local split checks passed, including the path selection and split job command check." .
+
+tx:separateHostHooksFromExplicitLaunch a tx:Decision ;
+    rdfs:label "Distinguish ordinary hook isolation from explicit supervisor operations" ;
+    rdfs:comment "A supervisor may need a signer to obtain the first assignment. Exercise explicit preflight separately so an ordinary host hook cannot inherit an assumption that project access is already authorized." ;
+    tx:recordedIn tx:assignmentEntryInventoryChange ;
+    tx:affects tx:hostTurnHooks, tx:workflowProcedureInventory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .

@@ -40,6 +40,16 @@ class PhaseWorkflow(unittest.TestCase):
             self.assertIn("python3 qa/composable_trial.py " + host, commands)
 
 
+    def test_assignment_inventory_runs_in_split_pr_smoke(self):
+        phase = workflow("phase-checks.yml")
+        patterns = phase["on"]["pull_request"]["paths"]
+        for path in ("qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md"):
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns), path)
+        commands = phase["jobs"]["smoke"]["steps"][-1]["run"]
+        split = commands.partition("split)")[2].partition(";;")[0]
+        self.assertIn("python3 -B qa/test_assignment_inventory.py", [line.strip() for line in split.splitlines()])
+
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
         self.assertEqual(phase["permissions"], {"contents": "read", "packages": "read"})
