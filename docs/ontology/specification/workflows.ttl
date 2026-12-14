@@ -284,13 +284,15 @@ tx:queueRecoveryGuidance a tx:Capability ;
 tx:composableWorkflowTrial a tx:Capability ;
     rdfs:label "Rehearsal of workflow dependencies and independent decisions" ;
     tx:partOf tx:agentWorkflows ;
-    rdfs:comment "The twelve-phase plan supplies an importable backlog and a supervised order for exercising qualified components. Importing the seed twice in a fresh project creates each ticket once. Only A1 and D1 start ready. A separate disposable Nostr identity simulates human review of follow-up proposals. The proposer cannot decide either outcome even with an approval grant. Repeating a decision returns its receipt. Only approval creates a child. This rehearsal grants no live authority. Artifact consent and registry federation remain planned." ;
-    rdfs:seeAlso tx:verification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl>,
+    rdfs:comment "The twelve-phase plan supplies an importable backlog and a supervised order for exercising qualified components. Importing the seed twice in a fresh project creates each ticket once. Only A1 and D1 start ready. A separate disposable Nostr identity simulates human review of follow-up proposals. The proposer cannot decide either outcome even with an approval grant. Repeating a decision returns its receipt. Only approval creates a child. This rehearsal grants no live authority. The artifact rehearsal exercises scoped decisions on loopback hosts using disposable identities. Production artifact enforcement and registry federation remain outside the rehearsal." ;
+    rdfs:seeAlso tx:simulatedArtifactApproval, tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/orchestration.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
 
 tx:agentWorkflows a tx:Capability ;
@@ -364,3 +366,14 @@ tx:workflowScopedRoleStandby a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/test_role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_proposals.py> .
+
+tx:simulatedArtifactApproval a tx:Capability ;
+    rdfs:label "Rehearse exact artifact approval and rejection through a terminal" ;
+    tx:partOf tx:composableWorkflowTrial ;
+    rdfs:seeAlso tx:workflowEvidence, tx:reviewedProposals, tx:nostr ;
+    rdfs:comment "A pseudoterminal waits for the simulated request before choosing approve, reject or quit. Quitting produces no vote. The QA signer accepts only disposable loopback fixture identities. The trial verifies the DSSE decision against the exact artifact name and SHA-256, target action, proposal and change digest, revision, repository commits, event, policy, workflow, grant, environment and validity window.",
+        "The trial separately checks the proposal, independent reviewer, grant scope, current node and artifact bytes. The loopback host receives an ordinary scoped NIP-98 proposal decision. DSSE verification stays in the QA client. This simulation grants no production artifact authority.",
+        "A local SQLite journal commits intent before submission and retains the exact envelope and host receipt. A conflicting envelope holds pending submission across restarts. After a lost reply the same authenticated intent can recover a matching committed outcome, including after expiry, without sending an expired vote." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .

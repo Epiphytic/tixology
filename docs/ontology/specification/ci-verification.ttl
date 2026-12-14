@@ -341,7 +341,7 @@ tx:parallelPhaseChecks a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "The unit suite runs the Stop supervisor and host lifecycle unit tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI. After the crate tests, the unit suite checks provider consumption offline with disposable review keys, sample reports and a GitHub CLI stub.",
+    rdfs:comment "The unit suite runs the Stop supervisor and host lifecycle unit tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI. The unit suite checks the simulation decision journal. Full composable trials exercise the approval prompt through a pseudoterminal on local hosts. After the crate tests, the unit suite checks provider consumption offline with disposable review keys, sample reports and a GitHub CLI stub.",
         "Use the digests from the two Linux image builds in a separate PR. Update the image and cache inputs together. Run the make check targets, profiling, Lean, workflow preview, signed replay parity and release checks at the same release revision.",
         "The native online backup test sets a 5000 ms busy timeout on the sqlite3 backup connection. The test still verifies restored nodes, grants and the search index.",
         "The private handoff test session sets RUST_TEST_THREADS to 2. It overrides the caller setting to limit concurrent requests to the shared local test host.",
@@ -386,7 +386,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs>,

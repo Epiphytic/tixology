@@ -431,3 +431,27 @@ tx:separateHostHooksFromExplicitLaunch a tx:Decision ;
     tx:affects tx:hostTurnHooks, tx:workflowProcedureInventory ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
+
+tx:history tx:includes tx:simulateArtifactApprovalChange .
+
+tx:simulateArtifactApprovalChange a tx:PullRequest ;
+    tx:number 366 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/366> ;
+    rdfs:label "test(workflow): bind simulated human decisions to exact artifacts" ;
+    tx:workItem "cw-e3", "tixology-cyl" ;
+    tx:follows tx:consumeProviderEvidenceChange ;
+    rdfs:comment "Reuse the pseudoterminal driver for a simulated human decision. Add a QA signer, a local decision journal and exact artifact checks to the composable trial. Document the artifact-only and full trial commands in the orchestration plan. Include the journal tests in the unit suite, update both ontology graphs and reconcile PR 364." ;
+    tx:affects tx:simulatedArtifactApproval, tx:composableWorkflowTrial, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Four unit tests passed for exact receipt recovery, persistent conflict holds, closed validity windows and literal loopback origins. Two plan tests passed. The five artifact proposals produced two durable decisions and two held conflicts per host, taking 5.527 seconds on native SQLite and 2.885 seconds on local workerd. An independent full native rerun took 5.578 seconds for the artifact cases." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/366/files>, commit:48d1d05b1e776a820e3c3d188df042f878cac56b,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/orchestration.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:separateSimulatedConsentFromHostApproval a tx:Decision ;
+    rdfs:label "Verify simulated artifact consent locally and reconcile the host decision" ;
+    rdfs:comment "Keep the signed intent separate from the host receipt so a missing reply can be reconciled without treating silence as approval. Use disposable Nostr identities and the existing host proposal API. Limit the artifact checks to the loopback rehearsal." ;
+    tx:follows tx:useScopedWorkflowSignatures ;
+    tx:recordedIn tx:simulateArtifactApprovalChange ;
+    tx:affects tx:simulatedArtifactApproval, tx:composableWorkflowTrial ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .

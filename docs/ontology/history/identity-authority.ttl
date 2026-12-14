@@ -618,7 +618,9 @@ tx:useScopedWorkflowSignatures a tx:Decision ;
 tx:history tx:includes tx:consumeProviderEvidenceChange .
 
 tx:consumeProviderEvidenceChange a tx:PullRequest ;
-    tx:number 364 ; tx:state "open" ;
+    tx:number 364 ; tx:state "merged" ;
+    tx:mergeCommit commit:affb201fe6935435183cbc51500a4fbe50115e88 ;
+    tx:mergedAt "2026-12-14T09:18:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/364> ;
     rdfs:label "feat(workflow): consume pinned provider evidence" ;
     tx:workItem "cw-e2", "tixology-ont" ;
