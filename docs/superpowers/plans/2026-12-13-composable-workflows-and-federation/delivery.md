@@ -54,6 +54,41 @@ provider identity and version, decision, time, expiry and receipt reference.
 Publish the permitted summary on the PR. Keep restricted reports scoped.
 One signer cannot supply two independent votes by replaying evidence.
 
+## Evidence interchange and human decisions
+
+Consume provider outputs through maintained clients and verifiers. Reuse
+Actions jobs, existing SonarQube quality gates and Trivy report pipelines.
+Do not implement analyzers or rerun them to display their result. Pin the
+producer, job attempt, configuration, source tree, build inputs and subject.
+Verify provider provenance before reuse. Preserve the original signed bytes
+and restricted report reference. A wrapper signature proves what the adapter
+observed and cannot turn an unauthenticated report into provider testimony.
+
+For E1 use an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+with the artifact SHA-256 in the subject. Use existing predicate types where
+applicable. Version Tix decisions under `https://tixology.dev/attestations/decision/v1`.
+The predicate carries the record above plus the exact action, grant,
+operation ID, upstream receipt digest and intended environment. Preserve
+upstream signatures and verify them under their own trust rules.
+
+For Tix-issued receipts, propose a [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md)
+signer adapter using the existing Nostr identity through a scoped signing
+interface. Use payload type `application/vnd.in-toto+json` and BIP-340 over
+SHA-256 of the DSSE pre-authentication encoding. Verify the original payload
+bytes with an independently authorized public key. Treat key IDs as hints.
+This is a proposed Tix profile. Require cross-verifier test vectors before
+admission. Never export keys or expose an arbitrary signing operation.
+
+Use [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) kind
+27235 for the HTTP request. Keep durable consent in a separately signed
+decision statement. Present the immutable action to the reviewer, including
+the target, revision, head, digest, policy and expiry. Sign approve or reject
+explicitly. Recheck current grants, separation of duties, freshness and
+subject at execution. Persist one outcome per operation. A repeated identical
+decision returns its receipt. Hold conflicting decisions for reconciliation.
+Test with a scripted reviewer on loopback only, with a distinct proposer and
+no live credentials or relay. Include refusal, tampering and revocation.
+
 ## Deterministic decision
 
 Check the artifact, current grants, participation history and required gates
@@ -177,8 +212,9 @@ Record the rule that determined the outcome.
   before a conditional merge. Record the verified merge tree immediately.
 - **Release tix.** Initiate deliberately at a completed phase. Derive notes
   from the previous stable tag. Review the labeled release PR. For Tixology,
-  connect to [PR #349](https://github.com/Epiphytic/tixology/pull/349) after
-  validation. Record the exact tested merge, qualification run, version,
+  connect to [PR #349](https://github.com/Epiphytic/tixology/pull/349) via
+  [manual preparation](../../../../.github/workflows/prepare-release.yml) and the
+  labeled phase-release PR. Record the exact tested merge, qualification run, version,
   digests and attestations. Keep release authorization separate from
   permission to publish the built artifacts.
 - **Deployment tix.** Bind the artifact digest, environment, project-defined

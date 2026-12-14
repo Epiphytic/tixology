@@ -371,13 +371,30 @@ tx:composableWorkflowFederationPlan a tx:PullRequest ;
     tx:number 350 ; tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/350> ;
     rdfs:label "docs: plan composable workflows and independent registry federation" ;
-    rdfs:comment "Assess the existing worker, package, verification and graph capabilities. Propose twelve phases for role-bound execution, governed delivery, measured optimization and independent registries. Describe absolute and relative score gates, protected dimensions and a quality ratchet for sustained gains. Link the plan from the worker specification and reconcile PR 247. Runtime contracts and verification links remain unchanged." ;
-    tx:affects tx:agentWorkflows, tx:hostTurnHooks, tx:scopedWorkflowDispatch,
+    rdfs:comment "Assess the existing worker, package, verification and graph capabilities. Propose twelve phases for role-bound execution, governed delivery, measured optimization and independent registries. Describe absolute and relative score gates, protected dimensions and a quality ratchet for sustained gains. Add a 30-ticket backlog and supervised rollout with recovery rules. Exercise import replay, eligibility and simulated human review on selected pull requests and in the ordinary host suites. Update both ontology graphs and reconcile PR 353." ;
+    tx:affects tx:composableWorkflowTrial, tx:verification, tx:parallelPhaseChecks,
+        tx:agentWorkflows, tx:hostTurnHooks, tx:scopedWorkflowDispatch,
         tx:workflowRuntimePinning, tx:workflowPluginQualification, tx:rdfMirrorCapture,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/350/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/orchestration.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        commit:bf5a50f98cbd04d2a8235d31dad0c6001638c7a3,
         <https://github.com/Epiphytic/tixology/blob/main/qa/phase-v-review.md>,
         commit:822ebf41ec184afc9d7f649b3a3d22920dc2caeb ;
-    tx:verification "Check the four module links, phase order, repository references, six scoring examples and both ontology graphs." ;
-    tx:workItem "composable-workflows-and-federation-plan" .
+    tx:verification "Run test_workflows.py to check PR path selection and smoke commands. Run test_composable_plan.py and test_split_qa.py. Run python3 qa/composable_trial.py with native and worker to verify duplicate imports, initial readiness, independent approval and rejection, self-review refusal and receipt replay. Run repository_ontology." ;
+    tx:workItem "tixology-oaf" .
+
+tx:reuseProviderEvidenceForWorkflowTrials a tx:Decision ;
+    rdfs:label "Reuse upstream evidence and isolate simulated review" ;
+    rdfs:comment "Plan to verify existing CI, SonarQube and Trivy results against the exact inputs and preserve provider signatures. Propose in-toto statements with a distinct signing profile for Tix decisions. Exercise current proposal review with disposable Nostr identities while reserving artifact consent for a separate qualification." ;
+    tx:affects tx:composableWorkflowTrial, tx:agentWorkflows, tx:verification ;
+    tx:recordedIn tx:composableWorkflowFederationPlan ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .

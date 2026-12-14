@@ -2588,7 +2588,9 @@ tx:history tx:includes tx:phaseRelease1360 .
 
 tx:phaseRelease1360 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.36.0" ;
-    tx:number 353 ; tx:state "open" ;
+    tx:number 353 ; tx:state "merged" ;
+    tx:mergeCommit commit:bf5a50f98cbd04d2a8235d31dad0c6001638c7a3 ;
+    tx:mergedAt "2026-12-14T00:11:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/353> ;
     tx:workItem "tixology-se5" ;
     tx:follows tx:parallelPhaseChecksChange ;

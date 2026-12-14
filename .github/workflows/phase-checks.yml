@@ -9,6 +9,10 @@ on:
       - '.github/actions/rust-cache/**'
       - 'Makefile'
       - 'qa/test_split_qa.py'
+      - 'qa/test_composable_plan.py'
+      - 'qa/composable_trial.py'
+      - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md'
+      - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/**'
       - 'qa/run.py'
       - 'qa/deployment.py'
       - 'qa/profile.py'
@@ -84,11 +88,14 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           case "$SUITE" in
             model) "$TIX_WORKFLOW_LEAN" --version
-                   cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean ;;
-            split) python3 -m unittest discover -s qa -p test_split_qa.py ;;
+                   cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean
+                   python3 qa/composable_trial.py worker ;;
+            split) python3 -m unittest discover -s qa -p test_split_qa.py
+                   python3 -m unittest discover -s qa -p test_composable_plan.py ;;
             compiler) cargo check --locked --manifest-path crates/workflow/Cargo.toml
                       sccache --show-stats ;;
-            runtime) python3 crates/worker/tests/fixture_overlap.py ;;
+            runtime) python3 crates/worker/tests/fixture_overlap.py
+                     python3 qa/composable_trial.py native ;;
             *) exit 1 ;;
           esac
 

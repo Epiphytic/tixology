@@ -14,6 +14,8 @@ builder in the middle of a change. Resume it once, hand its work to a reviewer
 and start an unrelated ticket with clean context. The interactive session must
 remain untouched. This is the first release candidate for the worker changes.
 
+[Execution order, live rehearsal and recovery](2026-12-13-composable-workflows-and-federation/orchestration.md) covers the 30 implementation tickets.
+
 ## Design modules
 
 1. [Worker lifecycle and recovery](2026-12-13-composable-workflows-and-federation/workers.md) covers assignments, stops, checkpoints, budgets and cleanup.
@@ -29,7 +31,7 @@ remain untouched. This is the first release candidate for the worker changes.
 | Scheduling | The [phase scheduling preview](../../workflow/phase-schedule.md) already accounts for enclosing limits, stage order, aging and expired leases. | Preserve atomic admission. Add role selection across assignments and a shared cost and progress ledger. |
 | Packages | The [catalog](../../../crates/workflow/README.md) supports Turtle packages, local pins and consent. [Managed activation](../../workflow/w2b-managed-activation.md) checks qualification evidence. Some profiles are previews. | Compose compatible contracts and qualify the resolved set. Never infer live admission from successful parsing. |
 | Reviews and integration | [Review evidence](../../../crates/domain/src/workflow_reviews.rs) checks the event, base, head and digest. [Handoff recovery](../../workflow/w2c-handoff-recovery.md) exercises optional approval. [Merge proofs](../../workflow/w2d-merge-proofs.md) cover a specific integration path. | Reuse the checks. Add provider attestations, scored policy decisions and project executors. |
-| Release | [PR #349](https://github.com/Epiphytic/tixology/pull/349) proposes manual phase preparation and full verification. It was open at assessment. | Verify its final contract before connecting the release executor. Keep one publisher for each version. |
+| Release | [PR #349](https://github.com/Epiphytic/tixology/pull/349) merged at 99a5d302. [v1.36.0](https://github.com/Epiphytic/tixology/actions/runs/49183392091) exercised the split suite and publication. | Reuse manual preparation and labeled release PRs. Keep one publisher for each version. |
 | Measurement | The [Phase V review](../../../qa/phase-v-review.md) matched 62 completed builds to 807 transitions. The separate CLI sample lacked host and phase attribution. | Include abandoned attempts and join receipts before using costs to rank workers. |
 | Verification | The [Lean model](../../../crates/workflow-lean/README.md) uses the validated package and compares selectors. [Replay checks](../../workflow/rollout-replay.md) test fresh clients. | Extend the model for policy and budget invariants. Retain host tests for external effects. |
 | Exchange | [Repository sync](../../../deploy/cloudflare/sync_repository_ontology.py) compares manifest, graph and remote digests. [RDF mirroring](../../ontology/specification/rdf-publication.ttl) tracks scoped revisions. [Identity federation](../../../crates/native/src/federation.rs) handles identities. | Reuse graph and identity primitives. Define a separate protocol for signed registry objects, trust and distribution. |
