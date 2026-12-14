@@ -3373,7 +3373,9 @@ tx:reserveStopRestartBeforeLaunch a tx:Decision ;
 tx:history tx:includes tx:exerciseNativeStopRecoveryChange .
 
 tx:exerciseNativeStopRecoveryChange a tx:PullRequest ;
-    tx:number 363 ; tx:state "open" ;
+    tx:number 363 ; tx:state "merged" ;
+    tx:mergeCommit commit:d326cf1bf884cc18dd5353134b3b5c791b951858 ;
+    tx:mergedAt "2026-12-14T09:10:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/363> ;
     rdfs:label "feat(workflow): qualify interrupted Codex and Claude Code sessions" ;
     tx:workItem "cw-b2", "tixology-6qv" ;
