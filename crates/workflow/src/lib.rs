@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 #[cfg(feature = "workflow-role-preview")]
 pub mod composition;
 
+pub mod governance;
 pub mod quality;
 
 pub const WORKFLOW_ENGINE_VERSION: u32 = 1;

@@ -32,6 +32,7 @@ unit-tests:
 	done
 	python3 -B crates/identity/tools/test_consume_providers.py
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
+	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features governance-signatures --test governance
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology interrupted_rehearsal_install_recovers_exact_prior_lock
 
@@ -40,7 +41,7 @@ lint:
 		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
 	done
-	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
 	cargo fmt --manifest-path qa/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings

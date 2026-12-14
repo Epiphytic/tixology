@@ -304,7 +304,8 @@ tx:agentWorkflows a tx:Capability ;
         "Operators can use the assignment inventory to distinguish direct host startup from an explicit launcher, supervised loop or recovery command. The unit suite checks ordinary and supervised events, stale assignments and successor isolation. Role standby and claim-bound hosts use separate authority.",
         "The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.",
         "The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer." ;
-    rdfs:seeAlso tx:workflowQualityEvaluation,
+    rdfs:seeAlso tx:workflowPolicyGovernance,
+        tx:workflowQualityEvaluation,
         tx:composableWorkflowTrial,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md>,
         <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>,
@@ -332,7 +333,8 @@ tx:agentWorkflows a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowRuntimePinning,
         tx:workflowScopedRoleStandby ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>,
         <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
@@ -341,7 +343,8 @@ tx:agentWorkflows a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md> ;
     tx:partOf tx:tasks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
@@ -404,3 +407,15 @@ tx:workflowLeanQualityQualification a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/quality_cases.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Quality.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualityProof.lean> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs> .
+
+tx:workflowPolicyGovernance a tx:Capability ;
+    rdfs:label "Resolve delegated workflow policy and verify scoped amendments" ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:seeAlso tx:workflowEvidence, tx:workflowQualityEvaluation, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#check-a-policy-amendment> ;
+    rdfs:comment "Resolve up to four consecutive layers starting with organization, then project, workflow and artifact. Each layer can override or pass on only delegated fields and must preserve inherited mandatory gates and score floors. Report the level, source revision and checksum for each setting.",
+        "Show semantic changes and bind the old and proposed policies, exact target, proposer, activation time, optional repository patch and affected work pins in the change digest. Export a reviewable unified diff only against the agreed repository and Tix base revision and checksum. Check actual bytes before replacement. Applying a patch gives no activation authority.",
+        "With governance-signatures, verify scoped votes against current grants and the active policy. Exclude the proposer even under another key and count each stable principal once. Dissent blocks approval. A separate recovery quorum may replace only a revoked ordinary key for the same principal. Migration requires the complete approved set of up to 128 exact work pins. Successful checks return the policy and change digests, activation time and verified vote digests.",
+        "For pending work require both pinned and current gates and the higher score floor. Check work identity, current execution grant, revocations and suspension. A positive floor requires a recomputed passing assessment matching the reviewed digest, artifact and head. The caller authenticates inputs, serializes policy updates and persists receipts. This library changes caller-owned state only. It exposes no live server route. Limits include 64 gates per policy, 64 keys across both quorums, 64 grants and 64 votes per check, and 64 KiB per policy file in a patch." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/change.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/patch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/signed.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/Cargo.toml> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs> .

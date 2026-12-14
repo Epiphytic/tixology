@@ -523,7 +523,9 @@ tx:reservePilotBuildBeforeClaim a tx:Decision ;
 tx:history tx:includes tx:matchWorkflowRoleStagesChange .
 
 tx:matchWorkflowRoleStagesChange a tx:PullRequest ;
-    tx:number 368 ; tx:state "open" ;
+    tx:number 368 ; tx:state "merged" ;
+    tx:mergeCommit commit:a126d1e3426b084842695facce93f7828aba42cc ;
+    tx:mergedAt "2026-12-14T10:15:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/368> ;
     rdfs:label "feat(workflow): match eligible stages in one atomic dispatch" ;
     tx:workItem "cw-c1", "tixology-4m1" ;
