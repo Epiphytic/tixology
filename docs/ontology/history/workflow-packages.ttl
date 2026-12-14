@@ -4816,3 +4816,28 @@ tx:separateDiscoveryFromWorkflowActivation a tx:Decision ;
     tx:affects tx:workflowCompositionDiscovery, tx:cliWorkflowCatalog ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+
+tx:history tx:includes tx:resolveWorkflowCompositionChange .
+
+tx:resolveWorkflowCompositionChange a tx:Change ;
+    rdfs:label "Resolve and verify offline workflow composition locks" ;
+    tx:workItem "cw-d2", "tixology-o79" ;
+    tx:follows tx:discoverBundledWorkflowContractsChange ;
+    rdfs:comment "Resolve the bundled preview declarations into a reproducible lock. Pin package and provider inputs, reject inconsistent authority or unreachable transitions and verify the exact bytes against a fresh resolution. Add the full preview CLI catalog suite to the release unit job. Update the catalog guide and both graphs and reconcile PR 356." ;
+    tx:affects tx:workflowCompositionResolution, tx:cliWorkflowCatalog, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The preview command test first failed on an unknown command and then passed. An independent check shuffled inputs 12 times per approval gate setting and reproduced both digests using Python. Contract and CLI fixtures cover reachability, input bindings, provider scopes and byte verification." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md#resolve-and-verify-a-preview-composition>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:verifyResolvedWorkflowBytes a tx:Decision ;
+    rdfs:label "Recompute the lock from reviewed inputs before accepting its bytes" ;
+    rdfs:comment "Sort unordered inputs deterministically and preserve semantic step order. Separate effective policy and lock digests so a verifier can identify the policy independently. A matching source pin only describes the bundled file. Installation, qualification and project authorization remain separate." ;
+    tx:follows tx:separateDiscoveryFromWorkflowActivation ;
+    tx:recordedIn tx:resolveWorkflowCompositionChange ;
+    tx:affects tx:workflowCompositionResolution, tx:cliWorkflowCatalog ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .

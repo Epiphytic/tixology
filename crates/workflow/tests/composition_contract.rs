@@ -262,3 +262,121 @@ fn refuses_unsupported_package_source_engine_and_port() {
         );
     }
 }
+
+#[test]
+fn resolver_rejects_unreachable_required_transition() {
+    use tixology_workflow::composition::resolution::{ResolveError, resolve};
+
+    let [mut development, _] = catalog_contracts().unwrap();
+    development.steps[1].from = "urn:test:unreachable".into();
+    assert_eq!(
+        resolve(
+            &[&development],
+            &[],
+            &[],
+            &[],
+            WORKFLOW_ENGINE_VERSION,
+            false
+        )
+        .unwrap_err(),
+        ResolveError::UnreachableTransition
+    );
+}
+
+#[test]
+fn resolver_preserves_step_order_when_provider_lists_operations_in_reverse() {
+    use tixology_workflow::{
+        Guard,
+        composition::resolution::{Connection, ExternalInput, ProviderAuthority, resolve},
+    };
+
+    let [development, mut review] = catalog_contracts().unwrap();
+    // Extend the fixture projection with the existing ontology changes-requested edge.
+    let graph = Package::parse_turtle(REVIEW).unwrap();
+    let from = review.steps[1].from.clone();
+    let (role, event, rule) = graph
+        .steps_at(&from)
+        .find(|(_, _, rule)| rule.operation() == Some(AdapterOperation::RequestReviewChanges))
+        .unwrap();
+    review.steps.insert(
+        2,
+        Step {
+            transition: rule.id().into(),
+            from: from.clone(),
+            to: rule.next_state().into(),
+            role: role.into(),
+            event: event.into(),
+            operation: rule.operation(),
+            evidence: rule.evidence().iter().copied().collect(),
+            required_true: vec![
+                Guard::CurrentRevision,
+                Guard::IndependentReviewer,
+                Guard::ActiveRoleLease,
+                Guard::ReworkAvailable,
+                Guard::FreshEvent,
+            ],
+            required_false: Vec::new(),
+            fixtures: rule.boundary_fixtures().iter().copied().collect(),
+            provider: Provider::OntologyReview,
+        },
+    );
+
+    let select = |ontology_operations: [&str; 2]| {
+        let capabilities = [
+            (Provider::Builder, &["submitArtifact"][..]),
+            (
+                Provider::ArtifactDispatch,
+                &["dispatchCommittedArtifact"][..],
+            ),
+            (Provider::OntologyReview, &ontology_operations[..]),
+            (Provider::TechnicalReview, &["reviewTechnical"][..]),
+        ];
+        let scopes: Vec<_> = capabilities
+            .iter()
+            .map(|(provider, operations)| {
+                let actions = provider
+                    .required_actions()
+                    .iter()
+                    .map(|name| (*name).into())
+                    .collect::<Vec<String>>();
+                let operations = operations
+                    .iter()
+                    .map(|name| (*name).into())
+                    .collect::<Vec<String>>();
+                (provider.capability(), actions, operations)
+            })
+            .collect();
+        let providers: Vec<_> = scopes
+            .iter()
+            .map(|(capability, actions, operations)| ProviderAuthority {
+                capability,
+                actions,
+                operations,
+            })
+            .collect();
+        resolve(
+            &[&review, &development],
+            &[Connection {
+                from: &development.id,
+                to: &review.id,
+                shape: "dispatched-artifact/v1",
+            }],
+            &[ExternalInput {
+                package: &development.id,
+                shape: "started-build/v1",
+            }],
+            &providers,
+            WORKFLOW_ENGINE_VERSION,
+            false,
+        )
+        .unwrap()[1]
+            .steps
+            .iter()
+            .filter(|step| step.provider == Provider::OntologyReview)
+            .filter_map(|step| step.operation.map(AdapterOperation::name))
+            .collect::<Vec<_>>()
+    };
+    let expected = ["reviewOntology", "requestReviewChanges"];
+    assert_eq!(select(expected), expected);
+    assert_eq!(select([expected[1], expected[0]]), expected);
+}

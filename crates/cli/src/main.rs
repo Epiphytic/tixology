@@ -1599,10 +1599,10 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "workflow-role-preview")]
-    if let Command::Workflow(WorkflowCommand::Catalog(workflow_catalog::Command::Discover)) =
-        &options.command
+    if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command
+        && let Some(result) = workflow_catalog::offline(command)
     {
-        return match workflow_catalog::discover() {
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));

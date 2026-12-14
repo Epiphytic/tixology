@@ -472,10 +472,27 @@ tx:workflowCompositionDiscovery a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
 
+tx:workflowCompositionResolution a tx:Capability ;
+    rdfs:label "Resolve and verify a preview workflow lock offline" ;
+    tx:partOf tx:cliWorkflowCatalog ;
+    rdfs:comment "With workflow-role-preview enabled, tix workflow catalog resolve --template emits a request for the bundled development and review contracts. Resolve and its lock alias take a request file. Verify takes the request and lock and compares all lock bytes with a fresh resolution. Each input file is limited to 128 KiB. The lock and verification result report execution_authorized as false.",
+        "Check the engine and exact package and provider pins against the bundle. A provider pin covers one adapter source file. Reject cycles, incompatible or multiply supplied ports, missing inputs, unreachable required transitions, missing or ambiguous providers and mismatched action or operation scopes. Only started-build/v1 can be supplied externally. Version 1 uses required providers and selects the reachable output for the configured approval gate.",
+        "Write compact UTF-8 JSON with recursively sorted object keys and one final line feed. Order packages by dependency with IRI tie breaks. Sort connections, external inputs and scope lists. Order providers by capability and use ascending priority then capability within effective_policy. Preserve the declared order of selected transitions. Hash canonical effective_policy with SHA-256. Hash the canonical lock including that digest and excluding lock_digest and the final line feed with SHA-256." ;
+    rdfs:seeAlso tx:workflowCompositionDiscovery,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md#resolve-and-verify-a-preview-composition> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/discovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+
 tx:cliWorkflowCatalog a tx:Capability ;
     rdfs:label "Manage the user-global workflow catalog offline" ;
     rdfs:comment "Add reads bounded UTF-8 input and parses the Turtle before it creates the catalog directory or takes the write lock. It records local provenance. The workflow IRI must be outside the reserved prefixes https://tixology.dev/workflows/ and https://tixology.dev/workflow/. The first prefix covers bundled and unbundled official workflow IRIs. The second prefix covers all engine namespace versions. The CLI also checks these prefixes when it reads a stored local entry.",
-        "Inspect reports installed entries. The preview discover command reports embedded contracts independently of installation. Commands that read the installed catalog return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.",
+        "Inspect reports installed entries. The preview discover command reports embedded contracts independently of installation. Preview resolution and verification use the bundle offline without changing installed entries or granting activation. Commands that read the installed catalog return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.",
         "Install and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.",
         "Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.",
         "Install, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.",
@@ -486,6 +503,7 @@ tx:cliWorkflowCatalog a tx:Capability ;
     rdfs:seeAlso tx:agentWorkflows,
         tx:cliWorkflowCatalogConsent,
         tx:workflowCompositionDiscovery,
+        tx:workflowCompositionResolution,
         tx:cliWorkflowProjectChoice,
         tx:officialWorkflowSourceInventory,
         tx:w2bInitialSourceInventoryChange,
