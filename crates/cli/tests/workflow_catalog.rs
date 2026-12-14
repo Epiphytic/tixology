@@ -849,3 +849,228 @@ fn discovers_preview_handoff_without_installing_or_contacting_a_provider() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn resolves_and_verifies_canonical_preview_lock_offline() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let run = |args: &[&str]| {
+        let mut command = vec!["workflow", "catalog"];
+        command.extend_from_slice(args);
+        tix(home, &command)
+    };
+    let template = success(run(&["resolve", "--template"]));
+    let request = home.join("request.json");
+    fs::write(&request, &template).unwrap();
+    let lock = success(run(&["resolve", "request.json"]));
+    let report: Value = serde_json::from_slice(&lock).unwrap();
+    assert_eq!(report["execution_authorized"], false);
+    assert_eq!(report["packages"].as_array().unwrap().len(), 2);
+    assert_eq!(report["providers"].as_array().unwrap().len(), 4);
+    let mut shuffled: Value = serde_json::from_slice(&template).unwrap();
+    for name in ["packages", "providers", "connections", "external_inputs"] {
+        shuffled[name].as_array_mut().unwrap().reverse();
+    }
+    for provider in shuffled["providers"].as_array_mut().unwrap() {
+        for field in ["allowed_actions", "allowed_operations"] {
+            provider[field].as_array_mut().unwrap().reverse();
+        }
+    }
+    fs::write(request, serde_json::to_vec_pretty(&shuffled).unwrap()).unwrap();
+    assert_eq!(success(run(&["lock", "request.json"])), lock);
+
+    let lock_for = |request: &Value| {
+        fs::write(
+            home.join("request.json"),
+            serde_json::to_vec(request).unwrap(),
+        )
+        .unwrap();
+        serde_json::from_slice::<Value>(&success(run(&["resolve", "request.json"]))).unwrap()
+    };
+    let mut gated = shuffled.clone();
+    gated["approval_gate_enabled"] = json!(true);
+    let gated_report = lock_for(&gated);
+    assert_ne!(
+        gated_report["effective_policy_digest"],
+        report["effective_policy_digest"]
+    );
+    assert!(
+        gated_report["packages"][1]["outputs"][0]["state"]
+            .as_str()
+            .unwrap()
+            .ends_with("#approval-request-ready")
+    );
+    assert!(
+        report["packages"][1]["outputs"][0]["state"]
+            .as_str()
+            .unwrap()
+            .ends_with("#ready-to-push")
+    );
+
+    let mut prioritized = shuffled.clone();
+    prioritized["providers"][0]["priority"] = json!(5);
+    let prioritized_report = lock_for(&prioritized);
+    assert_eq!(prioritized_report["packages"], report["packages"]);
+    assert_eq!(
+        prioritized_report["effective_policy"]["operations"],
+        report["effective_policy"]["operations"]
+    );
+    assert_eq!(
+        prioritized_report["effective_policy"]["ordered_providers"][3]["priority"],
+        5
+    );
+    assert_ne!(
+        prioritized_report["effective_policy_digest"],
+        report["effective_policy_digest"]
+    );
+    assert_ne!(prioritized_report["lock_digest"], report["lock_digest"]);
+    assert_eq!(lock_for(&shuffled), report);
+
+    fs::write(home.join("composition.lock"), &lock).unwrap();
+    success(run(&["verify", "request.json", "composition.lock"]));
+    fs::write(home.join("composition.lock"), [&lock[..], b"\n"].concat()).unwrap();
+    let changed = run(&["verify", "request.json", "composition.lock"]);
+    assert!(!changed.status.success());
+    assert!(changed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("lock bytes do not match"));
+    assert_eq!(fs::read_dir(home).unwrap().count(), 2);
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn refuses_invalid_preview_composition_requests() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let request = home.join("request.json");
+    let template: Value = serde_json::from_slice(&success(tix(
+        home,
+        &["workflow", "catalog", "resolve", "--template"],
+    )))
+    .unwrap();
+    let reject = |input: &Value, expected: &str| {
+        let bytes = serde_json::to_vec(input).unwrap();
+        fs::write(&request, &bytes).unwrap();
+        let output = tix(home, &["workflow", "catalog", "resolve", "request.json"]);
+        assert!(
+            !output.status.success(),
+            "accepted invalid request for {expected}"
+        );
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected),
+            "expected {expected:?}, got {stderr}"
+        );
+        assert_eq!(fs::read(&request).unwrap(), bytes);
+        assert!(!home.join("tixology").exists());
+    };
+    let reverse = json!({
+        "from": template["connections"][0]["to"],
+        "to": template["connections"][0]["from"],
+        "shape": template["connections"][0]["shape"],
+    });
+    let mut cycle = template.clone();
+    cycle["connections"].as_array_mut().unwrap().push(reverse);
+    reject(&cycle, "composition dependency cycle");
+    let mut ambiguous = template.clone();
+    ambiguous["providers"]
+        .as_array_mut()
+        .unwrap()
+        .push(template["providers"][0].clone());
+    reject(&ambiguous, "ambiguous composition provider");
+    let mut missing_provider = template.clone();
+    missing_provider["providers"].as_array_mut().unwrap().pop();
+    reject(&missing_provider, "missing required composition provider");
+    let mut unused_provider = template.clone();
+    unused_provider["packages"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    unused_provider["connections"] = json!([]);
+    let providers = unused_provider["providers"].as_array_mut().unwrap();
+    providers.retain(|provider| {
+        provider["capability"]
+            .as_str()
+            .unwrap()
+            .starts_with("tix.workflow.artifact.")
+    });
+    fs::write(&request, serde_json::to_vec(&unused_provider).unwrap()).unwrap();
+    success(tix(
+        home,
+        &["workflow", "catalog", "resolve", "request.json"],
+    ));
+    let review = template["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|provider| provider["capability"] == "tix.workflow.review.technical")
+        .unwrap();
+    unused_provider["providers"]
+        .as_array_mut()
+        .unwrap()
+        .push(review.clone());
+    reject(
+        &unused_provider,
+        "undeclared or incomplete provider authority",
+    );
+    let mut extra_action = template.clone();
+    extra_action["providers"][0]["allowed_actions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("grant"));
+    reject(&extra_action, "undeclared or incomplete provider authority");
+    let mut missing_operation = template.clone();
+    missing_operation["providers"][0]["allowed_operations"] = json!([]);
+    reject(
+        &missing_operation,
+        "undeclared or incomplete provider authority",
+    );
+    let mut unknown_mode = template.clone();
+    unknown_mode["providers"][0]["mode"] = json!("unchecked");
+    reject(&unknown_mode, "unsupported provider mode");
+    let mut provider_pin = template.clone();
+    provider_pin["providers"][0]["origin"] = json!("https://example.test/other-origin");
+    reject(&provider_pin, "unapproved provider pin");
+    let mut wrong_engine = template.clone();
+    wrong_engine["engine_version"] = json!(2);
+    reject(&wrong_engine, "unsupported composition engine");
+    let mut old_package = template.clone();
+    old_package["packages"][0]["version"] = json!("1.0.0");
+    reject(&old_package, "unapproved package pin");
+    let mut duplicate_package = template.clone();
+    duplicate_package["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push(template["packages"][0].clone());
+    reject(&duplicate_package, "duplicate composition package");
+    let mut unknown_package = template.clone();
+    unknown_package["packages"][0]["id"] = json!("urn:example:unknown-package");
+    reject(&unknown_package, "unknown composition package");
+    let mut changed_source = template.clone();
+    changed_source["packages"][0]["source_sha256"] = json!("0".repeat(64));
+    reject(&changed_source, "unapproved package pin");
+    let mut wrong_port = template.clone();
+    wrong_port["connections"][0]["shape"] = json!("dispatched-artifact/v2");
+    reject(&wrong_port, "missing composition port");
+    let mut missing_input = template.clone();
+    missing_input["connections"] = json!([]);
+    reject(&missing_input, "missing composition input");
+    missing_input["external_inputs"] = json!([{
+        "package": template["connections"][0]["to"],
+        "shape": template["connections"][0]["shape"],
+    }]);
+    reject(&missing_input, "incompatible composition port");
+    let mut duplicate_input = template.clone();
+    duplicate_input["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(template["connections"][0].clone());
+    reject(&duplicate_input, "multiple sources for composition input");
+    let mut execution = template.clone();
+    execution["execution_authorized"] = json!(true);
+    reject(&execution, "composition request cannot authorize execution");
+    let mut unknown = template;
+    unknown["script"] = json!("unused");
+    reject(&unknown, "unknown field `script`");
+}

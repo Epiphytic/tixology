@@ -6,7 +6,7 @@ use tixology_workflow::{
 
 use super::*;
 
-fn port(port: &Port) -> Value {
+pub(super) fn port(port: &Port) -> Value {
     json!({
         "shape": port.shape.name(),
         "fields": port.shape.fields(),
@@ -15,7 +15,7 @@ fn port(port: &Port) -> Value {
     })
 }
 
-fn step(step: &Step) -> Value {
+pub(super) fn step(step: &Step) -> Value {
     json!({
         "transition": step.transition,
         "from": step.from,
@@ -55,16 +55,24 @@ fn contract(contract: &Contract) -> Value {
     })
 }
 
+pub(super) fn canonical_json(value: &mut Value) -> Result<Vec<u8>> {
+    value.sort_all_objects();
+    serde_json::to_vec(value).map_err(failure)
+}
+
+pub(super) fn contract_report(declaration: &Contract) -> Result<Value> {
+    let mut report = contract(declaration);
+    let bytes = canonical_json(&mut report)?;
+    report["composition_digest"] = json!(hex::encode(Sha256::digest(bytes)));
+    Ok(report)
+}
+
 pub(super) fn run() -> Result<()> {
     let contracts = catalog_contracts().map_err(invalid)?;
-    let mut reports = Vec::with_capacity(contracts.len());
-    for declaration in &contracts {
-        let mut report = contract(declaration);
-        report.sort_all_objects();
-        let bytes = serde_json::to_vec(&report).map_err(failure)?;
-        report["composition_digest"] = json!(hex::encode(Sha256::digest(bytes)));
-        reports.push(report);
-    }
+    let reports = contracts
+        .iter()
+        .map(contract_report)
+        .collect::<Result<Vec<_>>>()?;
     let report = json!({
         "format_version": 1,
         "source": "bundled-preview",

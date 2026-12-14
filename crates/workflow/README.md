@@ -183,6 +183,61 @@ selector. See the [signed handoff recovery tests](../../docs/workflow/w2c-handof
 for host receipt and recovery checks on registered profiles. A composed
 package set needs separate qualification and project authorization.
 
+## Resolve and verify a preview composition
+
+Use the CLI built with `workflow-role-preview`. Write the example request to
+an empty file. Review its package pins, input sources, provider requirements
+and policy priorities.
+
+```sh
+tix workflow catalog resolve --template > composition.json
+tix workflow catalog lock composition.json > composition.lock
+tix workflow catalog verify composition.json composition.lock
+```
+
+`lock` and `resolve` are two names for the same command. Use one JSON request
+file and, for `verify`, one lock file. Each file can contain up to 128 KiB.
+The request names the exact engine and every selected package version. It
+pins each package's origin, source SHA-256, package digest, contract digest
+and composition digest. Connections declare which output supplies an input.
+The only external input in this version is the development package's
+`started-build/v1` port.
+
+The request also pins each provider capability, version, source origin, path
+and source SHA-256. A provider pin identifies one bundled adapter source file.
+It gives no statement about the behavior of a deployed executable or its
+transitive dependencies. The resolver compares provenance with the exact
+bundled catalog and does not contact the source origin. The provider's
+allowed actions and operations must match the selected package steps.
+Report format 1 supports the `required` provider mode. A duplicate capability
+is ambiguous even when the entries have different priorities.
+
+The resolver rejects cycles, incompatible engines, missing or multiply bound
+inputs, incompatible ports, missing providers and undeclared authority. It
+checks transition reachability for the requested `approval_gate_enabled`
+value. Review the selected output state in the lock. The lock and the
+verification result both report `execution_authorized: false`. Verification
+compares the exact lock bytes with a new resolution of the request. Use
+external review and approval before any future installation or activation.
+
+The lock uses compact UTF-8 JSON with sorted object keys and one final line
+feed. Package entries follow dependency order. Independent packages sort by
+IRI. Connections, external inputs and provider scope lists sort by their
+fields. Set a provider's `priority` to an unsigned integer from 0 to
+4,294,967,295. Lower numbers come first in the effective policy. Equal
+priorities sort by capability label. A priority change changes both policy
+and lock digests. It does not select a different provider or change which
+transitions the package declares. Transition arrays retain their declared
+semantic order.
+
+| Digest | Bytes used for SHA-256 |
+| --- | --- |
+| `effective_policy_digest` | Canonical `effective_policy` JSON object. It includes the engine, gate setting, ordered provider pins and scopes, and selected transitions and operations. It excludes the enclosing lock fields. |
+| `lock_digest` | Canonical lock JSON object with `lock_digest` omitted. It includes `effective_policy_digest` and excludes the final line feed. |
+
+The lock includes the package source paths and port declarations. It has no
+local configuration path, timestamp, account identity or lease data.
+
 ## Workflow catalog
 
 Install the CLI's bundled workflow packages and inspect the installed metadata

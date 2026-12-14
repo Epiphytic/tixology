@@ -19,6 +19,8 @@ mod consent;
 #[cfg(feature = "workflow-role-preview")]
 mod discovery;
 mod preferences;
+#[cfg(feature = "workflow-role-preview")]
+mod resolution;
 
 const NAME: &str = "workflow-catalog.json";
 const LOCK_NAME: &str = "workflow-catalog.json.lock";
@@ -51,6 +53,19 @@ pub(crate) enum Command {
     /// Describe the bundled preview development and review contracts
     #[cfg(feature = "workflow-role-preview")]
     Discover,
+    /// Resolve an offline preview composition to canonical lock bytes on standard output
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(visible_alias = "lock")]
+    Resolve {
+        #[arg(required_unless_present = "template")]
+        request: Option<PathBuf>,
+        /// Print an example request for the bundled preview composition
+        #[arg(long, conflicts_with = "request")]
+        template: bool,
+    },
+    /// Verify canonical lock bytes against a preview composition request
+    #[cfg(feature = "workflow-role-preview")]
+    Verify { request: PathBuf, lock: PathBuf },
     /// Manage local consent for compatible updates from the bundled official inventory
     #[command(subcommand)]
     Consent(consent::Command),
@@ -315,8 +330,17 @@ pub(crate) fn bootstrap(directory: &Path) -> Result<()> {
 }
 
 #[cfg(feature = "workflow-role-preview")]
-pub(crate) fn discover() -> Result<()> {
-    discovery::run()
+pub(crate) fn offline(command: &Command) -> Option<Result<()>> {
+    match command {
+        Command::Discover => Some(discovery::run()),
+        Command::Resolve {
+            request: Some(request),
+            ..
+        } => Some(resolution::run(request, None)),
+        Command::Resolve { request: None, .. } => Some(resolution::print_template()),
+        Command::Verify { request, lock } => Some(resolution::run(request, Some(lock))),
+        _ => None,
+    }
 }
 
 pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
@@ -343,7 +367,9 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let official = bundled_entries()?;
     match command {
         #[cfg(feature = "workflow-role-preview")]
-        Command::Discover => unreachable!("discovery is handled before trace initialization"),
+        Command::Discover | Command::Resolve { .. } | Command::Verify { .. } => {
+            unreachable!("offline commands are handled before trace initialization")
+        }
         Command::Inspect => return Catalog::read(&path, &official)?.print(),
         Command::Select { .. } | Command::Selected | Command::Export { .. } => {
             let target = preferences::Target::resolve(options)?;
