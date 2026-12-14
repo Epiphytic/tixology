@@ -435,7 +435,9 @@ tx:separateHostHooksFromExplicitLaunch a tx:Decision ;
 tx:history tx:includes tx:simulateArtifactApprovalChange .
 
 tx:simulateArtifactApprovalChange a tx:PullRequest ;
-    tx:number 366 ; tx:state "open" ;
+    tx:number 366 ; tx:state "merged" ;
+    tx:mergeCommit commit:c815a60d8406dd8aa82af83d163b1506ede46bdd ;
+    tx:mergedAt "2026-12-14T09:37:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/366> ;
     rdfs:label "test(workflow): bind simulated human decisions to exact artifacts" ;
     tx:workItem "cw-e3", "tixology-cyl" ;

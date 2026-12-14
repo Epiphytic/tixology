@@ -331,7 +331,7 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
