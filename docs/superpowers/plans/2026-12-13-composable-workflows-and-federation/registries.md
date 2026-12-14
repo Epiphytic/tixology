@@ -404,3 +404,78 @@ was 3,360 bytes. The fixture observed zero decoded payload bytes before
 interrupting the download, 3,006 bytes after resuming, and zero payload
 bytes on a subsequent unchanged sync. These byte counts exclude HTTP,
 base64 and signed-envelope overhead.
+
+## L1 mirror an exact manifest across independent registries
+
+Each project configures its own immutable registry origin. An administrator
+independently enables each export and import. A rule pins the immediate
+peer's origin, the original origin, original publisher, namespace, artifact
+kind, and the exact local grant. The live grant identifies the peer principal
+and must authorize exactly one action on the complete direction-specific
+branch. Export uses a nondelegable READ grant on
+`/spec/registry-mirror/export/{namespace}/`. Import uses a nondelegable WRITE
+grant on `/spec/registry-mirror/import/{namespace}/`. The ordinary
+`/spec/registry/{namespace}/` grants are independent. Access to an already
+mirrored bundle uses a separate READ scope on
+`/spec/registry-mirror/read/{namespace}/`.
+
+All mirror operations use signed POST requests under
+`/projects/{project}/registry/mirror/`.
+
+| Route | Request and result |
+| --- | --- |
+| `authority` | An administrator sets `enabled` for `direction`, `peer_origin`, original `origin`, `namespace`, `publisher`, `kind` and `grant_id`. |
+| `export` | The downstream reader supplies its `grant_id`, `target_origin`, and an exact `object` selector. The source returns the original signed envelope and payloads with the route and immediate peer origin for that target. |
+| `import` | The immediate upstream peer adds the destination's `grant_id` and signs the transfer request. The destination verifies its local rule, the exact target, and the original publisher's envelope and payloads before persisting the first receipt. |
+| `read` | A local mirror reader supplies the exact `object` selector as the request body. The result contains the signed envelope, receipt, manifest and payloads. |
+
+The `object` selector binds original `origin`, `publisher`, `namespace`,
+`name`, `version`, `kind` and `manifest_digest`. Clients fetch each selected
+bundle and submit it to the configured target. Servers make no outbound
+requests, and the export contains neither signing credentials nor local
+grants. The receiving service or its operator keeps each site's signing
+identity separately. Mirroring preserves the original signature and does
+not confer publication, installation or execution authority in the local
+registry.
+
+A route starts with the signed original origin and ends at the immediate
+peer before the receiving service appends itself. The receiver rejects
+cyclic routes, returns to the signed origin, and routes that would exceed
+three sites. The immediate peer signs its account of the route. A trusted
+peer can shorten that account. The original manifest signature and local
+directional rule independently bind the content and original publisher.
+A rule permitting a peer's own content gives it no authority to introduce
+another origin or publisher. Repeating an authorized transfer returns the
+first immutable receipt even from a second permitted peer. Conflicting
+roots at the same origin, publisher, namespace, name and version return
+HTTP 409. The receipt preserves the first accepted route and upstream
+principal.
+
+Removing a rule or revoking its grant stops further transfers using that
+authority. Withdrawing a local original stops fresh exports of that root.
+Existing mirrors remain available to their local readers in L1. They do
+not automatically learn about a remote withdrawal. L2 adds withdrawal
+propagation and checkpoint behavior.
+
+Run `make registry-mirror` for the three-service SQLite and local workerd
+fixtures. Release conformance also runs the suite on each host. It exercises
+A→B→C, blocks a configured C→A return, keeps distinct roots with identical
+publisher and name across origins, and denies unapproved transitive
+content. It also covers tampering, exact event replay, rule and grant
+withdrawal, conflicting roots, scoped access and persistent immutable
+receipts. Both hosts transfer the maximum 32 KiB bundle over loopback using
+fixture keys.
+
+| Operation | Native SQLite | Local workerd |
+| --- | ---: | ---: |
+| Export one 32 KiB bundle | 27.23 ms | 9.11 ms |
+| Import and record the first receipt | 28.34 ms | 8.19 ms |
+| Replay the exact signed import | 53.29 ms | 9.53 ms |
+| Full three-service fixture with restart | 6,299.44 ms | 7,681.47 ms |
+
+These wall times come from single runs with prebuilt hosts. They include
+loopback HTTP and the fixture's client work. Each hop transferred 32,768
+decoded payload bytes, excluding base64 and envelope overhead. An exact
+replay resends those bytes and returns the first receipt. B retained two
+mirror rows, one for each of two different origins that used the same
+publisher and version.

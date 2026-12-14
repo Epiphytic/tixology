@@ -141,6 +141,8 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                         | "/registry/receipt"
                         | "/registry/payload"
                         | "/registry/discover"
+                        | "/registry/mirror/read"
+                        | "/registry/mirror/export"
                 )
                 || is_rdf_cursor_query(path)
                 || matches!(

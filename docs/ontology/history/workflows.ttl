@@ -611,7 +611,9 @@ tx:omitSmallCellCostComponents a tx:Decision ;
 tx:history tx:includes tx:exchangeApprovedFindingsChange .
 
 tx:exchangeApprovedFindingsChange a tx:PullRequest ;
-    tx:number 382 ; tx:state "open" ;
+    tx:number 382 ; tx:state "merged" ;
+    tx:mergeCommit commit:5b409f0f813be9808d95460cb1f5344d61bb457f ;
+    tx:mergedAt "2026-12-14T12:46:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/382> ;
     rdfs:label "test(registry): exchange approved findings across independent services" ;
     tx:workItem "cw-k2", "tixology-dei" ;

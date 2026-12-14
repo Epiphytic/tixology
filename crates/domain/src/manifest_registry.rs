@@ -1,7 +1,7 @@
 //! Private publication and readback of signed, immutable manifest roots.
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tixology_identity::evidence::registry::{self, Kind, Manifest};
 
@@ -10,6 +10,8 @@ use crate::{
     authority::{READ, WRITE},
     validate_id,
 };
+
+mod mirror;
 
 const REGISTRY: &str = "/spec/registry/";
 const PAGE_SIZE: usize = 32;
@@ -28,7 +30,7 @@ struct Authority {
     enabled: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Attachment {
     path: String,
@@ -143,6 +145,30 @@ fn stored<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Result<T, F
     serde_json::from_str(stored_text(row, key)?).map_err(|_| Failure::internal())
 }
 
+fn verify_attachments(
+    manifest: &Manifest,
+    payloads: Vec<Attachment>,
+) -> Result<BTreeMap<&str, String>, Failure> {
+    if payloads.len() != manifest.payloads.len() {
+        return Err(invalid());
+    }
+    let supplied = payloads
+        .into_iter()
+        .map(|item| (item.path, item.content))
+        .collect::<BTreeMap<_, _>>();
+    manifest
+        .payloads
+        .iter()
+        .map(|file| {
+            let data = supplied.get(&file.path).ok_or_else(invalid)?;
+            Ok((
+                file.path.as_str(),
+                file.verify(data).map_err(|_| invalid())?,
+            ))
+        })
+        .collect()
+}
+
 impl Operation<'_> {
     fn registry_signed_body(&self) -> Result<(), Failure> {
         if matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
@@ -250,25 +276,7 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        if input.payloads.len() != manifest.payloads.len() {
-            return Err(invalid());
-        }
-        let supplied = input
-            .payloads
-            .into_iter()
-            .map(|item| (item.path, item.content))
-            .collect::<BTreeMap<_, _>>();
-        let payloads = manifest
-            .payloads
-            .iter()
-            .map(|file| {
-                let data = supplied.get(&file.path).ok_or_else(invalid)?;
-                Ok((
-                    file.path.as_str(),
-                    file.verify(data).map_err(|_| invalid())?,
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, Failure>>()?;
+        let payloads = verify_attachments(&manifest, input.payloads)?;
         if let Some(previous) = self.manifest_registry_entry(&key)? {
             if previous["manifest_digest"] != verified.manifest_digest {
                 return Err(Failure::new(409, "registry version is already committed"));
