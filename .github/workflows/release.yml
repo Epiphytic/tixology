@@ -41,6 +41,10 @@ jobs:
       - name: Install GitHub CLI
         run: bash .github/scripts/runner-gh.sh
       - name: Test release version selection
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: ${{ github.workspace }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - name: Select release version
         id: version
