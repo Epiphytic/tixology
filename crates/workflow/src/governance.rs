@@ -13,9 +13,10 @@ pub use patch::{RepoPatch, RepositoryRevision, checksum};
 mod change;
 pub use change::{Change, ChangeKind, Proposal, SemanticDiff, SettingChange, Target, WorkPin};
 mod pending;
+pub(crate) use pending::verified_quality;
 pub use pending::{
-    Emergency, Execution, ExecutionGrant, PolicySource, Requirements, ReviewedQuality,
-    check_execution, requirements,
+    Emergency, Execution, ExecutionGrant, PolicySource, RatchetFloorSource, Requirements,
+    ReviewedQuality, check_execution, check_execution_with_ratchet, requirements,
 };
 #[cfg(feature = "governance-signatures")]
 mod signed;

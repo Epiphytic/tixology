@@ -509,3 +509,26 @@ tx:requireActivePolicyForChanges a tx:Decision ;
     tx:recordedIn tx:governWorkflowPolicyChange ;
     tx:affects tx:workflowPolicyGovernance ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/signed.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#check-a-policy-amendment> .
+
+tx:history tx:includes tx:raiseWorkflowQualityFloorChange .
+
+tx:raiseWorkflowQualityFloorChange a tx:PullRequest ;
+    tx:number 373 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/373> ;
+    rdfs:label "feat(workflow): replay scoped quality thresholds and recheck pending decisions" ;
+    tx:workItem "cw-i1", "tixology-0s3" ;
+    tx:follows tx:governWorkflowPolicyChange ;
+    rdfs:comment "Add the scoped quality ratchet, ordered receipt replay with a chained checkpoint and optional pending execution check. Add the Lean model, proof replay and differential tests to make ratchet. Clarify the queue timestamp and missing reports in baseline coverage. Update both graphs and reconcile PR 372." ;
+    tx:affects tx:workflowQualityRatchet, tx:workflowLeanRatchetQualification, tx:workflowQualityEvaluation, tx:workflowPolicyGovernance, tx:agentWorkflows, tx:workflowPluginQualification, tx:assignmentTelemetryBaseline, tx:repositoryOntologies ;
+    tx:verification "Five ratchet tests and six governance tests passed. The Lean run checked five proofs and 90 ordered Rust comparisons. The 64-entry window accepted 4096 revisions in 417.90 ms. Tests rejected truncated history, reused decision digests and stale pending pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/373/files>, commit:a2401a4d6d68478c983ce3e3c759422e38cfc3d3, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#replay-the-ratchet>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Ratchet.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/RatchetProof.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:preserveConfirmedFloorAcrossSeries a tx:Decision ;
+    rdfs:label "Require a full comparable window before raising a quality floor" ;
+    rdfs:comment "A high score alone cannot establish sustained improvement. A new measurement series must establish its own window. Preserve the confirmed minimum and check pending work again when it rises." ;
+    tx:follows tx:requireActivePolicyForChanges ;
+    tx:recordedIn tx:raiseWorkflowQualityFloorChange ;
+    tx:affects tx:workflowQualityRatchet, tx:workflowPolicyGovernance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/RatchetProof.lean> .

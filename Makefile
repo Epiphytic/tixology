@@ -1,4 +1,4 @@
-.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile
+.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet
 
 UNIT_CRATES := . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
@@ -75,3 +75,7 @@ parity:
 
 profile:
 	python3 qa/profile.py
+
+ratchet:
+	cargo test --locked --manifest-path crates/workflow/Cargo.toml --test ratchet --test governance
+	cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --test ratchet
