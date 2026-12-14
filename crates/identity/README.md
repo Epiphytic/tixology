@@ -150,8 +150,11 @@ required or preferred entry and does not start a fallback.
   `envelope`, and the independently supplied `authority` as local `{path,
   sha256}` records. It pins `action`, `pr_number` and `excluded_signers`.
   Include the proposer and all non-independent participants in the exclusion
-  list. The Tix decision links the exact report bytes through the upstream
-  receipt digest. The report has `decision`, `score_hundredths`,
+  list. The Tix decision's signed `operation_id` must equal the request's
+  operation ID. Its signed action must equal the action in the reviewed
+  provider reference. These checks also apply to cached observations and
+  review fallbacks. The Tix decision links the exact report bytes through
+  the upstream receipt digest. The report has `decision`, `score_hundredths`,
   `blocking_findings`, `rationale` and `links` on the exact repository and PR.
   The score is in hundredths of a point on a ten-point scale. `825` means
   8.25 out of 10. The local result includes the signed reviewer identity and
@@ -190,8 +193,9 @@ Keep the SQLite cache private to the consuming operator. The cache stores
 the original fetched response or signed evidence bytes and their SHA-256
 references. It reuses completed observations before their expiry. A cache
 key includes the exact reference, provider grant and mode, policy and
-artifact context. It excludes the consuming operation ID so two eligible
-operations can reuse one immutable upstream read. A cache transaction admits
+artifact context. Two eligible operations can reuse one immutable upstream
+read. A review observation is usable only for its signed operation and
+approved action. A cache transaction admits
 one fetch for that key at a time. A crash before commit can repeat a
 read-only fetch. Failed, invalid, stale and missing observations are
 checked again when requested.

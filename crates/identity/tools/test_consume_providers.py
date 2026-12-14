@@ -165,6 +165,7 @@ class ProviderConsumption(unittest.TestCase):
             root = Path(directory)
             cache = root / "cache.sqlite"
             plan = request()
+            plan["operation_id"] = vector["results"][0]["authority"]["scope"]["context"]["operation_id"]
             decisions = [review_binding(root, f"review-{index}", vector["report"], item)
                          for index, item in enumerate(vector["results"])]
             plan["providers"] = decisions
@@ -184,6 +185,7 @@ class ProviderConsumption(unittest.TestCase):
             repeated = providers.consume(next_operation, cache, NOW, verifier=binary)
             self.assertFalse(repeated["eligible"])
             self.assertFalse(repeated["providers"][0]["review_credit"])
+            self.assertEqual(repeated["providers"][0]["outcome"], "invalid")
 
             preferred = request("preferred")["providers"][0]
             alternative = deepcopy(decisions[1])
@@ -233,6 +235,61 @@ class ProviderConsumption(unittest.TestCase):
             result = providers.consume(plan, cache, NOW, transport=transport, verifier=binary)
             self.assertEqual(result["providers"][0]["outcome"], "invalid")
             self.assertEqual(transport.calls, [])
+
+    def test_review_requires_its_signed_operation_on_fresh_and_cached_paths(self):
+        vector = read_fixture()
+        case = vector["results"][0]
+        intended = case["authority"]["scope"]["context"]["operation_id"]
+        with TemporaryDirectory(prefix="tix-consume-review-operation-") as directory:
+            root = Path(directory)
+            for fallback_used in (False, True):
+                with self.subTest(fallback_used=fallback_used):
+                    plan = request()
+                    evidence = review_binding(root, f"review-{fallback_used}", vector["report"], case)
+                    if fallback_used:
+                        primary = request("preferred")["providers"][0]
+                        evidence.pop("mode")
+                        primary["fallback"] = evidence
+                    else:
+                        primary = evidence
+                    plan["providers"] = [primary]
+                    cache = root / f"cache-{fallback_used}.sqlite"
+                    transport = Transport()
+                    transport.jobs = []
+
+                    def run(operation):
+                        plan["operation_id"] = operation
+                        report = providers.consume(plan, cache, NOW, transport=transport, verifier=decision_binary())
+                        row = report["providers"][0]
+                        return report["eligible"], row["fallback"] if fallback_used else row
+
+                    eligible, wrong = run("wrong-operation")
+                    self.assertFalse(eligible)
+                    self.assertEqual(wrong["outcome"], "invalid")
+                    self.assertFalse(wrong["review_credit"])
+                    with sqlite3.connect(cache) as db:
+                        self.assertEqual(db.execute("SELECT COUNT(*) FROM review_assignments").fetchone(), (0,))
+                    eligible, correct = run(intended)
+                    self.assertTrue(eligible)
+                    self.assertTrue(correct["review_credit"])
+                    self.assertFalse(correct["cache_hit"])
+                    eligible, replay = run(intended)
+                    self.assertTrue(eligible)
+                    self.assertTrue(replay["review_credit"])
+                    self.assertTrue(replay["cache_hit"])
+                    eligible, wrong = run("wrong-operation")
+                    self.assertFalse(eligible)
+                    self.assertEqual(wrong["outcome"], "invalid")
+                    self.assertTrue(wrong["cache_hit"])
+                    self.assertFalse(wrong["review_credit"])
+                    with sqlite3.connect(cache) as db:
+                        self.assertEqual(db.execute("SELECT operation_id FROM review_assignments").fetchall(), [(intended,)])
+
+                    evidence["reference"]["action"] = "another-action"
+                    eligible, wrong = run(intended)
+                    self.assertFalse(eligible)
+                    self.assertEqual(wrong["outcome"], "invalid")
+                    self.assertFalse(wrong["review_credit"])
 
     def test_reads_attested_sonar_gate_and_trivy_policy_without_reanalysis(self):
         with TemporaryDirectory(prefix="tix-attested-provider-") as directory:

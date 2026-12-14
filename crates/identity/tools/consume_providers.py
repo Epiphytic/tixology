@@ -165,7 +165,8 @@ def assign_review_credit(db, context, result, observation_key, operation, eligib
         return replace(result, review_credit=False)
     decision_scope = {name: value for name, value in context.items()
                       if name not in ("configuration_sha256", "inputs_sha256")}
-    credit_key = digest(canonical([decision_scope, result.summary["signer"]]))
+    # Earlier preview assignments could have come from an operation mismatch.
+    credit_key = digest(canonical([2, decision_scope, result.summary["signer"]]))
     db.execute("INSERT OR IGNORE INTO review_assignments VALUES (?, ?, ?)",
                (credit_key, operation, observation_key))
     assignment = db.execute("SELECT operation_id, observation_key FROM review_assignments WHERE credit_key = ?",
@@ -176,21 +177,29 @@ def assign_review_credit(db, context, result, observation_key, operation, eligib
 def collect(db, context, binding, now, transport, verifier, operation, eligible_mode=True):
     from provider_reports import verify_report
 
-    key = digest(canonical([2, context, binding]))
+    # Preserve existing source observations but reverify earlier unbound review entries.
+    cache_version = 3 if binding["kind"] == "review" else 2
+    key = digest(canonical([cache_version, context, binding]))
     db.execute("BEGIN IMMEDIATE")
     try:
         row = db.execute("SELECT outcome, evidence FROM evidence WHERE cache_key = ? AND observed_at <= ? AND expiry > ?",
                          (key, now, now)).fetchone()
         if row is not None:
             observation = Observation(**json.loads(row[0]))
+            sources = json.loads(row[1])
+            if binding["kind"] == "review" and (
+                observation.summary.get("operation_id") != operation
+                or observation.summary.get("action") != binding["reference"]["action"]
+            ):
+                return Observation("invalid", "cached review applies to a different operation or action"), sources, True
             replay = assign_review_credit(db, context, observation, key, operation, eligible_mode)
-            return replay, json.loads(row[1]), True
+            return replay, sources, True
         originals = []
         try:
             if binding["kind"] == "actions":
                 result = actions(context, binding["reference"], transport, originals)
             else:
-                result = verify_report(context, binding, now, verifier, originals)
+                result = verify_report(context, binding, operation, now, verifier, originals)
         except (FileNotFoundError, HTTPError) as error:
             missing = not isinstance(error, HTTPError) or error.code == 404
             result = Observation("missing" if missing else "failed", "provider input not available")

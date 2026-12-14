@@ -59,7 +59,7 @@ def load_original(root, name, ref, originals, limit=MAX_JSON):
     return path
 
 
-def review(context, binding, now, verifier, root, originals):
+def review(context, binding, operation, now, verifier, root, originals):
     ref = binding["reference"]
     report = load_original(root, "review-report", ref["report"], originals)
     envelope = load_original(root, "review-envelope", ref["envelope"], originals, 16 * 1024)
@@ -71,6 +71,8 @@ def review(context, binding, now, verifier, root, originals):
         "workflow_digest", "policy_digest", "environment",
     )) or policy["subject"]["digest"]["sha256"] != context["artifact_sha256"]:
         return Observation("invalid", "review applies to a different subject or policy context")
+    if scope["context"]["operation_id"] != operation:
+        return Observation("invalid", "review applies to a different operation")
     if (scope["grant"] != binding["grant"] or scope["context"]["action"] != ref["action"]
         or scope["upstream_receipt_digest"] != ref["report"]["sha256"]
         or policy["signer"] in ref["excluded_signers"]):
@@ -112,6 +114,7 @@ def review(context, binding, now, verifier, root, originals):
                        number(signed["issued_at"], "review issue time"),
                        number(signed["expires_at"], "review expiry"),
                        {"kind": "independent_review", "signer": signed["signer"], "score_hundredths": native["score_hundredths"],
+                        "operation_id": scope["context"]["operation_id"], "action": scope["context"]["action"],
                         "blocking_findings": len(native["blocking_findings"]), "links": native["links"]}, True)
 
 
@@ -167,9 +170,9 @@ def attested(context, binding, root, originals):
                                 "result_id": ref["result_id"], "status": status})
 
 
-def verify_report(context, binding, now, verifier, originals):
+def verify_report(context, binding, operation, now, verifier, originals):
     with TemporaryDirectory(prefix="tix-provider-report-") as directory:
         root = Path(directory)
         if binding["kind"] == "review":
-            return review(context, binding, now, verifier, root, originals)
+            return review(context, binding, operation, now, verifier, root, originals)
         return attested(context, binding, root, originals)
