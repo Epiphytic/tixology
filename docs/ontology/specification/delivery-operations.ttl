@@ -455,10 +455,25 @@ tx:codexPluginActiveSessionDeferral a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
 
+tx:workflowCompositionDiscovery a tx:Capability ;
+    rdfs:label "Discover bundled development and review contracts offline" ;
+    tx:partOf tx:cliWorkflowCatalog ;
+    rdfs:comment "A CLI built with workflow-role-preview exposes tix workflow catalog discover. It reads the embedded predetermined-tree working preview 0.5.0-preview and suggestion-pool lifecycle preview 0.3.0-preview. The output identifies its source as bundled-preview and sets execution_authorized to false. Discovery runs before trace setup, leaves the installed catalog untouched and contacts no providers.",
+        "The format version 1 report names the source, package, contract and composition digests. It lists typed ports, transitions, roles, operations, guards, evidence, fixtures and required provider capabilities, actions and authority. The dispatched artifact output and review input must agree on shape, state and evidence. The dispatched-artifact/v1 shape names nine fields spanning the task, workflow digest, work revision, attempt, artifact event and digest, base, head and dispatch event. This declaration check grants no permissions and activates no workflow." ;
+    rdfs:seeAlso tx:workflowPackageValidation, tx:composableWorkflowTrial ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/discovery.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+
 tx:cliWorkflowCatalog a tx:Capability ;
     rdfs:label "Manage the user-global workflow catalog offline" ;
     rdfs:comment "Add reads bounded UTF-8 input and parses the Turtle before it creates the catalog directory or takes the write lock. It records local provenance. The workflow IRI must be outside the reserved prefixes https://tixology.dev/workflows/ and https://tixology.dev/workflow/. The first prefix covers bundled and unbundled official workflow IRIs. The second prefix covers all engine namespace versions. The CLI also checks these prefixes when it reads a stored local entry.",
-        "Catalog commands return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.",
+        "Inspect reports installed entries. The preview discover command reports embedded contracts independently of installation. Commands that read the installed catalog return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.",
         "Install and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.",
         "Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.",
         "Install, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.",
@@ -468,6 +483,7 @@ tx:cliWorkflowCatalog a tx:Capability ;
         "The CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list." ;
     rdfs:seeAlso tx:agentWorkflows,
         tx:cliWorkflowCatalogConsent,
+        tx:workflowCompositionDiscovery,
         tx:cliWorkflowProjectChoice,
         tx:officialWorkflowSourceInventory,
         tx:w2bInitialSourceInventoryChange,

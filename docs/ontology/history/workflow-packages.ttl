@@ -4782,3 +4782,26 @@ tx:rdfE1NativeUpgradeChange a tx:PullRequest ;
     tx:follows tx:legacyWorkflowUpgradeFixtureChange ;
     tx:affects tx:workflowRuntimePinning, tx:migrations, tx:verification, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-native-upgrade" .
+
+tx:history tx:includes tx:discoverBundledWorkflowContractsChange .
+
+tx:discoverBundledWorkflowContractsChange a tx:Change ;
+    rdfs:label "Discover bundled workflow preview contracts offline" ;
+    tx:workItem "cw-d1", "tixology-cd1" ;
+    tx:follows tx:composableWorkflowFederationPlan ;
+    rdfs:comment "Expose development and review ports from two existing preview packages and check the dispatched artifact boundary. Report the required providers and authority separately from the installed catalog. Reconcile PR 355 and record the discovery contract." ;
+    tx:affects tx:workflowCompositionDiscovery, tx:cliWorkflowCatalog, tx:repositoryOntologies ;
+    tx:verification "The workflow-role-preview CLI catalog suite passed 18 tests. The discovery fixture checks identical output before and after installation, unchanged catalog contents and modification time, no connection to the local listener and no execution authority." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/discovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl> .
+
+tx:separateDiscoveryFromWorkflowActivation a tx:Decision ;
+    rdfs:label "Inspect preview declarations independently of installation and authority" ;
+    rdfs:comment "Derive the reported steps from the existing bundled package sources. A compatible handoff describes adapter requirements. The host remains responsible for verifying evidence and permission before execution." ;
+    tx:recordedIn tx:discoverBundledWorkflowContractsChange ;
+    tx:affects tx:workflowCompositionDiscovery, tx:cliWorkflowCatalog ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .

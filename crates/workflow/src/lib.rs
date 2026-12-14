@@ -11,6 +11,9 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "workflow-role-preview")]
+pub mod composition;
+
 pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
 pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
@@ -470,7 +473,7 @@ pub enum BoundaryFixture {
 }
 
 impl BoundaryFixture {
-    #[cfg(feature = "lean-model")]
+    #[cfg(any(feature = "lean-model", feature = "workflow-role-preview"))]
     pub fn name(self) -> &'static str {
         match self {
             Self::HandoffSuccess => "handoffSuccess",
@@ -568,7 +571,7 @@ impl Guard {
         self as GuardMask
     }
 
-    #[cfg(feature = "lean-model")]
+    #[cfg(any(feature = "lean-model", feature = "workflow-role-preview"))]
     pub fn name(self) -> &'static str {
         GUARD_REGISTRY
             .iter()
@@ -576,7 +579,7 @@ impl Guard {
             .expect("every guard has a registry name")
     }
 
-    #[cfg(feature = "lean-model")]
+    #[cfg(any(feature = "lean-model", feature = "workflow-role-preview"))]
     fn from_mask(mask: GuardMask) -> Result<Vec<Self>, ValidationError> {
         let mut guards = Vec::new();
         let mut remaining = mask;

@@ -808,7 +808,9 @@ tx:reuseVerifiedPhaseDependencies a tx:Decision ;
 tx:history tx:includes tx:minimalPullRequestChecksChange .
 
 tx:minimalPullRequestChecksChange a tx:PullRequest ;
-    tx:number 355 ; tx:state "open" ;
+    tx:number 355 ; tx:state "merged" ;
+    tx:mergeCommit commit:32ba5afd7ff73e28baf92be15f841eac358bb7e0 ;
+    tx:mergedAt "2026-12-14T07:25:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/355> ;
     rdfs:label "ci: run one targeted check on ordinary pull requests" ;
     tx:workItem "tixology-a6z" ;

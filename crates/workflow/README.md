@@ -118,6 +118,61 @@ stops at admission, before phase or suggestion intake. The selector tests
 use evidence that the caller supplies. Host code must verify that evidence,
 persist receipts and lease changes, and send notifications.
 
+## Discover the development and review contracts
+
+Build the CLI with `workflow-role-preview`. Run the discovery command offline.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tix
+crates/cli/target/debug/tix workflow catalog discover
+```
+
+The report describes two bundled preview contracts. It includes the workflow
+IRI, version, package digest, contract digest and SHA-256 of each Turtle source.
+`composition_digest` is the SHA-256 of the extracted contract object before
+that field is added. The encoding uses compact JSON with sorted object keys
+and the array order in the report. Use the `format_version` to identify the
+report format. The command reads the bundled sources and writes JSON to
+standard output. It leaves the local catalog and project selections intact.
+It grants no authority, runs no provider and does no admission check.
+
+| Part | Package version | Boundary |
+| --- | --- | --- |
+| Development | [Predetermined tree working preview](packages/predetermined-tree-lifecycle-working-preview.ttl) `0.5.0-preview` | The builder submits the artifact. A separate phase reviewer dispatches the committed artifact. |
+| Independent review | [Suggestion pool lifecycle preview](packages/suggestion-pool-lifecycle-preview.ttl) `0.3.0-preview` | The ontology reviewer claims and approves the dispatched artifact. A separate technical reviewer claims and approves the same artifact. |
+
+The `dispatched-artifact/v1` port connects the dispatch output to the
+ontology claim input. Both declare the `ontology-ready` state and the
+`committedArtifact` evidence type. Its coordinates identify the task,
+workflow digest, work revision, attempt, artifact event and SHA-256,
+base and head commits, and dispatch event. These fields identify existing
+records. The port declaration does not copy receipts or change a task pin.
+The discovery API requires an exact bundled source and engine version.
+Port checks require the declared shape, state and evidence type to match.
+
+Inspect `steps` for the exact transition IRIs, roles, conditions and fixtures.
+Each step shows its required capability and the current host authority checks
+that apply to it. The builder must have the current enrollment and lease.
+Dispatch requires independent scoped approval. Each review requires its own
+designated independent reviewer, grant and lease. Technical approval also
+uses the prior ontology approval. The two technical outputs describe the
+existing approval gate routes. They lead to `ready-to-push` or
+`approval-request-ready` according to the project setting.
+
+Run the selector and offline CLI tests from the repository root.
+
+```sh
+cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
+cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --test workflow_catalog
+```
+
+The selector test uses explicit revision, clock, lease and request values. It
+checks both approval gate settings, independent review, stale revisions,
+expired leases and duplicate requests. This test supplies evidence to the
+selector. See the [signed handoff recovery tests](../../docs/workflow/w2c-handoff-recovery.md)
+for host receipt and recovery checks on registered profiles. A composed
+package set needs separate qualification and project authorization.
+
 ## Workflow catalog
 
 Install the CLI's bundled workflow packages and inspect the installed metadata

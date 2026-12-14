@@ -1598,6 +1598,18 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::FAILURE,
         };
     }
+    #[cfg(feature = "workflow-role-preview")]
+    if let Command::Workflow(WorkflowCommand::Catalog(workflow_catalog::Command::Discover)) =
+        &options.command
+    {
+        return match workflow_catalog::discover() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     if let Command::ActivityWatchFiles { root, git_dir } = &options.command {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let result = activity_watch_files::run(root, git_dir.as_deref());

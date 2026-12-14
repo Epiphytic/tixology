@@ -754,3 +754,89 @@ fn ordinary_cli_use_survives_failed_updates_and_respects_revocation() {
     assert_eq!(success(pubkey(home)), key);
     assert_eq!(fs::read(&path).unwrap(), original);
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn discovers_preview_handoff_without_installing_or_contacting_a_provider() {
+    use std::net::TcpListener;
+
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_tix"))
+            .env_clear()
+            .env("XDG_CONFIG_HOME", home.path())
+            .env(
+                "TIXOLOGY_ORIGIN",
+                format!("http://{}", listener.local_addr().unwrap()),
+            )
+            .env("TIXOLOGY_PROJECT", "discovery-probe")
+            .env("TIXOLOGY_RECOVERY_RUN_ID", "d1-read-only-fixture")
+            .current_dir(home.path())
+            .args(["workflow", "catalog", "discover"])
+            .output()
+            .unwrap()
+    };
+    let bytes = success(run());
+    let report: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(report["execution_authorized"], false);
+    let packages = report["contracts"].as_array().unwrap();
+    assert_eq!(packages.len(), 2);
+    assert_eq!(packages[0]["package"]["version"], "0.5.0-preview");
+    assert_eq!(packages[1]["package"]["version"], "0.3.0-preview");
+    assert_eq!(
+        packages[0]["outputs"][0]["shape"],
+        packages[1]["inputs"][0]["shape"]
+    );
+    assert_eq!(packages[0]["outputs"][0], packages[1]["inputs"][0]);
+    assert_eq!(
+        packages[0]["outputs"][0]["fields"],
+        json!([
+            "task_id",
+            "workflow_digest",
+            "work_revision",
+            "attempt",
+            "artifact_event_id",
+            "artifact_sha256",
+            "base",
+            "head",
+            "dispatch_event_id"
+        ])
+    );
+    assert!(packages.iter().all(|contract| contract["preview"] == true));
+    let review = packages[1]["steps"].as_array().unwrap();
+    assert!(
+        review
+            .iter()
+            .any(|step| step["operation"] == "reviewTechnical")
+    );
+    assert!(review.iter().all(|step| step["operation"] != "reviewTix"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+
+    let installed = install(home.path());
+    let catalog_path = home.path().join("tixology/workflow-catalog.json");
+    let modified = fs::metadata(&catalog_path).unwrap().modified().unwrap();
+    let files_before = fs::read_dir(catalog_path.parent().unwrap())
+        .unwrap()
+        .count();
+    assert_eq!(success(run()), bytes);
+    assert_eq!(
+        fs::read_dir(catalog_path.parent().unwrap())
+            .unwrap()
+            .count(),
+        files_before
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&catalog_path).unwrap()).unwrap(),
+        installed
+    );
+    assert_eq!(
+        fs::metadata(&catalog_path).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
