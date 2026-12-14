@@ -552,7 +552,9 @@ tx:matchOnlyExecutableWorkflowRoles a tx:Decision ;
 tx:history tx:includes tx:limitWorkflowRootBudgetChange .
 
 tx:limitWorkflowRootBudgetChange a tx:PullRequest ;
-    tx:number 371 ; tx:state "open" ;
+    tx:number 371 ; tx:state "merged" ;
+    tx:mergeCommit commit:f9621489bf4dba6bdfe4bad7c43daa747be76ddc ;
+    tx:mergedAt "2026-12-14T10:49:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/371> ;
     rdfs:label "feat(workflow): reserve shared root budgets and suspend repeated stalls" ;
     tx:workItem "cw-c2", "tixology-3c5" ;
