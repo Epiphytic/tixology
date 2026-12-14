@@ -206,7 +206,9 @@ tx:hostTurnHooks a tx:Capability ;
         "POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.",
         "The delivery test holds the lock until it observes a private contention count. It checks one accepted delivery and one recovered contention for both immediate and delayed hook startup. The wait for startup and observation is bounded separately from the hook recovery deadline.",
         "The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start." ;
-    rdfs:seeAlso tx:acceptedTurnOutboxSelectorRecovery,
+    rdfs:comment "With the launch selectors absent, ordinary synthetic events return an empty object without triggering the fixture's project access, write, socket or subprocess probes. Managed events use a fake Tix transport. A legacy binding alone still triggers a metadata lookup during comment polling. An explicit launcher can reach signer preflight before assignment." ;
+    rdfs:seeAlso tx:workflowProcedureInventory,
+        tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
         tx:boundHostIntake,
         tx:boundHostLeaseRenewal,
@@ -222,9 +224,11 @@ tx:hostTurnHooks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json> ;
     tx:partOf tx:tasks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/qa/agent_turn.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,

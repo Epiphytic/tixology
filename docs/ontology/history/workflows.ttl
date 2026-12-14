@@ -398,3 +398,27 @@ tx:reuseProviderEvidenceForWorkflowTrials a tx:Decision ;
     tx:recordedIn tx:composableWorkflowFederationPlan ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
+
+tx:history tx:includes tx:assignmentEntryInventoryChange .
+
+tx:assignmentEntryInventoryChange a tx:Change ;
+    rdfs:label "Characterize ordinary and managed assignment entry points" ;
+    rdfs:comment "Map the agent-turn manifests and launchers, document the limits of the available adapters and add synthetic hook tests to the unit suite. Record the legacy binding and explicit launcher behavior for A2. Preserve current runtime behavior. Update the workflow specification and history." ;
+    tx:workItem "cw-a1", "tixology-0uc" ;
+    tx:follows tx:composableWorkflowFederationPlan ;
+    tx:affects tx:workflowProcedureInventory, tx:agentWorkflows, tx:hostTurnHooks,
+        tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        commit:53500c0a7651790d4c7bbf3269e907202c41c25a ;
+    tx:verification "Run python3 -B qa/test_assignment_inventory.py and cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory. The synthetic tests cover the denial probes, hook declarations, managed transport and activation gaps. They leave live host qualification to later work." .
+
+tx:separateHostHooksFromExplicitLaunch a tx:Decision ;
+    rdfs:label "Distinguish ordinary hook isolation from explicit supervisor operations" ;
+    rdfs:comment "A supervisor may need a signer to obtain the first assignment. Exercise explicit preflight separately so an ordinary host hook cannot inherit an assumption that project access is already authorized." ;
+    tx:recordedIn tx:assignmentEntryInventoryChange ;
+    tx:affects tx:hostTurnHooks, tx:workflowProcedureInventory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
