@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
+
+import assignment
 
 from intake import (CONTEXT, DIGEST, HOST, RESUME, WORKER, record_session, session_id,
                     start_content, startup_marker, worker_content)
@@ -47,8 +50,17 @@ def startup(event, env):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == [assignment.FLAG]:
+            activation = assignment.load(os.environ)
+            if activation is None:
+                print("{}")
+                sys.exit(0)
+        else:
+            activation = None
         event = json.load(sys.stdin)
+        if activation:
+            assignment.authorize(activation, event, os.environ)
         print(json.dumps(startup(event, os.environ)))
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        print("Tixology could not load the host's intake context.", file=sys.stderr)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
+        print(f"Tixology could not load the host's intake context: {error}.", file=sys.stderr)
         sys.exit(1)

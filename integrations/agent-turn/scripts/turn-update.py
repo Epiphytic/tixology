@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+import assignment
+
 from activity import FLUSH_SECONDS, flush_bound
 from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
 from intake import CONTEXT, require_startup
@@ -101,6 +103,24 @@ def bind_outbox(database, binding, selection):
             database.execute("INSERT INTO binding VALUES (?)", (identity,))
         elif entry[0] != identity:
             raise OutboxBindingMismatch(entry[0])
+
+
+def bind_outbox_generation(database, path, authorized):
+    existing = database.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='assignment_generation'"
+    ).fetchone()
+    if not existing and authorized is None:
+        return
+    current = read_binding(path, activity=True)
+    fingerprint = json.dumps(current, sort_keys=True)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        database.execute("CREATE TABLE IF NOT EXISTS assignment_generation (binding TEXT NOT NULL)")
+        row = database.execute("SELECT binding FROM assignment_generation").fetchone()
+        if (authorized is not None and current != authorized) or (row is not None and row[0] != fingerprint):
+            raise ValueError("outbox generation differs from the authorized assignment")
+        if row is None:
+            database.execute("INSERT INTO assignment_generation VALUES (?)", (fingerprint,))
 
 
 def load_status_hint(path, pin):
@@ -540,7 +560,16 @@ def publish_review_readiness(binding, artifact, evidence):
     return 0
 
 
-def run(mode, comment, evidence=None):
+def run(mode, comment, evidence=None, registered=False):
+    event = None
+    authorized = None
+    if registered:
+        activation = assignment.load(os.environ)
+        if activation is None:
+            print("{}")
+            return 0
+        event = json.load(sys.stdin)
+        authorized = assignment.authorize(activation, event, os.environ)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if mode in ("stop", "comments") and not selected:
         print("{}")
@@ -555,17 +584,22 @@ def run(mode, comment, evidence=None):
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
     if mode == "stop":
         require_startup(os.environ)
-        event = json.load(sys.stdin)
+        if event is None:
+            event = json.load(sys.stdin)
         turn = host_turn(event)
         if turn is None:
             print("{}")
             return 0
-    binding = read_binding(path, activity=mode in ("review-ready", "review-status"))
+    if authorized is not None and read_binding(path, activity=True) != authorized:
+        raise ValueError("assignment binding changed before the host action")
+    binding = ({key: authorized[key] for key in ("project", "ticket", "claim")} if authorized is not None
+               else read_binding(path, activity=mode in ("review-ready", "review-status")))
     marked = mode == "comments" and os.environ.get("TIX_CODE_INDEX_DIRTY") == "1"
     if marked:
         from code_index_dirty import record
 
-        event = json.load(sys.stdin)
+        if event is None:
+            event = json.load(sys.stdin)
         record(event)
     # Stop must still verify the local signer and enqueue after the delivery
     # window expires. Comments are optional and need no durable enqueue.
@@ -593,8 +627,10 @@ def run(mode, comment, evidence=None):
                 raise
             print(json.dumps(reconcile_status(database, path, binding, selection, mismatch)))
             return 0
+        if mode in ("stop", "comments", "retry"):
+            bind_outbox_generation(database, path, authorized)
         if mode == "comments":
-            if not marked:
+            if event is None:
                 event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))
             return 0
@@ -637,13 +673,16 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
                                          "prepare-completion", "review-ready", "review-status",
                                          "prepare-review-handoff", "prepare-hold-handoff"))
+    parser.add_argument(assignment.FLAG, action="store_true")
     parser.add_argument("comment", nargs="?")
     parser.add_argument("evidence", nargs="?")
     options = parser.parse_args()
     if options.evidence is not None and options.mode not in ("review-ready", "prepare-review-handoff", "prepare-hold-handoff"):
         parser.error("unexpected evidence argument")
+    if options.assigned_hook and options.mode not in ("stop", "comments"):
+        parser.error("assigned hook must be stop or comments")
     try:
-        sys.exit(run(options.mode, options.comment, options.evidence))
-    except (OSError, ValueError, AttributeError, KeyError, subprocess.TimeoutExpired, sqlite3.Error) as error:
+        sys.exit(run(options.mode, options.comment, options.evidence, options.assigned_hook))
+    except (OSError, ValueError, AttributeError, KeyError, subprocess.SubprocessError, sqlite3.Error) as error:
         print(f"tix turn hook: {error}", file=sys.stderr)
         sys.exit(1)

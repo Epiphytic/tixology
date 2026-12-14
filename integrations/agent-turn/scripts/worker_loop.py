@@ -40,6 +40,9 @@ def clean(binding):
     with lock_host(binding) as host_lock:
         require_idle_host(binding)
         remove_status_hint(binding.with_suffix(".json.status-hint"))
+        for receipt in state.glob("activation-*.json"):
+            if re.fullmatch(r"activation-[0-9a-f]{32}(?:\.session)?\.json", receipt.name):
+                remove_status_hint(receipt)
         for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
                      binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), exit_receipt(binding),

@@ -245,7 +245,13 @@ class StatusReconciliationBudget(unittest.TestCase):
                 else:
                     hint.write_text("{}")
                     hint.chmod(0o600)
+                activation = folder / ("activation-" + "a" * 32 + ".json")
+                session = folder / ("activation-" + "a" * 32 + ".session.json")
+                activation.touch(mode=0o600)
+                session.touch(mode=0o600)
                 clean(binding)
+                self.assertFalse(activation.exists())
+                self.assertFalse(session.exists())
                 self.assertEqual(folder.exists(), is_link)
                 self.assertEqual(hint.is_symlink(), is_link)
 
@@ -469,7 +475,7 @@ class AgentTurn(unittest.TestCase):
         binary = self.directory / "tix"
         binary.write_text(
             f"#!{sys.executable}\n"
-            "import json, os, signal, sys, time\n"
+            "import hashlib, json, os, signal, sys, time\n"
             "archive_binding = json.loads(os.environ.get('TEST_ARCHIVE_BINDING', '{}'))\n"
             "if sys.argv[1:2] == ['--origin']:\n"
             "    assert sys.argv[2:5] == [archive_binding.get('origin', 'https://example.invalid'), '--project', archive_binding.get('project', 'p')]\n"
@@ -576,10 +582,10 @@ class AgentTurn(unittest.TestCase):
             "    ticket = 'ticket-1' if resumed else 'ticket-' + str(count)\n"
             "    if os.environ.get('TEST_RESUME_FIRST') and count > 2:\n"
             "        assert json.loads(calls.with_suffix('.release').read_text())['state'] == 'held'\n"
-            "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
-            "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
-            "        generation = 'd' if os.environ.get('TEST_RESUME_FIRST') and count > 2 else 'b'\n"
-            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation=generation * 64)\n"
+            "    reference = hashlib.sha256(ticket.encode()).hexdigest()\n"
+            "    generation = 'd' if os.environ.get('TEST_RESUME_FIRST') and count > 2 else 'b'\n"
+            "    binding = dict(project='p', ticket=ticket, claim=reference, origin='https://example.invalid',\n"
+            "                   signer='a' * 64, generation=generation * 64)\n"
             "    binding.update(archive_binding)\n"
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
@@ -761,7 +767,16 @@ class AgentTurn(unittest.TestCase):
             return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
         return []
 
+    def generation_binding(self, ticket="t", claim="c"):
+        self.binding.write_text(json.dumps(dict(
+            project="p", ticket=ticket, claim=hashlib.sha256(claim.encode()).hexdigest(),
+            origin="https://example.invalid", signer="a" * 64, generation="b" * 64,
+        )))
+
     def launch_trace_fixture(self, host, *, cwd=None, command_json=False, **overrides):
+        previous = json.loads(self.binding.read_text())
+        if not previous.get("generation"):
+            self.generation_binding(previous["ticket"], previous["claim"])
         host_program = self.directory / host
         event = {
             "hook_event_name": "UserPromptSubmit",
@@ -810,9 +825,7 @@ class AgentTurn(unittest.TestCase):
         repo = self.directory / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-        binding = json.loads(self.binding.read_text())
-        binding.update(origin="https://example.invalid", signer="a" * 64, generation="b" * 64)
-        self.binding.write_text(json.dumps(binding))
+        self.generation_binding()
         actions = self.directory / "actions.jsonl"
         self.activity_home = self.directory / "outside" / "state"
         result = self.launch_trace_fixture("codex", cwd=repo, command_json=command_json, TEST_ACTIONS_LOG=str(actions),
@@ -1443,7 +1456,7 @@ if death == "after-stop":
         [heartbeat] = [json.loads(row) for row in heartbeats.read_text().splitlines()]
         [receipt] = state.glob("*/binding.json.exit.json")
         exit_record = json.loads(receipt.read_text())
-        self.assertEqual(heartbeat["claim"], "ticket-1")
+        self.assertEqual(heartbeat["claim"], hashlib.sha256(b"ticket-1").hexdigest())
         self.assertEqual(exit_record["binding"], heartbeat)
         self.assertEqual(exit_record["exit_status"], 137)
         self.assertEqual(exit_record["state"], "review_required")
@@ -1503,7 +1516,7 @@ if death == "after-stop":
         [receipt] = state.glob("*/binding.json.exit.json")
         record = json.loads(receipt.read_text())
         self.assertEqual(record["renewal"], "binding_changed")
-        self.assertEqual(record["binding"]["claim"], "ticket-1")
+        self.assertEqual(record["binding"]["claim"], hashlib.sha256(b"ticket-1").hexdigest())
         self.assertFalse(Path(self.env["TEST_HEARTBEATS"]).exists())
         self.assertEqual(self.deliveries(), [])
 
@@ -2204,7 +2217,7 @@ assert all(marker not in context for marker in ("FIXTURE_LEASE_SECRET", "STALE_G
 print("host started")
 """)
                 fixture.chmod(0o700)
-                self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "first"}))
+                self.generation_binding(claim="first")
                 command = [sys.executable, HOOK.with_name("agent-launch.py"), "--", str(fixture)]
                 def start(*options):
                     return subprocess.run([*command, *options], env=self.env, cwd=self.directory,
@@ -2222,7 +2235,7 @@ print("host started")
                 self.assertNotEqual(changed.returncode, 0)
                 self.assertIn("context changed", changed.stderr)
                 self.assertNotIn("host started", changed.stdout)
-                self.binding.write_text(json.dumps({"project": "p", "ticket": "different", "claim": "second"}))
+                self.generation_binding(ticket="different", claim="second")
                 different = start(*args)
                 self.assertNotEqual(different.returncode, 0)
                 self.assertNotIn("host started", different.stdout)
@@ -2237,6 +2250,7 @@ print("host started")
                     self.assertIn("separate", combined.stderr)
 
     def test_launcher_fails_when_intake_startup_hook_does_not_run(self):
+        self.generation_binding()
         host = self.directory / "codex"
         host.write_text("#!/bin/sh\nexit 0\n")
         host.chmod(0o700)

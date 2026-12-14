@@ -97,6 +97,24 @@ See the hook instructions for [Codex](https://developers.openai.com/docs/hooks),
 
 Review phase dependencies before you start many agents or increase the number of workers in a phase. In Codex, select `agent-turn:phase-dependency-review`. In Claude Code, use `/agent-turn:phase-dependency-review`. See the [phase dependency review skill](skills/phase-dependency-review/SKILL.md).
 
+## Activate hooks for an assigned host
+
+Installed hooks need an activation receipt from the Tixology launcher. A
+plain host launch gets empty hook output even if its environment includes old
+binding or intake selectors. A new assigned launch needs a CLI that records
+the generation and signer in its binding and a service that supports the
+signed linked-context and status reads.
+
+The launcher binds the activation to its host process, workspace, intake
+revision and first session. Open a new launch after a lease changes. Keep a
+prior plugin installation available until its live sessions have exited.
+Use the explicit supervisor or operator commands to inspect delivery state
+and recover pending Stop updates under their original binding.
+
+The standby role supervisor verifies its separate role lease before it
+launches Claude. Those sessions use signed role commands for their handoff.
+They have no activation for the ordinary turn outbox.
+
 ## Update or recover the Codex plugin
 
 Let active turns finish before you update the plugin. Close each Codex session that uses the plugin. This applies to marketplace updates and updates with `setup.sh --codex-plugin`. Codex can remove the previous plugin directory during an update. A turn that still uses that directory can report `No such file or directory (os error 2)` when it runs a hook.

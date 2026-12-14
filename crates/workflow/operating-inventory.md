@@ -43,25 +43,25 @@ applicable transition. The package supplies the selection rules.
 same six command declarations. The `hook/claude/` inventory keys apply to both
 hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
 `hook/native/` declarations. Its event payload and context output have different
-fields. These manifests ship in agent-turn 0.15.0.
+fields. These manifests ship in agent-turn 0.16.0.
 
 | Key | Type | Procedure |
 | --- | --- | --- |
-| `hook/native/PreInvocation/turn-update.py comments` | Adapter | Read later tix comments for the bound claim. |
-| `hook/native/SessionStart/intake-hook.py` | Adapter | Load the bound tix context. |
-| `hook/native/Stop/turn-update.py stop` | Adapter | Record the turn outcome for the bound claim. |
-| `hook/claude/PostToolUse/turn-update.py comments` | Adapter | Read later tix comments for the bound claim. |
-| `hook/claude/SessionStart/intake-hook.py` | Adapter | Load the bound tix context. |
-| `hook/claude/SessionStart/trace-hook.py` | Adapter | Record the start of the session when trace collection is enabled. |
-| `hook/claude/Stop/turn-update.py stop` | Adapter | Record the turn outcome for the bound claim. |
-| `hook/claude/SubagentStart/trace-hook.py` | Adapter | Record the start of a subagent when trace collection is enabled. |
-| `hook/claude/UserPromptSubmit/trace-hook.py` | Adapter | Record prompt activity when trace collection is enabled. |
+| `hook/native/PreInvocation/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
+| `hook/native/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
+| `hook/native/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
+| `hook/claude/PostToolUse/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
+| `hook/claude/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
+| `hook/claude/SessionStart/trace-hook.py --assigned-hook` | Adapter | Record the start of the session when trace collection is enabled. |
+| `hook/claude/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
+| `hook/claude/SubagentStart/trace-hook.py --assigned-hook` | Adapter | Record the start of a subagent when trace collection is enabled. |
+| `hook/claude/UserPromptSubmit/trace-hook.py --assigned-hook` | Adapter | Record prompt activity when trace collection is enabled. |
 
 ### Assignment entry points
 
 | Entry point | Ordinary launch | Managed or explicit invocation |
 | --- | --- | --- |
-| Direct host startup | The installed hooks return empty output objects when the launch selectors are absent. | The supervisor supplies the binding, intake and optional trace selectors to the host process. |
+| Direct host startup | The installed hooks return empty output objects without activation, including with inherited legacy selectors. | The supervisor supplies a private launch receipt plus the binding, intake and optional trace selectors. |
 | agent-launch.py | An explicit call to this wrapper can select a workspace identity and open a signing session before there is a binding. | An attached launch can load signed intake for an existing claim. Loop mode starts the supervisor and delegates the assigned launch. |
 | worker_loop.py | The launcher imports this module. It is a supervisor entry, outside the host hook path. | The loop waits for a claim, builds its bound context, starts a host and verifies the result. |
 | phased-worker.sh | Run this provisioning command from the configured operator checkout. | It creates a scoped signer and writes the identity pointer before assignment. |
@@ -90,30 +90,40 @@ delivery, model behavior and reset acknowledgment require live qualification.
 | Antigravity | 1.5.29 | Native manifest. Fully idle Stop reads the transcript for the current user step. PreInvocation can inject a comment notice. | Trace hooks and reset acknowledgment are absent from this manifest. Qualify stop and continuation separately. |
 | OpenCode | 2.4.6 | No adapter, hook declaration or mod in this plugin. | Add a worker adapter. Verify compaction completes before the next prompt. |
 
-### A2 activation and generation gaps
+### Activation and generation
 
-- The intake hook uses the intake host and context selectors. The trace hook
-  uses the trace host and project selectors. Stop and comment polling use the
-  binding path. These paths have different checks before project access.
-- A legacy binding path alone makes comment polling inspect project metadata.
-  Stop can reach transcript, signer and outbox state with the legacy binding.
-  A2 must check supervised assignment authority before these effects.
-- An explicit launcher can probe the workspace identity without an assignment.
-  Keep authorized supervisor admission and provisioning separate from host
-  hooks. Gate assigned host actions on project, workflow digest, role, signer,
-  ticket, revision, generation, session and workspace before they access
-  project state. Report invalid claims to the supervisor. Test an earlier
-  generation against its successor before recording an authorized attempt ID.
+The registered commands check for activation before they read the environment
+selectors for project work. The launcher records the exact host process,
+workspace, project, claim, generation, signer and intake revision. A signed
+context read must still report the same revision. A signed status read must
+still report the same owner and generation. New session startup establishes
+one session ID. Later hooks must use that ID or a verified resume of it.
+
+Each launch has a separate attempt ID. The launcher reports that ID after a
+hook validates the assignment and records its session. The role standby
+supervisor validates its separate signed role lease before it starts Claude
+and reports its own authorized attempt. Role-lease prompts use the scoped
+role commands. The ordinary turn hooks have no role-lease activation.
+
+A new managed launch requires a CLI that writes a generation-bound claim
+and a service that answers the signed linked-context and status reads. Keep
+the prior installed version available for already active legacy sessions.
+Explicit operator commands for status, recovery, and credential provisioning
+retain their caller-specific checks. An explicit retry of a gated outbox
+requires its original binding and generation.
 
 The [assignment inventory test](../../qa/test_assignment_inventory.py) compares
 ordinary and managed hook invocations in temporary fixtures. Each managed
 hook pauses at its first binding read while the ordinary hook processes the
-same event. The ordinary invocation denies project file reads and metadata
-checks, database opens,
-prompt and trace writes, sockets and subprocess calls. Positive controls
-exercise the denies. The managed invocation uses synthetic intake and a fake
-Tix transport to record trace, comment and Stop calls. Separate tests record
-the existing legacy binding and launcher gaps. Run `python3 -B qa/test_assignment_inventory.py`.
+same event. The ordinary invocation denies project reads, writes, sockets
+and subprocesses. Managed fixtures cover stale role, revision, workspace and
+session, an overwritten binding, a valid successor and outbox replay. Run
+`python3 -B qa/test_assignment_inventory.py`.
+
+Antigravity callbacks must descend from the supervised CLI process and carry
+its assigned conversation ID. A daemon callback outside that process tree
+fails activation. Qualify native Antigravity and Claude delivery before
+depending on their reset behavior.
 
 ## Task loop
 

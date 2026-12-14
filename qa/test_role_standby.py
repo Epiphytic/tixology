@@ -30,6 +30,9 @@ class Standby(unittest.TestCase):
 import json, os, pathlib, sys
 p = pathlib.Path.cwd()
 stage = p.name
+role = 'https://tixology.dev/workflows/reviewed-build#' + {
+    'build':'builder', 'review':'technical-reviewer', 'integration':'integrator', 'proposal':'proposal',
+}[stage]
 args = sys.argv[1:]
 assert not os.getenv("TIXOLOGY_PROFILE") and not os.getenv("TIXOLOGY_LEASE_TOKEN")
 with (p / 'calls').open('a') as log:
@@ -46,7 +49,7 @@ elif args[:2] == ['approvals','show']:
     print(json.dumps(dict(id=args[-1],reviewer=f'{4:064x}',outcome='approved')))
 elif args[:2] == ['request','POST'] and args[2].endswith('/dispatch-repair'):
     body=json.load(sys.stdin)
-    assert body['role']==stage and body['lease_event_id']=='b'*64 and body['lease_generation']==1
+    assert body['role']==role and body['lease_event_id']=='b'*64 and body['lease_generation']==1
     assert body['work_revision']==7 and body['workflow_digest']=='a'*64
     assert body['reason'] in {'worker_exited','artifact_delivery_failed','stale_workflow_step','expired'}
     with (p/'repairs').open("a") as log:
@@ -77,10 +80,10 @@ elif args[0] == 'claim-next':
     assert int(args[args.index('--lease-seconds')+1]) <= 300
     if task=='blocked':
         sys.exit(1)
-    print(json.dumps(dict(task_id=task,work_revision=7,workflow_digest='a'*64,stage=stage,role=stage,lease={'generation':1,'event_id':'b'*64})))
+    print(json.dumps(dict(task_id=task,work_revision=7,workflow_digest='a'*64,stage=stage,role=role,lease={'generation':1,'event_id':'b'*64})))
 elif args[:2] == ['workflow','status']:
     finished = (p/'done').exists()
-    step = {'lease_generation':1,'lease_event_id':'b'*64,'lease_expires_at':4102444800000000,'role':stage,
+    step = {'lease_generation':1,'lease_event_id':'b'*64,'lease_expires_at':4102444800000000,'role':role,
             'route':'/tasks/current/workflow/attempts/1/submit','unavailable':None}
     transitions = dict(build='submit',review='approve-technical',integration='integrate')
     receipts = [dict(event_id='b'*64, sequence=1)]
@@ -115,6 +118,10 @@ Path('done').write_text(sys.argv[-1])
     def test_roles_start_separately_and_never_reclaim_finished_work(self):
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
+        authorized = [row for line in result.stdout.splitlines()
+                      if (row := json.loads(line))["state"] == "assignment_authorized"]
+        self.assertEqual({row["stage"] for row in authorized}, {"build", "review", "integration"})
+        self.assertTrue(all(len(row["attempt"]) == 32 for row in authorized))
         for role in self.roles:
             path = Path(role['workspace'])
             prompt = (path/'done').read_text()
@@ -159,6 +166,17 @@ Path('done').write_text(sys.argv[-1])
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertTrue((self.root/'build/done').exists())
         self.assertNotIn('claim-next', calls.read_text())
+
+    def test_signed_claim_for_the_wrong_role_never_starts_a_host(self):
+        self.config["roles"] = self.roles[:1]
+        source = self.tix.read_text().replace("role=role,lease=", "role='https://tixology.dev/workflows/reviewed-build#technical-reviewer',lease=")
+        source = source.replace("'role':role,", "'role':'https://tixology.dev/workflows/reviewed-build#technical-reviewer',")
+        self.tix.write_text(source)
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("role", result.stderr)
+        self.assertFalse((self.root / "build/done").exists())
+        self.assertNotIn("assignment_authorized", result.stdout)
 
     def test_recovery_fences_changed_generation(self):
         self.config['roles'] = self.roles[:1]
@@ -370,7 +388,7 @@ Path('done').touch()
     def test_live_server_claim_replaces_missing_local_receipt(self):
         self.config['roles'] = self.roles[:1]
         self.tix.write_text(self.tix.read_text().replace(
-            "'cursor':'42'", """'cursor':'42', 'live':[dict(task_id='current',stage=stage,role=stage,
+            "'cursor':'42'", """'cursor':'42', 'live':[dict(task_id='current',stage=stage,role=role,
             work_revision=7,workflow_digest='a'*64,generation=1,event_id='b'*64)]"""))
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)

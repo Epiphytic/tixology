@@ -3,21 +3,21 @@
     "Stop": [
       {
         "type": "command",
-        "command": "./scripts/turn-update.py stop",
+        "command": "./scripts/turn-update.py stop --assigned-hook",
         "timeout": 45
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "./scripts/turn-update.py comments",
+        "command": "./scripts/turn-update.py comments --assigned-hook",
         "timeout": 8
       }
     ],
     "SessionStart": [
       {
         "type": "command",
-        "command": "./scripts/intake-hook.py",
+        "command": "./scripts/intake-hook.py --assigned-hook",
         "timeout": 8
       }
     ]

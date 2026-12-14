@@ -2,6 +2,7 @@
 """Attach a Tixology profile to the host process for its credential lifecycle."""
 
 import argparse
+import json
 import os
 import re
 from pathlib import Path
@@ -10,12 +11,14 @@ import subprocess
 import sys
 import tempfile
 
+import assignment
+
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
 from intake import (
-    CONTEXT, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
+    CONTEXT, HOST, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
     require_startup, resume_target, save_payload,
 )
 from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
@@ -73,7 +76,11 @@ def launch_host(binary, runner, command, env, activity_host, binding):
     capture_stdout = False
     heartbeat = None
     read_fd = write_fd = gate_read = gate_write = None
+    activation = None
     if binding is not None:
+        if HOST in env:
+            activation = assignment.prepare(env, binding)
+            env = {**env, assignment.ACTIVATION: str(activation[0])}
         path = Path(env["TIXOLOGY_TURN_BINDING"])
         activity = begin_host(binary, activity_host, binding, env)
         capture_stdout = activity is not None and capture_commands(activity_host, env)
@@ -96,12 +103,17 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         if heartbeat is not None:
             if not heartbeat.record("running", child.pid) or not heartbeat.host_identity:
                 raise ValueError("could not publish the running bound host receipt")
+            if activation:
+                receipt_path, receipt = activation
+                assignment.publish(receipt_path, receipt, child.pid, heartbeat.host_identity)
             os.write(gate_write, b"1")
     except BaseException:
         if child is not None:
             if child.poll() is None:
                 child.kill()
             child.wait()
+        if activation:
+            activation[0].unlink(missing_ok=True)
         if read_fd is not None:
             os.close(read_fd)
         if activity is not None:
@@ -136,6 +148,13 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         child.wait()
         raise
     finally:
+        if activation:
+            pin = assignment.session_pin(activation[0])
+            activation[0].unlink(missing_ok=True)
+            if pin.exists():
+                print(json.dumps({"event": "assignment_authorized", "attempt": activation[1]["attempt"]}),
+                      file=sys.stderr, flush=True)
+                pin.unlink()
         if heartbeat is not None:
             os.close(read_fd)
             heartbeat.record("review_required", child.pid, child.poll())
@@ -183,6 +202,9 @@ def verify_enrolled_signer(binary, expected):
 
 
 def main(arguments):
+    if arguments[:1] != ["--attached-host"]:
+        os.environ.pop(assignment.ACTIVATION, None)
+        os.environ.pop(assignment.ATTEMPT, None)
     pin_workspace(identity_selection())
     binary = tix_binary()
     internal = arguments[:1] in (["--in-session"], ["--attached-host"], ["--supervised-loop"])
@@ -244,6 +266,7 @@ def main(arguments):
         def launch_ticket(env, binding):
             signing_preflight(binary, host, env, worker_hooks=True, expected_signer=options.expected_signer)
             if host_name in HOSTS:
+                assignment.require_generation(binding)
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
@@ -256,15 +279,16 @@ def main(arguments):
     if selected and host_name in HOSTS:
         path = Path(selected)
         binding = read_binding(path, activity=True)
+        assignment.require_generation(binding)
         env = launch_environment(host, path, managed=False)
         pinned = read_context(binary, binding, env, view="context")
         revision = pinned["revision"]
         intake = read_context(binary, binding, env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
-        assignment = read_result([
+        signed_revision = read_result([
             binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
         ], env=env)
-        task = assignment.get("task")
-        if not isinstance(task, dict) or task.get("id") != binding["ticket"] or assignment.get("revision") != revision:
+        task = signed_revision.get("task")
+        if not isinstance(task, dict) or task.get("id") != binding["ticket"] or signed_revision.get("revision") != revision:
             raise ValueError("intake assignment does not match the acknowledged tix revision")
         with tempfile.TemporaryDirectory(prefix="intake-", dir=path.parent) as directory:
             context = Path(directory) / "context.json"

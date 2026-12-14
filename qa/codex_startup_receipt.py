@@ -1,6 +1,6 @@
 """Test trusted Codex worker hooks with an isolated local Responses provider."""
 
-from contextlib import closing, contextmanager
+from contextlib import chdir, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -16,6 +16,8 @@ import threading
 from agent_turn import PLUGIN
 
 sys.path.insert(0, str(PLUGIN / "scripts"))
+import assignment
+from process_identity import process_start
 from codex_preflight import SigningPreflightBlocked, exchange, probe_command, verify_worker_hooks
 from intake import CONTEXT, launch_environment, prepare_command, require_startup, save_payload, session_receipt
 
@@ -97,7 +99,14 @@ def fake_turn_service(root):
     binary.write_text(
         f"#!{sys.executable}\n"
         "import json, sqlite3, sys\n"
-        "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
+        "args = sys.argv[1:]\n"
+        "if args[-3:] == ['request', 'GET', '/tasks/worker/context/linked']:\n"
+        "    print(json.dumps(dict(project='fixture', revision=1, pending_revision=None)))\n"
+        "    sys.exit(0)\n"
+        "if args[-2:] == ['status', 'worker']:\n"
+        "    print(json.dumps(dict(id='worker', status='claimed', claimant='b' * 64, generation='a' * 64)))\n"
+        "    sys.exit(0)\n"
+        "assert args == ['turn-update', '--stdin'], args\n"
         "turn_id = json.load(sys.stdin)['turn_id']\n"
         f"with sqlite3.connect({str(database)!r}) as db:\n"
         "    db.execute('CREATE TABLE IF NOT EXISTS receipts (turn TEXT PRIMARY KEY, attempts INTEGER)')\n"
@@ -108,6 +117,38 @@ def fake_turn_service(root):
     )
     binary.chmod(0o700)
     return binary, database
+
+
+def run_assigned_host(host, workspace, env, binding):
+    command = prepare_command(host, env)
+    with chdir(workspace):
+        receipt_path, receipt = assignment.prepare(env, json.loads(binding.read_text()))
+    read_fd, write_fd = os.pipe()
+    try:
+        with subprocess.Popen(
+            [sys.executable, "-c",
+             "import os, sys; fd = int(sys.argv[1]); allow = os.read(fd, 1); os.close(fd);"
+             " sys.exit(1) if allow != b'1' else os.execvpe(sys.argv[2], sys.argv[2:], os.environ)",
+             str(read_fd), *command],
+            cwd=workspace, env={**env, assignment.ACTIVATION: str(receipt_path)},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,),
+        ) as child:
+            try:
+                identity = process_start(child.pid)
+                assert identity
+                assignment.publish(receipt_path, receipt, child.pid, identity)
+                os.write(write_fd, b"1")
+                stdout, stderr = child.communicate(timeout=30)
+                if child.returncode:
+                    raise subprocess.CalledProcessError(child.returncode, host, stdout, stderr)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+        receipt_path.unlink(missing_ok=True)
+        assignment.session_pin(receipt_path).unlink(missing_ok=True)
 
 
 def main():
@@ -137,10 +178,14 @@ def main():
             )
         trust_fixture_hooks(codex, workspace, env, config)
         binding = root / "binding.json"
-        binding.write_text(json.dumps({"project": "fixture", "ticket": "worker", "claim": "fixture"}))
+        binding.write_text(json.dumps({
+            "project": "fixture", "ticket": "worker", "claim": "c" * 64, "generation": "a" * 64,
+            "signer": "b" * 64, "origin": "https://fixture.invalid",
+        }))
         binding.chmod(0o600)
         context = root / "context.json"
-        save_payload(context, {"task": {"title": TASK}, "context": {}, "intake": {}})
+        save_payload(context, {"task": {"id": "worker", "title": TASK}, "revision": 1,
+                               "context": {}, "intake": {}})
         binary, database = fake_turn_service(root)
         env.update({
             CONTEXT: str(context), "TIXOLOGY_TURN_BINDING": str(binding),
@@ -162,8 +207,7 @@ def main():
 
         # Exercise the failure that an unguarded launch would encounter.
         disabled_env = launch_environment(disabled, binding, managed=True, env=env)
-        subprocess.run(prepare_command(disabled, disabled_env), cwd=workspace, env=disabled_env,
-                       stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=30)
+        run_assigned_host(disabled, workspace, disabled_env, binding)
         try:
             require_startup(disabled_env)
         except ValueError as error:
@@ -178,8 +222,7 @@ def main():
         with fixture_app_server(probe_command(host), workspace, env) as process:
             verify_worker_hooks(process, workspace)
         env = launch_environment(host, binding, managed=True, env=env)
-        subprocess.run(prepare_command(host, env), cwd=workspace, env=env, stdin=subprocess.DEVNULL,
-                       check=True, capture_output=True, timeout=30)
+        run_assigned_host(host, workspace, env, binding)
         require_startup(env)
         assert server.observations == [(False, 1), (True, 1)], server.observations
         assert session_receipt(binding).is_file()

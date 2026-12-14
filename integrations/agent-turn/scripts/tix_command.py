@@ -46,8 +46,9 @@ def probe_options(*, timeout=5, env=None):
     return recovery_options(time.monotonic() + min(timeout, budget / 1000), env=env)
 
 
-def tix_binary():
-    binary = os.environ.get("TIXOLOGY_TURN_BINARY") or shutil.which("tix")
+def tix_binary(env=None):
+    env = os.environ if env is None else env
+    binary = env.get("TIXOLOGY_TURN_BINARY") or shutil.which("tix", path=env.get("PATH", os.defpath))
     if not binary or not Path(binary).is_absolute():
         raise ValueError("an absolute tix binary path is required")
     return binary
