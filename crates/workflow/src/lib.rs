@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 #[cfg(feature = "workflow-role-preview")]
 pub mod composition;
 
+pub mod quality;
+
 pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
 pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;

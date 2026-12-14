@@ -13,6 +13,15 @@ use std::{
 const WORKFLOW: &[u8] = include_bytes!("../lean/Workflow.lean");
 const APPROVAL: &[u8] = include_bytes!("../lean/Approval.lean");
 const PROOF: &[u8] = include_bytes!("../lean/QualificationProof.lean");
+const QUALITY: &[u8] = include_bytes!("../lean/Quality.lean");
+const QUALITY_PROOF: &[u8] = include_bytes!("../lean/QualityProof.lean");
+const QUALITY_THEOREMS: &[&str] = &[
+    "mandatoryGatePrecedes",
+    "conflictPrecedesScore",
+    "protectedRegressionPrecedes",
+    "improvementNeedsComparison",
+    "absoluteAlternativeWithoutComparison",
+];
 const TOOLCHAIN: &str = include_str!("../lean/lean-toolchain");
 const LEAN_VERSION: &str = "4.36.0";
 const LEAN_COMMIT: &str = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9";
@@ -43,6 +52,42 @@ pub fn run(bundle: &Bundle, output: &Path, lean: &Path, replay: bool) -> io::Res
     if !replay {
         crate::write_bundle(bundle, output, Some(&receipt))?;
     }
+    Ok(())
+}
+
+pub fn verify_quality(lean: &Path) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+    let cases = crate::quality_cases::render();
+    for (module, source) in [
+        ("Quality", QUALITY),
+        ("QualityProof", QUALITY_PROOF),
+        ("QualityCases", cases.lean.as_bytes()),
+    ] {
+        check_frozen_source(source)?;
+        let stdout = toolchain.compile(cwd, module, source)?;
+        if module == "QualityProof" {
+            check_axiom_reports(&stdout, "Tixology.Quality", QUALITY_THEOREMS)?;
+        }
+    }
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "QualityProof"],
+        "quality proof kernel replay",
+    )?;
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during qualification",
+        ));
+    }
+    println!(
+        "Quality proofs and {} Rust/Lean vectors verified.",
+        cases.count
+    );
     Ok(())
 }
 
@@ -269,9 +314,7 @@ impl Toolchain {
         String::from_utf8(result.stdout).map_err(io::Error::other)
     }
 
-    fn prove(&self, bundle: &Bundle) -> io::Result<()> {
-        let dir = PrivateDirectory::create()?;
-        let cwd = &dir.0;
+    fn check_version(&self, cwd: &Path) -> io::Result<()> {
         let version = self.execute(
             &self.compiler,
             cwd,
@@ -284,6 +327,38 @@ impl Toolchain {
                 "Lean compiler does not match the pinned version and source commit",
             ));
         }
+        Ok(())
+    }
+
+    fn compile(&self, cwd: &Path, module: &str, source: &[u8]) -> io::Result<String> {
+        let source_file = format!("{module}.lean");
+        let object_file = format!("{module}.olean");
+        fs::write(cwd.join(&source_file), source)?;
+        let stdout = self.execute(
+            &self.compiler,
+            cwd,
+            &[
+                "-t",
+                "0",
+                "-DwarningAsError=true",
+                "-o",
+                &object_file,
+                &source_file,
+            ],
+            &format!("qualification proof ({module})"),
+        )?;
+        if !cwd.join(object_file).is_file() {
+            return Err(io::Error::other(
+                "Lean compiler did not produce a proof object",
+            ));
+        }
+        Ok(stdout)
+    }
+
+    fn prove(&self, bundle: &Bundle) -> io::Result<()> {
+        let dir = PrivateDirectory::create()?;
+        let cwd = &dir.0;
+        self.check_version(cwd)?;
         for (module, source) in [
             ("Workflow", WORKFLOW),
             ("Generated", bundle.lean.as_bytes()),
@@ -295,29 +370,13 @@ impl Toolchain {
             if module != "Generated" {
                 check_frozen_source(source)?;
             }
-            let source_file = format!("{module}.lean");
-            let object_file = format!("{module}.olean");
-            fs::write(cwd.join(&source_file), source)?;
-            let stdout = self.execute(
-                &self.compiler,
-                cwd,
-                &[
-                    "-t",
-                    "0",
-                    "-DwarningAsError=true",
-                    "-o",
-                    &object_file,
-                    &source_file,
-                ],
-                &format!("qualification proof ({module})"),
-            )?;
+            let stdout = self.compile(cwd, module, source)?;
             if module == "QualificationProof" {
-                check_axiom_reports(&stdout)?;
-            }
-            if !cwd.join(object_file).is_file() {
-                return Err(io::Error::other(
-                    "Lean compiler did not produce a proof object",
-                ));
+                check_axiom_reports(
+                    &stdout,
+                    "Tixology.Workflow.Approval.Qualification",
+                    THEOREMS,
+                )?;
             }
         }
         self.execute(
@@ -358,10 +417,10 @@ fn check_frozen_source(source: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn check_axiom_reports(stdout: &str) -> io::Result<()> {
+fn check_axiom_reports(stdout: &str, namespace: &str, theorems: &[&str]) -> io::Result<()> {
     let mut lines = stdout.lines();
-    for theorem in THEOREMS {
-        let prefix = format!("'Tixology.Workflow.Approval.Qualification.{theorem}' ");
+    for theorem in theorems {
+        let prefix = format!("'{namespace}.{theorem}' ");
         let Some(report) = lines.next().and_then(|line| line.strip_prefix(&prefix)) else {
             return Err(io::Error::other(format!(
                 "missing qualification axiom report for {theorem}"
@@ -489,24 +548,27 @@ mod tests {
 
     #[test]
     fn axiom_reports_require_every_named_theorem_and_only_kernel_axioms() {
-        assert!(check_axiom_reports(&report("does not depend on any axioms")).is_ok());
+        let check = |stdout: &str| {
+            check_axiom_reports(stdout, "Tixology.Workflow.Approval.Qualification", THEOREMS)
+        };
+        assert!(check(&report("does not depend on any axioms")).is_ok());
         assert!(
-            check_axiom_reports(&report(
+            check(&report(
                 "depends on axioms: [propext,\n Classical.choice,\n Quot.sound]"
             ))
             .is_ok()
         );
         for forbidden in ["sorryAx", "Lean.ofReduceBool", "Unexpected.custom"] {
             assert!(
-                check_axiom_reports(&report(&format!(
+                check(&report(&format!(
                     "depends on axioms: [propext, {forbidden}]"
                 )))
                 .is_err()
             );
         }
-        assert!(check_axiom_reports("").is_err());
+        assert!(check("").is_err());
         assert!(
-            check_axiom_reports(
+            check(
                 &report("does not depend on any axioms")
                     .replace("packageCertified", "aDifferentTheorem")
             )

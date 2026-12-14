@@ -160,3 +160,25 @@ Keep the receipt model separate from the approval qualification manifest.
 Extend it when the typed selector or the receipt identity changes.
 Keep the storage, signing and network failure tests on the two hosts.
 This limits the extra model to the receipt slot and reuses the selector tests to detect drift.
+
+## Verify quality rules
+
+Use the same pinned toolchain as package qualification.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
+  verify-quality --lean /path/to/lean-4.36.0/bin/lean
+```
+
+The command checks the proof objects and replays the quality theorems in
+`leanchecker`. The theorems cover required gate precedence, conflicting review
+precedence, protected regressions, and modes that need a comparison or permit
+an absolute alternative. The differential test evaluates 336 Rust and Lean
+vectors. It compares the rule and available exact candidate score across six
+modes, including missing baselines, uncertain comparisons, and threshold
+boundaries.
+
+The Lean model accepts resolved gate and comparison facts. The Rust tests cover
+the evidence pins, gate selection, reviewer identity, fallback sources, and
+decision digest. The proof does not establish that an external provider or
+reviewer supplied correct evidence.

@@ -184,6 +184,36 @@ comparisons, including protected dimensions, are available. Otherwise hold.
 Record both revisions, scores, per-dimension changes, policy digest and the
 rule that decided the result in the signed receipt.
 
+### Evaluate verified evidence
+
+Call `tixology_workflow::quality::evaluate` with the resolved policy, expected
+and observed snapshots, and verified evidence. Use 100 score units for one
+point on the ten-point scale. Resolve the stable reviewer principal and the
+actual signing key before evaluation. One principal can contribute one vote
+even after key rotation. Bind each input and its evidence to the expected
+snapshot. For comparative scores, use the same base, scope, rubric, provider,
+and measurement plan. A fallback and a primary measurement for the same
+dimension have different sources. A protected dimension needs an exact
+comparison even when it has zero scoring weight.
+
+A documented required-gate failure rejects the candidate, including when a
+different gate is missing. Missing, stale, or conflicting mandatory facts
+hold the decision. Conflicting independent votes go to arbitration. A known
+floor, protected regression, or score failure rejects the candidate. An
+unavailable required comparison holds the decision. An absolute alternative
+can pass only after its required gates and protected comparisons pass.
+Ratcheting reads the confirmed minimum. The process in
+[Track sustained gains](optimization.md#track-sustained-gains) controls updates
+to that minimum.
+
+The result records the policy digest, expected pins, evidence references,
+exact scores and available per-dimension changes. Its versioned SHA-256 decision
+digest also binds the observed pins, inputs and rule result. It uses sorted
+gate and review records, fixed dimension order, and reduced fractions. Sign the
+decision digest in a separate evidence step. The evaluator issues no authority.
+Inputs above 32 reviews per snapshot, 61 configured required gates, or 64
+supplied gate records return an input limit hold without a decision digest.
+
 ## Govern the rules
 
 Resolve organization, project, workflow and artifact policy in that order.

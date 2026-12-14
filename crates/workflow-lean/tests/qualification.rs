@@ -458,3 +458,17 @@ fn held_successor_qualifies_and_replays_exact_evidence() {
     );
     assert_eq!(fs::read_dir(output).unwrap().count(), 3);
 }
+
+#[test]
+fn quality_rules_match_lean_and_replay_in_the_kernel() {
+    let output = Command::new(env!("CARGO_BIN_EXE_workflow-lean"))
+        .arg("verify-quality")
+        .arg("--lean")
+        .arg(lean_path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(success(output)).unwrap(),
+        "Quality proofs and 336 Rust/Lean vectors verified.\n"
+    );
+}

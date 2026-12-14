@@ -1,5 +1,6 @@
 mod model;
 mod qualification;
+mod quality_cases;
 
 use std::{
     env,
@@ -13,6 +14,12 @@ use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
 
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [mode, option, lean] = arguments.as_slice()
+        && mode == "verify-quality"
+        && option == "--lean"
+    {
+        return Ok(qualification::verify_quality(Path::new(lean))?);
+    }
     let (input, output, qualification) = match arguments.as_slice() {
         [input, output] => (input, output, None),
         [mode, input, output, option, lean]
@@ -23,7 +30,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         _ => {
             return Err(io::Error::other(
                 "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
-                 workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN",
+                 workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
+                 workflow-lean verify-quality --lean ABSOLUTE_LEAN",
             )
             .into());
         }

@@ -457,3 +457,28 @@ tx:separateSimulatedConsentFromHostApproval a tx:Decision ;
     tx:recordedIn tx:simulateArtifactApprovalChange ;
     tx:affects tx:simulatedArtifactApproval, tx:composableWorkflowTrial ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
+
+tx:history tx:includes tx:evaluateWorkflowQualityChange .
+
+tx:evaluateWorkflowQualityChange a tx:PullRequest ;
+    tx:number 367 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/367> ;
+    rdfs:label "feat(workflow): evaluate comparable quality evidence with exact scores" ;
+    tx:workItem "cw-f1", "tixology-jzf" ;
+    tx:follows tx:consumeProviderEvidenceChange ;
+    rdfs:comment "Expose an offline Rust quality evaluator with canonical decision digests. Add a Lean quality model, proofs and generated comparison cases using the existing qualification harness. Update both ontology graphs and reconcile PR 365." ;
+    tx:affects tx:workflowQualityEvaluation, tx:workflowLeanQualityQualification, tx:agentWorkflows,
+        tx:workflowPluginQualification, tx:repositoryOntologies ;
+    tx:verification "An independent all-features quality run passed 13 tests. The full workflow crate tests and Clippy passed. The separate profile measured 10,000 evaluations in 45.913 ms with two reviews per sample and four gates, and 366.509 ms with 32 reviews per sample and 64 gates. Independent Lean 4.36.0 quality qualification verified five theorems and 336 Rust comparison vectors in 34.874 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/367/files>, commit:4af7a545e7934ba572db5fb48d0b17ae8680eef8,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#evaluate-verified-evidence>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md#verify-quality-rules>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality/canonical.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/quality_cases.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Quality.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualityProof.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> .
+
+tx:preserveQualityGatePrecedence a tx:Decision ;
+    rdfs:label "Preserve mandatory gates and protected dimensions in quality recommendations" ;
+    rdfs:comment "Check mandatory evidence before combining scores. Compare exact values so rounding cannot cross thresholds. Require a comparable baseline for improvement and protect individual dimensions even when the aggregate rises." ;
+    tx:recordedIn tx:evaluateWorkflowQualityChange ;
+    tx:affects tx:workflowQualityEvaluation, tx:workflowLeanQualityQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualityProof.lean> .
