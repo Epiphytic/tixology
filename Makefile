@@ -28,6 +28,7 @@ unit-tests:
 	@set -e; for crate in $(UNIT_CRATES); do \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 	done
+	python3 -B crates/identity/tools/test_consume_providers.py
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology interrupted_rehearsal_install_recovers_exact_prior_lock

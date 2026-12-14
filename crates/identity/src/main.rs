@@ -2,7 +2,9 @@
 fn main() {
     if let Err(error) = run() {
         eprintln!("tixology-sign: {error}");
-        std::process::exit(1);
+        let expired = error.downcast_ref::<tixology_identity::evidence::Error>()
+            == Some(&tixology_identity::evidence::Error::Validity);
+        std::process::exit(if expired { 2 } else { 1 });
     }
 }
 
@@ -19,6 +21,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     use zeroize::Zeroizing;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, authority, envelope, now] = args.as_slice()
+        && command == "verify-decision"
+    {
+        return verify_decision(authority, envelope, now.parse()?);
+    }
     let secret = Zeroizing::new(
         std::env::var("TIXOLOGY_SECRET_KEY")
             .map_err(|_| "set TIXOLOGY_SECRET_KEY to the 32-byte hex Nostr secret key")?,
@@ -36,7 +43,49 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sign(&secret, url, method, &body, now, &hex::encode(nonce))?
             );
         }
-        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body".into()),
+        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
     }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_decision(
+    authority: &str,
+    envelope: &str,
+    now: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::{fs::File, io::Read};
+    use tixology_identity::evidence::{Authority, MAX_ENVELOPE_BYTES, verify_decision};
+
+    fn read_regular(path: &str, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        if !std::fs::symlink_metadata(path)?.is_file() {
+            return Err("expected a regular evidence file".into());
+        }
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err("evidence file exceeds size limit".into());
+        }
+        Ok(bytes)
+    }
+
+    let authority: Authority =
+        serde_json::from_slice(&read_regular(authority, MAX_ENVELOPE_BYTES)?)?;
+    let bytes = read_regular(envelope, MAX_ENVELOPE_BYTES)?;
+    let decision = verify_decision(&bytes, &authority, now)?;
+    let vote = decision.vote();
+    println!(
+        "{}",
+        serde_json::json!({
+            "signer": decision.signer(),
+            "provider_version": decision.provider_version(),
+            "decision": vote.decision,
+            "issued_at": vote.issued_at,
+            "expires_at": vote.expires_at,
+            "receipt": vote.receipt,
+        })
+    );
     Ok(())
 }

@@ -1,0 +1,190 @@
+{
+  "report": {
+    "decision": "approve",
+    "score_hundredths": 825,
+    "blocking_findings": [],
+    "rationale": "Reviewed the exact artifact.",
+    "links": [
+      "https://github.com/example/project/pull/12#pullrequestreview-9"
+    ]
+  },
+  "results": [
+    {
+      "authority": {
+        "subject": {
+          "name": "fixture.bin",
+          "digest": {
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        "scope": {
+          "context": {
+            "project": "fixture",
+            "workflow_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "policy_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ticket": "fixture-ticket",
+            "revision": 1,
+            "artifact_event": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "repository": "example/project",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "action": "review",
+            "operation_id": "fixture-independent-review",
+            "environment": "test"
+          },
+          "grant": "first-grant",
+          "upstream_receipt_digest": "f8fbfcb89c24205191f367286969060f5ce038b02bc82f4f4d611aad79558e35"
+        },
+        "signer": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "provider_version": "fixture-v1",
+        "valid_from": 1797238900,
+        "valid_until": 1797242600
+      },
+      "envelope": {
+        "payloadType": "application/vnd.in-toto+json",
+        "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiZml4dHVyZS5iaW4iLCJkaWdlc3QiOnsic2hhMjU2IjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL3RpeG9sb2d5LmRldi9hdHRlc3RhdGlvbnMvZGVjaXNpb24vdjEiLCJwcmVkaWNhdGUiOnsic2NvcGUiOnsiY29udGV4dCI6eyJwcm9qZWN0IjoiZml4dHVyZSIsIndvcmtmbG93X2RpZ2VzdCI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJwb2xpY3lfZGlnZXN0IjoiZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZiIsInRpY2tldCI6ImZpeHR1cmUtdGlja2V0IiwicmV2aXNpb24iOjEsImFydGlmYWN0X2V2ZW50IjoiZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJlcG9zaXRvcnkiOiJleGFtcGxlL3Byb2plY3QiLCJiYXNlIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImhlYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWN0aW9uIjoicmV2aWV3Iiwib3BlcmF0aW9uX2lkIjoiZml4dHVyZS1pbmRlcGVuZGVudC1yZXZpZXciLCJlbnZpcm9ubWVudCI6InRlc3QifSwiZ3JhbnQiOiJmaXJzdC1ncmFudCIsInVwc3RyZWFtX3JlY2VpcHRfZGlnZXN0IjoiZjhmYmZjYjg5YzI0MjA1MTkxZjM2NzI4Njk2OTA2MGY1Y2UwMzhiMDJiYzgyZjRmNGQ2MTFhYWQ3OTU1OGUzNSJ9LCJwcm92aWRlciI6Ijc5YmU2NjdlZjlkY2JiYWM1NWEwNjI5NWNlODcwYjA3MDI5YmZjZGIyZGNlMjhkOTU5ZjI4MTViMTZmODE3OTgiLCJwcm92aWRlcl92ZXJzaW9uIjoiZml4dHVyZS12MSIsInZvdGUiOnsiZGVjaXNpb24iOiJhcHByb3ZlIiwiaXNzdWVkX2F0IjoxNzk3MjM4OTcwLCJleHBpcmVzX2F0IjoxNzk3MjQwODAwLCJyZWNlaXB0IjoiZmlyc3QtZ3JhbnQifX19",
+        "signatures": [
+          {
+            "keyid": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "sig": "bzyZTvPnk+4WhISlHlJT9g92hiDCXioDMPENLTzPFp8kpqPjUPxL7NUX5ZJx+xrZWjsim8XXQ4JbYi0OmAC6QQ=="
+          }
+        ]
+      }
+    },
+    {
+      "authority": {
+        "subject": {
+          "name": "fixture.bin",
+          "digest": {
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        "scope": {
+          "context": {
+            "project": "fixture",
+            "workflow_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "policy_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ticket": "fixture-ticket",
+            "revision": 1,
+            "artifact_event": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "repository": "example/project",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "action": "review",
+            "operation_id": "fixture-independent-review",
+            "environment": "test"
+          },
+          "grant": "renewed-grant",
+          "upstream_receipt_digest": "f8fbfcb89c24205191f367286969060f5ce038b02bc82f4f4d611aad79558e35"
+        },
+        "signer": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "provider_version": "fixture-v1",
+        "valid_from": 1797238900,
+        "valid_until": 1797242600
+      },
+      "envelope": {
+        "payloadType": "application/vnd.in-toto+json",
+        "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiZml4dHVyZS5iaW4iLCJkaWdlc3QiOnsic2hhMjU2IjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL3RpeG9sb2d5LmRldi9hdHRlc3RhdGlvbnMvZGVjaXNpb24vdjEiLCJwcmVkaWNhdGUiOnsic2NvcGUiOnsiY29udGV4dCI6eyJwcm9qZWN0IjoiZml4dHVyZSIsIndvcmtmbG93X2RpZ2VzdCI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJwb2xpY3lfZGlnZXN0IjoiZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZiIsInRpY2tldCI6ImZpeHR1cmUtdGlja2V0IiwicmV2aXNpb24iOjEsImFydGlmYWN0X2V2ZW50IjoiZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJlcG9zaXRvcnkiOiJleGFtcGxlL3Byb2plY3QiLCJiYXNlIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImhlYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWN0aW9uIjoicmV2aWV3Iiwib3BlcmF0aW9uX2lkIjoiZml4dHVyZS1pbmRlcGVuZGVudC1yZXZpZXciLCJlbnZpcm9ubWVudCI6InRlc3QifSwiZ3JhbnQiOiJyZW5ld2VkLWdyYW50IiwidXBzdHJlYW1fcmVjZWlwdF9kaWdlc3QiOiJmOGZiZmNiODljMjQyMDUxOTFmMzY3Mjg2OTY5MDYwZjVjZTAzOGIwMmJjODJmNGY0ZDYxMWFhZDc5NTU4ZTM1In0sInByb3ZpZGVyIjoiNzliZTY2N2VmOWRjYmJhYzU1YTA2Mjk1Y2U4NzBiMDcwMjliZmNkYjJkY2UyOGQ5NTlmMjgxNWIxNmY4MTc5OCIsInByb3ZpZGVyX3ZlcnNpb24iOiJmaXh0dXJlLXYxIiwidm90ZSI6eyJkZWNpc2lvbiI6ImFwcHJvdmUiLCJpc3N1ZWRfYXQiOjE3OTcyMzg5NzAsImV4cGlyZXNfYXQiOjE3OTcyNDA4MDAsInJlY2VpcHQiOiJyZW5ld2VkLWdyYW50In19fQ==",
+        "signatures": [
+          {
+            "keyid": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "sig": "6ntGee1qhlc5nv86y8uIKtXq+KyIJ8GDYQnk5GNrAw2t7xfdfeR8gm7aO1PNwtQDbn1qypXBdwPeGNA529DFnQ=="
+          }
+        ]
+      }
+    },
+    {
+      "authority": {
+        "subject": {
+          "name": "fixture.bin",
+          "digest": {
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        "scope": {
+          "context": {
+            "project": "fixture",
+            "workflow_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "policy_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ticket": "fixture-ticket",
+            "revision": 1,
+            "artifact_event": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "repository": "example/project",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "action": "review",
+            "operation_id": "fixture-independent-review",
+            "environment": "test"
+          },
+          "grant": "other-reviewer",
+          "upstream_receipt_digest": "f8fbfcb89c24205191f367286969060f5ce038b02bc82f4f4d611aad79558e35"
+        },
+        "signer": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "provider_version": "fixture-v1",
+        "valid_from": 1797238900,
+        "valid_until": 1797242600
+      },
+      "envelope": {
+        "payloadType": "application/vnd.in-toto+json",
+        "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiZml4dHVyZS5iaW4iLCJkaWdlc3QiOnsic2hhMjU2IjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL3RpeG9sb2d5LmRldi9hdHRlc3RhdGlvbnMvZGVjaXNpb24vdjEiLCJwcmVkaWNhdGUiOnsic2NvcGUiOnsiY29udGV4dCI6eyJwcm9qZWN0IjoiZml4dHVyZSIsIndvcmtmbG93X2RpZ2VzdCI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJwb2xpY3lfZGlnZXN0IjoiZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZiIsInRpY2tldCI6ImZpeHR1cmUtdGlja2V0IiwicmV2aXNpb24iOjEsImFydGlmYWN0X2V2ZW50IjoiZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJlcG9zaXRvcnkiOiJleGFtcGxlL3Byb2plY3QiLCJiYXNlIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImhlYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWN0aW9uIjoicmV2aWV3Iiwib3BlcmF0aW9uX2lkIjoiZml4dHVyZS1pbmRlcGVuZGVudC1yZXZpZXciLCJlbnZpcm9ubWVudCI6InRlc3QifSwiZ3JhbnQiOiJvdGhlci1yZXZpZXdlciIsInVwc3RyZWFtX3JlY2VpcHRfZGlnZXN0IjoiZjhmYmZjYjg5YzI0MjA1MTkxZjM2NzI4Njk2OTA2MGY1Y2UwMzhiMDJiYzgyZjRmNGQ2MTFhYWQ3OTU1OGUzNSJ9LCJwcm92aWRlciI6ImM2MDQ3Zjk0NDFlZDdkNmQzMDQ1NDA2ZTk1YzA3Y2Q4NWM3NzhlNGI4Y2VmM2NhN2FiYWMwOWI5NWM3MDllZTUiLCJwcm92aWRlcl92ZXJzaW9uIjoiZml4dHVyZS12MSIsInZvdGUiOnsiZGVjaXNpb24iOiJhcHByb3ZlIiwiaXNzdWVkX2F0IjoxNzk3MjM4OTcwLCJleHBpcmVzX2F0IjoxNzk3MjQwODAwLCJyZWNlaXB0Ijoib3RoZXItcmV2aWV3ZXIifX19",
+        "signatures": [
+          {
+            "keyid": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "sig": "SLklo+Dgz2X358/vkperNrBDMySUF/7IQg7W1AS3jOmUWERDvg4U3ygY5wVHEGffR1ldbPbgHhJM3v3S6t3nEA=="
+          }
+        ]
+      }
+    }
+  ],
+  "other_pr": {
+    "report": {
+      "decision": "approve",
+      "score_hundredths": 825,
+      "blocking_findings": [],
+      "rationale": "Reviewed the exact artifact.",
+      "links": [
+        "https://github.com/example/project/pull/13"
+      ]
+    },
+    "authority": {
+      "subject": {
+        "name": "fixture.bin",
+        "digest": {
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "scope": {
+        "context": {
+          "project": "fixture",
+          "workflow_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "policy_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "ticket": "fixture-ticket",
+          "revision": 1,
+          "artifact_event": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "repository": "example/project",
+          "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "review",
+          "operation_id": "fixture-independent-review",
+          "environment": "test"
+        },
+        "grant": "wrong-pr-grant",
+        "upstream_receipt_digest": "c2281919604368d538b958a273f3487b0e7f180ff5162a86c4ce8f793f7058f1"
+      },
+      "signer": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "provider_version": "fixture-v1",
+      "valid_from": 1797238900,
+      "valid_until": 1797242600
+    },
+    "envelope": {
+      "payloadType": "application/vnd.in-toto+json",
+      "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiZml4dHVyZS5iaW4iLCJkaWdlc3QiOnsic2hhMjU2IjoiY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL3RpeG9sb2d5LmRldi9hdHRlc3RhdGlvbnMvZGVjaXNpb24vdjEiLCJwcmVkaWNhdGUiOnsic2NvcGUiOnsiY29udGV4dCI6eyJwcm9qZWN0IjoiZml4dHVyZSIsIndvcmtmbG93X2RpZ2VzdCI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJwb2xpY3lfZGlnZXN0IjoiZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZiIsInRpY2tldCI6ImZpeHR1cmUtdGlja2V0IiwicmV2aXNpb24iOjEsImFydGlmYWN0X2V2ZW50IjoiZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJlcG9zaXRvcnkiOiJleGFtcGxlL3Byb2plY3QiLCJiYXNlIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImhlYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWN0aW9uIjoicmV2aWV3Iiwib3BlcmF0aW9uX2lkIjoiZml4dHVyZS1pbmRlcGVuZGVudC1yZXZpZXciLCJlbnZpcm9ubWVudCI6InRlc3QifSwiZ3JhbnQiOiJ3cm9uZy1wci1ncmFudCIsInVwc3RyZWFtX3JlY2VpcHRfZGlnZXN0IjoiYzIyODE5MTk2MDQzNjhkNTM4Yjk1OGEyNzNmMzQ4N2IwZTdmMTgwZmY1MTYyYTg2YzRjZThmNzkzZjcwNThmMSJ9LCJwcm92aWRlciI6Ijc5YmU2NjdlZjlkY2JiYWM1NWEwNjI5NWNlODcwYjA3MDI5YmZjZGIyZGNlMjhkOTU5ZjI4MTViMTZmODE3OTgiLCJwcm92aWRlcl92ZXJzaW9uIjoiZml4dHVyZS12MSIsInZvdGUiOnsiZGVjaXNpb24iOiJhcHByb3ZlIiwiaXNzdWVkX2F0IjoxNzk3MjM4OTcwLCJleHBpcmVzX2F0IjoxNzk3MjQwODAwLCJyZWNlaXB0Ijoib3RoZXItcmV2aWV3ZXIifX19",
+      "signatures": [
+        {
+          "keyid": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+          "sig": "tILKBq8kqwfrTOkbwQp0iNpA3DF7sMtZlyx2eL/oq3EhxGXE46IAiTCBdr5RrGrDP6FvDrGBzWhJo41fJSK2cg=="
+        }
+      ]
+    }
+  }
+}
