@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 use tixology_workflow::{
-    AdapterOperation,
+    AdapterOperation, BoundaryFixture,
     composition::{
-        Contract, Provider, catalog_contracts,
-        resolution::{self, Connection, ExternalInput, ProviderAuthority},
+        Contract, Provider, catalog_contracts, qualification,
+        resolution::{self, Connection, ExternalInput, ProviderAuthority, ResolvedPackage},
     },
 };
 
@@ -134,7 +134,7 @@ fn provider_candidates(contracts: &[Contract]) -> BTreeMap<&'static str, PolicyP
         .collect()
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(super) fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -167,9 +167,15 @@ fn read_document(path: &Path, limit: usize, label: &str) -> Result<Vec<u8>> {
     read_bounded(path, limit, label)?.ok_or_else(|| invalid(format!("missing {label}")))
 }
 
-fn canonical_lock(contracts: &[Contract], path: &Path) -> Result<(Vec<u8>, String)> {
+fn load_request(path: &Path) -> Result<Request> {
     let document = read_document(path, MAX_REQUEST_BYTES, "composition request")?;
-    let mut request: Request = serde_json::from_slice(&document).map_err(invalid)?;
+    serde_json::from_slice(&document).map_err(invalid)
+}
+
+fn resolve_request<'a>(
+    contracts: &'a [Contract],
+    request: &Request,
+) -> Result<Vec<ResolvedPackage<'a>>> {
     if request.format_version != FORMAT_VERSION {
         return Err(invalid("unsupported composition request format"));
     }
@@ -241,7 +247,7 @@ fn canonical_lock(contracts: &[Contract], path: &Path) -> Result<(Vec<u8>, Strin
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let resolved = resolution::resolve(
+    resolution::resolve(
         &packages,
         &links,
         &external,
@@ -249,7 +255,11 @@ fn canonical_lock(contracts: &[Contract], path: &Path) -> Result<(Vec<u8>, Strin
         request.engine_version,
         request.approval_gate_enabled,
     )
-    .map_err(invalid)?;
+    .map_err(invalid)
+}
+
+fn canonical_lock(contracts: &[Contract], request: &mut Request) -> Result<(Vec<u8>, String)> {
+    let resolved = resolve_request(contracts, request)?;
     request.connections.sort_unstable();
     request.external_inputs.sort_unstable();
     request
@@ -321,14 +331,10 @@ pub(super) fn print_template() -> Result<()> {
 
 pub(super) fn run(request: &Path, verify: Option<&Path>) -> Result<()> {
     let catalog = catalog_contracts().map_err(invalid)?;
-    let (bytes, digest) = canonical_lock(&catalog, request)?;
+    let (bytes, digest) = canonical_lock(&catalog, &mut load_request(request)?)?;
     let mut output = io::stdout().lock();
     if let Some(lock) = verify {
-        if read_document(lock, MAX_LOCK_BYTES, "composition lock")? != bytes {
-            return Err(invalid(
-                "composition lock bytes do not match the resolved request",
-            ));
-        }
+        verify_lock(lock, &bytes)?;
         writeln!(
             output,
             "{}",
@@ -338,4 +344,73 @@ pub(super) fn run(request: &Path, verify: Option<&Path>) -> Result<()> {
     } else {
         output.write_all(&bytes).map_err(failure)
     }
+}
+
+fn verify_lock(path: &Path, bytes: &[u8]) -> Result<()> {
+    if read_document(path, MAX_LOCK_BYTES, "composition lock")? != bytes {
+        return Err(invalid(
+            "composition lock bytes do not match the resolved request",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) struct Qualified {
+    pub lock: String,
+    pub lock_digest: String,
+    pub report: String,
+}
+
+pub(super) fn qualify(request: &Path, lock: &Path) -> Result<Qualified> {
+    let catalog = catalog_contracts().map_err(invalid)?;
+    let mut request = load_request(request)?;
+    let (bytes, lock_digest) = canonical_lock(&catalog, &mut request)?;
+    verify_lock(lock, &bytes)?;
+    let mut trials = Vec::new();
+    for gate in [false, true] {
+        request.approval_gate_enabled = gate;
+        let resolved = resolve_request(&catalog, &request)?;
+        let trial = qualification::run(&resolved, gate).map_err(invalid)?;
+        let transitions: Vec<_> = trial.transitions.iter().map(|transition| json!({
+            "package": transition.package,
+            "transition": transition.transition,
+            "fixtures": transition.fixtures.iter().copied().map(BoundaryFixture::name).collect::<Vec<_>>(),
+        })).collect();
+        trials.push(json!({
+            "approval_gate_enabled": trial.approval_gate_enabled,
+            "handoff_state": trial.handoff_state,
+            "output_state": trial.output_state,
+            "transitions": transitions,
+        }));
+    }
+    let mut report = json!({
+        "format_version": 1,
+        "harness_version": qualification::VERSION,
+        "harness_sha256": hex::encode(qualification::source_digest()),
+        "engine_version": request.engine_version,
+        "lock_digest": lock_digest,
+        "lock_bytes_sha256": sha256(&bytes),
+        "trials": trials,
+        "execution_authorized": false,
+    });
+    let mut report_bytes = discovery::canonical_json(&mut report)?;
+    report_bytes.push(b'\n');
+    Ok(Qualified {
+        lock: String::from_utf8(bytes).map_err(failure)?,
+        lock_digest,
+        report: String::from_utf8(report_bytes).map_err(failure)?,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn test_candidate(directory: &Path, gate: bool) -> Qualified {
+    let catalog = catalog_contracts().unwrap();
+    let mut request: Request = serde_json::from_value(template(&catalog).unwrap()).unwrap();
+    request.approval_gate_enabled = gate;
+    let (bytes, _) = canonical_lock(&catalog, &mut request).unwrap();
+    let request_path = directory.join(format!("candidate-{gate}.json"));
+    let lock_path = directory.join(format!("candidate-{gate}.lock"));
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fs::write(&lock_path, bytes).unwrap();
+    qualify(&request_path, &lock_path).unwrap()
 }

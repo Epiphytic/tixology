@@ -238,6 +238,71 @@ semantic order.
 The lock includes the package source paths and port declarations. It has no
 local configuration path, timestamp, account identity or lease data.
 
+## Rehearse qualification, installation and rollback
+
+Use a preview CLI and an offline composition request and lock. Run the
+qualification in a disposable configuration directory. It does not need a
+project connection or credentials.
+
+```sh
+rehearsal_config=$(mktemp -d)
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse qualify \
+  composition.json composition.lock > composition.qualification
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse inspect
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse install \
+  composition.json composition.lock composition.qualification \
+  --expected-lock-digest "$REVIEWED_LOCK_DIGEST" --expected-generation 0
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse pin \
+  example-run --expected-generation 1
+```
+
+Set `REVIEWED_LOCK_DIGEST` to the digest from the reviewed lock. Read the
+current generation with `inspect` before each update. Use generation `0`
+for an empty store. A stale generation prevents the update.
+
+Qualification verifies the exact resolved lock and exercises its development
+and independent review transitions with both approval gate settings. The
+report records the package transition IRIs, their declared fixtures and the
+handoff and output states. The selector uses explicit revision, clock,
+lease, request and evidence inputs. It checks stale revisions, duplicate
+requests, expired leases, missing evidence and reviewer independence as
+applicable. The report binds the engine version, fixture harness version
+and source SHA-256, lock digest, and SHA-256 of the exact lock bytes.
+
+The fixtures exercise the deterministic selector with synthetic inputs.
+Host receipt, authorization and recovery qualification use the separate
+[signed handoff recovery suite](../../docs/workflow/w2c-handoff-recovery.md).
+The rehearsal grants no authority and invokes no provider. It keeps project
+selections and managed workflow pins intact.
+
+Install recomputes qualification and compares both input files byte for byte.
+It also checks the reviewed lock digest. A new lock advances the rehearsal
+generation by one and retains the prior lock. Reinstall the active lock with
+the same report at the current generation to repeat the operation without
+advancing the generation. A rehearsal pin binds an execution ID to its lock
+and generation. Adding the pin leaves the generation at its current value.
+Later installs and rollbacks preserve the binding.
+
+The store uses `tixology/workflow-rehearsal/state.json` in the configured
+configuration directory. It keeps up to 32 locks and 1,024 execution pins
+within its 16 MiB limit. It holds one write lock while it checks the generation
+and replaces the snapshot. A writer interrupted before replacement leaves
+the previous committed snapshot available. The next successful writer removes
+abandoned regular files with the reserved `.state.stage-` prefix and an exact
+12-character alphanumeric suffix.
+
+After an interruption, run `inspect`. Check its generation and active digest
+before you repeat the operation. If the new lock is active, use its current
+generation to verify a repeat without change. To restore the previous lock,
+run the rollback at the current generation. It advances that generation and
+keeps the existing rehearsal pins.
+
+```sh
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse inspect
+XDG_CONFIG_HOME="$rehearsal_config" tix workflow catalog rehearse rollback \
+  --expected-generation 2
+```
+
 ## Workflow catalog
 
 Install the CLI's bundled workflow packages and inspect the installed metadata

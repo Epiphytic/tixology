@@ -380,3 +380,27 @@ fn resolver_preserves_step_order_when_provider_lists_operations_in_reverse() {
     assert_eq!(select(expected), expected);
     assert_eq!(select([expected[1], expected[0]]), expected);
 }
+
+#[test]
+fn qualification_refuses_unrecognized_package_source() {
+    use tixology_workflow::composition::{qualification, resolution::ResolvedPackage};
+
+    let [mut development, review] = catalog_contracts().unwrap();
+    development.source_sha256[0] ^= 1;
+    let resolved = [
+        ResolvedPackage {
+            contract: &development,
+            steps: development.steps.iter().collect(),
+            outputs: vec![&development.outputs[0]],
+        },
+        ResolvedPackage {
+            contract: &review,
+            steps: review.steps[..4].iter().collect(),
+            outputs: vec![&review.outputs[0]],
+        },
+    ];
+    assert_eq!(
+        qualification::run(&resolved, false).err().as_deref(),
+        Some("unknown qualification package source")
+    );
+}

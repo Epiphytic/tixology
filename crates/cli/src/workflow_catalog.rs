@@ -20,6 +20,8 @@ mod consent;
 mod discovery;
 mod preferences;
 #[cfg(feature = "workflow-role-preview")]
+mod rehearsal;
+#[cfg(feature = "workflow-role-preview")]
 mod resolution;
 
 const NAME: &str = "workflow-catalog.json";
@@ -29,6 +31,7 @@ const OFFICIAL: &str = "official";
 const LOCAL: &str = "local";
 const OFFICIAL_WORKFLOW_PREFIX: &str = "https://tixology.dev/workflows/";
 const ENGINE_NAMESPACE_PREFIX: &str = "https://tixology.dev/workflow/";
+const ATOMIC_STAGE_SUFFIX_LEN: usize = 12;
 const MAX_ENTRIES: usize = 32;
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
@@ -66,6 +69,10 @@ pub(crate) enum Command {
     /// Verify canonical lock bytes against a preview composition request
     #[cfg(feature = "workflow-role-preview")]
     Verify { request: PathBuf, lock: PathBuf },
+    /// Rehearse local qualification, installation, pinning and rollback
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Rehearse(rehearsal::Command),
     /// Manage local consent for compatible updates from the bundled official inventory
     #[command(subcommand)]
     Consent(consent::Command),
@@ -215,12 +222,24 @@ fn read_bounded(path: &Path, limit: usize, label: &str) -> Result<Option<Vec<u8>
 }
 
 fn save_atomic(directory: &Path, path: &Path, prefix: &str, bytes: &[u8]) -> Result<()> {
+    save_atomic_staged(directory, path, prefix, bytes, || {})
+}
+
+fn save_atomic_staged(
+    directory: &Path,
+    path: &Path,
+    prefix: &str,
+    bytes: &[u8],
+    after_stage: impl FnOnce(),
+) -> Result<()> {
     let mut staged = tempfile::Builder::new()
         .prefix(prefix)
+        .rand_bytes(ATOMIC_STAGE_SUFFIX_LEN)
         .tempfile_in(directory)
         .map_err(failure)?;
     staged.write_all(bytes).map_err(failure)?;
     staged.as_file().sync_all().map_err(failure)?;
+    after_stage();
     check_path(directory, true)?;
     check_path(path, false)?;
     staged.persist(path).map_err(failure)?;
@@ -339,6 +358,7 @@ pub(crate) fn offline(command: &Command) -> Option<Result<()>> {
         } => Some(resolution::run(request, None)),
         Command::Resolve { request: None, .. } => Some(resolution::print_template()),
         Command::Verify { request, lock } => Some(resolution::run(request, Some(lock))),
+        Command::Rehearse(command) => Some(rehearsal::run(command)),
         _ => None,
     }
 }
@@ -367,7 +387,10 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let official = bundled_entries()?;
     match command {
         #[cfg(feature = "workflow-role-preview")]
-        Command::Discover | Command::Resolve { .. } | Command::Verify { .. } => {
+        Command::Discover
+        | Command::Resolve { .. }
+        | Command::Verify { .. }
+        | Command::Rehearse(_) => {
             unreachable!("offline commands are handled before trace initialization")
         }
         Command::Inspect => return Catalog::read(&path, &official)?.print(),
