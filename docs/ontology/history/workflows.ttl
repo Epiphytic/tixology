@@ -484,3 +484,26 @@ tx:preserveQualityGatePrecedence a tx:Decision ;
     tx:recordedIn tx:evaluateWorkflowQualityChange ;
     tx:affects tx:workflowQualityEvaluation, tx:workflowLeanQualityQualification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualityProof.lean> .
+
+tx:history tx:includes tx:governWorkflowPolicyChange .
+
+tx:governWorkflowPolicyChange a tx:PullRequest ;
+    tx:number 369 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/369> ;
+    rdfs:label "feat(workflow): authorize policy changes under the current rules" ;
+    tx:workItem "cw-f2", "tixology-ckz" ;
+    tx:follows tx:evaluateWorkflowQualityChange ;
+    rdfs:comment "Add policy resolution, semantic diffs, repository patch review and pending execution checks to the workflow library. Reuse optional identity verification for amendments, key recovery and exact migrations. Document caller responsibilities, add governance unit and lint checks, update both graphs and reconcile PR 368." ;
+    tx:affects tx:workflowPolicyGovernance, tx:agentWorkflows, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Ten tests passed with governance-signatures enabled, including rejection of the proposer under an alternate key. Generated Git patches applied and reversed. The workflow all-features suite, Clippy, locked downstream builds, Worker wasm32 and isolated verifier build passed. One hundred signed activations took 13.424 ms with two votes and one work pin and 446.052 ms with 64 votes and 128 work pins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/369/files>, commit:864ec9a916663b237c09120762fe25ae021096da,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/change.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/patch.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/signed.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/Cargo.toml>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/Cargo.lock>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#check-a-policy-amendment>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:requireActivePolicyForChanges a tx:Decision ;
+    rdfs:label "Authorize amendments under the active policy and preserve pending safeguards" ;
+    rdfs:comment "A proposed governor cannot authorize its own enrollment. Keep recovery separate from ordinary amendments. Apply tightened requirements immediately to pending effects while preserving the pinned gates and score floor until an approved migration." ;
+    tx:follows tx:preserveQualityGatePrecedence ;
+    tx:recordedIn tx:governWorkflowPolicyChange ;
+    tx:affects tx:workflowPolicyGovernance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/signed.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#check-a-policy-amendment> .
