@@ -37,6 +37,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features governance-signatures --test governance
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology interrupted_rehearsal_install_recovers_exact_prior_lock
+	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology conditional_merge
 
 lint:
 	@set -e; for crate in $(UNIT_CRATES); do \

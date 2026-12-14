@@ -181,13 +181,17 @@ def main(argv=None):
 
     features = ["--features", "workflow-role-preview"] if args.workflow_role_preview else []
     cli_manifest = ROOT / "crates/cli/Cargo.toml"
-    subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
+    subprocess.run(["cargo", "build", "--locked", *features, "--manifest-path", cli_manifest], check=True)
     cli = str(cargo_target(cli_manifest) / "debug/tixology")
     for host in hosts:
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state:
             state = Path(state)
             def open_host(directory):
                 return host(directory, workflow_role_preview=args.workflow_role_preview)
+
+            if args.workflow_role_preview:
+                from workflow_conditional_merge import run_case as exercise_conditional_merge
+                exercise_conditional_merge(open_host, signer, cli, "kill-after-put")
 
             for name, exercise in (("expiry", expire_rdf_stages), ("cleanup", collect_rdf_stages),
                                    ("obsolete", reap_obsolete_rdf_stages)):
