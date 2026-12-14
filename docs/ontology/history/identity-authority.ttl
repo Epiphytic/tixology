@@ -696,7 +696,9 @@ tx:authorizeEachMirrorDirection a tx:Decision ;
 tx:history tx:includes tx:reconcileManifestCheckpointsChange .
 
 tx:reconcileManifestCheckpointsChange a tx:PullRequest ;
-    tx:number 384 ; tx:state "open" ;
+    tx:number 384 ; tx:state "merged" ;
+    tx:mergeCommit commit:4c3b168211f5684bf52262ed8254a4592b90c835 ;
+    tx:mergedAt "2026-12-14T13:35:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/384> ;
     rdfs:label "feat(registry): reconcile signed withdrawals after mirror partitions" ;
     tx:workItem "cw-l2", "tixology-xfi" ;
