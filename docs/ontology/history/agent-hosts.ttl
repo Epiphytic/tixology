@@ -579,3 +579,35 @@ tx:phasePExecutionProfiler a tx:PullRequest ;
     tx:workItem "phase-p-ontologies",
         "phase-p-ontology-wire-size",
         "tixology-profile-first" .
+
+tx:history tx:includes tx:supervisedHookAssignmentChange .
+
+tx:supervisedHookAssignmentChange a tx:PullRequest ;
+    tx:number 357 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/357> ;
+    rdfs:label "feat(workflow): gate managed hook effects on supervised assignments" ;
+    tx:workItem "cw-a2", "tixology-a10" ;
+    tx:follows tx:assignmentEntryInventoryChange ;
+    rdfs:comment "Update both agent-turn manifests to 0.16.0 and require supervised activation for registered hooks. Check the active generation and signed task revision, bind the session and outbox and record authorized attempts. Correlate the trace and Stop proof with the first validated opening. Queue Stop locally through outages, recheck signed status after the context read and reconcile lost replies against exact signed receipts. Keep role standby launches separate. Update the operating inventory, workflow specification and history and reconcile PR 356." ;
+    tx:affects tx:hostTurnHooks, tx:agentTraceInputs, tx:boundHostIntake, tx:supervisedWorkerLoop,
+        tx:workflowProcedureInventory, tx:agentWorkflows, tx:workflowScopedRoleStandby, tx:repositoryOntologies ;
+    tx:verification "At 705fcdb1 all 120 agent-turn tests passed in 124.407 seconds, along with 18 assignment tests and 26 standby tests. The initial implementation also passed the Rust workflow inventory test. Fixtures exercise concurrent successor delivery, offline retry after host files are gone, recovery of a lost reply and absence of an early Antigravity trace. The isolated Codex startup and replay trial used a real host and fixture transport. These checks leave live Claude and Antigravity reset qualification open." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/357/files>,
+        commit:705fcdb13d2655ba7198b221024ce00775fe4aaf,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        commit:cf3db1aa524377f58bb72f81618734d939e07436,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs> .
+
+tx:requireActivationBeforeHostEffects a tx:Decision ;
+    rdfs:label "Require current assignment evidence before registered hook effects" ;
+    rdfs:comment "A legacy binding can survive a launch. Verify the current process, session and signed assignment before acting. Keep explicit supervisor preflight available and use the separate role lease for standby handoffs." ;
+    tx:recordedIn tx:supervisedHookAssignmentChange ;
+    tx:follows tx:separateHostHooksFromExplicitLaunch ;
+    tx:affects tx:hostTurnHooks, tx:workflowScopedRoleStandby ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#activate-hooks-for-an-assigned-host>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .

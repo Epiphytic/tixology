@@ -4786,7 +4786,9 @@ tx:rdfE1NativeUpgradeChange a tx:PullRequest ;
 tx:history tx:includes tx:discoverBundledWorkflowContractsChange .
 
 tx:discoverBundledWorkflowContractsChange a tx:PullRequest ;
-    tx:number 356 ; tx:state "open" ;
+    tx:number 356 ; tx:state "merged" ;
+    tx:mergeCommit commit:4bc3cb9c4282eb00815ef46600a528c81df97e15 ;
+    tx:mergedAt "2026-12-14T07:51:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/356> ;
     rdfs:label "feat(workflow): discover development and review contracts offline" ;
     tx:workItem "cw-d1", "tixology-cd1" ;

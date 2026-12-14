@@ -4,15 +4,18 @@
 tx:agentTraceInputs a tx:Capability ;
     rdfs:label "Observed agent host inputs" ;
     rdfs:comment "Codex and Claude Code hooks retain submitted user text before delivery. Pseudonymous run, session and turn IDs join public tix and claim references. Retries preserve correlation. Launchers can supply a revision. Opaque context and duplicate callbacks mark gaps. Prompts stay local." ;
+    rdfs:comment "Managed trace setup defers launch and gap records until validation, including for Antigravity. When enabled, hook traces use the authorized attempt ID as the trace run ID. The corresponding Stop record carries the same attempt." ;
     rdfs:seeAlso tx:executionTraces,
         tx:hostDeliveryQualification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace-hook.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py> ;
     tx:partOf tx:hostTurnHooks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/probe_agent_hooks.py> .
 
@@ -150,6 +153,7 @@ tx:boundHostIntake a tx:Capability ;
     rdfs:comment "Bound launches with legacy intake assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.",
         "The agent-turn 0.13.9 supervisor checks local CLI support for --linked-intake. The CLI checks signed host support before it claims work and stores the selected format in the private binding. A CLI without the option uses legacy intake. The CLI also uses legacy intake if the host returns HTTP 404 with route not found or gives a valid capability response without rdf-neighborhood-v1. An authorization or service failure during negotiation stops the request. With linked intake, the supervisor checks the complete pinned context and the claim identifiers. The private snapshot gives the first neighborhood page or its recognized availability status. The startup guidance gives a signed continuation command when the page has a cursor. It also gives selectors for available pinned specifications and related decisions. If the linked page would make the snapshot exceed 192 KiB, the snapshot keeps the assignment and gives status 413 and a smaller on-demand query. Startup stops if the reduced snapshot still exceeds 192 KiB.",
         "For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker." ;
+    rdfs:comment "New managed launches require a binding with claim, signer and generation and a service supporting the signed linked-context and status reads. Preserve the previous installation until its dependent sessions exit. A changed lease requires a new launch." ;
     rdfs:seeAlso tx:currentOntologyIntake,
         tx:detachedReviewFeedbackIntake,
         tx:freshTixIntakeChange,
@@ -157,7 +161,8 @@ tx:boundHostIntake a tx:Capability ;
         tx:resumableRdfPublication,
         tx:supervisedWorkerLoop,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
@@ -165,7 +170,8 @@ tx:boundHostIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:hostTurnHooks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/rdf_linked_intake.py>,
@@ -206,7 +212,10 @@ tx:hostTurnHooks a tx:Capability ;
         "POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.",
         "The delivery test holds the lock until it observes a private contention count. It checks one accepted delivery and one recovered contention for both immediate and delayed hook startup. The wait for startup and observation is bounded separately from the hook recovery deadline.",
         "The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start." ;
-    rdfs:comment "With the launch selectors absent, ordinary synthetic events return an empty object without triggering the fixture's project access, write, socket or subprocess probes. For each registered command, the managed hook pauses at its first binding read while the ordinary hook processes the same event and leaves the fixture files unchanged. The managed hook resumes using a fake Tix transport. A legacy binding alone still triggers a metadata lookup during comment polling. An explicit launcher can reach signer preflight before assignment." ;
+    rdfs:comment "Agent-turn 0.16.0 registers intake, trace, comments and Stop with --assigned-hook. Without a launch receipt these commands return an empty object, even with inherited binding, intake or trace selectors. Invalid activation stops managed effects. Explicit launcher, provisioning and recovery commands retain separate checks. An explicit launcher can still reach signer preflight before assignment.",
+        "The launcher records a private attempt receipt for the host PID and start time, resolved workspace, executable, signer selectors, generation-bound claim and intake. The hook checks ancestry, binding and intake locally. Live authorization verifies the signed claimant and generation before and after reading the linked revision and any role status. It requires no pending revision and rechecks the original local binding. If intake includes workflow authority, the matching signed step must retain its digest, role, live lease generation, event and available route.",
+        "Startup pins one session. Resume requires the matching previous receipt. The first validated opening emits assignment_authorized with the attempt ID. This records authorization alone. In-host resets require a new launch. Antigravity callbacks outside the host process tree cannot activate. Native Antigravity and Claude reset behavior still requires qualification." ;
+    rdfs:comment "Stop validates the local receipt and queues the outcome with the original binding, attempt, revision and optional workflow proof even during a signing or service outage. Delivery and explicit retry recheck signed authority under the delivery lock. Unavailable checks leave the turn pending. A replacement binding cannot replay the old outbox. For a stale assignment, a matching signed turn receipt can settle a previously attempted send without resending. A conclusive mismatch rejects the turn. An inconclusive receipt read leaves it pending." ;
     rdfs:seeAlso tx:workflowProcedureInventory,
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
@@ -217,7 +226,14 @@ tx:hostTurnHooks a tx:Capability ;
         tx:managedCodexHookPreflight,
         tx:profileRoadmapExecution,
         tx:verification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/scripts/turn-update.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/tix_command.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#activate-hooks-for-an-assigned-host>,
+        <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/scripts/turn-update.py>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/integrations/agent-turn/scripts/tix_command.py>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/integrations/agent-turn/scripts/trace_context.py>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
