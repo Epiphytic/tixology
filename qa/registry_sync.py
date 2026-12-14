@@ -34,7 +34,7 @@ UPDATED = module(LEAVES + ['<urn:fixture:c> <urn:fixture:edition> "2" .'])
 
 
 @contextmanager
-def relay(host, state):
+def relay(host, state, *, observe_request=None):
     upstream = None
     calls = []
     overrides = {}
@@ -46,7 +46,10 @@ def relay(host, state):
         def do_POST(self):
             body = self.rfile.read(int(self.headers['Content-Length']))
             route = '/' + self.path.rsplit('/registry/', 1)[-1]
-            key = route, json.loads(body).get('path')
+            document = json.loads(body)
+            key = route, document.get('path')
+            if observe_request is not None:
+                observe_request(route, document)
             override = overrides.get(key)
             if isinstance(override, tuple):
                 entered, release = override
@@ -64,7 +67,12 @@ def relay(host, state):
                     response = conn.getresponse()
                     status, result = response.status, response.read()
                     if key in overrides and status == 200:
-                        result = json.dumps(overrides[key](json.loads(result))).encode()
+                        reply = overrides[key](json.loads(result))
+                        if reply is None:
+                            calls.append((route, key[1], status, 0))
+                            self.close_connection = True
+                            return
+                        result = json.dumps(reply).encode()
                 payload = len(b64decode(json.loads(result)['content'])) if route == '/payload' and status == 200 else 0
                 calls.append((route, key[1], status, payload))
                 self.send_response(status)

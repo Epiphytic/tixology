@@ -113,6 +113,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
 def main(argv=None):
     from approval_tui import exercise as exercise_approval_terminal
     from bound_claim_next import exercise as exercise_bound_claim_next
+    from finding_exchange_hosts import exercise as exercise_finding_exchange
     from manifest_registry import exercise as exercise_manifest_registry
     from registry_sync import exercise as exercise_registry_sync
     from registry_rehearsal import exercise as exercise_registry_rehearsal
@@ -196,6 +197,7 @@ def main(argv=None):
                 from workflow_conditional_merge import run_case as exercise_conditional_merge
                 exercise_conditional_merge(open_host, signer, cli, "kill-after-put")
                 exercise_registry_rehearsal(cli, open_host, state / "registry-rehearsal", signer)
+                exercise_finding_exchange(cli, open_host, state / "finding-exchange")
 
             exercise_manifest_registry(open_host, state / "manifest-registry", signer)
             exercise_registry_sync(cli, open_host, state / "registry-sync", signer)

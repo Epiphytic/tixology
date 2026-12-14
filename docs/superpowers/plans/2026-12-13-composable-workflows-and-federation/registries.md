@@ -341,3 +341,66 @@ denial. Each fixture fetched 30,878 decoded payload bytes for the first two
 versions and zero payload bytes for version 3, which reused version 2's
 files under a different signed manifest. Local commands made zero observed
 relay requests before the relay stopped.
+
+## K2 exchange approved aggregate findings
+
+The disposable exchange uses two independent registry projects on loopback.
+Each project has its own immutable logical origin and separate scoped
+grants. The fixture pins the loopback address for each logical origin
+out of band. It uses the synthetic K1 trial and policy and requires an
+independent export approval for the exact aggregate, destination origin and
+namespace, publisher principal, publication grant, and expiry. A generic
+K1 review can still prepare a projection. Transfer requires the additional
+scoped approval and rechecks it before every publication request, including
+a retry.
+
+The sender submits the exact K1 projection in one J1 `optimization_finding`
+manifest. Its version is the SHA-256 of the projected bytes. The publisher
+signs the registry manifest, and the registry checks the signed request,
+immutable origin, and the live writer grant. The independent reviewer
+approval, source trial, policy and private trial identifiers remain at the
+source. A reader can use a separate READ grant to verify and fetch the
+signed finding through J2. The finding carries no execution authority, and
+the J3 workflow installer rejects it.
+
+If the publication response is lost after commit, a locally authorized
+reader can recover the original receipt without creating an effect. The
+reader verifies that the receipt matches the expected manifest, registry
+and publisher grant. A replay using still-valid publication approval
+returns that same receipt. Expired consent stops new publication requests
+while leaving this read-only audit available. A publisher grant withdrawal
+denies later publication, and object withdrawal separately removes the
+finding from ordinary discovery and returns HTTP 410 when syncing it.
+An audit receipt remains scoped to READ.
+
+A correction is a new independently approved aggregate. Its projection
+and signed manifest dependency carry the exact public original origin,
+namespace, name, publisher, version, and manifest digest. Before publishing
+the correction, the sender uses a separate scoped READ against the trusted
+source, verifies the original publisher's signature against the source pin,
+and checks its exact original receipt and digest. A changed or unavailable
+original prevents publication of the correction. The original remains an
+immutable audit record.
+
+Run `make finding-exchange` for both host fixtures, or
+`python3 -B qa/test_finding_exchange.py` for the fast sender checks. Preview
+release conformance exercises the same exchange on each host. The fixtures
+use literal loopback transports, fixture keys and local processes. The
+logical `.invalid` origins are signed labels and are never used as HTTP
+destinations. The fixture restricts publishing to these two private services.
+
+| Operation | Native SQLite wall time | Local workerd wall time |
+| --- | ---: | ---: |
+| Publish to A | 39.55 ms | 25.49 ms |
+| Publish to B and lose the response | 36.93 ms | 22.84 ms |
+| Scoped receipt readback after restarting B | 59.29 ms | 43.51 ms |
+| Repeat the B publication with current approval | 41.35 ms | 24.85 ms |
+| Resume interrupted download after restarting B | 114.55 ms | 83.69 ms |
+
+These single-run wall times came from `npm_config_offline=true make
+finding-exchange` and include the local signing and HTTP work for each
+operation. Each origin received the same 3,006-byte finding. The correction
+was 3,360 bytes. The fixture observed zero decoded payload bytes before
+interrupting the download, 3,006 bytes after resuming, and zero payload
+bytes on a subsequent unchanged sync. These byte counts exclude HTTP,
+base64 and signed-envelope overhead.
