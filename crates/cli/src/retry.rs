@@ -41,6 +41,7 @@ impl Replay {
             ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]
             | ["registry", "read" | "payload" | "discover" | "receipt"]
+            | ["registry", "mirror", "read" | "export"]
                 if path == request.route =>
             {
                 Self::ReadOnly

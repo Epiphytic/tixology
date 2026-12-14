@@ -240,6 +240,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0102_local_sources.sql"),
     include_str!("../../../migrations/0103_workflow_root_budget.sql"),
     include_str!("../../../migrations/0104_manifest_registry.sql"),
+    include_str!("../../../migrations/0105_manifest_registry_mirror.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1109,6 +1110,15 @@ fn dispatch_with_context(
             }
             .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["registry", "mirror", "export" | "read"]) if req.route == path => {
+            return if parts[2] == "export" {
+                operation.export_manifest_mirror()
+            } else {
+                operation.read_manifest_mirror()
+            }
+            .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["registry", "mirror", "authority" | "import"]) if req.route == path => false,
         ("POST", ["registry", "configure" | "authority" | "publish" | "revoke"])
             if req.route == path =>
         {
@@ -1212,6 +1222,7 @@ fn dispatch_with_context(
         ["imports", "rdf-stage", _, "parts", _]
             | ["imports", "rdf-stage", _, "commit"]
             | ["registry", "publish" | "revoke"]
+            | ["registry", "mirror", "import"]
     ) {
         operation.consume_event()?;
     }
@@ -1244,6 +1255,8 @@ fn dispatch_with_context(
         ["registry", "authority"] => operation.set_manifest_registry_authority(),
         ["registry", "publish"] => operation.publish_manifest_registry(),
         ["registry", "revoke"] => operation.revoke_manifest_registry(),
+        ["registry", "mirror", "authority"] => operation.set_manifest_mirror_authority(),
+        ["registry", "mirror", "import"] => operation.import_manifest_mirror(),
         ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
         ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
         ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),
