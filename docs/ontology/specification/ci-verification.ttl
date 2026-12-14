@@ -350,6 +350,7 @@ tx:verification a tx:Capability ;
     rdfs:comment "Run make registry for both hosts. The conformance runner also exercises signed registry publication, reads, conflicts and withdrawal on each selected host." ;
     rdfs:comment "Release script tests use full history and the checked out workspace as a Git safe directory. The offline phase rehearsal recreates the archived PR head in a disposable object store. It compares the generated notes, labeled PR, merge tree, qualification jobs and four recorded attestation subjects with the historical release." ;
     rdfs:comment "The registry target includes registry-sync. Release conformance checks resumable module downloads and scoped graph traversal on each selected host." ;
+    rdfs:comment "The unit suite exercises the deployment rehearsal with synthetic signed decisions and a disposable SQLite target on loopback." ;
     rdfs:label "Reproducible verification and profiling" ;
     rdfs:comment "Native and Worker preview targets run the signed root budget fixture. The split QA tests check both target commands." ;
     rdfs:comment "The unit suite exercises workflow governance with governance-signatures. Strict workflow lint enables that feature together with workflow-role-preview." ;
@@ -399,7 +400,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
