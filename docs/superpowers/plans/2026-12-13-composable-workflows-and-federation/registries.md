@@ -77,3 +77,72 @@ for review. It cannot issue instructions to a worker.
   visible graph results and digests at fixed depths. Verify that unchanged
   content requires no payload download. Record cold and warm latency and
   peak storage on both supported hosts.
+
+## J1 private manifest registry
+
+Configure a project once with its canonical HTTPS registry origin. The origin
+is a logical identifier. A local SQLite or workerd endpoint can serve the
+registry over loopback without resolving or contacting that origin. A
+publisher pins the origin and signs a version 1 registry manifest as an in-toto
+statement inside a DSSE envelope. The single subject commits to the manifest
+as compact UTF-8 JSON with lexically ordered object keys. The publisher's
+Schnorr key must match both the signed request principal and the current grant
+recipient. Each file entry binds its relative path, byte count and SHA-256
+digest. Dependency entries pin the source origin, publisher, namespace, name,
+version and manifest digest. Evidence entries pin SHA-256 digests. J1 stores
+those references without attempting to resolve them.
+
+All routes below use POST under `/projects/{project}/registry/`.
+
+| Route | Authority and result |
+| --- | --- |
+| `configure` | An administrator assigns an immutable origin. |
+| `authority` | An administrator enables or removes publication for a specific live scoped WRITE grant and object kind. |
+| `publish` | A signed request uses the exact live designated grant to submit the envelope and base64 payloads. The grant and all its ancestors must remain valid. |
+| `discover` | READ on the exact namespace returns up to 32 current receipts in publisher, name and version order. The optional `after` cursor resumes the live listing. |
+| `read` | READ on the namespace returns the active manifest, original envelope and receipt for the publisher, namespace, name and version. |
+| `payload` | The same READ authority, exact manifest digest and a file path return that file and its SHA-256 digest. |
+| `receipt` | The same READ authority returns the original publication receipt, including after withdrawal. |
+| `revoke` | An administrator withdraws the exact manifest digest. Repeating the withdrawal returns its original receipt. |
+
+The scope uses the existing specification branch
+`/spec/registry/{namespace}/`. WRITE publication does not confer READ.
+Publishing the same committed root returns the first receipt and retains the
+first envelope. Publishing different content at the same origin, publisher,
+namespace, name and version returns HTTP 409. A withdrawn root returns HTTP
+410 on resubmission or content reads, and discovery omits it. An
+administrator can retrieve the immutable withdrawal receipt by repeating the
+exact withdrawal request. Removing a grant or designation prevents later
+submissions. Withdrawal is a separate operation from grant removal.
+
+Submit at most 16 payloads totaling 32 KiB decoded, up to 16 dependencies,
+and up to 16 evidence digests. Use unique sorted entries. Each namespace and
+relative file path uses slash-separated lowercase ASCII segments. Names use
+lowercase letters, digits, underscores and hyphens. Versions and file
+segments can also contain periods. Each DSSE statement is limited to 8 KiB
+and each envelope to 16 KiB, within the host's signed request limit.
+
+Verify the signed root offline with
+`tixology-sign verify-registry-manifest PUBKEY ORIGIN ENVELOPE` using a
+publisher and origin obtained independently. The command reports the
+committed manifest digest. Check each fetched payload against the verified
+manifest. Receipts record the original request event, grant, digest and
+server timestamp. The DSSE signature covers the manifest and its payload
+commitments. Registry root synchronization and local activation remain
+separate phase operations.
+
+Run `make registry` to exercise both disposable hosts using fixture keys.
+The release conformance suite also runs this fixture on each host. It covers
+distinct logical origins, signature and byte checks, exact replay, a
+two-writer version conflict, delegated authority withdrawal, persistent
+audit receipts and the 32 KiB publication limit.
+
+| Host | Signed publication, reads and replay | One publication and nine replays of a 32 KiB bundle |
+| --- | ---: | ---: |
+| Native SQLite debug build | 492.5 ms | 480.4 ms |
+| Local workerd via Wrangler 4.170.0 | 189.2 ms | 166.5 ms |
+
+These are fixture wall times from one run per host. They include client
+signing and loopback requests and exclude host startup and compilation.
+The fixtures resolve no logical registry origin and send requests only to
+the two loopback hosts.

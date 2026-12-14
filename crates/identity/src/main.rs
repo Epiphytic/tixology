@@ -26,6 +26,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         return verify_decision(authority, envelope, now.parse()?);
     }
+    if let [command, publisher, origin, envelope] = args.as_slice()
+        && command == "verify-registry-manifest"
+    {
+        use tixology_identity::evidence::{MAX_ENVELOPE_BYTES, registry};
+        let evidence = registry::verify(
+            &read_evidence(envelope, MAX_ENVELOPE_BYTES)?,
+            publisher,
+            origin,
+        )?;
+        println!(
+            "{}",
+            serde_json::json!({"manifest_digest": evidence.manifest_digest, "manifest": evidence.manifest})
+        );
+        return Ok(());
+    }
     let secret = Zeroizing::new(
         std::env::var("TIXOLOGY_SECRET_KEY")
             .map_err(|_| "set TIXOLOGY_SECRET_KEY to the 32-byte hex Nostr secret key")?,
@@ -43,9 +58,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sign(&secret, url, method, &body, now, &hex::encode(nonce))?
             );
         }
-        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
+        [command] if command == "sign-registry-manifest" => {
+            use std::io::Write;
+            use tixology_identity::evidence::{MAX_ENVELOPE_BYTES, registry};
+            let mut body = Vec::new();
+            io::stdin().take(MAX_ENVELOPE_BYTES as u64 + 1).read_to_end(&mut body)?;
+            if body.len() > MAX_ENVELOPE_BYTES { return Err("registry manifest exceeds size limit".into()); }
+            let signed = registry::sign(&secret, serde_json::from_slice(&body)?)?;
+            let mut output = io::stdout().lock();
+            output.write_all(&signed)?;
+            output.write_all(b"\n")?;
+        }
+        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_evidence(path: &str, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use std::{fs::File, io::Read};
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err("expected a regular evidence file".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err("evidence file exceeds size limit".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,26 +96,10 @@ fn verify_decision(
     envelope: &str,
     now: i64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::{fs::File, io::Read};
     use tixology_identity::evidence::{Authority, MAX_ENVELOPE_BYTES, verify_decision};
-
-    fn read_regular(path: &str, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        if !std::fs::symlink_metadata(path)?.is_file() {
-            return Err("expected a regular evidence file".into());
-        }
-        let mut bytes = Vec::new();
-        File::open(path)?
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err("evidence file exceeds size limit".into());
-        }
-        Ok(bytes)
-    }
-
     let authority: Authority =
-        serde_json::from_slice(&read_regular(authority, MAX_ENVELOPE_BYTES)?)?;
-    let bytes = read_regular(envelope, MAX_ENVELOPE_BYTES)?;
+        serde_json::from_slice(&read_evidence(authority, MAX_ENVELOPE_BYTES)?)?;
+    let bytes = read_evidence(envelope, MAX_ENVELOPE_BYTES)?;
     let decision = verify_decision(&bytes, &authority, now)?;
     let vote = decision.vote();
     println!(

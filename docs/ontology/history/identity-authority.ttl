@@ -643,3 +643,26 @@ tx:reusePinnedProviderResults a tx:Decision ;
     tx:recordedIn tx:consumeProviderEvidenceChange ;
     tx:affects tx:providerEvidence, tx:workflowEvidence ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/consume_providers.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/provider_reports.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py> .
+
+tx:history tx:includes tx:publishRegistryManifestChange .
+
+tx:publishRegistryManifestChange a tx:PullRequest ;
+    tx:number 375 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/375> ;
+    rdfs:label "feat(registry): publish signed immutable manifests with scoped access" ;
+    tx:workItem "cw-j1", "tixology-27y" ;
+    tx:follows tx:verifyWorkflowEvidenceChange ;
+    rdfs:comment "Add offline registry signing and verification, schema 104 and shared signed publication, withdrawal and scoped read routes. Exercise both hosts in conformance. Update both graphs and reconcile PR 374." ;
+    tx:affects tx:manifestRegistry, tx:registryManifestEvidence, tx:runtime, tx:migrations, tx:workflowEvidence, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed SQLite and local workerd tests covered distinct origins, delegation revocation, namespace isolation, concurrent publication conflicts, withdrawal and size limits. Publication, reads and replay took 492.5 ms and 189.2 ms respectively. Publishing 32 KiB and replaying nine times took 480.4 ms and 166.5 ms. These loopback timings exclude startup and compilation. All 39 identity tests, six split QA tests and strict domain and identity Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/375/files>, commit:459b4a78cb2e019a0912fcf8b3222b10f4e25795, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0104_manifest_registry.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/Cargo.toml>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/Cargo.lock>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/Cargo.lock>, <https://github.com/Epiphytic/tixology/blob/main/crates/worker/Cargo.lock>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:preserveManifestReceiptAfterWithdrawal a tx:Decision ;
+    rdfs:label "Separate publication authority from withdrawal of a committed version" ;
+    rdfs:comment "Removing a publisher grant prevents further use of that grant. Withdrawal blocks access to the committed content while preserving publication and withdrawal evidence. Neither operation makes the version available for replacement." ;
+    tx:recordedIn tx:publishRegistryManifestChange ;
+    tx:affects tx:manifestRegistry ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0104_manifest_registry.sql>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry> .

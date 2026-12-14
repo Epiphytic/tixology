@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 
 use super::event_hex;
 
+pub mod registry;
+
 pub const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
 pub const PREDICATE_TYPE: &str = "https://tixology.dev/attestations/decision/v1";
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
@@ -295,13 +297,10 @@ fn preauth_digest(payload: &[u8]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// Validate exactly one DSSE signature against the public key selected by trusted authority.
-/// The envelope hint has no effect. Both original representations remain available to callers.
-pub fn verify_decision<'a>(
-    bytes: &'a [u8],
-    authority: &Authority,
-    now: i64,
-) -> Result<VerifiedDecision<'a>, Error> {
+fn open_payload(
+    bytes: &[u8],
+    trusted_key: impl FnOnce() -> Result<VerifyingKey, Error>,
+) -> Result<Vec<u8>, Error> {
     if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::Envelope);
     }
@@ -313,11 +312,22 @@ pub fn verify_decision<'a>(
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Error::Envelope);
     }
-    let key = authority_key(authority)?;
+    let key = trusted_key()?;
     let sig = decode(&envelope.signatures[0].sig)?;
     let sig = Signature::try_from(sig.as_slice()).map_err(|_| Error::Signature)?;
     key.verify_raw(&preauth_digest(&payload), &sig)
         .map_err(|_| Error::Signature)?;
+    Ok(payload)
+}
+
+/// Validate exactly one DSSE signature against the public key selected by trusted authority.
+/// The envelope hint has no effect. Both original representations remain available to callers.
+pub fn verify_decision<'a>(
+    bytes: &'a [u8],
+    authority: &Authority,
+    now: i64,
+) -> Result<VerifiedDecision<'a>, Error> {
+    let payload = open_payload(bytes, || authority_key(authority))?;
     let statement: Statement = serde_json::from_slice(&payload).map_err(|_| Error::Statement)?;
     if statement.statement_type != STATEMENT_TYPE || statement.predicate_type != PREDICATE_TYPE {
         return Err(Error::Statement);
@@ -380,17 +390,27 @@ fn sign_with_aux(
         },
     };
     let payload = serde_json::to_vec(&statement).map_err(|_| Error::Statement)?;
+    seal_payload(&payload, key, Some(authority.signer.clone()), auxiliary)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn seal_payload(
+    payload: &[u8],
+    key: &SigningKey,
+    keyid: Option<String>,
+    auxiliary: &[u8; 32],
+) -> Result<Vec<u8>, Error> {
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Error::Envelope);
     }
     let signature = key
-        .sign_raw(&preauth_digest(&payload), auxiliary)
+        .sign_raw(&preauth_digest(payload), auxiliary)
         .map_err(|_| Error::Signature)?;
     let envelope = Envelope {
         payload_type: PAYLOAD_TYPE.into(),
         payload: STANDARD.encode(payload),
         signatures: [EnvelopeSignature {
-            keyid: Some(authority.signer.clone()),
+            keyid,
             sig: STANDARD.encode(signature.to_bytes()),
         }],
     };

@@ -347,6 +347,7 @@ tx:parallelPhaseChecks a tx:Capability ;
 tx:verification a tx:Capability ;
     rdfs:comment "The unit suite checks assignment baseline coverage against a synthetic cohort with missing reports." ;
     rdfs:comment "The unit suite runs the conditional merge tests. Preview QA builds the CLI with workflow-role-preview and interrupts a conditional merge after the simulated GitHub write on each selected host." ;
+    rdfs:comment "Run make registry for both hosts. The conformance runner also exercises signed registry publication, reads, conflicts and withdrawal on each selected host." ;
     rdfs:label "Reproducible verification and profiling" ;
     rdfs:comment "Native and Worker preview targets run the signed root budget fixture. The split QA tests check both target commands." ;
     rdfs:comment "The unit suite exercises workflow governance with governance-signatures. Strict workflow lint enables that feature together with workflow-role-preview." ;
@@ -396,7 +397,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_telemetry_baseline.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,

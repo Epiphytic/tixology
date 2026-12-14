@@ -113,6 +113,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
 def main(argv=None):
     from approval_tui import exercise as exercise_approval_terminal
     from bound_claim_next import exercise as exercise_bound_claim_next
+    from manifest_registry import exercise as exercise_manifest_registry
     from rdf_semantic_revisions import build_signer, exercise as exercise_rdf_semantics
     from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
     from rdf_stage_lifecycle import (
@@ -192,6 +193,8 @@ def main(argv=None):
             if args.workflow_role_preview:
                 from workflow_conditional_merge import run_case as exercise_conditional_merge
                 exercise_conditional_merge(open_host, signer, cli, "kill-after-put")
+
+            exercise_manifest_registry(open_host, state / "manifest-registry", signer)
 
             for name, exercise in (("expiry", expire_rdf_stages), ("cleanup", collect_rdf_stages),
                                    ("obsolete", reap_obsolete_rdf_stages)):

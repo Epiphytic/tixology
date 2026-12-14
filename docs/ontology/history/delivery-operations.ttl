@@ -2605,7 +2605,9 @@ tx:phaseRelease1360 a tx:PullRequest ;
 tx:history tx:includes tx:recoverConditionalMergeChange .
 
 tx:recoverConditionalMergeChange a tx:PullRequest ;
-    tx:number 374 ; tx:state "open" ;
+    tx:number 374 ; tx:state "merged" ;
+    tx:mergeCommit commit:0ce581926c6044baefc352e3d087b9ae8525af68 ;
+    tx:mergedAt "2026-12-14T11:17:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/374> ;
     rdfs:label "feat(cli): recover conditional GitHub merges from durable intent" ;
     tx:workItem "cw-g1", "tixology-c76" ;
