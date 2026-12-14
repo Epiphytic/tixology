@@ -195,10 +195,13 @@ tx:providerEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/fixtures/provider-review-v1.json> .
 
 tx:registryManifestEvidence a tx:Capability ;
+    rdfs:comment "The original publisher uses tixology-sign sign-registry-checkpoint for a separate version 1 in-toto predicate. Bind the exact object selector, positive sequence, Unix timestamp and active or withdrawn state. Check the DSSE signature against the expected publisher and the subject SHA-256 against the canonical checkpoint." ;
     rdfs:label "Sign and verify a registry manifest offline" ;
     tx:partOf tx:workflowEvidence ;
-    rdfs:seeAlso tx:manifestRegistry, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry> ;
+    rdfs:seeAlso tx:manifestMirrorCheckpoint, tx:manifestRegistry, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j1-private-manifest-registry> ;
     rdfs:comment "Use tixology-sign sign-registry-manifest to sign a version 1 manifest. The verify-registry-manifest command takes an independently selected publisher, origin and envelope file. Check one Schnorr signature and one in-toto subject over compact UTF-8 manifest JSON with sorted object keys. Return the manifest and its SHA-256 digest.",
         "Allow a 16 KiB DSSE envelope and an 8 KiB statement. Commit to 1 through 16 relative paths, byte counts and SHA-256 digests totaling at most 32 KiB decoded. Allow up to 16 pinned dependencies and 16 evidence digests. Require unique sorted entries. The registry stores references without resolving dependencies or activating content." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry/checkpoint.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .

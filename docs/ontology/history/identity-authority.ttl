@@ -672,7 +672,9 @@ tx:preserveManifestReceiptAfterWithdrawal a tx:Decision ;
 tx:history tx:includes tx:mirrorSignedRegistryManifestChange .
 
 tx:mirrorSignedRegistryManifestChange a tx:PullRequest ;
-    tx:number 383 ; tx:state "open" ;
+    tx:number 383 ; tx:state "merged" ;
+    tx:mergeCommit commit:cc6dcb16e26b2a10e937f06c7d08da395439beff ;
+    tx:mergedAt "2026-12-14T13:16:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/383> ;
     rdfs:label "feat(registry): bound directional mirroring across three services" ;
     tx:workItem "cw-l1", "tixology-mvx" ;
@@ -690,3 +692,27 @@ tx:authorizeEachMirrorDirection a tx:Decision ;
     tx:recordedIn tx:mirrorSignedRegistryManifestChange ;
     tx:affects tx:manifestRegistryMirror ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l1-mirror-an-exact-manifest-across-independent-registries> .
+
+tx:history tx:includes tx:reconcileManifestCheckpointsChange .
+
+tx:reconcileManifestCheckpointsChange a tx:PullRequest ;
+    tx:number 384 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/384> ;
+    rdfs:label "feat(registry): reconcile signed withdrawals after mirror partitions" ;
+    tx:workItem "cw-l2", "tixology-xfi" ;
+    tx:follows tx:mirrorSignedRegistryManifestChange ;
+    rdfs:comment "Add schema 106, original publisher checkpoint signing, scoped reconciliation and receipt lookup. Stop delivery on a verified withdrawal and preserve audit evidence. Add partition and delayed replay tests. Update both graphs and reconcile PR 383." ;
+    tx:affects tx:manifestMirrorCheckpoint, tx:manifestRegistryMirror, tx:registryManifestEvidence, tx:runtime, tx:migrations, tx:cliHttpRecovery, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The first SQLite status request returned 404. Two delayed exact retries initially returned 409. Both hosts passed after the fixes, including withdrawal before payload, stale conflict and recovery after a lost reply. A second SQLite run confirmed payload counts and receipt recovery. CLI preview checking, strict domain and identity Clippy, 39 identity tests, native publication and mirror regressions and two plan tests passed.",
+        "Three-site runs transferred 65536 decoded payload bytes cold, zero warm and zero during withdrawal recovery. Cold, warm and restart times were 373.95, 223.50 and 74.16 ms on SQLite and 121.34, 59.44 and 1158.25 ms on workerd. Peak sampled combined database files were 10600448 and 11984528 bytes respectively. No live service or plugin was activated." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/384/files>, commit:400670e16d24c21c582872a89eed77aedc225741, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l2-reconcile-a-disconnected-mirror>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:preserveCheckpointAgeAcrossRetries a tx:Decision ;
+    rdfs:label "Separate historical receipt recovery from current delivery authority" ;
+    rdfs:comment "A delayed retry can recover a receipt without refreshing the publisher's signed time or replacing a newer checkpoint. Once withdrawal reaches a mirror, preserve the audit record and prevent reactivation." ;
+    tx:follows tx:authorizeEachMirrorDirection ;
+    tx:recordedIn tx:reconcileManifestCheckpointsChange ;
+    tx:affects tx:manifestMirrorCheckpoint, tx:manifestRegistryMirror ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l2-reconcile-a-disconnected-mirror> .

@@ -356,6 +356,7 @@ tx:verification a tx:Capability ;
     rdfs:comment "The unit suite checks finding privacy, aggregate coverage, reproducible output and exact export consent using synthetic identities." ;
     rdfs:comment "The unit suite checks the finding sender. The registry target includes finding-exchange. Preview conformance exercises two independent registry projects on each selected host." ;
     rdfs:comment "The registry target includes registry-mirror. Release conformance runs a three-service signed mirror fixture with a restart on each selected host." ;
+    rdfs:comment "The registry target includes registry-checkpoint. Conformance on each host blocks one relay link, checks independent private work and recovers a committed withdrawal after a lost reply and restart." ;
     rdfs:label "Reproducible verification and profiling" ;
     rdfs:comment "Native and Worker preview targets run the signed root budget fixture. The split QA tests check both target commands." ;
     rdfs:comment "The unit suite exercises workflow governance with governance-signatures. Strict workflow lint enables that feature together with workflow-role-preview." ;
@@ -405,7 +406,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
