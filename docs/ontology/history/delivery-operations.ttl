@@ -2656,7 +2656,9 @@ tx:retainCompletedUploadsOnRetry a tx:Decision ;
 tx:history tx:includes tx:syncRegistryModulesChange .
 
 tx:syncRegistryModulesChange a tx:PullRequest ;
-    tx:number 377 ; tx:state "open" ;
+    tx:number 377 ; tx:state "merged" ;
+    tx:mergeCommit commit:76882cea77a395c136f84fa3cbc9184fc75dc11a ;
+    tx:mergedAt "2026-12-14T11:53:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/377> ;
     rdfs:label "feat(registry): sync verified modules and enforce graph cursor revisions" ;
     tx:workItem "cw-j2", "tixology-hlx" ;

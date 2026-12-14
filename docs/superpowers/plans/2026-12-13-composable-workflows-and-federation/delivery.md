@@ -408,6 +408,38 @@ local provider fixture without credentials. They lose the reply after tag
 creation, draft creation, upload and publication. They check one tag, one
 draft, one publication and the same four asset IDs and digests.
 
+### Disposable deployment rehearsal
+
+Run `python3 -B qa/test_composable_deployment.py` to exercise the
+[deployment rehearsal](../../../../qa/composable_deployment.py). It starts
+a disposable HTTP target on a literal loopback address. The fixture signer
+uses separate synthetic release and deployment identities. A verified
+release decision gives no deployment permission.
+
+The signed deployment approval identifies the artifact, operation,
+environment and grant. Its upstream receipt digest binds the exact plan.
+The plan identifies the target, executor, health checks, previous
+generation and rollback artifact. The client verifies the decision and
+records the intent before submission. The target also verifies the
+decision and the submitted bytes. It checks the current target generation
+and stores the applied result in one SQLite transaction.
+
+Read back the exact operation receipt after a lost reply. Check the
+active artifact digest and generation against the receipt. Read the
+target's health response for that generation. If the target has changed
+or its observation is unavailable, hold the operation. A retry can
+reconcile an existing effect after approval expiry. The target refuses a
+new effect without current authority.
+
+An unhealthy deployment gives an operator hold. A rollback requires a
+separate approval for the exact failed operation and the prior artifact.
+The test loses both replies after the target commits. It verifies that
+one deployment and one rollback changed the active generation. It checks
+that rollback restored the prior bytes and healthy status.
+
+This rehearsal uses disposable identities, artifacts and SQLite files.
+It exercises no cloud executor and gives no live authority.
+
 Model gate precedence, signature scope assumptions, revision changes,
 budget bounds and replay in Lean. Compare the Rust decisions with the model.
 Use independent host tests for identity checks, network failures and actual

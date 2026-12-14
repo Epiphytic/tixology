@@ -534,3 +534,25 @@ tx:preserveConfirmedFloorAcrossSeries a tx:Decision ;
     tx:recordedIn tx:raiseWorkflowQualityFloorChange ;
     tx:affects tx:workflowQualityRatchet, tx:workflowPolicyGovernance ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/ratchet.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/RatchetProof.lean> .
+
+tx:history tx:includes tx:rehearseDeploymentApprovalChange .
+
+tx:rehearseDeploymentApprovalChange a tx:PullRequest ;
+    tx:number 378 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/378> ;
+    rdfs:label "test(deployment): rehearse scoped approval and independent rollback" ;
+    tx:workItem "cw-g3", "tixology-g0i" ;
+    tx:follows tx:simulateArtifactApprovalChange ;
+    rdfs:comment "Extend the fixture signer for simulated release, deployment and rollback decisions. Add a disposable target and exercise consent, failures and recovery in unit tests. Update both graphs and reconcile PR 377." ;
+    tx:affects tx:simulatedDeploymentApproval, tx:simulatedArtifactApproval, tx:composableWorkflowTrial, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Eight deployment tests passed. Across three target starts in 0.272 seconds, both replies were lost after commit. One deployment and one separately authorized rollback restored the prior healthy bytes. The existing artifact approval regressions passed on SQLite and local workerd. The deployment trial used no cloud resources or live identities." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/378/files>, commit:e26e4d1d30577ae395834cdde6d4c582113bbe42, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#disposable-deployment-rehearsal>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:requireExplicitRollbackConsent a tx:Decision ;
+    rdfs:label "Require independent consent for a rollback after a failed health check" ;
+    rdfs:comment "An unhealthy result requires a hold. Match the failed operation and the original bytes before applying a separately approved rollback. Check current target state even when a local receipt exists." ;
+    tx:follows tx:separateSimulatedConsentFromHostApproval ;
+    tx:recordedIn tx:rehearseDeploymentApprovalChange ;
+    tx:affects tx:simulatedDeploymentApproval ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#disposable-deployment-rehearsal> .
