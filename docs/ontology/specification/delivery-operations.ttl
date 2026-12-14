@@ -492,9 +492,9 @@ tx:workflowCompositionResolution a tx:Capability ;
 tx:workflowCompositionRehearsal a tx:Capability ;
     rdfs:label "Rehearse qualification and recovery of a local workflow lock" ;
     tx:partOf tx:cliWorkflowCatalog ;
-    rdfs:comment "The workflow-role-preview CLI exposes tix workflow catalog rehearse. Qualify verifies the exact resolved lock and exercises the bundled development and independent review selectors with both approval gate settings. The report includes the transition fixtures, handoff and output states, engine and harness versions, harness source SHA-256, lock digest and SHA-256 of the exact lock bytes. Inputs are synthetic. No provider runs and execution_authorized stays false.",
+    rdfs:comment "The workflow-role-preview CLI exposes tix workflow catalog rehearse. Qualify verifies the exact resolved lock and exercises the bundled development and independent review selectors with both approval gate settings. Qualification rejects unknown package sources and mismatched package digests. The report includes the transition fixtures, handoff and output states, engine and harness versions, harness source SHA-256, lock digest and SHA-256 of the exact lock bytes. Inputs are synthetic. No provider runs and execution_authorized stays false.",
         "Install recomputes qualification, requires the exact report and lock bytes and checks the supplied reviewed lock digest. Inspect reports generation zero for an empty store. Writes require the expected generation under a single writer lock. Switching locks or rolling back advances the generation and retains the prior lock. Repeating an identical active installation preserves the generation. Pin binds a local execution ID to its lock and generation across later switches.",
-        "The separate tixology/workflow-rehearsal/state.json snapshot holds up to 32 locks and 1024 pins within 16 MiB. An interrupted writer leaves either the prior committed snapshot or the complete replacement. A later writer removes abandoned regular staging files matching the reserved name pattern. The installed catalog, project preferences and live workflow pins remain separate." ;
+        "The separate tixology/workflow-rehearsal/state.json snapshot holds up to 32 locks and 1024 pins within 16 MiB. A new lock beyond capacity is rejected without replacing the snapshot. An interrupted writer leaves either the prior committed snapshot or the complete replacement. A later writer removes abandoned regular staging files matching the reserved name pattern. The installed catalog, project preferences and live workflow pins remain separate." ;
     rdfs:seeAlso tx:workflowCompositionResolution, tx:verification,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md#rehearse-qualification-installation-and-rollback> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition/qualification.rs>,
@@ -502,7 +502,8 @@ tx:workflowCompositionRehearsal a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs> .
 
 tx:cliWorkflowCatalog a tx:Capability ;
