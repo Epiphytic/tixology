@@ -12,6 +12,7 @@ unit-tests:
 	python3 -B qa/test_assignment_telemetry.py
 	python3 -B qa/test_telemetry_baseline.py
 	python3 -B qa/test_formatting_trial.py
+	python3 -B qa/test_finding_export.py
 	python3 -B qa/test_stop_supervisor.py
 	python3 -B qa/test_host_lifecycle.py
 	python3 -B qa/test_composable_approval.py

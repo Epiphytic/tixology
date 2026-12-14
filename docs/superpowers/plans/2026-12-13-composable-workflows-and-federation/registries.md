@@ -62,6 +62,48 @@ Test local applicability before adoption. Link signed replications, negative
 results and corrections to the original digest. Imported text is evidence
 for review. It cannot issue instructions to a worker.
 
+### K1 reviewed finding rehearsal
+
+Prepare an export from the complete [I2 aggregate](optimization.md#rehearse-earlier-formatting).
+In the [fixture export policy](../../../../qa/fixtures/finding-export-policy.json),
+opt in for the exact trial plan and destination. The policy specifies a
+minimum cell size of five. The [exporter](../../../../qa/finding_export.py)
+checks the input schema and the coverage of each selected cell. A cell with
+missing usage or too few observations holds the export. A complete negative
+result can proceed to review.
+
+The public artifact includes the problem, hypothesis, method, tool versions,
+sample counts, outcomes, limitations and uncertainty. It uses the fixture-only
+CC0-1.0 label for the synthetic example. It leaves out private links, internal
+digests and raw observations. It also leaves out component cost totals that
+would expose a small cell by subtraction. The end-to-end cost difference is
+modeled.
+
+```sh
+python3 -B qa/formatting_trial.py --scenario normal > "$TRIAL_REPORT"
+python3 -B qa/finding_export.py "$TRIAL_REPORT" qa/fixtures/finding-export-policy.json \
+  --origin https://finding-a.invalid --namespace findings/formatting --expires-at 140 > "$FINDING"
+python3 -B qa/test_finding_export.py
+```
+
+The independent fixture reviewer signs an export decision for the SHA-256 of
+the exact finding bytes. The decision also binds the exact trial report
+digest, export policy, logical origin, namespace and expiry. Approval for
+trial adoption gives no export permission. The synthetic export reviewer and
+the adoption reviewer use different keys.
+
+Retain the report, policy and signed decision separately from the public
+finding. Before a disposable transfer, call `verify_export` on those retained
+inputs and the exact bytes to send. Supply the destination and expiry from the
+current transfer request. The verifier reprojects the finding and then checks
+the signed approval. An expired decision, a changed destination or changed
+bytes holds the transfer. K1 prepares and verifies locally. It does not
+contact a registry or publish a finding.
+
+One local run projected a 14,153-byte aggregate into a 3,006-byte finding.
+Two hundred projections took 69.92 ms. The median of 24 consent checks
+was 3.62 ms. These times exclude the formatting trial and signer build.
+
 ## Prove independence
 
 - Run a private server offline. Verify zero external requests during setup,

@@ -1,0 +1,14 @@
+{
+  "format": "finding-export-fixture-policy-v1",
+  "opt_in": true,
+  "min_cell": 5,
+  "license": "CC0-1.0",
+  "trial_plan_sha256": "d3eaef880635a9fe78ef78b169023da8b496eb3b788cf0e95705c8854d271b3a",
+  "valid_from": 100,
+  "valid_until": 180,
+  "destinations": [
+    {"origin": "https://finding-a.invalid", "namespace": "findings/formatting"},
+    {"origin": "https://finding-a.invalid", "namespace": "findings/alternate"},
+    {"origin": "https://finding-b.invalid", "namespace": "findings/formatting"}
+  ]
+}

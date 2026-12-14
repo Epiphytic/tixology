@@ -562,7 +562,9 @@ tx:requireExplicitRollbackConsent a tx:Decision ;
 tx:history tx:includes tx:trialEarlierFormattingChange .
 
 tx:trialEarlierFormattingChange a tx:PullRequest ;
-    tx:number 380 ; tx:state "open" ;
+    tx:number 380 ; tx:state "merged" ;
+    tx:mergeCommit commit:ecc26279c6a95f4714a55e7505397f7dcd22e17e ;
+    tx:mergedAt "2026-12-14T12:14:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/380> ;
     rdfs:label "test(workflow): trial earlier formatting against a fixed paired cohort" ;
     tx:workItem "cw-i2", "tixology-zan" ;
@@ -581,3 +583,25 @@ tx:includeOptimizerOverheadInComparisons a tx:Decision ;
     tx:recordedIn tx:trialEarlierFormattingChange ;
     tx:affects tx:pairedFormattingTrial ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#rehearse-earlier-formatting> .
+
+tx:history tx:includes tx:prepareReviewedFindingChange .
+
+tx:prepareReviewedFindingChange a tx:PullRequest ;
+    tx:number 381 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/381> ;
+    rdfs:label "feat(qa): prepare a scoped, independently approved trial finding" ;
+    tx:workItem "cw-k1", "tixology-7sw" ;
+    tx:follows tx:trialEarlierFormattingChange ;
+    rdfs:comment "Prepare an allowlisted finding from the paired formatting trial under an explicit fixture policy. Extend the QA signer for a distinct export reviewer and check consent against the regenerated finding and requested destination. Update both graphs and reconcile PR 380." ;
+    tx:affects tx:reviewedFindingExport, tx:pairedFormattingTrial, tx:composableWorkflowTrial, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Nine finding tests, six split QA tests, signer formatting and strict Clippy passed. The normal synthetic report used 14153 bytes and produced a 3006-byte finding. Two hundred projections took 69.92 ms. The median of 24 consent checks was 3.62 ms. These measurements exclude the formatting trial and signer build." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/381/files>, commit:a50dd12577b5599b80694817d3e07ff78507e5c7, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/finding-export-policy.json>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:omitSmallCellCostComponents a tx:Decision ;
+    rdfs:label "Protect the two optimizer observations from disclosure by subtraction" ;
+    rdfs:comment "Publishing both component totals with the adjusted difference would reveal the optimizer subtotal. Keep the modeled difference and omit the component totals. Enforce the minimum cell size before export review." ;
+    tx:follows tx:includeOptimizerOverheadInComparisons ;
+    tx:recordedIn tx:prepareReviewedFindingChange ;
+    tx:affects tx:reviewedFindingExport ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal> .

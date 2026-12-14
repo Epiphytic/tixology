@@ -291,18 +291,21 @@ tx:queueRecoveryGuidance a tx:Capability ;
 tx:composableWorkflowTrial a tx:Capability ;
     rdfs:comment "A separate loopback trial checks deployment and rollback consent, target health and recovery after interrupted responses." ;
     rdfs:comment "A paired formatting trial exercises local Rust tools and compares modeled charges before independent simulated review." ;
+    rdfs:comment "A disposable export rehearsal prepares a synthetic finding locally and verifies independent consent for the exact destination." ;
     rdfs:label "Rehearsal of workflow dependencies and independent decisions" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:comment "The twelve-phase plan supplies an importable backlog and a supervised order for exercising qualified components. Importing the seed twice in a fresh project creates each ticket once. Only A1 and D1 start ready. A separate disposable Nostr identity simulates human review of follow-up proposals. The proposer cannot decide either outcome even with an approval grant. Repeating a decision returns its receipt. Only approval creates a child. This rehearsal grants no live authority. The artifact rehearsal exercises scoped decisions on loopback hosts using disposable identities. Production artifact enforcement and registry federation remain outside the rehearsal." ;
-    rdfs:seeAlso tx:pairedFormattingTrial, tx:simulatedDeploymentApproval, tx:simulatedArtifactApproval, tx:verification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>,
+    rdfs:seeAlso tx:reviewedFindingExport, tx:pairedFormattingTrial, tx:simulatedDeploymentApproval, tx:simulatedArtifactApproval, tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/orchestration.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
@@ -471,11 +474,23 @@ tx:simulatedDeploymentApproval a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
 
 tx:pairedFormattingTrial a tx:Capability ;
+    rdfs:comment "A complete favorable or adverse report can enter export review under a separate policy. Trial adoption gives no export permission." ;
     rdfs:label "Compare earlier Rust formatting in a fixed paired trial" ;
     tx:partOf tx:composableWorkflowTrial ;
-    rdfs:seeAlso tx:assignmentTelemetryBaseline, tx:simulatedArtifactApproval, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#rehearse-earlier-formatting> ;
+    rdfs:seeAlso tx:reviewedFindingExport, tx:assignmentTelemetryBaseline, tx:simulatedArtifactApproval, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#rehearse-earlier-formatting> ;
     rdfs:comment "Run the same six clean and six misformatted samples in each arm. Keep final rustfmt checks and compiled Rust tests in both arms. The candidate additionally checks formatting before review. Count every repair, repeated review and extra check on clean work.",
         "Summarize synthetic assignments with a fixed clock. Use the plan charges for compute, review and token usage. Deduct optimizer and optimizer review costs once from the overall comparison. The report records actual local gate results and zero host-observed attempts. It gives no production savings estimate.",
         "Keep adverse results. Suppress the comparison if required usage is missing. Stop at the modeled cost or time limit or a mandatory gate failure. Preserve completed and partial evidence and restore the prior fixture lock. Only positive modeled compute savings and the required review reduction permit simulated review. Require an independent signed approval for the exact aggregate and candidate lock. Replaying approval returns the same local receipt and grants no live execution authority." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/formatting-trial.json>, <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:reviewedFindingExport a tx:Capability ;
+    rdfs:label "Prepare a synthetic optimization finding and verify export consent" ;
+    tx:partOf tx:composableWorkflowTrial ;
+    rdfs:seeAlso tx:pairedFormattingTrial, tx:workflowEvidence, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal> ;
+    rdfs:comment "Require explicit opt-in for the pinned formatting trial plan, a permitted disposable origin and namespace, and an expiry within the policy window. Limit the report and policy to 64 KiB each. Check the canonical report, complete paired cohort, subgroup totals, required usage, final gates and modeled comparison. Accept complete adverse results for review. Require at least five observations and no unknowns in each selected cell.",
+        "Emit only the permitted synthetic finding fields with tool versions, method, counts, outcomes, modeled difference, limitations and uncertainty. Omit private digests, raw observations, destination and component cost totals. The CC0-1.0 label applies only to the synthetic fixture.",
+        "The CLI prepares the finding locally. The offline verifier regenerates the exact bytes and checks a separate DSSE approval against their SHA-256, the original report bytes, canonical policy, destination and expiry. The export reviewer uses a different key from the adoption reviewer. Verification returns a receipt without contacting a registry, publishing or authorizing execution." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/finding-export-policy.json>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .

@@ -56,13 +56,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && context.action == "rehearse-adopt-formatting"
         && authority.scope.grant == "formatting-independent-review-fixture"
         && authority.provider_version == "qa-formatting-v1";
+    let finding_trial = context.project == "composable-finding-trial"
+        && context.repository == "fixture/formatting-trial"
+        && context.environment == "qa-finding-loopback"
+        && context.action == "rehearse-export-finding"
+        && authority.scope.grant == "finding-independent-export-fixture"
+        && authority.provider_version == "qa-finding-v1"
+        && authority.subject.name == "simulation-formatting-finding.json";
     if !authority.subject.name.starts_with("simulation-")
-        || !(approval_trial || deployment_trial || formatting_trial)
+        || !(approval_trial || deployment_trial || formatting_trial || finding_trial)
     {
         return Err("expected a disposable composable trial authority".into());
     }
     let key = match actor.as_str() {
-        "reviewer" => format!("{:064x}", 2),
+        "reviewer" if !finding_trial => format!("{:064x}", 2),
+        "export-reviewer" if finding_trial => format!("{:064x}", 5),
         "publisher" if deployment_trial && context.action == "rehearse-release" => {
             format!("{:064x}", 4)
         }
