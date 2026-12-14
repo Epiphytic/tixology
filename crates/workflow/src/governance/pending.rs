@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Error, Field, GateRules, Level, ResolvedPolicy, Source, WorkPin};
-use crate::quality::{self, Comparison, EvidenceGate, Outcome, Pin, Policy, Sample};
+use crate::{
+    quality::{self, Assessment, Comparison, EvidenceGate, Outcome, Pin, Policy, Sample},
+    ratchet::{FloorPin, Ratchet},
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Emergency {
@@ -64,6 +67,13 @@ pub struct PolicySource {
     pub source: Source,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RatchetFloorSource {
+    pub scope: Pin,
+    /// Zero identifies the approved starting floor.
+    pub receipt_version: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Requirements {
     pub pinned_policy: Pin,
@@ -71,6 +81,7 @@ pub struct Requirements {
     pub gates: GateRules,
     pub gate_sources: BTreeMap<Pin, PolicySource>,
     pub floor_source: PolicySource,
+    pub ratchet_floor_source: Option<RatchetFloorSource>,
 }
 
 /// Describe effective gate requirements even when execution is denied.
@@ -111,6 +122,7 @@ pub fn requirements(pin: &ResolvedPolicy, active: &ResolvedPolicy) -> Requiremen
         gates,
         gate_sources,
         floor_source,
+        ratchet_floor_source: None,
     }
 }
 
@@ -120,6 +132,27 @@ pub fn check_execution(
     pin: &ResolvedPolicy,
     active: &ResolvedPolicy,
     request: &Execution<'_>,
+) -> Result<Requirements, Error> {
+    check(pin, active, request, None)
+}
+
+/// For a ratcheted scope, use the current scoped state under the same host
+/// transaction or lock as the protected effect.
+pub fn check_execution_with_ratchet(
+    pin: &ResolvedPolicy,
+    active: &ResolvedPolicy,
+    request: &Execution<'_>,
+    current: &Ratchet,
+    pending: FloorPin,
+) -> Result<Requirements, Error> {
+    check(pin, active, request, Some((current, pending)))
+}
+
+fn check(
+    pin: &ResolvedPolicy,
+    active: &ResolvedPolicy,
+    request: &Execution<'_>,
+    ratchet: Option<(&Ratchet, FloorPin)>,
 ) -> Result<Requirements, Error> {
     if request.emergency.suspended {
         return Err(Error::Suspension);
@@ -136,7 +169,27 @@ pub fn check_execution(
         return Err(Error::MissingGrant);
     }
     request.emergency.check(grant.key, grant.id)?;
-    let required = requirements(pin, active);
+    let mut required = requirements(pin, active);
+    if let Some((current, pending)) = ratchet {
+        if pending != current.pin(active.digest()) {
+            return Err(Error::StalePolicy);
+        }
+        if current.floor() > required.gates.score_floor {
+            required.gates.score_floor = current.floor();
+            let (level, source) = active
+                .source(Field::Gates)
+                .expect("resolved policy has gates");
+            required.floor_source = PolicySource {
+                policy: active.digest(),
+                level,
+                source,
+            };
+            required.ratchet_floor_source = Some(RatchetFloorSource {
+                scope: current.scope(),
+                receipt_version: current.floor_version(),
+            });
+        }
+    }
     if let Some(&gate) = required
         .gates
         .required
@@ -148,28 +201,14 @@ pub fn check_execution(
             policy: required.gate_sources[&gate].policy,
         });
     }
-    if required.gates.score_floor > 0 {
+    if required.gates.score_floor > 0 || ratchet.is_some() {
         let reviewed = request.quality.ok_or(Error::Quality)?;
-        if reviewed.work != request.expected || reviewed.policy.digest != pin.digest() {
+        let evidence = verified_quality(request.expected, reviewed)?;
+        if ratchet.is_some_and(|(current, _)| evidence.candidate_pin.scope != current.scope()) {
             return Err(Error::Quality);
         }
-        let evidence = quality::evaluate(
-            reviewed.policy,
-            reviewed.baseline,
-            reviewed.candidate,
-            reviewed.comparison,
-            reviewed.gates,
-        );
         let score = evidence.candidate.ok_or(Error::Quality)?.score.parts();
-        if evidence.outcome != Outcome::Pass
-            || evidence.decision_digest != Some(reviewed.decision_digest)
-            || evidence.policy_digest != pin.digest()
-            || evidence.candidate_pin.artifact != request.expected.artifact
-            || evidence.candidate_pin.head != request.expected.head
-        {
-            return Err(Error::Quality);
-        }
-        if score.0 < i64::from(required.gates.score_floor) * score.1 {
+        if i128::from(score.0) < i128::from(required.gates.score_floor) * i128::from(score.1) {
             return Err(Error::QualityFloor {
                 required: required.gates.score_floor,
                 policy: required.floor_source.policy,
@@ -177,4 +216,29 @@ pub fn check_execution(
         }
     }
     Ok(required)
+}
+
+pub(crate) fn verified_quality(
+    work: &WorkPin,
+    reviewed: &ReviewedQuality<'_>,
+) -> Result<Assessment, Error> {
+    if reviewed.work != work || reviewed.policy.digest != work.policy {
+        return Err(Error::Quality);
+    }
+    let evidence = quality::evaluate(
+        reviewed.policy,
+        reviewed.baseline,
+        reviewed.candidate,
+        reviewed.comparison,
+        reviewed.gates,
+    );
+    if evidence.outcome != Outcome::Pass
+        || evidence.decision_digest != Some(reviewed.decision_digest)
+        || evidence.policy_digest != work.policy
+        || evidence.candidate_pin.artifact != work.artifact
+        || evidence.candidate_pin.head != work.head
+    {
+        return Err(Error::Quality);
+    }
+    Ok(evidence)
 }

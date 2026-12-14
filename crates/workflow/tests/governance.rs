@@ -512,6 +512,95 @@ fn execution_refuses_a_quality_score_substituted_under_a_reviewed_digest() {
             expected
         );
     }
+
+    use tixology_workflow::{
+        governance::{RatchetFloorSource, check_execution_with_ratchet},
+        ratchet::{Config, Ratchet},
+    };
+    let mut ratchet = Ratchet::new(Config {
+        scope: pin(61),
+        approved_minimum: 800,
+        target: 960,
+        window: 2,
+    })
+    .unwrap();
+    let check_pending = |ratchet: &Ratchet, pending, candidate: &Sample| {
+        let evidence = ReviewedQuality {
+            work: &work,
+            decision_digest: assess(candidate).decision_digest.unwrap(),
+            policy: &rule,
+            baseline: None,
+            candidate,
+            comparison: Comparison::Conclusive,
+            gates: &gates,
+        };
+        check_execution_with_ratchet(
+            &active,
+            &active,
+            &Execution {
+                expected: &work,
+                observed: &work,
+                actor_key: grant.key,
+                operation: grant.operation,
+                grant: Some(&grant),
+                emergency: &emergency,
+                now: 110,
+                passed_gates: &passed_gates,
+                quality: Some(&evidence),
+            },
+            ratchet,
+            pending,
+        )
+    };
+    let candidate = quality_case(850);
+    let original_pin = ratchet.pin(active.digest());
+    assert!(check_pending(&ratchet, original_pin, &candidate).is_ok());
+    for (index, score) in [900, 950].into_iter().enumerate() {
+        let accepted_work = WorkPin {
+            revision: index as u64 + 2,
+            ..work.clone()
+        };
+        let observed_sample = quality_case(score);
+        let evidence = ReviewedQuality {
+            work: &accepted_work,
+            decision_digest: assess(&observed_sample).decision_digest.unwrap(),
+            policy: &rule,
+            baseline: None,
+            candidate: &observed_sample,
+            comparison: Comparison::Conclusive,
+            gates: &gates,
+        };
+        ratchet
+            .record(index as u64, active.digest(), 110, 110, Some(&evidence))
+            .unwrap();
+    }
+    let latest_pin = ratchet.pin(active.digest());
+    assert_eq!(
+        check_pending(&ratchet, original_pin, &high),
+        Err(Error::StalePolicy)
+    );
+    assert_eq!(
+        check_pending(&ratchet, latest_pin, &candidate),
+        Err(Error::QualityFloor {
+            required: 900,
+            policy: active.digest()
+        })
+    );
+    let passed = check_pending(&ratchet, latest_pin, &high).unwrap();
+    assert_eq!(
+        passed.ratchet_floor_source,
+        Some(RatchetFloorSource {
+            scope: pin(61),
+            receipt_version: 2
+        })
+    );
+    let mut wrong_scope = high.clone();
+    wrong_scope.expected.scope = pin(3);
+    wrong_scope.observed.scope = pin(3);
+    assert_eq!(
+        check_pending(&ratchet, latest_pin, &wrong_scope),
+        Err(Error::Quality)
+    );
 }
 
 #[cfg(all(feature = "governance-signatures", not(target_arch = "wasm32")))]

@@ -2,6 +2,7 @@ mod budget;
 mod model;
 mod qualification;
 mod quality_cases;
+mod ratchet;
 
 use std::{
     env,
@@ -21,6 +22,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         match mode.to_str() {
             Some("verify-quality") => return Ok(qualification::verify_quality(Path::new(lean))?),
             Some("verify-budget") => return Ok(qualification::verify_budget(Path::new(lean))?),
+            Some("verify-ratchet") => return Ok(qualification::verify_ratchet(Path::new(lean))?),
             _ => {}
         }
     }
@@ -35,7 +37,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other(
                 "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
                  workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
-                 workflow-lean {verify-quality,verify-budget} --lean ABSOLUTE_LEAN",
+                 workflow-lean {verify-quality,verify-budget,verify-ratchet} --lean ABSOLUTE_LEAN",
             )
             .into());
         }

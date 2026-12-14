@@ -101,7 +101,8 @@ Keep the cohort roster and raw reports private. Record an explicit observation
 window before looking at results. Include every eligible assignment in the
 roster, including unclaimed work and assignments with missing reports. Each
 roster row uses the H1 `scope`, optionally carries the exact H1 `report` and
-records `queued_ms` from its queue evidence. Set `disposition` to `unclaimed`
+records `queued_ms` from the first observed queue entry for that assignment.
+Set `disposition` to `unclaimed`
 only when the source verifies that it was unclaimed. Each `measures` entry
 names an observed attempt and supplies optional `useful_intervals_ms` and costs
 from independent evidence. The `optimizer` roster names each optimization
@@ -125,7 +126,9 @@ list records observed idle time. An abandoned start is an observed failure,
 cancellation or failed start. Unknown and unconfirmed outcomes remain in the
 denominator. Attempts that start within the window can include a known outcome
 observed after the window, while their duration and costs stay unknown. Starts
-outside the window are counted separately. H1 server totals and gap observations
+outside the window are counted separately. Check `cohort.missing_reports`
+before interpreting attempt coverage. An assignment with no report cannot
+contribute starts or outcomes. H1 server totals and gap observations
 use the assignment roster across each supplied report's lifetime. The H1
 reports carry no timestamps for those counts. An absent gap counter stays
 unknown. Trace ring loss counters can be shared by multiple assignments.
@@ -190,6 +193,54 @@ provider and the target cap. A change in measurement method requires a new
 comparable series. Keep the last approved minimum until governance authorizes
 a replacement. The optimizer may propose a new rule but cannot lower the
 minimum itself.
+
+### Replay the ratchet
+
+The Rust evaluator recomputes each authenticated F1 passing quality decision.
+It groups accepted revisions by scope, workflow and policy, rubric, provider,
+the actual fallback providers, and measurement plan. Passing evidence under
+a new method starts a fresh window while retaining the active floor. F1 scores
+are exact fractions expressed in hundredths on the 0 to 10 scale. The
+ratchet rounds a fractional score down to the nearest representable hundredth
+before it becomes an enforceable threshold. F1's configured
+`Ratcheting.confirmed_minimum` remains part of the reviewed policy and its
+digest. Automatic advancement updates the separate ratchet state.
+
+An existing revision returns its original receipt only for the same decision,
+series and accepted timestamp. A previously accepted decision cannot be
+relabeled as a new revision. A state carries at most 4,096 accepted revisions
+and a window of 2 through 64. Reaching either the configured target or the
+storage limit never lowers the active floor. The host must persist the new
+receipt and its chained checkpoint in one serialized update per scope.
+Restart takes the ordered authenticated acceptance inputs, exact retained
+receipts, a fixed observation clock and the independently retained checkpoint.
+A missing tail, altered receipt or mismatched head makes recovery fail.
+
+At execution, a policy with an enabled ratchet uses
+`check_execution_with_ratchet` under the same host serialization boundary as
+the effect. A changed floor, scope or active policy invalidates the pending
+pin and requires a fresh pin and gate check. The effective floor is the
+maximum of the pinned policy, active policy and ratchet floor. When the
+ratchet controls, gate requirements identify its scope and the receipt
+version that established the floor. These functions provide the replay and
+execution contract for a caller with an authenticated policy store. They do
+not install a scheduler or enable ratcheting in a deployed host.
+
+```sh
+make ratchet
+CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path crates/workflow/Cargo.toml \
+  --test ratchet bounded_log_fails_closed_at_capacity_and_returns_existing_receipt -- --nocapture
+```
+
+The bounded-log trial accepts 4,096 distinct F1 observations with a rolling
+window of 64 and checks overflow and exact replay at capacity. One local
+unoptimized run took about 0.42 seconds. The existing release Lean test suite
+compiles the monotonicity, target, outlier, duplicate and series-reset proofs,
+checks their axioms and replays the kernel over the qualification proof. The
+differential test compares 90 ordered Rust and Lean observations at the same
+fixed clock. The Lean model takes authenticated observation values as inputs.
+The Rust tests cover receipt digests, fractional scores, scope concurrency,
+restart checkpoints and the F2 execution entry point.
 
 ## Operate the optional optimizer
 

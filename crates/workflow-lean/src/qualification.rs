@@ -129,6 +129,52 @@ pub fn verify_budget(lean: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn verify_ratchet(lean: &Path) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+    let (cases, count) = crate::ratchet::render();
+    for (module, source) in [
+        ("Ratchet", include_bytes!("../lean/Ratchet.lean").as_slice()),
+        (
+            "RatchetProof",
+            include_bytes!("../lean/RatchetProof.lean").as_slice(),
+        ),
+        ("RatchetCases", cases.as_bytes()),
+    ] {
+        check_frozen_source(source)?;
+        let stdout = toolchain.compile(cwd, module, source)?;
+        if module == "RatchetProof" {
+            check_axiom_reports(
+                &stdout,
+                "Tixology.Ratchet",
+                &[
+                    "floorMonotone",
+                    "floorAtMostTarget",
+                    "singleOutlierCannotRaiseFloor",
+                    "duplicateCannotAdvance",
+                    "changedSeriesClearsWindow",
+                ],
+            )?;
+        }
+    }
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "RatchetProof"],
+        "ratchet proof kernel replay",
+    )?;
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during ratchet qualification",
+        ));
+    }
+    println!("Ratchet proofs and {count} Rust/Lean observations verified.");
+    Ok(())
+}
+
 fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
     let hashes = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let manifest = hashes(bundle.manifest.as_bytes());

@@ -18,6 +18,7 @@ pub mod composition;
 
 pub mod governance;
 pub mod quality;
+pub mod ratchet;
 
 pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
 pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
