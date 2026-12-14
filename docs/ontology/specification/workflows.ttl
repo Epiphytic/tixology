@@ -103,7 +103,8 @@ tx:workflowPluginQualification a tx:Capability ;
         "The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.",
         "The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.",
         "The signed suggestion-pool test checks the same sequence on native SQLite and local workerd. It compares the workflow state, digest and steps. It compares the receipt transition, digest, initial and final state, actor and work revision. It compares the proposal decision, the number of pending proposals and the IDs in the ready queue. Approval from the proposer returns 403. The independent reviewer approves the proposal and sends the intake event with its proposal ID. A retry returns the same receipt. A retry with a different proposal ID returns 409." ;
-    rdfs:seeAlso tx:workflowLeanQualityQualification,
+    rdfs:seeAlso tx:workflowLeanBudgetQualification,
+        tx:workflowLeanQualityQualification,
         <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,
         <https://github.com/Epiphytic/tixology/pull/129/files>,
         tx:boundLeanWorkflowProofs,
@@ -139,7 +140,8 @@ tx:workflowPluginQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md#plugin-conformance-and-proof-pilot> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_replay.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py>,
@@ -419,3 +421,11 @@ tx:workflowPolicyGovernance a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/change.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/patch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/signed.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/governance/pending.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/Cargo.toml> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs> .
+
+tx:workflowLeanBudgetQualification a tx:Capability ;
+    rdfs:label "Verify budget arithmetic and the no-progress Stop rule" ;
+    tx:partOf tx:workflowPluginQualification ;
+    rdfs:seeAlso tx:workflowRootBudget ;
+    rdfs:comment "The offline workflow-lean verify-budget command checks five theorem axiom reports and replays the compiled model in a fresh kernel. It checks the admission ceiling, last reservation, unknown usage, overrun and repeated Stop without progress. Rust generates 729 admission, 16 charge and four Stop comparisons. Signed host tests cover transactional admission and storage." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Budget.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/budget.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs> .

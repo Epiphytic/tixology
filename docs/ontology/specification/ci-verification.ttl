@@ -344,6 +344,7 @@ tx:parallelPhaseChecks a tx:Capability ;
 
 tx:verification a tx:Capability ;
     rdfs:label "Reproducible verification and profiling" ;
+    rdfs:comment "Native and Worker preview targets run the signed root budget fixture. The split QA tests check both target commands." ;
     rdfs:comment "The unit suite exercises workflow governance with governance-signatures. Strict workflow lint enables that feature together with workflow-role-preview." ;
     rdfs:comment "The signed suggestion pool parity run also exercises preview role matching on native SQLite and local workerd using separate project state, a preview CLI and the cached Worker build. The split QA smoke test checks that both fixtures run on both preview hosts and that selecting one host fails before either fixture runs." ;
     rdfs:comment "The unit suite runs the Stop supervisor and host lifecycle unit tests and checks the GitHub artifact attestation adapter with a disposable gh stub. Real bundle verification uses the installed GitHub CLI. The unit suite checks the simulation decision journal. Full composable trials exercise the approval prompt through a pseudoterminal on local hosts. After the crate tests, the unit suite checks provider consumption offline with disposable review keys, sample reports and a GitHub CLI stub.",
@@ -391,7 +392,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/governance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_matching.py>,

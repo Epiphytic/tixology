@@ -548,3 +548,27 @@ tx:matchOnlyExecutableWorkflowRoles a tx:Decision ;
     tx:recordedIn tx:matchWorkflowRoleStagesChange ;
     tx:affects tx:boundedPhaseScheduling, tx:scopedWorkflowDispatch ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_matching.py> .
+
+tx:history tx:includes tx:limitWorkflowRootBudgetChange .
+
+tx:limitWorkflowRootBudgetChange a tx:PullRequest ;
+    tx:number 371 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/371> ;
+    rdfs:label "feat(workflow): reserve shared root budgets and suspend repeated stalls" ;
+    tx:workItem "cw-c2", "tixology-3c5" ;
+    tx:follows tx:matchWorkflowRoleStagesChange ;
+    rdfs:comment "Add schema 103 and signed preview accounting for root budgets, constrained claims, findings, no-progress Stops and retained work. Exclude budgeted subtrees before ordinary queue scans and guard named claims. Add signed host and migration fixtures, integrated preview checks and offline Lean qualification. Update the workflow lint expectation for governance signatures, both ontology graphs and PR 370 merge metadata." ;
+    tx:affects tx:workflowRootBudget, tx:queue, tx:boundedPhaseScheduling, tx:scopedWorkflowDispatch,
+        tx:workflowLeanBudgetQualification, tx:workflowPluginQualification, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The signed budget runs took 39.47 seconds on native SQLite and 80.45 seconds on local workerd including 59.86 seconds of compilation. Both unbudgeted controls ran. Competing assignments under one root shared the last reservation. The fixture excluded a budgeted legacy task from ready and claim-next, refused a direct claim and admitted an unrelated task. The schema 102 upgrade and seven measured queue checks passed. Independent Lean qualification verified five theorems and 749 Rust comparisons in 49.96 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/371/files>, commit:7d1127ed2221086e5a752bb52da73741077ab0e3,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget/incident.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget/stops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Budget.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/workers.md#qualify-a-root-budget>, <https://github.com/Epiphytic/tixology/blob/main/Makefile>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:preserveUnsettledWorkflowCharges a tx:Decision ;
+    rdfs:label "Separate lease retirement from settlement of actual usage" ;
+    rdfs:comment "A lease can end before usage is available. Keep its reservation charged across expiry or suspension. Carry diagnostic history across replacement leases to prevent repeated work at the same revision." ;
+    tx:recordedIn tx:limitWorkflowRootBudgetChange ;
+    tx:affects tx:workflowRootBudget, tx:boundedPhaseScheduling ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget/stops.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py> .

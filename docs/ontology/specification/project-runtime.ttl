@@ -101,7 +101,9 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql>,
+    rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0074_workflow_disabled_approval_fence.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/migrations/0035_workflow_changed_head_rework.sql>,
@@ -169,7 +171,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_disabled_approval_fence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_staged_integrator_recovery.py>,
