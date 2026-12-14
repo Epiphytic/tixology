@@ -115,6 +115,7 @@ def main(argv=None):
     from bound_claim_next import exercise as exercise_bound_claim_next
     from manifest_registry import exercise as exercise_manifest_registry
     from registry_sync import exercise as exercise_registry_sync
+    from registry_rehearsal import exercise as exercise_registry_rehearsal
     from rdf_semantic_revisions import build_signer, exercise as exercise_rdf_semantics
     from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
     from rdf_stage_lifecycle import (
@@ -194,6 +195,7 @@ def main(argv=None):
             if args.workflow_role_preview:
                 from workflow_conditional_merge import run_case as exercise_conditional_merge
                 exercise_conditional_merge(open_host, signer, cli, "kill-after-put")
+                exercise_registry_rehearsal(cli, open_host, state / "registry-rehearsal", signer)
 
             exercise_manifest_registry(open_host, state / "manifest-registry", signer)
             exercise_registry_sync(cli, open_host, state / "registry-sync", signer)

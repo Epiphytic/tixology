@@ -127,3 +127,21 @@ fn interrupted_rehearsal_install_recovers_exact_prior_lock() {
         assert_eq!(staged_files, [user_file]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn releasing_rehearsal_lock_with_a_shared_open_description() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(STATE);
+    let lock_path = path.with_extension("json.lock");
+    let acquire = || lock_for_write(directory.path(), &path, &lock_path);
+    let guard = RehearsalLock(acquire().unwrap());
+
+    // A duplicated descriptor retains the same open file description as an
+    // inherited descriptor between a concurrent fork and its exec.
+    let inherited = guard.0.try_clone().unwrap();
+    assert!(acquire().is_err(), "another writer acquired the live lock");
+    drop(guard);
+    assert!(acquire().is_ok(), "the inherited descriptor kept the lock");
+    drop(inherited);
+}

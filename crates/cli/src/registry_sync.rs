@@ -14,12 +14,27 @@ use super::*;
 pub(crate) enum Command {
     /// Download only missing content from one pinned registry manifest
     Sync(SyncArgs),
+    /// Qualify and manage private workflow bundles offline
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Rehearse(crate::workflow_catalog::RegistryRehearsal),
 }
 
 #[derive(clap::Args)]
 pub(crate) struct SyncArgs {
+    #[command(flatten)]
+    pin: ManifestPin,
+    /// Private content cache directory (the parent must already exist)
+    #[arg(long)]
+    cache: PathBuf,
+}
+
+#[derive(clap::Args, Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ManifestPin {
     /// Trusted logical HTTPS origin in the signed manifest
     #[arg(long)]
+    #[serde(rename = "origin")]
     registry_origin: String,
     #[arg(long)]
     publisher: String,
@@ -30,10 +45,7 @@ pub(crate) struct SyncArgs {
     #[arg(long)]
     version: String,
     #[arg(long)]
-    manifest_digest: String,
-    /// Private content cache directory (the parent must already exist)
-    #[arg(long)]
-    cache: PathBuf,
+    pub(crate) manifest_digest: String,
 }
 
 type SyncResult<T> = std::result::Result<T, CliError>;
@@ -96,6 +108,12 @@ impl<'a> Cache<'a> {
     }
 
     fn verified_object(&self, path: &Path, descriptor: &ManifestFile) -> SyncResult<bool> {
+        Ok(self
+            .read(path, descriptor.size)?
+            .is_some_and(|bytes| check_bytes(descriptor, &bytes)))
+    }
+
+    fn read(&self, path: &Path, limit: u64) -> SyncResult<Option<Vec<u8>>> {
         self.validate_directory()?;
         let mut options = OpenOptions::new();
         options.read(true);
@@ -106,22 +124,22 @@ impl<'a> Cache<'a> {
         }
         let object = match options.open(path) {
             Ok(object) => object,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(failure(error)),
         };
         let metadata = object.metadata().map_err(failure)?;
         if !metadata.is_file() {
             return Err(input_error("expected a regular registry cache object"));
         }
-        if metadata.len() != descriptor.size {
-            return Ok(false);
+        if metadata.len() > limit {
+            return Ok(None);
         }
         let mut bytes = Vec::new();
         object
-            .take(descriptor.size + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(failure)?;
-        Ok(check_bytes(descriptor, &bytes))
+        Ok((bytes.len() as u64 <= limit).then_some(bytes))
     }
 
     fn save(&self, path: &Path, bytes: &[u8]) -> SyncResult<()> {
@@ -142,11 +160,16 @@ impl<'a> Cache<'a> {
 }
 
 pub(crate) fn run(
-    Command::Sync(args): Command,
+    command: Command,
     origin: &str,
     project: &str,
     credentials: &Credentials,
 ) -> SyncResult<()> {
+    let args = match command {
+        Command::Sync(args) => args,
+        #[cfg(feature = "workflow-role-preview")]
+        Command::Rehearse(_) => unreachable!("registry rehearsal is offline"),
+    };
     let result = sync(&args, |route, body| {
         query(origin, project, credentials, route, body)
     })?;
@@ -196,39 +219,14 @@ fn sync(
     args: &SyncArgs,
     mut request: impl FnMut(&str, Value) -> SyncResult<Vec<u8>>,
 ) -> SyncResult<Value> {
-    if !registry::origin(&args.registry_origin)
-        || !registry::publisher(&args.publisher)
-        || !registry::namespace(&args.namespace)
-        || !registry::object_name(&args.name)
-        || !registry::version(&args.version)
-        || !registry::digest(&args.manifest_digest)
-    {
-        return Err(input_error(
-            "invalid registry origin, publisher, selector or digest",
-        ));
-    }
-
-    let selector = json!({"publisher": args.publisher, "namespace": args.namespace,
-                          "name": args.name, "version": args.version});
+    let pin = &args.pin;
+    pin.validate()?;
+    let selector = json!({"publisher": pin.publisher, "namespace": pin.namespace,
+                          "name": pin.name, "version": pin.version});
     let bytes = request("/registry/read", selector.clone())?;
     let reply: ManifestReply = serde_json::from_slice(&bytes)
         .map_err(|_| failure("invalid registry manifest response"))?;
-    let verified = registry::verify(
-        reply.envelope.as_bytes(),
-        &args.publisher,
-        &args.registry_origin,
-    )
-    .map_err(failure)?;
-    let manifest = verified.manifest;
-    if manifest.namespace != args.namespace
-        || manifest.name != args.name
-        || manifest.version != args.version
-    {
-        return Err(failure("registry manifest selector differs"));
-    }
-    if verified.manifest_digest != args.manifest_digest {
-        return Err(failure("registry manifest digest differs"));
-    }
+    let manifest = pin.verify(reply.envelope.as_bytes())?;
 
     let cache = Cache::open(&args.cache)?;
     let mut fetched = 0;
@@ -239,12 +237,12 @@ fn sync(
             continue;
         }
         let mut pin = selector.clone();
-        pin["manifest_digest"] = json!(args.manifest_digest);
+        pin["manifest_digest"] = json!(args.pin.manifest_digest);
         pin["path"] = json!(descriptor.path);
         let response = request("/registry/payload", pin)?;
         let payload: PayloadReply = serde_json::from_slice(&response)
             .map_err(|_| failure("invalid registry payload response"))?;
-        if payload.manifest_digest != args.manifest_digest
+        if payload.manifest_digest != args.pin.manifest_digest
             || payload.path != descriptor.path
             || payload.sha256 != descriptor.sha256
             || payload.size != descriptor.size
@@ -263,17 +261,87 @@ fn sync(
         fetched += 1;
         payload_bytes += bytes.len();
     }
-    cache.save(
-        &args
-            .cache
-            .join(format!("manifest-{}.dsse.json", args.manifest_digest)),
-        reply.envelope.as_bytes(),
-    )?;
+    cache.save(&pin.manifest_path(&args.cache), reply.envelope.as_bytes())?;
 
     Ok(
-        json!({"manifest_digest": args.manifest_digest, "files": manifest.payloads.len(),
+        json!({"manifest_digest": args.pin.manifest_digest, "files": manifest.payloads.len(),
              "fetched": fetched, "payload_bytes": payload_bytes}),
     )
+}
+
+impl ManifestPin {
+    pub(crate) fn validate(&self) -> SyncResult<()> {
+        if !registry::origin(&self.registry_origin)
+            || !registry::publisher(&self.publisher)
+            || !registry::namespace(&self.namespace)
+            || !registry::object_name(&self.name)
+            || !registry::version(&self.version)
+            || !registry::digest(&self.manifest_digest)
+        {
+            return Err(input_error(
+                "invalid registry origin, publisher, selector or digest",
+            ));
+        }
+
+        Ok(())
+    }
+
+    fn verify(&self, envelope: &[u8]) -> SyncResult<registry::Manifest> {
+        let verified =
+            registry::verify(envelope, &self.publisher, &self.registry_origin).map_err(failure)?;
+        let manifest = verified.manifest;
+        if manifest.namespace != self.namespace
+            || manifest.name != self.name
+            || manifest.version != self.version
+        {
+            return Err(failure("registry manifest selector differs"));
+        }
+        if verified.manifest_digest != self.manifest_digest {
+            return Err(failure("registry manifest digest differs"));
+        }
+
+        Ok(manifest)
+    }
+
+    fn manifest_path(&self, directory: &Path) -> PathBuf {
+        directory.join(format!("manifest-{}.dsse.json", self.manifest_digest))
+    }
+}
+
+/// Read the exact qualified workflow bundle from verified local objects.
+#[cfg(feature = "workflow-role-preview")]
+pub(crate) fn cached_workflow_bundle(
+    directory: &Path,
+    pin: &ManifestPin,
+) -> SyncResult<(Vec<u8>, Vec<u8>)> {
+    use tixology_identity::evidence::MAX_ENVELOPE_BYTES;
+
+    pin.validate()?;
+    let cache = Cache { directory };
+    let envelope = cache
+        .read(&pin.manifest_path(directory), MAX_ENVELOPE_BYTES as u64)?
+        .ok_or_else(|| failure("missing or oversized cached registry envelope"))?;
+    let manifest = pin.verify(&envelope)?;
+    let [lock, request] = manifest.payloads.as_slice() else {
+        return Err(input_error(
+            "registry workflow bundle must contain exactly lock.json and request.json",
+        ));
+    };
+    if manifest.kind != registry::Kind::Workflow
+        || lock.path != "lock.json"
+        || request.path != "request.json"
+    {
+        return Err(input_error(
+            "registry workflow bundle must contain exactly lock.json and request.json",
+        ));
+    }
+    let read = |file: &ManifestFile| {
+        cache
+            .read(&directory.join(format!("blob-{}", file.sha256)), file.size)?
+            .filter(|bytes| check_bytes(file, bytes))
+            .ok_or_else(|| failure("missing or invalid registry cache payload"))
+    };
+    Ok((read(request)?, read(lock)?))
 }
 
 #[cfg(test)]

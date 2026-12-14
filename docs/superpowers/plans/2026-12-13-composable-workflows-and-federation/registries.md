@@ -213,3 +213,89 @@ versions, plus their small signed envelopes. Sync wall times include CLI
 startup, signing, loopback HTTP and local writes. Graph wall times also
 include both host restarts. Both hosts returned 1, 3 and 4 visible entities
 at depths 0, 1 and 2, with matching SHA-256 digests at all three depths.
+
+## J3 qualify, install and retire offline
+
+Use the workflow preview CLI for private registry rehearsal. Discover through
+the project's scoped `/registry/discover` route. Obtain the publisher and
+origin pins independently, then sync the selected immutable manifest using
+the J2 command. The accepted rehearsal bundle has kind `workflow` and two
+files, `request.json` and `lock.json`. The request resolves against the
+bundled D3 workflow contracts and provider authority. Qualification compares
+the canonical lock and runs D3's boundary fixtures for both approval-gate
+settings.
+
+```bash
+tix registry rehearse qualify \
+  --registry-origin "$REGISTRY_ORIGIN" --publisher "$PUBLISHER" \
+  --namespace "$NAMESPACE" --name "$NAME" --version "$VERSION" \
+  --manifest-digest "$MANIFEST_DIGEST" --cache "$CACHE_DIRECTORY" \
+  --expected-generation "$GENERATION" > approval.json
+
+tix registry rehearse install \
+  --registry-origin "$REGISTRY_ORIGIN" --publisher "$PUBLISHER" \
+  --namespace "$NAMESPACE" --name "$NAME" --version "$VERSION" \
+  --manifest-digest "$MANIFEST_DIGEST" --cache "$CACHE_DIRECTORY" \
+  --expected-generation "$GENERATION" --approval-sha256 "$REVIEWED_SHA256"
+```
+
+Review the exact qualification report and authorize its SHA-256 as
+`REVIEWED_SHA256`. The approval binds the logical origin, publisher,
+namespace, name, version, manifest digest, lock digest, qualification report
+and current local generation. Installation rechecks the signature, cache
+bytes and qualification under a generation-checked atomic write. Each
+rehearsal pin retains the manifest and lock digests even after a later
+upgrade or withdrawal. Different manifest versions with the same lock
+remain separate installations; the other version needs its own approval.
+These commands rehearse local selection and pinning. They do not authorize
+workflow execution or modify project state.
+
+When an administrator withdraws a root, a fresh sync reports HTTP 410. Bring
+the reviewed withdrawal and its exact manifest digest to each offline
+installation. Record it with `tix registry rehearse retire MANIFEST_DIGEST
+--expected-generation GENERATION`. Retirement writes a durable local
+tombstone. It clears the selection if that exact root is active and leaves
+other roots and historical pins intact. A retired root cannot qualify,
+install, get a new pin, or serve as a rollback target. Offline installations
+learn about withdrawals through the operator's explicit import of the
+reviewed digest.
+
+Use `tix registry rehearse inspect` to read the local generation and
+selection. Use `tix registry rehearse rollback --cache CACHE_DIRECTORY
+--expected-generation GENERATION` to restore the previous approved root.
+Rollback checks its tombstone status, re-verifies the cached signature and
+payloads, and reruns qualification before changing the selection. The
+signed registry and network are unnecessary for this operation after the
+cache and approval are present.
+
+Run `make registry-rehearsal` to test the chain on native SQLite and local
+workerd. The fixture uses test keys and a loopback relay for discovery, sync
+and withdrawal, and checks that the relay sees no calls during local
+qualification, approval and installation. The relay and host stop before
+local withdrawal and rollback. On macOS the fixture runs those local
+commands with network access denied. Where that sandbox is unavailable it
+uses an invalid explicit endpoint with HTTP proxies directed to a closed
+loopback port. This fallback checks the CLI transport configuration and
+relay observations.
+
+The registry caps both payloads at 32 KiB combined, below D3's 128 KiB limit
+for each input. A CLI upgrade can change the bundled catalog, canonical lock
+or qualification harness. If the current checks no longer reproduce the
+stored lock and qualification, rollback and new pins fail closed. Qualify and
+approve a compatible bundle under the current CLI. The fixture simulates a
+previous harness using an internally consistent historical qualification
+record and confirms that rollback leaves the local generation and selection
+unchanged.
+
+| Local fixture operation | Native SQLite | Local workerd |
+| --- | ---: | ---: |
+| Qualify version 1 | 106.25 ms | 114.00 ms |
+| Qualify version 2 | 107.37 ms | 111.21 ms |
+| Qualify version 3 | 113.68 ms | 112.41 ms |
+| Reverify and roll back to version 1 | 119.60 ms | 122.54 ms |
+
+These are single-run wall times including CLI startup under macOS network
+denial. Each fixture fetched 30,878 decoded payload bytes for the first two
+versions and zero payload bytes for version 3, which reused version 2's
+files under a different signed manifest. Local commands made zero observed
+relay requests before the relay stopped.

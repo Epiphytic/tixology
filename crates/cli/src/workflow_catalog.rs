@@ -22,6 +22,8 @@ mod preferences;
 #[cfg(feature = "workflow-role-preview")]
 mod rehearsal;
 #[cfg(feature = "workflow-role-preview")]
+pub(crate) use rehearsal::registry::{Command as RegistryRehearsal, run as rehearse_registry};
+#[cfg(feature = "workflow-role-preview")]
 mod resolution;
 
 const NAME: &str = "workflow-catalog.json";

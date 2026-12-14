@@ -2676,3 +2676,27 @@ tx:bindDirectCursorToRetainedRevisions a tx:Decision ;
     tx:recordedIn tx:syncRegistryModulesChange ;
     tx:affects tx:rdfNeighborhood ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j2-sync-and-traverse> .
+
+tx:history tx:includes tx:rehearseRegistryPackageChange .
+
+tx:rehearseRegistryPackageChange a tx:PullRequest ;
+    tx:number 379 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/379> ;
+    rdfs:label "feat(registry): rehearse offline package upgrades and retirement" ;
+    tx:workItem "cw-j3", "tixology-qoy" ;
+    tx:follows tx:syncRegistryModulesChange, tx:rehearseWorkflowCompositionChange ;
+    rdfs:comment "Extend offline qualification to signed cached bundles. Check the reviewed generation and exact report for installation. Keep immutable rehearsal pins across upgrades, explicit retirement and rollback. Release the rehearsal writer lock explicitly when the guard drops. A concurrent fork can retain a descriptor after the update ends. Run the full catalog rehearsal test module in the unit target. Add preview host coverage, update both graphs and reconcile PR 378." ;
+    tx:affects tx:cliRegistryRehearsal, tx:cli, tx:cliRegistrySync, tx:workflowCompositionRehearsal, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Native SQLite and local workerd trials each fetched 30878 payload bytes for the first two versions and zero for the third. With macOS network access denied, local rehearsal made zero observed relay calls. Rollback took 119.60 ms and 122.54 ms respectively. Checks refused stale qualification, changed bytes, retired roots and oversized input. The Unix regression failed before the fix and passed after it. A competing writer remained blocked until guard release and acquired the lock while the duplicate descriptor was still open. The interruption and cache regressions, six split QA tests and preview Clippy passed. No installed plugin or live workflow lock changed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs>,
+        <https://github.com/Epiphytic/tixology/pull/379/files>, commit:3cd2977c4e98476d36e74146828b966af2cea3d6, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j3-qualify-install-and-retire-offline>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:retainRegistryManifestIdentity a tx:Decision ;
+    rdfs:label "Keep manifest identity with each approved rehearsal lock" ;
+    rdfs:comment "Two versions can share identical lock bytes. Bind approval, retirement and historical pins to the exact manifest so that a withdrawal can block one root without disabling another. An offline operator must import each reviewed withdrawal." ;
+    tx:follows tx:isolateWorkflowRehearsalState ;
+    tx:recordedIn tx:rehearseRegistryPackageChange ;
+    tx:affects tx:cliRegistryRehearsal ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#j3-qualify-install-and-retire-offline> .
