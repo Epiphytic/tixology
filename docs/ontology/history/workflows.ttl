@@ -488,7 +488,9 @@ tx:preserveQualityGatePrecedence a tx:Decision ;
 tx:history tx:includes tx:governWorkflowPolicyChange .
 
 tx:governWorkflowPolicyChange a tx:PullRequest ;
-    tx:number 369 ; tx:state "open" ;
+    tx:number 369 ; tx:state "merged" ;
+    tx:mergeCommit commit:f6272ae7583c7ee6b52125e5c0f7dcc593da8320 ;
+    tx:mergedAt "2026-12-14T10:19:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/369> ;
     rdfs:label "feat(workflow): authorize policy changes under the current rules" ;
     tx:workItem "cw-f2", "tixology-ckz" ;

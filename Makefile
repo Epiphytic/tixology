@@ -9,6 +9,7 @@ unit: unit-tests lint
 unit-tests:
 	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -B qa/test_assignment_inventory.py
+	python3 -B qa/test_assignment_telemetry.py
 	python3 -B qa/test_stop_supervisor.py
 	python3 -B qa/test_host_lifecycle.py
 	python3 -B qa/test_composable_approval.py

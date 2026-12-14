@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+import attempt_telemetry
 import assignment
 import stop_supervisor
 
@@ -46,6 +47,8 @@ def attached_host(binary, command):
     activation = os.environ.get(assignment.ACTIVATION)
     attempt = assignment.private_json(Path(activation))["attempt"] if activation else None
     env = configure(command, binding, attempt=attempt)
+    env.pop(attempt_telemetry.JOURNAL, None)
+    env.pop(attempt_telemetry.LOCK, None)
 
     # exec preserves this PID. Register it before the host can run any hooks.
     registered = subprocess.run(
@@ -84,9 +87,14 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         if HOST in env:
             activation = assignment.prepare(env, binding)
             env = {**env, assignment.ACTIVATION: str(activation[0])}
+            attempt_telemetry.record(env, activation, "prepared")
         path = Path(env["TIXOLOGY_TURN_BINDING"])
-        activity = begin_host(binary, activity_host, binding, env)
-        capture_stdout = activity is not None and capture_commands(activity_host, env)
+        try:
+            activity = begin_host(binary, activity_host, binding, env)
+            capture_stdout = activity is not None and capture_commands(activity_host, env)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            attempt_telemetry.record(env, activation, "finished", outcome="start_failed")
+            raise
     child = None
     cancelled = None
     opencode = (binding is not None and env.get(HOST) == "opencode") or (
@@ -135,6 +143,7 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         elif opencode and cancelled and child.poll() is None:
             child.send_signal(cancelled)
     except BaseException:
+        attempt_telemetry.record(env, activation, "finished", outcome="cancelled" if cancelled else "start_failed")
         if child is not None:
             if child.poll() is None:
                 child.kill()
@@ -190,6 +199,7 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             print("Tixology command activity could not finish collection.", file=sys.stderr)
         if activity is not None:
             activity_flushed = activity.finish(status if command_coverage_saved else None)
+        cleanup = "failed"
         try:
             gc = subprocess.run(
                 [binary, "credentials", "gc"], check=False, timeout=15, stdin=subprocess.DEVNULL,
@@ -197,9 +207,18 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             )
             if gc.returncode:
                 print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
+            else:
+                cleanup = "ok"
         except (OSError, subprocess.TimeoutExpired):
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
         finally:
+            if status == EXIT_UNCONFIRMED:
+                outcome = "unconfirmed"
+            elif cancelled or (status is not None and status < 0):
+                outcome = "cancelled"
+            else:
+                outcome = "exited" if status == 0 else "failed"
+            attempt_telemetry.record(env, activation, "finished", outcome=outcome, cleanup=cleanup)
             for signum, handler in handlers.items():
                 signal.signal(signum, handler)
     if heartbeat is not None and checkpoint_enabled and cancelled and status != EXIT_UNCONFIRMED:

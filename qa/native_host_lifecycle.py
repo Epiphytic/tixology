@@ -18,6 +18,7 @@ from time import monotonic, sleep
 
 from agent_turn import PLUGIN
 from codex_startup_receipt import trust_fixture_hooks
+import attempt_telemetry
 from codex_preflight import exchange
 from process_identity import process_start
 from stop_supervisor import digest
@@ -342,7 +343,7 @@ def run_lane(command, work, env, root, lane, timeout=SESSION_SECONDS):
         return result(child, lane, output, error, timeout=timeout)
 
 
-def run(host, executable):
+def run(host, executable, trace_cli=None):
     started = monotonic()
     with tempfile.TemporaryDirectory(prefix=f"tix-{host}-lifecycle-") as temporary:
         root = Path(temporary).resolve()
@@ -355,10 +356,23 @@ def run(host, executable):
         binary.chmod(0o700)
         with Fixture(host, root, work) as fixture, fixture.running():
             env = fixture_environment(root, binary, fixture)
+            journal = root / "attempt-telemetry"
+            journal.mkdir(mode=0o700)
+            env[attempt_telemetry.JOURNAL] = str(journal)
+            env[attempt_telemetry.LOCK] = "f" * 64
+            (root / "inject-cleanup-failure").touch()
             def git(directory, *args):
                 return subprocess.check_output(["git", *args], cwd=directory, env=env, text=True).strip()
             git(work, "init", "-qb", "build")
             git(work, "commit", "--allow-empty", "-qm", "fixture base")
+            def trace(*args):
+                return json.loads(subprocess.check_output(
+                    [trace_cli, "--origin", BINDING["origin"], "--project", BINDING["project"], "trace", *args],
+                    cwd=work, env=env, text=True, timeout=8,
+                ))
+            if trace_cli:
+                env["FIXTURE_TRACE_CLI"] = str(trace_cli)
+                assert trace("enable")["enabled"]
             launcher = PLUGIN / "scripts" / "agent-launch.py"
             managed = [sys.executable, "-B", str(launcher), "--loop", str(state), "--max-tickets", "1",
                        "--resume-stop-once", "--"]
@@ -420,10 +434,35 @@ def run(host, executable):
             assert decision_receipt["checkpoint_sha256"] in first["comment"]
             assert decision_receipt["checkpoint"]["work"]["head"] == head
             assert decision_receipt["checkpoint"]["proof"]["attempt"] == original_host["attempt"]
+            attempts = [original_host["attempt"], restarted_host["attempt"]]
+            assert {path.stem for path in journal.glob("*.jsonl")} == set(attempts)
+            originals, restarts = (rows(journal / f"{attempt}.jsonl") for attempt in attempts)
+            assert [row["kind"] for row in originals] == ["prepared", "finished"]
+            assert [row["kind"] for row in restarts] == ["prepared", "finished"]
+            assert originals[-1]["outcome"] == "cancelled" and restarts[-1]["outcome"] == "exited"
+            assert all(row["cleanup"] == "failed" for row in (originals[-1], restarts[-1]))
+            assert all(row["generation"] == BINDING["generation"] for row in originals + restarts)
+            assert all(row["lock_digest"] == env[attempt_telemetry.LOCK] for row in originals + restarts)
+            if trace_cli:
+                data = trace("export", "--include-private")
+                observed = {row.get("run_id") for row in data["events"]
+                            if row.get("host") == host and row.get("claim_generation") == BINDING["claim"]
+                            and row.get("outcome") in ("launch", "resume")}
+                assert observed == set(attempts), observed
+                telemetry = attempt_telemetry.correlate(
+                    {"generation": BINDING["generation"], "claim_id": BINDING["claim"], "role": "builder",
+                     "project": BINDING["project"], "ticket": TICKET, "root_task": TICKET, "phase": "trial",
+                     "revision": 1, "lock_digest": env[attempt_telemetry.LOCK], "workflow_digest": None,
+                     "operation_ids": [handoff["operation_id"]]},
+                    {"verified": True, "execution_authorized": False, "lock_digest": env[attempt_telemetry.LOCK]},
+                    originals + restarts, data, [handoff, handoff], [], {},
+                )
+                assert telemetry["accepted_operations"] == 1 and telemetry["replayed_receipts"] == 1
+                assert all(attempt["host_observed"] for attempt in telemetry["attempts"])
             return {"host": host, "version": subprocess.check_output([executable, "--version"], env=env,
                     text=True).strip(), "requests": len(fixture.requests), "max_body_bytes": max(
                     item["bytes"] for item in fixture.requests), "fresh_session": True, "fixture_stop_receipts": 2, "restart_reservations": 1,
-                    "ordinary_calls_to_tix": 0, "reset": reset, "review": decision["state"],
+                    "ordinary_calls_to_tix": 0, "reset": reset, "review": decision["state"], "attempt_journals": 2,
                     "wall_ms": round((monotonic() - started) * 1000)}
 
 
@@ -431,8 +470,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("codex", "claude"))
     parser.add_argument("--executable")
+    parser.add_argument("--trace-cli", type=Path)
     args = parser.parse_args()
     command = args.executable or shutil.which(args.host)
     if not command:
         raise SystemExit(f"{args.host} is required")
-    print(json.dumps(run(args.host, command)))
+    print(json.dumps(run(args.host, command, args.trace_cli.resolve(strict=True) if args.trace_cli else None)))

@@ -4,17 +4,19 @@
 tx:agentTraceInputs a tx:Capability ;
     rdfs:label "Observed agent host inputs" ;
     rdfs:comment "Codex and Claude Code hooks retain submitted user text before delivery. Pseudonymous run, session and turn IDs join public tix and claim references. Retries preserve correlation. Launchers can supply a revision. Opaque context and duplicate callbacks mark gaps. Prompts stay local." ;
-    rdfs:comment "Managed trace setup defers launch and gap records until validation, including for Antigravity. When enabled, hook traces use the authorized attempt ID as the trace run ID. The corresponding Stop record carries the same attempt." ;
-    rdfs:seeAlso tx:executionTraces,
+    rdfs:comment "Managed trace setup defers launch and gap records until validation, including for Antigravity. When enabled, hook traces use the authorized attempt ID as the trace run ID. The corresponding Stop record carries the same attempt. An optional private supervisor journal uses that ID for preparation, process outcome and credential cleanup." ;
+    rdfs:seeAlso tx:assignmentAttemptTelemetry, tx:executionTraces,
         tx:hostDeliveryQualification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/attempt_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace-hook.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/trace_context.py> ;
     tx:partOf tx:hostTurnHooks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/probe_agent_hooks.py> .
