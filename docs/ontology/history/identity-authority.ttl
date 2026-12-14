@@ -623,9 +623,9 @@ tx:consumeProviderEvidenceChange a tx:PullRequest ;
     rdfs:label "feat(workflow): consume pinned provider evidence" ;
     tx:workItem "cw-e2", "tixology-ont" ;
     tx:follows tx:verifyWorkflowEvidenceChange ;
-    rdfs:comment "Add a native decision verification command, a local provider consumer, a private evidence cache and review vectors. Document the provider request and replay rules, include the offline suite in unit tests, update both ontology graphs and reconcile PR 363." ;
+    rdfs:comment "Add a native decision verification command, a local provider consumer, a private evidence cache and review vectors. Bind fresh and cached reviews to the signed operation and approved action before assigning credit. Document the provider request and replay rules, include the offline suite in unit tests, update both ontology graphs and reconcile PR 363." ;
     tx:affects tx:providerEvidence, tx:workflowEvidence, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Five provider tests passed. Twelve concurrent operations made two provider calls. Profiling 40 cold and 40 warm operations with 100 jobs measured 80 cold reads and zero warm reads. The public smoke job 151510920694 succeeded on run 49248069915 attempt 1 at 8346e3133ec105cb2344c28b8999e77e3a79dbe7. The first operation made two GitHub reads and the second reused the matching evidence with zero reads. Signed review vectors and SonarQube and Trivy report checks use local fixtures." ;
+    tx:verification "Six provider tests passed. Direct and fallback review fixtures rejected mismatched operations before and after caching, preserved credit for the intended operation on replay and rejected an altered action. Twelve concurrent operations made two provider calls. Profiling 40 cold and 40 warm operations with 100 jobs measured 80 cold reads and zero warm reads. The public smoke job 151510920694 succeeded on run 49248069915 attempt 1 at 8346e3133ec105cb2344c28b8999e77e3a79dbe7. The first operation made two GitHub reads and the second reused the matching evidence with zero reads. Signed review vectors and SonarQube and Trivy report checks use local fixtures." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/364/files>,
         commit:d21d7870377e1f0b5cace5feaf73971a16ed723f,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md#consume-existing-provider-results>, <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
@@ -636,7 +636,7 @@ tx:consumeProviderEvidenceChange a tx:PullRequest ;
 
 tx:reusePinnedProviderResults a tx:Decision ;
     rdfs:label "Reuse producer results while keeping execution authority separate" ;
-    rdfs:comment "Consume existing Actions checks, producer decisions and independent reviews. Preserve the original evidence for audit. Store reviewer credit separately from cached observations so replay cannot manufacture an independent vote. Restrict fallback to unavailable or stale evidence and keep negative and invalid results visible. Local eligibility confers no live grant." ;
+    rdfs:comment "Consume existing Actions checks, producer decisions and independent reviews. Preserve the original evidence for audit. Store reviewer credit separately from cached observations so replay cannot manufacture an independent vote. Version review entries and assignments separately so earlier mismatches cannot consume valid credit and existing source observations remain reusable. Restrict fallback to unavailable or stale evidence and keep negative and invalid results visible. Local eligibility confers no live grant." ;
     tx:follows tx:useScopedWorkflowSignatures ;
     tx:recordedIn tx:consumeProviderEvidenceChange ;
     tx:affects tx:providerEvidence, tx:workflowEvidence ;
