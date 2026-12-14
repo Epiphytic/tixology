@@ -22,6 +22,7 @@ from intake import (
     require_managed_launch, require_startup, save_payload,
 )
 from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
+from opencode_adapter import EXIT_UNCONFIRMED
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
@@ -87,6 +88,26 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         activity = begin_host(binary, activity_host, binding, env)
         capture_stdout = activity is not None and capture_commands(activity_host, env)
     child = None
+    cancelled = None
+    opencode = (binding is not None and env.get(HOST) == "opencode") or (
+        runner == "--supervised-loop" and Path(command[command.index("--") + 1]).name == "opencode"
+    )
+
+    def forward(signum, _frame):
+        nonlocal cancelled
+        if cancelled is not None and opencode:
+            return
+        cancelled = signum
+        if child is not None and child.poll() is None:
+            child.send_signal(signum)
+
+    def install_forward():
+        return {signum: signal.signal(signum, forward)
+                for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
+
+    # Install before opening the native launch gate. A cancellation while
+    # spawning must stop the child before it can make a native request.
+    handlers = install_forward() if opencode else {}
     try:
         fds = native_launch_fds(command, env) if runner == "--attached-host" else ()
         if runner == "--supervised-loop" and os.environ.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
@@ -108,7 +129,11 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             if activation:
                 receipt_path, receipt = activation
                 assignment.publish(receipt_path, receipt, child.pid, heartbeat.host_identity)
+            if opencode and cancelled:
+                raise SystemExit(128 + cancelled)
             os.write(gate_write, b"1")
+        elif opencode and cancelled and child.poll() is None:
+            child.send_signal(cancelled)
     except BaseException:
         if child is not None:
             if child.poll() is None:
@@ -120,22 +145,16 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             os.close(read_fd)
         if activity is not None:
             activity.finish(None)
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
         raise
     finally:
         for descriptor in (write_fd, gate_read, gate_write):
             if descriptor is not None:
                 os.close(descriptor)
 
-    cancelled = None
-
-    def forward(signum, _frame):
-        nonlocal cancelled
-        cancelled = signum
-        if child.poll() is None:
-            child.send_signal(signum)
-
-    handlers = {signum: signal.signal(signum, forward)
-                for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
+    if not handlers:
+        handlers = install_forward()
     status = None
     activity_flushed = True
     try:
@@ -161,7 +180,9 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         if heartbeat is not None:
             os.close(read_fd)
             checkpoint_enabled = path.with_name(stop_supervisor.POLICY).exists()
-            exit_status = -cancelled if checkpoint_enabled and cancelled else child.poll()
+            exit_status = child.poll()
+            if checkpoint_enabled and cancelled and exit_status != EXIT_UNCONFIRMED:
+                exit_status = -cancelled
             heartbeat.record("review_required", child.pid, exit_status)
         command_coverage_saved = commands is None or commands.close()
         if not command_coverage_saved:
@@ -169,8 +190,6 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             print("Tixology command activity could not finish collection.", file=sys.stderr)
         if activity is not None:
             activity_flushed = activity.finish(status if command_coverage_saved else None)
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
         try:
             gc = subprocess.run(
                 [binary, "credentials", "gc"], check=False, timeout=15, stdin=subprocess.DEVNULL,
@@ -180,7 +199,10 @@ def launch_host(binary, runner, command, env, activity_host, binding):
                 print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
         except (OSError, subprocess.TimeoutExpired):
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
-    if heartbeat is not None and checkpoint_enabled and cancelled:
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+    if heartbeat is not None and checkpoint_enabled and cancelled and status != EXIT_UNCONFIRMED:
         return 128 + cancelled
     if status == 0 and env is not None:
         require_startup(env)

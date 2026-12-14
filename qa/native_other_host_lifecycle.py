@@ -122,8 +122,8 @@ def new_opencode(request):
     return OpenCodeSession(request("/api/session", {"title": "Fixture session"})["data"]["id"], request)
 
 
-def managed_opencode_smoke(root, executable, env):
-    """Drive the real launcher with a generation-bound local service double."""
+def managed_opencode_fixture(root, executable, env):
+    """Build the real launch command with a generation-bound local service double."""
     scope = root / "tix-fixture"
     scope.mkdir(mode=0o700)
     binding = scope / "binding.json"
@@ -172,7 +172,12 @@ print(json.dumps(result))
                         "TIXOLOGY_SESSION_CAPABILITY": "synthetic"}
     command = [sys.executable, str(PLUGIN / "scripts/agent-launch.py"), "--", executable,
                "--managed-http", "--follow-up", "B3_MANAGED_FOLLOWUP_0bb6", "B3_MANAGED_INITIAL_3629"]
-    result = run_lane(command, root, launch_env, scope, "managed", timeout=50)
+    return command, launch_env, delivery
+
+
+def managed_opencode_smoke(root, executable, env):
+    command, launch_env, delivery = managed_opencode_fixture(root, executable, env)
+    result = run_lane(command, root, launch_env, delivery.parent, "managed", timeout=50)
     events = [json.loads(line) for line in result.splitlines()]
     assert len(events) == 1 and events[0]["event"] == "opencode_compaction_acknowledged"
     stops = [json.loads(line) for line in delivery.read_text().splitlines()]
@@ -231,6 +236,7 @@ def qualify_opencode(executable):
                 assert len(provider.observations) == previous
             else:
                 raise AssertionError("held OpenCode session admitted another prompt")
+            failed.interrupt()
             alternate = new_opencode(request)
             alternate.prompt(FRESH)
             fresh = json.dumps(provider.observations[-1][1])

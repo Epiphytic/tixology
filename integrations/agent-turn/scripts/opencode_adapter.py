@@ -1,7 +1,9 @@
 """Session-scoped OpenCode V2 adapter for confirmed Stop and reset barriers."""
 
+from contextlib import contextmanager
 import json
 import re
+import signal
 from urllib.parse import quote
 from time import monotonic, sleep
 
@@ -15,6 +17,39 @@ class UnconfirmedExit(RecoveryHold):
 
 
 EXIT_UNCONFIRMED = 78
+
+
+class Cancelled(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+class Cancellation:
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+    def __init__(self):
+        self.active = True
+
+    def receive(self, signum, _frame):
+        if self.active:
+            self.active = False
+            raise Cancelled(signum)
+
+    def __enter__(self):
+        self.handlers = {signum: signal.signal(signum, self.receive) for signum in self.signals}
+        return self
+
+    def __exit__(self, *_):
+        for signum, handler in self.handlers.items():
+            signal.signal(signum, handler)
+
+    @contextmanager
+    def defer(self):
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, self.signals)
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 class OpenCodeSession:
@@ -111,8 +146,11 @@ class OpenCodeSession:
         return item
 
     def interrupt(self):
-        self.request(f"{self.base}/interrupt", {}, timeout=5)
-        self.request(f"/api/experimental/session/{self.session}/wait", {}, timeout=5)
+        result = self.request(f"{self.base}/interrupt", {}, timeout=5)
+        if not isinstance(result, dict) or type(result.get("interrupted")) is not bool:
+            raise RecoveryHold("OpenCode returned an invalid interruption acknowledgment")
+        if self.request(f"/api/experimental/session/{self.session}/wait", {}, timeout=5) is not None:
+            raise RecoveryHold("OpenCode returned an invalid idle acknowledgment")
 
 
 
@@ -185,6 +223,27 @@ def managed_arguments(arguments):
 
 
 def main():
+    import os
+    import sys
+
+    import assignment
+
+    if not os.environ.get(assignment.ACTIVATION):
+        return 0
+    if sys.argv[1:] == ["--verify"]:
+        activation = assignment.load(os.environ)
+        assignment.authorize(activation, json.load(sys.stdin), os.environ)
+        return 0
+
+    args = managed_arguments(sys.argv[1:])
+    with Cancellation() as cancellation:
+        try:
+            return run_managed(args, cancellation)
+        except Cancelled as error:
+            return 128 + error.signum
+
+
+def run_managed(args, cancellation):
     from hashlib import sha256
     import os
     from pathlib import Path
@@ -197,15 +256,7 @@ def main():
     from intake import CONTEXT, require_startup, start_content
     from tix_command import recovery_deadline
 
-    if not os.environ.get(assignment.ACTIVATION):
-        return 0
     cwd = Path.cwd().resolve()
-    if sys.argv[1:] == ["--verify"]:
-        activation = assignment.load(os.environ)
-        assignment.authorize(activation, json.load(sys.stdin), os.environ)
-        return 0
-
-    args = managed_arguments(sys.argv[1:])
     request = request_from_environment(os.environ)
     activation = assignment.load(os.environ, current_host=True)
     if activation["host"] != "opencode":
@@ -217,31 +268,34 @@ def main():
         raise RecoveryHold("OpenCode intake differs from the authorized assignment")
     intake_prompt = start_content(intake)
 
-    created = request("/api/session", {"title": "Tixology worker"})["data"]
-    native = OpenCodeSession(created["id"], request)
-    session = str(uuid5(NAMESPACE_URL, f"opencode:{native.session}"))
-    common = {"session_id": session, "cwd": str(cwd)}
-    scripts = Path(__file__).resolve().parent
-    def hook(script, event, *arguments):
-        reply = subprocess.run([sys.executable, str(script), *arguments],
-                               input=json.dumps({**common, **event}), text=True,
-                               capture_output=True, check=True, timeout=35)
-        return json.loads(reply.stdout) if reply.stdout else None
-
+    native = None
+    started = False
     try:
+        # Resolve the exact ID first so a signal while the admission response
+        # is in flight cannot strand an untracked native session.
+        with cancellation.defer():
+            created = request("/api/session", {"title": "Tixology worker"})["data"]
+            native = OpenCodeSession(created["id"], request)
         if Path(created["location"]["directory"]).resolve() != cwd:
             raise RecoveryHold("OpenCode assigned a different workspace")
+        session = str(uuid5(NAMESPACE_URL, f"opencode:{native.session}"))
+        common = {"session_id": session, "cwd": str(cwd)}
+        scripts = Path(__file__).resolve().parent
+
+        def hook(script, event, *arguments):
+            reply = subprocess.run([sys.executable, str(script), *arguments],
+                                   input=json.dumps({**common, **event}), text=True,
+                                   capture_output=True, check=True, timeout=35)
+            return json.loads(reply.stdout) if reply.stdout else None
+
         hook(scripts / "intake-hook.py", {"hook_event_name": "SessionStart", "source": "startup"}, assignment.FLAG)
         require_startup(os.environ)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        request(native.base, timeout=5, method="DELETE")
-        raise
-    turn_hook = scripts / "turn-update.py"
-    prompts = [args.prompt] if args.follow_up is None else [args.prompt, args.follow_up]
-    try:
+        turn_hook = scripts / "turn-update.py"
+        prompts = [args.prompt] if args.follow_up is None else [args.prompt, args.follow_up]
         for index, text in enumerate(prompts):
             hook(Path(__file__), {"hook_event_name": "Verify"}, "--verify")
             prompt = f"{intake_prompt}\n\n{text}" if index == 0 else text
+            started = True
             stop = native.prompt(prompt)
             hook(turn_hook, {"hook_event_name": "Stop", "opencode_message_id": stop}, "stop", assignment.FLAG)
             updates = hook(turn_hook, {}, "status")
@@ -253,10 +307,16 @@ def main():
                 hook(Path(__file__), {"hook_event_name": "Verify"}, "--verify")
                 compacted = native.compact(stop)
                 print(json.dumps({"event": "opencode_compaction_acknowledged", "operation": compacted}), flush=True)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (Cancelled, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as failure:
+        cancellation.active = False
+        if native is None:
+            raise UnconfirmedExit("OpenCode session creation could not be reconciled") from failure
         try:
-            native.interrupt()
-        except (OSError, ValueError, KeyError) as error:
+            if started or isinstance(failure, Cancelled):
+                native.interrupt()
+            else:
+                request(native.base, timeout=5, method="DELETE")
+        except (OSError, ValueError, KeyError, TypeError) as error:
             raise UnconfirmedExit("old OpenCode session did not acknowledge cancellation") from error
         raise
     return 0

@@ -153,7 +153,10 @@ as the host under `agent-launch.py`. Use a dedicated server for the worktree.
 The adapter checks the live signed assignment and opens a fresh native session.
 It sends no signer credentials to the local server. A follow-up requires the
 exact accepted Stop followed by the matching completed native compaction
-and an empty inbox. A failure holds that conversation. A supervisor with an
+and an empty inbox. On SIGINT, SIGHUP, or SIGTERM the adapter interrupts the
+exact native session and waits for it to become idle. If it cannot verify
+that exit, code 78 holds the assignment before another host can launch.
+A failed compaction holds that conversation. A supervisor with an
 accepted B1 checkpoint may start a fresh session when policy permits it.
 Use `--require-compaction` with `--loop` and an explicit OpenCode follow-up
 when the assignment requires an acknowledged native reset.
