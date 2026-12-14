@@ -316,7 +316,7 @@ tx:phaseCiImages a tx:Capability ;
 tx:parallelPhaseChecks a tx:Capability ;
     rdfs:label "Run independent phase checks on one release revision" ;
     rdfs:comment "For selected changes in a pull request from this repository, run targeted model, split, compiler and runtime checks on the head SHA. For a selected release merge, run nine jobs. ARM64 runs unit tests, lint, native conformance and native preview. AMD64 runs Worker conformance, Worker preview, signed replay parity, Lean and profiling. Parity requires both hosts. Installer, RDF preflight and handoff checks also gate the release.",
-        "Changes to the composable workflow plan, modules, seed or trial tests select the PR checks. The split job checks phase dependencies. The runtime and model jobs exercise the signed trial on SQLite and local workerd respectively.",
+        "Changes to the composable workflow plan, modules, seed or trial tests select the PR checks. Changes to the operating inventory or its assignment test also select these checks. The split job checks phase dependencies and exercises overlapping synthetic hooks. The runtime and model jobs exercise the signed trial on SQLite and local workerd respectively.",
         "Use the image digest for the selected architecture. Each suite records the source tree, image and suite name. Keep summaries and logs for each attempt. A retry of failed jobs keeps successful jobs from that run.",
         "Cache Cargo registry and Git sources. Limit the sccache directory to 256M. Use one immutable cache entry per event, ref, architecture, image, suite and hash of all Cargo.toml and Cargo.lock files. Restore only the exact key. Exclude credentials and test results.",
         "The Worker fixture resolves Wrangler and builds before the listener deadline. A suite on a fixed checkout can reuse a successful build in the same process. A failed build is retried on the next request. Each host keeps separate test state." ;
@@ -331,6 +331,7 @@ tx:parallelPhaseChecks a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_plan.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;

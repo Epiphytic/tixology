@@ -9,6 +9,8 @@ on:
       - '.github/actions/rust-cache/**'
       - 'Makefile'
       - 'qa/test_split_qa.py'
+      - 'qa/test_assignment_inventory.py'
+      - 'crates/workflow/operating-inventory.md'
       - 'qa/test_composable_plan.py'
       - 'qa/composable_trial.py'
       - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md'
@@ -91,7 +93,8 @@ jobs:
                    cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean
                    python3 qa/composable_trial.py worker ;;
             split) python3 -m unittest discover -s qa -p test_split_qa.py
-                   python3 -m unittest discover -s qa -p test_composable_plan.py ;;
+                   python3 -m unittest discover -s qa -p test_composable_plan.py
+                   python3 -B qa/test_assignment_inventory.py ;;
             compiler) cargo check --locked --manifest-path crates/workflow/Cargo.toml
                       sccache --show-stats ;;
             runtime) python3 crates/worker/tests/fixture_overlap.py
