@@ -84,8 +84,8 @@ def fixture_app_server(command, cwd, env):
             timer.join()
 
 
-def trust_fixture_hooks(codex, cwd, env, config):
-    with fixture_app_server([codex, "app-server"], cwd, env) as process:
+def trust_fixture_hooks(codex, cwd, env, config, *, app_server=fixture_app_server):
+    with app_server([codex, "app-server"], cwd, env) as process:
         [entry] = exchange(process, "hooks/list", {"cwds": [str(cwd)]}, 1)["data"]
     assert not entry["errors"] and entry["hooks"]
     with config.open("a", encoding="utf-8") as stream:

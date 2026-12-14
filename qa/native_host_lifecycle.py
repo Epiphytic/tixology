@@ -13,11 +13,12 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from threading import Event, Lock
+from threading import Event, Lock, Timer
 from time import monotonic, sleep
 
 from agent_turn import PLUGIN
-from codex_startup_receipt import fixture_app_server, trust_fixture_hooks
+from codex_startup_receipt import trust_fixture_hooks
+from codex_preflight import exchange
 from process_identity import process_start
 from stop_supervisor import digest
 from host_lifecycle_service import ASSIGNMENT, BINDING, REVIEWER, TICKET, rows
@@ -217,18 +218,18 @@ def host_command(host, executable, work, env, fixture):
                 "--plugin-dir", str(PLUGIN), "--output-format", "json"]
     Path(env["CODEX_HOME"]).mkdir(mode=0o700)
     install = [executable, "plugin"]
-    for args in (["marketplace", "add", str(PLUGIN.parents[1])], ["add", "agent-turn@tixology", "--json"]):
-        result = subprocess.run([*install, *args], text=True, env=env, cwd=work, capture_output=True, timeout=20)
-        if result.returncode:
-            raise ValueError(f"isolated Codex plugin install failed: {result.stderr}")
-    installed = json.loads(result.stdout)["installedPath"]
+    run_lane([*install, "marketplace", "add", str(PLUGIN.parents[1])], work, env, fixture.root,
+             "marketplace", timeout=20)
+    response = run_lane([*install, "add", "agent-turn@tixology", "--json"], work, env, fixture.root,
+                        "plugin-install", timeout=20)
+    installed = json.loads(response)["installedPath"]
     subprocess.run(["diff", "-qr", "-x", "__pycache__", str(PLUGIN), installed], check=True)
     config = Path(env["CODEX_HOME"]) / "config.toml"
     with config.open("a", encoding="utf-8") as stream:
         stream.write(f'\n[model_providers.fixture]\nname="fixture"\n'
                      f'base_url="http://127.0.0.1:{fixture.server_port}/v1"\n'
                      'wire_api="responses"\nrequest_max_retries=0\nstream_max_retries=0\n')
-    trust_fixture_hooks(executable, work, env, config)
+    trust_fixture_hooks(executable, work, env, config, app_server=native_app_server)
     return [executable, "-a", "never", "exec", "--ephemeral", "--json", "--disable", "apps",
             "--disable", "shell_snapshot", "-c", 'model_provider="fixture"',
             "-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"', "-m", "gpt-5.4"]
@@ -261,6 +262,21 @@ def fixture_child(command, **options):
                 pass
 
 
+@contextmanager
+def native_app_server(command, cwd, env):
+    with fixture_child(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, encoding="utf-8") as child:
+        timer = Timer(8, child.kill)
+        timer.start()
+        try:
+            exchange(child, "initialize", {"clientInfo": {"name": "lifecycle-fixture", "version": "1"}}, 0)
+            exchange(child, "initialized")
+            yield child
+        finally:
+            timer.cancel()
+            timer.join()
+
+
 def await_interrupt(root, child):
     marker = root / "interrupted.json"
     until = monotonic() + 12
@@ -284,7 +300,7 @@ def failed_reset(host, executable, command, work, env, session):
     if not re.fullmatch(r"[0-9a-f-]{36}", session or ""):
         raise ValueError("provider did not identify the interrupted host session")
     if host == "codex":
-        with fixture_app_server([executable, "app-server"], work, env) as client:
+        with native_app_server([executable, "app-server"], work, env) as client:
             client.stdin.write(json.dumps({"id": 34, "method": "thread/compact/start",
                                            "params": {"threadId": session}}) + "\n")
             client.stdin.flush()
@@ -319,11 +335,11 @@ def result(child, label, stdout, stderr, timeout=SESSION_SECONDS):
     return output
 
 
-def run_lane(command, work, env, root, lane):
+def run_lane(command, work, env, root, lane, timeout=SESSION_SECONDS):
     output, error = root / f"{lane}.stdout", root / f"{lane}.stderr"
     with output.open("w") as out, error.open("w") as err, fixture_child(
             command, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as child:
-        return result(child, lane, output, error)
+        return result(child, lane, output, error, timeout=timeout)
 
 
 def run(host, executable):
