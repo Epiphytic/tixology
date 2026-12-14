@@ -56,6 +56,9 @@ One signer cannot supply two independent votes by replaying evidence.
 
 ## Evidence interchange and human decisions
 
+See the [evidence interchange implementation](../../../../crates/identity/README.md)
+for the scoped Tix decision profile and the GitHub attestation adapter.
+
 Consume provider outputs through maintained clients and verifiers. Reuse
 Actions jobs, existing SonarQube quality gates and Trivy report pipelines.
 Do not implement analyzers or rerun them to display their result. Pin the
