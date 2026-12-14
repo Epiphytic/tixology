@@ -617,7 +617,9 @@ tx:requireActivationBeforeHostEffects a tx:Decision ;
 tx:history tx:includes tx:joinAssignmentAttemptsChange .
 
 tx:joinAssignmentAttemptsChange a tx:PullRequest ;
-    tx:number 370 ; tx:state "open" ;
+    tx:number 370 ; tx:state "merged" ;
+    tx:mergeCommit commit:3ad1b9257199b3276c681a98277defb85c0b5ee1 ;
+    tx:mergedAt "2026-12-14T10:39:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/370> ;
     rdfs:label "feat(workflow): correlate managed attempts with accepted receipts" ;
     tx:workItem "cw-h1", "tixology-78l" ;

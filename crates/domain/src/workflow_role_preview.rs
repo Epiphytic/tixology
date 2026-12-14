@@ -494,9 +494,13 @@ impl Operation<'_> {
             Some(profile) if profile.supports_working_roles() => {
                 return self.claim_working_builder(&node, &input);
             }
-            Some(StagedProfile::BuilderClaim) => return self.claim_staged_builder(&node, &input),
+            Some(StagedProfile::BuilderClaim) => {
+                self.require_unbudgeted_adapter(&node.path)?;
+                return self.claim_staged_builder(&node, &input);
+            }
             _ => {}
         }
+        self.require_unbudgeted_adapter(&node.path)?;
         if input.expected_sequence.is_some() {
             return Err(Failure::bad_request(
                 "expected_sequence requires a staged workflow claim",

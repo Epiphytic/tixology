@@ -47,6 +47,8 @@ mod watch;
 mod workflow_activations;
 mod workflow_artifacts;
 #[cfg(feature = "workflow-role-preview")]
+mod workflow_budget;
+#[cfg(feature = "workflow-role-preview")]
 mod workflow_dispatch;
 mod workflow_enrollment;
 mod workflow_events;
@@ -235,6 +237,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0100_schema_warnings.sql"),
     include_str!("../../../migrations/0101_claim_schema.sql"),
     include_str!("../../../migrations/0102_local_sources.sql"),
+    include_str!("../../../migrations/0103_workflow_root_budget.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -467,6 +470,24 @@ fn dispatch_with_context(
         ("GET", ["workflow", "dispatch"]) => {
             return operation
                 .read_workflow_dispatch()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "workflow", "budget"]) if req.route == path => {
+            return operation
+                .read_root_budget(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "workflow", "budget", "findings"]) if req.route == path => {
+            return operation
+                .read_budget_findings(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "workflow", "budget", "stops"]) if req.route == path => {
+            return operation
+                .read_budget_stops(id)
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
@@ -850,6 +871,18 @@ fn dispatch_with_context(
         (
             "POST",
             ["workflow", "dispatch", "claim"] | ["tasks", _, "workflow", "dispatch-repair"],
+        ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["tasks", _, "workflow", "budget"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "budget",
+                "settlements" | "stops" | "findings" | "retention",
+            ],
         ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
@@ -1431,6 +1464,16 @@ fn dispatch_with_context(
         ["workflow", "dispatch", "claim"] => operation.claim_workflow_dispatch(),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "dispatch-repair"] => operation.record_dispatch_repair(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "budget"] => operation.configure_root_budget(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "budget", "settlements"] => operation.settle_working_budget(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "budget", "stops"] => operation.record_budget_stop(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "budget", "findings"] => operation.record_budget_finding(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "budget", "retention"] => operation.record_budget_retention(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),

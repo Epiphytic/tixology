@@ -295,6 +295,13 @@ impl Operation<'_> {
             &[json!(binding.task), json!(input.role), json!(generation), json!(binding.digest), json!(binding.revision),
               json!(self.req.principal), json!(grant.id), json!(self.req.event_id), json!(self.now_micros), json!(expiration)],
         )?;
+        self.reserve_working_budget(
+            &binding.task,
+            &node.path,
+            &input.role,
+            binding.revision,
+            input.lease_seconds,
+        )?;
         self.record_working(&binding, &event, true)
     }
 

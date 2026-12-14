@@ -63,9 +63,11 @@ conformance-worker:
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview
+	PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py native
 
 preview-worker:
 	python3 qa/run.py --host worker --workflow-role-preview
+	PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py worker
 
 parity:
 	python3 qa/run.py --suggestion-pool-parity

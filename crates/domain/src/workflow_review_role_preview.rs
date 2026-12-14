@@ -558,6 +558,7 @@ impl Operation<'_> {
         if self.staged_working_pin(id)?.is_some() {
             return self.claim_working_review(&node);
         }
+        self.require_unbudgeted_adapter(&node.path)?;
         let input: LeaseClaim = self.parse()?;
         let stage = PreviewReviewStage::for_role(&input.role)?;
         validate_binding(

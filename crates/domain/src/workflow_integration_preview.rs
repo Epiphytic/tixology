@@ -1102,6 +1102,7 @@ impl Operation<'_> {
             ));
         }
         let (node, _) = self.integration_node(task, Some(&input.workflow_digest))?;
+        self.require_unbudgeted_adapter(&node.path)?;
         let grant = self.integration_grant(
             &node,
             Kind::Integrator,

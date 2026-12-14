@@ -37,8 +37,10 @@ class SplitQA(unittest.TestCase):
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
             for fixture in ("fixture_overlap.py", "local.py"):
                 self.assertEqual(ordinary.count("crates/worker/tests/" + fixture), int(host == "worker"))
-            self.assertEqual(commands("preview-" + host).strip(),
-                             "python3 qa/run.py --host " + host + " --workflow-role-preview")
+            self.assertEqual(commands("preview-" + host).strip().splitlines(), [
+                f"python3 qa/run.py --host {host} --workflow-role-preview",
+                f"PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py {host}",
+            ])
         self.assertEqual(commands("parity").strip(), "python3 qa/run.py --suggestion-pool-parity")
         self.assertEqual(commands("profile").strip(), "python3 qa/profile.py")
 

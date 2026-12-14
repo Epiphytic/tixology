@@ -160,9 +160,12 @@ esac
             text=True, capture_output=True, check=True,
         )
         self.assertIn("cargo clippy --locked --manifest-path $crate/Cargo.toml --all-targets", result.stdout)
-        for crate in ("workflow", "cli"):
+        for crate, features in (
+            ("workflow", "workflow-role-preview,governance-signatures"),
+            ("cli", "workflow-role-preview"),
+        ):
             command = f"cargo clippy --locked --manifest-path crates/{crate}/Cargo.toml"
-            self.assertIn(f"{command} --features workflow-role-preview --all-targets -- -D warnings", result.stdout)
+            self.assertIn(f"{command} --features {features} --all-targets -- -D warnings", result.stdout)
 
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")

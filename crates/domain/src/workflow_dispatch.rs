@@ -219,6 +219,17 @@ impl Operation<'_> {
             if !self.dispatch_role_grant_live(stage, &node.path, grant)? {
                 continue;
             }
+            if !self.dispatch_budget_available(
+                task,
+                &node.path,
+                row["claim_role"].as_str().ok_or_else(Failure::internal)?,
+                row["work_revision"]
+                    .as_u64()
+                    .ok_or_else(Failure::internal)?,
+                1,
+            )? {
+                continue;
+            }
             if matches!(stage, DispatchStage::Integration)
                 && row["workflow_digest"]
                     .as_str()
@@ -347,7 +358,7 @@ fn stage_roles(stage: DispatchStage) -> [&'static str; 2] {
 }
 
 impl Operation<'_> {
-    fn dispatch_role_grant_live(
+    pub(super) fn dispatch_role_grant_live(
         &self,
         stage: DispatchStage,
         path: &str,
@@ -501,6 +512,23 @@ impl Operation<'_> {
         let (candidates, _) = self.dispatch_candidates(&scope, &stages, true)?;
         let mut tasks = Vec::new();
         for candidate in candidates {
+            let task = candidate["task_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let node = self.load_node(task)?;
+            if !self.dispatch_budget_available(
+                task,
+                &node.path,
+                candidate["claim_role"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?,
+                candidate["work_revision"]
+                    .as_u64()
+                    .ok_or_else(Failure::internal)?,
+                input.lease_seconds as u64,
+            )? {
+                continue;
+            }
             if !self.yield_dispatch_slot(selected_stage(&candidate, &stages)?, &candidate)? {
                 tasks.push(candidate);
             }
@@ -521,7 +549,7 @@ impl Operation<'_> {
                     "the selected integration task requires fresh provider observation",
                 ));
             }
-            self.record_dispatch_waiter(&scope, &stages)?;
+            self.record_dispatch_waiter(&scope, &stages, input.lease_seconds as u64)?;
             return Ok(json!({"task_id": null, "lease": null}));
         };
         let stage = selected_stage(&row, &stages)?;
@@ -539,6 +567,7 @@ impl Operation<'_> {
         &self,
         scope: &DispatchScope,
         stages: &[DispatchStage],
+        lease_seconds: u64,
     ) -> Result<(), Failure> {
         if stages.len() == 1 {
             self.clear_dispatch_waiter(scope, false)?;
@@ -546,12 +575,31 @@ impl Operation<'_> {
         let (candidates, _) = self.dispatch_candidates(scope, stages, false)?;
         // One signed poll represents demand for one role. Provider evidence
         // cannot establish demand before the claim adapter validates it.
-        let Some(row) = candidates
+        let mut row = None;
+        for candidate in candidates
             .iter()
-            .find(|row| row["requires_provider_observation"] != true)
-        else {
-            return Ok(());
-        };
+            .filter(|row| row["requires_provider_observation"] != true)
+        {
+            let task = candidate["task_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let node = self.load_node(task)?;
+            if self.dispatch_budget_available(
+                task,
+                &node.path,
+                candidate["claim_role"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?,
+                candidate["work_revision"]
+                    .as_u64()
+                    .ok_or_else(Failure::internal)?,
+                lease_seconds,
+            )? {
+                row = Some(candidate);
+                break;
+            }
+        }
+        let Some(row) = row else { return Ok(()) };
         let expires_at = self.now_micros.saturating_add(60_000_000).min(
             self.credential_expires_at
                 .unwrap_or(self.req.valid_until)

@@ -99,3 +99,57 @@ a stale receipt from a retired generation, a user cancellation and a
 repeated stop without progress. Verify that useful work survives. Remove a
 worktree only after checking its contents, final PR head, merge receipt and
 live users. Record a reason and cleanup owner for each retained resource.
+
+### Qualify a root budget
+
+Configure the preview budget on a root task before its next working-role
+claim. A project administrator signs `POST /tasks/ROOT/workflow/budget`.
+The budget applies to the root and descendants by task path, across owning
+phases. It cannot overlap another root budget. Wait for existing leases under
+the root to retire before opting in. Existing work outside a budget stays on
+its current workflow.
+
+Set the build attempts, review cycles, integration attempts, retry limit,
+child count and maximum child depth. A review cycle counts one task revision
+across both reviewer roles. A new lease for the same role and revision also
+consumes one retry. Set total and per-claim tokens, cost in millionths of the
+project currency, and seconds. The host reserves all three amounts in the
+same transaction as the signed role claim. A renewal cannot extend past the
+original time reservation. A resumed or replayed claim adds no reservation.
+The budget never changes which role or grant can claim work.
+
+Send a usage report to `POST /tasks/TASK/workflow/budget/settlements` with the
+lease event, generation, operation key and evidence digest. A current root
+writer can record the report. Use null usage when the report is incomplete.
+The original charge remains until the exact lease has retired and actual
+usage is known. Record the measured amount even if it exceeds the
+reservation. An overrun can stop new claims. A repeated settlement operation
+returns the original receipt to a caller with current authority.
+
+Send verified independent findings to
+`POST /tasks/TASK/workflow/budget/findings`. Use the same operation key to
+recover a lost response. Supply the capability, phase, class, finding identity,
+source revision, evidence digest and child title. The host reserves one child
+slot and records one unaccepted child, or records the incident without a child
+when it reaches the count or depth limit. Another observation of the same
+finding adds its evidence. Child creation does not promise build capacity.
+Keep local corrections on the original task. Use the proposal route for
+systemic changes.
+
+Send a Stop to `POST /tasks/TASK/workflow/budget/stops` with the lease event,
+generation, turn and evidence digest. Only current scoped authority can
+record a new Stop on a live lease. A root writer can attest verified progress
+such as a tested diff or a reproduced problem. Heartbeats and duplicate
+evidence cannot count as progress. The host permits one diagnostic at the
+same task revision and role, even if the lease changes. A repeat retires the
+lease and records one escalation. It does not return unsettled budget.
+Keep the checkout and outbox available for recovery. Use
+`POST /tasks/TASK/workflow/budget/retention` to record a retained resource,
+its cleanup owner, reason and evidence digest. Use the separate worktree
+cleanup checks before any removal.
+
+Run `PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py native`
+or replace `native` with `worker`. The preview release checks run both.
+The Lean check compares the Rust budget and Stop rules with an independent
+model. The proof covers budget arithmetic and the repeated Stop decision.
+The signed host tests cover storage and role admission.

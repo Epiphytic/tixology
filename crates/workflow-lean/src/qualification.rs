@@ -91,6 +91,44 @@ pub fn verify_quality(lean: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn verify_budget(lean: &Path) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+    let model = include_bytes!("../lean/Budget.lean");
+    check_frozen_source(model)?;
+    let output = toolchain.compile(cwd, "Budget", model)?;
+    check_axiom_reports(
+        &output,
+        "Tixology.Budget",
+        &[
+            "admissionPreservesCeiling",
+            "lastReservationSerializes",
+            "unknownConservesCharge",
+            "overrunBlocks",
+            "repeatWithoutProgressSuspends",
+        ],
+    )?;
+    let cases = crate::budget::render();
+    check_frozen_source(cases.as_bytes())?;
+    toolchain.compile(cwd, "BudgetCases", cases.as_bytes())?;
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "Budget"],
+        "budget proof kernel replay",
+    )?;
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during budget qualification",
+        ));
+    }
+    println!("Budget proofs and Rust/Lean vectors verified.");
+    Ok(())
+}
+
 fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
     let hashes = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let manifest = hashes(bundle.manifest.as_bytes());
