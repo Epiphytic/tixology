@@ -91,7 +91,9 @@ def configure(command, binding, *, attempt=None):
     host = Path(command[0]).name
     if host in SUPPORTED_HOSTS:
         env[HOST] = host
-        if not attempt:
+        if attempt:
+            env[PREFIX + "RUN_ID"] = attempt
+        else:
             record("launch", env, coverage="partial")
     elif not attempt:
         record("gap", env, coverage="unavailable")

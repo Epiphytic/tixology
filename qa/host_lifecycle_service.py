@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 from time import monotonic, sleep
 
@@ -48,13 +49,18 @@ def main(args):
         args = args[2:]
     if lane == "ordinary":
         raise ValueError("ordinary host consulted assigned services")
-    if args[:2] == ["credentials", "attach"] or args == ["credentials", "gc"]:
+    if args == ["credentials", "gc"]:
+        return int((root / "inject-cleanup-failure").exists())
+    if args[:2] == ["credentials", "attach"]:
         return 0
     if args in (["session", "check"], ["ready"], ["read", TICKET], ["heartbeat", TICKET, "--lease-seconds", "900"]):
         return 0
     if args == ["pubkey"]:
         print(REVIEWER if lane == "review" else SIGNER)
         return 0
+    if args[:1] == ["trace"] and (trace_cli := os.environ.get("FIXTURE_TRACE_CLI")):
+        return subprocess.run([trace_cli, "--origin", BINDING["origin"], "--project", PROJECT, *args],
+                              check=False, timeout=5).returncode
     if args == ["trace", "inspect"]:
         return reply({"enabled": False})
     if args == ["claim-next", "--help"]:

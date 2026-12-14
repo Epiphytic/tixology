@@ -228,10 +228,15 @@ def collect(db, context, binding, now, transport, verifier, operation, eligible_
 
 
 def consume(request, cache, now, transport=github_get, verifier=None):
-    fields(request, ("format_version", "operation_id", "context", "providers"))
+    fields(request, ("format_version", "operation_id", "context", "providers"), ("assignment",))
     if type(request["format_version"]) is not int or request["format_version"] != 1:
         raise ValueError("unsupported provider request format")
     operation = token(request["operation_id"], "operation ID")
+    assignment = request.get("assignment")
+    if "assignment" in request:
+        fields(assignment, ("generation", "lock_digest"))
+        for key in ("generation", "lock_digest"):
+            hex_id(assignment[key], (64,), key)
     number(now, "current Unix second")
     context = request["context"]
     check_context(context)
@@ -265,8 +270,11 @@ def consume(request, cache, now, transport=github_get, verifier=None):
             )
             row["eligible"] = mode in ("disabled", "advisory") or usable
             rows.append(row)
-    return {"format_version": 1, "operation_id": operation, "context": context,
-            "eligible": all(row["eligible"] for row in rows), "execution_authorized": False, "providers": rows}
+    report = {"format_version": 1, "operation_id": operation, "context": context,
+              "eligible": all(row["eligible"] for row in rows), "execution_authorized": False, "providers": rows}
+    if assignment is not None:
+        report["assignment"] = assignment
+    return report
 
 
 def main():
