@@ -144,18 +144,31 @@ tx:delegation a tx:Capability ;
 tx:authority a tx:Capability ;
     rdfs:label "Request authentication and delegated authority" ;
     rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Secret designation and checkout use independent scoped Nostr authority. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
+    rdfs:seeAlso tx:workflowEvidence,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md>,
         tx:proposeValidatedWorkflowPackages,
         tx:proposeWorkflowPackageConsent ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:workflowEvidence a tx:Capability ;
+    rdfs:label "Scoped workflow decisions and upstream artifact attestations" ;
+    rdfs:comment "The identity library signs typed decisions on native hosts. Verification checks one BIP-340 signature over the SHA-256 of DSSE pre-authentication encoding with the Nostr key supplied by trusted authority. It preserves the original envelope and payload. The in-toto Statement v1 must match the artifact name and SHA-256, project, workflow and policy digests, ticket and revision, artifact event, repository and commits, action, operation, environment, provider and version, grant and optional upstream receipt digest. A current vote must fit the authorized window. Each in-memory VoteSet counts a signer once per subject and decision context across grants and receipts. Hosts remain responsible for live authorization and durable admission.",
+        "The GitHub adapter checks the artifact and trusted root digests and delegates bundle verification to gh attestation verify with explicit repository, certificate identity, issuer, predicate, source ref and commit. It checks the returned statement for the exact named subject and SHA-256 and reports the bundle digest." ;
+    tx:partOf tx:authority ;
+    rdfs:seeAlso tx:nostr, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/verify_upstream.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/fixtures/decision-v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/decision_vectors.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_verify_upstream.py> .
