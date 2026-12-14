@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" stop",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" stop --assigned-hook",
             "timeout": 45,
             "statusMessage": "Tix: Record the turn outcome"
           }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" comments",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" comments --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Check for new tix comments"
           }
@@ -29,13 +29,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record the session start"
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake-hook.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake-hook.py\" --assigned-hook",
             "timeout": 8,
             "additionalContextLimit": 0,
             "statusMessage": "Tix: Load the claimed tix context"
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record prompt activity"
           }
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record the subagent start"
           }

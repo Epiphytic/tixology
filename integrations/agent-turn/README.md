@@ -97,6 +97,36 @@ See the hook instructions for [Codex](https://developers.openai.com/docs/hooks),
 
 Review phase dependencies before you start many agents or increase the number of workers in a phase. In Codex, select `agent-turn:phase-dependency-review`. In Claude Code, use `/agent-turn:phase-dependency-review`. See the [phase dependency review skill](skills/phase-dependency-review/SKILL.md).
 
+## Activate hooks for an assigned host
+
+Installed hooks need an activation receipt from the Tixology launcher. A
+plain host launch gets empty hook output even if its environment includes old
+binding or intake selectors. A new assigned launch needs a CLI whose
+`claim-next --turn-binding` records the origin, project, ticket, claim,
+generation and signer. It also needs a service that supports signed
+`GET /tasks/ID/context/linked` and `tix status ID`. A legacy CLI binding
+with only the project, ticket and claim cannot activate these hooks.
+
+The launcher binds the activation to its host process, workspace, intake
+revision and first session. Do not use `/clear` or another in-host reset
+during an assignment. Start a new assigned launch after a lease change or
+reset. Use only the launcher's exact session resume when you intend to
+continue an existing conversation. Keep a prior plugin installation
+available until its live sessions have exited.
+
+The first validated opening emits an attempt ID in the hook diagnostic
+stream. The same ID identifies opt-in trace records and the corresponding
+local Stop outbox record. A Stop with a valid local receipt is queued during
+a signing or service outage. The hook checks the signed assignment before
+sending a Stop or replaying it. Check the outbox status and retry with the
+original binding. A retired generation cannot send again. When the service
+exposes an exact signed receipt, the retry can acknowledge a turn that
+already landed without sending it again.
+
+The standby role supervisor verifies its separate role lease before it
+launches Claude. Those sessions use signed role commands for their handoff.
+They have no activation for the ordinary turn outbox.
+
 ## Update or recover the Codex plugin
 
 Let active turns finish before you update the plugin. Close each Codex session that uses the plugin. This applies to marketplace updates and updates with `setup.sh --codex-plugin`. Codex can remove the previous plugin directory during an update. A turn that still uses that directory can report `No such file or directory (os error 2)` when it runs a hook.
@@ -411,8 +441,9 @@ leave the claim available for recovery.
 The supervisor requests linked project intake when the local CLI supports
 `tix claim-next --linked-intake`. The CLI checks the signed host capability
 before claiming and remembers the negotiated format in the private binding.
-Older CLI and host combinations use the existing paginated intake. Direct
-bound launches continue to accept that legacy envelope.
+A compatible CLI can use the existing paginated intake to prepare a
+launch. The assigned hooks still require generation-bound credentials and
+the signed linked-context read for revision validation.
 
 Linked intake starts with one indexed neighborhood page scoped to the live
 claim. The assignment and acknowledged rules remain pinned to the work

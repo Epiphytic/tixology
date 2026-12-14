@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+import assignment
+
 from activity import FLUSH_SECONDS, flush_bound
 from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
 from intake import CONTEXT, require_startup
@@ -90,6 +92,13 @@ def bind_outbox(database, binding, selection):
             )
         """)
         database.execute("""
+            CREATE TABLE IF NOT EXISTS update_authority (
+                turn_id TEXT PRIMARY KEY,
+                proof TEXT NOT NULL,
+                attempted INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        database.execute("""
             CREATE TABLE IF NOT EXISTS delivery_lock_recovery (
                 event TEXT PRIMARY KEY,
                 count INTEGER NOT NULL
@@ -101,6 +110,24 @@ def bind_outbox(database, binding, selection):
             database.execute("INSERT INTO binding VALUES (?)", (identity,))
         elif entry[0] != identity:
             raise OutboxBindingMismatch(entry[0])
+
+
+def bind_outbox_generation(database, path, authorized):
+    existing = database.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='assignment_generation'"
+    ).fetchone()
+    if not existing and authorized is None:
+        return
+    current = read_binding(path, activity=True)
+    fingerprint = json.dumps(current, sort_keys=True)
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        database.execute("CREATE TABLE IF NOT EXISTS assignment_generation (binding TEXT NOT NULL)")
+        row = database.execute("SELECT binding FROM assignment_generation").fetchone()
+        if (authorized is not None and current != authorized) or (row is not None and row[0] != fingerprint):
+            raise ValueError("outbox generation differs from the authorized assignment")
+        if row is None:
+            database.execute("INSERT INTO assignment_generation VALUES (?)", (fingerprint,))
 
 
 def load_status_hint(path, pin):
@@ -279,7 +306,7 @@ def request_completion(database, comment):
             raise ValueError("a different completion is already prepared for this binding")
 
 
-def enqueue(database, binding, host, turn_id, trace_env):
+def enqueue(database, binding, host, turn_id, trace_env, proof=None):
     comment = os.environ.get("TIXOLOGY_TURN_COMMENT") or f"{host} turn finished."
     state = None
     with database:
@@ -305,6 +332,9 @@ def enqueue(database, binding, host, turn_id, trace_env):
             "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
             (turn_id, json.dumps(payload), state),
         )
+        if proof is not None:
+            database.execute("INSERT INTO update_authority (turn_id, proof) VALUES (?, ?)",
+                             (turn_id, json.dumps(proof, sort_keys=True)))
         if state is None and (attempt := os.environ.get(RECOVERY_ATTEMPT)):
             database.execute(
                 "UPDATE review_replacement SET stop_turn=? WHERE attempt=? AND payload IS NOT NULL",
@@ -358,30 +388,77 @@ def acquire_delivery_lock(database, lock, deadline):
     return False
 
 
-def deliver(database, lock_path, retry, deadline):
+def deliver(database, path, retry, deadline):
+    lock_path = path.with_suffix(path.suffix + ".lock")
     binary = tix_binary()
     with lock_path.open("a") as lock:
         if not acquire_delivery_lock(database, lock, deadline):
             print("Another hook is delivering. This update is pending.", file=sys.stderr)
             return 1
         observations = []
-        status = send_pending(database, binary, retry, observations, deadline)
+        status = send_pending(database, path, binary, retry, observations, deadline)
     record_deliveries(observations, deadline=deadline)
     return status
 
 
-def send_pending(database, binary, retry, observations, deadline):
+def signed_terminal_receipt(proof, payload, env, deadline):
+    """Recognize a lost acknowledgement without replaying a retired generation."""
+    binding = proof["binding"]
+    expected = {"kind": "turn_update", "task_id": binding["ticket"], "claim_id": binding["claim"],
+                "owner": binding["signer"], "turn_id": payload["turn_id"], "comment": payload["comment"],
+                "state": payload.get("state")}
+    cursor = 0
+    for _ in range(STATUS_MAX_PAGES):
+        page = assignment.signed_read(proof, env, deadline, "comments", binding["ticket"], "--after", str(cursor))
+        for row in page["updates"]:
+            if all(row.get(field) == value for field, value in expected.items()) and "review_ready" not in row:
+                if "revision" in payload and row.get("revision") != payload["revision"]:
+                    raise ValueError("signed turn receipt cannot prove the original revision")
+                return True
+        after = page["next_cursor"]
+        if after is None:
+            return False
+        if type(after) is not int or after <= cursor or after != page["cursor"]:
+            raise ValueError("invalid signed turn receipt cursor")
+        cursor = after
+    raise ValueError("signed turn receipt scan limit reached")
+
+
+def send_pending(database, path, binary, retry, observations, deadline):
     rejected = False
     while True:
         row = database.execute("""
-            SELECT updates.turn_id, payload, state, selectors FROM updates
+            SELECT updates.turn_id, payload, state, selectors, proof, attempted FROM updates
             LEFT JOIN update_trace ON updates.turn_id = update_trace.turn_id
+            LEFT JOIN update_authority ON updates.turn_id = update_authority.turn_id
             WHERE delivery = 'pending' ORDER BY updates.rowid LIMIT 1
         """).fetchone()
         if row is None:
             return int(rejected)
-        turn_id, payload, state, selectors = row
+        turn_id, payload, state, selectors, encoded_proof, attempted = row
         delivery_env = delivery_environment(json.loads(selectors) if selectors else {})
+        if encoded_proof is not None:
+            proof = json.loads(encoded_proof)
+            try:
+                assignment.verify_current(proof, path, delivery_env, min(deadline, recovery_deadline(3000)))
+            except assignment.StaleAssignment as error:
+                try:
+                    landed = attempted and signed_terminal_receipt(proof, json.loads(payload), delivery_env, deadline)
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    print("tix turn receipt remains pending. Run the hook with retry.", file=sys.stderr)
+                    return 1
+                with database:
+                    database.execute("UPDATE updates SET delivery = ? WHERE turn_id = ?",
+                                     ("accepted" if landed else "rejected", turn_id))
+                if not landed:
+                    rejected = True
+                    print(f"tix rejected a turn update: {error}.", file=sys.stderr)
+                elif selectors and state == "completed":
+                    observations.append(("completion", delivery_env))
+                continue
+            except (OSError, ValueError, subprocess.SubprocessError):
+                print("Signed assignment check unavailable. Tix turn update remains pending.", file=sys.stderr)
+                return 1
         if retry and selectors:
             observations.append(("retry", delivery_env))
         if state == "completed":
@@ -389,6 +466,9 @@ def send_pending(database, binary, retry, observations, deadline):
         # The delivery lock serializes CLI calls while SQLite stays free for
         # concurrent enqueue and status. The service deduplicates a retry if
         # this process crashes after remote commit and before marking accepted.
+        if encoded_proof is not None and not attempted:
+            with database:
+                database.execute("UPDATE update_authority SET attempted = 1 WHERE turn_id = ?", (turn_id,))
         try:
             result = subprocess.run(
                 [binary, "turn-update", "--stdin"], cwd=workspace_directory(), input=payload, text=True,
@@ -540,38 +620,70 @@ def publish_review_readiness(binding, artifact, evidence):
     return 0
 
 
-def run(mode, comment, evidence=None):
+def run(mode, comment, evidence=None, registered=False):
+    event = None
+    authorized = None
+    proof = None
+    activation = None
+    deadline = None
+    if mode in ("stop", "retry", "comments"):
+        deadline = recovery_deadline(4000) if mode == "comments" else recovery_deadline()
+    if registered:
+        activation = assignment.load(os.environ)
+        if activation is None:
+            print("{}")
+            return 0
+        event = json.load(sys.stdin)
+        if mode == "stop":
+            assignment.validate_local(activation, event, os.environ)
+            assignment.correlate(activation, os.environ)
+            authorized = activation["binding"]
+            proof = assignment.delivery_proof(activation)
+        else:
+            try:
+                authorized = assignment.authorize(activation, event, os.environ, deadline=deadline)
+            except subprocess.TimeoutExpired:
+                print("{}")
+                return 0
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 3:
+                    raise
+                print("{}")
+                return 0
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if mode in ("stop", "comments") and not selected:
         print("{}")
         return 0
     if not selected:
         raise ValueError("set TIXOLOGY_TURN_BINDING")
-    deadline = None
-    if mode in ("stop", "retry", "comments"):
-        deadline = recovery_deadline(4000) if mode == "comments" else recovery_deadline()
     path = Path(selected)
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
     if mode == "stop":
         require_startup(os.environ)
-        event = json.load(sys.stdin)
+        if event is None:
+            event = json.load(sys.stdin)
         turn = host_turn(event)
         if turn is None:
             print("{}")
             return 0
-    binding = read_binding(path, activity=mode in ("review-ready", "review-status"))
+    if authorized is not None and read_binding(path, activity=True) != authorized:
+        raise ValueError("assignment binding changed before the host action")
+    binding = ({key: authorized[key] for key in ("project", "ticket", "claim")} if authorized is not None
+               else read_binding(path, activity=mode in ("review-ready", "review-status")))
     marked = mode == "comments" and os.environ.get("TIX_CODE_INDEX_DIRTY") == "1"
     if marked:
         from code_index_dirty import record
 
-        event = json.load(sys.stdin)
+        if event is None:
+            event = json.load(sys.stdin)
         record(event)
-    # Stop must still verify the local signer and enqueue after the delivery
-    # window expires. Comments are optional and need no durable enqueue.
+    # Managed Stop uses the launcher's local signer selection so an outage
+    # cannot prevent enqueue. Signed authority is checked under the delivery lock.
     try:
-        selection = identity_selection(project=binding["project"],
-                                       deadline=deadline if mode == "comments" else None)
+        selection = (activation["selection"] if activation is not None
+                     else identity_selection(project=binding["project"],
+                                             deadline=deadline if mode == "comments" else None))
     except subprocess.TimeoutExpired:
         if mode != "comments":
             raise
@@ -593,8 +705,10 @@ def run(mode, comment, evidence=None):
                 raise
             print(json.dumps(reconcile_status(database, path, binding, selection, mismatch)))
             return 0
+        if mode in ("stop", "comments", "retry"):
+            bind_outbox_generation(database, path, authorized)
         if mode == "comments":
-            if not marked:
+            if event is None:
                 event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))
             return 0
@@ -625,8 +739,8 @@ def run(mode, comment, evidence=None):
             if (trace_env and (trace_env[PROJECT] != binding["project"]
                                or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):
                 trace_env = None
-            enqueue(database, binding, *turn, trace_env)
-        status = deliver(database, path.with_suffix(path.suffix + ".lock"), mode == "retry", deadline)
+            enqueue(database, binding, *turn, trace_env, proof)
+        status = deliver(database, path, mode == "retry", deadline)
     if mode == "stop" and status == 0:
         print("{}")
     return status
@@ -637,13 +751,16 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
                                          "prepare-completion", "review-ready", "review-status",
                                          "prepare-review-handoff", "prepare-hold-handoff"))
+    parser.add_argument(assignment.FLAG, action="store_true")
     parser.add_argument("comment", nargs="?")
     parser.add_argument("evidence", nargs="?")
     options = parser.parse_args()
     if options.evidence is not None and options.mode not in ("review-ready", "prepare-review-handoff", "prepare-hold-handoff"):
         parser.error("unexpected evidence argument")
+    if options.assigned_hook and options.mode not in ("stop", "comments"):
+        parser.error("assigned hook must be stop or comments")
     try:
-        sys.exit(run(options.mode, options.comment, options.evidence))
-    except (OSError, ValueError, AttributeError, KeyError, subprocess.TimeoutExpired, sqlite3.Error) as error:
+        sys.exit(run(options.mode, options.comment, options.evidence, options.assigned_hook))
+    except (OSError, ValueError, AttributeError, KeyError, subprocess.SubprocessError, sqlite3.Error) as error:
         print(f"tix turn hook: {error}", file=sys.stderr)
         sys.exit(1)

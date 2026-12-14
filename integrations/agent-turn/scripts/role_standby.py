@@ -8,16 +8,29 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import select
+import signal
 import subprocess
 import sys
-import time
 import tempfile
+import time
+from uuid import uuid4
 
 STAGES = {"build", "review", "integration", "proposal"}
+ROLE_PREFIX = "https://tixology.dev/workflows/reviewed-build#"
+ROLE_NAMES = {
+    "build": {"builder"},
+    "review": {"ontology-reviewer", "technical-reviewer"},
+    "integration": {"integrator"},
+}
 SCRIPT = Path(__file__).resolve()
 PLUGIN = SCRIPT.parents[1]
+
+
+def valid_role(stage, role):
+    return isinstance(role, str) and role.startswith(ROLE_PREFIX) and (
+        role.removeprefix(ROLE_PREFIX) in ROLE_NAMES.get(stage, ())
+    )
 
 
 def emit(stage, state, **fields):
@@ -79,11 +92,16 @@ def invoke(stage, ticket, context, timeout=600):
               "the claimed step, retain the exact artifact and submit the signed handoff. "
               "If blocked, report the blocker and stop. Assignment: " + json.dumps(context))
     tools = "Bash,Read,Glob,Grep" + (",Edit,Write" if stage == "build" else "")
+    # A role lease does not authorize the ordinary turn-update endpoint.
+    env = {key: value for key, value in os.environ.items() if not key.startswith((
+        "TIXOLOGY_HOOK_", "TIXOLOGY_AUTHORIZED_ATTEMPT", "TIXOLOGY_TURN_BINDING",
+        "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_INTAKE_", "TIXOLOGY_TURN_TRACE_", "TIXOLOGY_TRACE_",
+    ))}
     try:
         return subprocess.run(
             ["claude", "--strict-mcp-config", "--setting-sources", "", "--tools", tools,
              "--permission-mode", "auto", "--plugin-dir", str(PLUGIN), "-p", prompt],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=timeout,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=timeout, env=env,
         ).returncode
     except subprocess.TimeoutExpired:
         emit(stage, "host_timeout", task=ticket)
@@ -150,12 +168,16 @@ def inspect_claim(item):
 def service(path, item, entry, recover=False):
     stage = entry["stage"]
     task = item["task_id"]
-    if item["stage"] != stage or item["signer"] != entry["signer"]:
-        raise ValueError("retained claim has a different owner")
+    if (item["stage"] != stage or item["signer"] != entry["signer"]
+            or not valid_role(stage, item.get("role"))):
+        raise ValueError("retained claim has a different owner or role")
     state = inspect_claim(item)
     if state == "active" and (recover or not item.get("attempted")):
         item["attempted"] = True
+        item["launch_attempt"] = uuid4().hex
         retain(path, item)
+        emit(stage, "assignment_authorized", task=task, attempt=item["launch_attempt"],
+             revision=item["work_revision"], generation=item["generation"])
         item["exit_code"] = invoke(stage, task, item, item["timeout"])
         retain(path, item)
         state = inspect_claim(item)
@@ -193,8 +215,9 @@ def service(path, item, entry, recover=False):
 
 def store_claim(path, result, entry, phase):
     context = {k: result[k] for k in ("stage", "task_id", "role", "work_revision", "workflow_digest")}
-    if entry["stage"] != context["stage"] or not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", context["task_id"]):
+    if (entry["stage"] != context["stage"] or not valid_role(context["stage"], context["role"])
+            or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", context["task_id"])):
         raise ValueError("unexpected role lease")
     context.update(signer=entry["signer"], phase=phase,
                    generation=result["lease"]["generation"], event_id=result["lease"]["event_id"])

@@ -59,7 +59,7 @@ def record_deliveries(observations, *, deadline):
         record(kind, env, coverage="partial", timeout=remaining)
 
 
-def configure(command, binding):
+def configure(command, binding, *, attempt=None):
     env = dict(os.environ)
     parent_project = env.get(PROJECT)
     parent = env.get(PREFIX + "RUN_ID") or env.get(PREFIX + "PARENT_ID")
@@ -80,7 +80,8 @@ def configure(command, binding):
         dropped()
         return env
     env[PROJECT] = project
-    env[PREFIX + "RUN_ID"] = secrets.token_hex(16)
+    if not attempt:
+        env[PREFIX + "RUN_ID"] = secrets.token_hex(16)
     env[PREFIX + "TICKET_ID"] = binding["ticket"]
     if parent_project == project and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{64}", parent or ""):
         env[PREFIX + "PARENT_ID"] = parent
@@ -90,8 +91,9 @@ def configure(command, binding):
     host = Path(command[0]).name
     if host in SUPPORTED_HOSTS:
         env[HOST] = host
-        record("launch", env, coverage="partial")
-    else:
+        if not attempt:
+            record("launch", env, coverage="partial")
+    elif not attempt:
         record("gap", env, coverage="unavailable")
     return env
 
