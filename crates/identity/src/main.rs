@@ -58,18 +58,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sign(&secret, url, method, &body, now, &hex::encode(nonce))?
             );
         }
-        [command] if command == "sign-registry-manifest" => {
+        [command] if matches!(command.as_str(), "sign-registry-manifest" | "sign-registry-checkpoint") => {
             use std::io::Write;
             use tixology_identity::evidence::{MAX_ENVELOPE_BYTES, registry};
             let mut body = Vec::new();
             io::stdin().take(MAX_ENVELOPE_BYTES as u64 + 1).read_to_end(&mut body)?;
-            if body.len() > MAX_ENVELOPE_BYTES { return Err("registry manifest exceeds size limit".into()); }
-            let signed = registry::sign(&secret, serde_json::from_slice(&body)?)?;
+            if body.len() > MAX_ENVELOPE_BYTES { return Err("registry evidence exceeds size limit".into()); }
+            let signed = if command == "sign-registry-manifest" {
+                registry::sign(&secret, serde_json::from_slice(&body)?)?
+            } else {
+                registry::checkpoint::sign(&secret, serde_json::from_slice(&body)?)?
+            };
             let mut output = io::stdout().lock();
             output.write_all(&signed)?;
             output.write_all(b"\n")?;
         }
-        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
+        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | sign-registry-checkpoint < checkpoint.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
     }
     Ok(())
 }

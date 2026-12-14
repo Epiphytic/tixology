@@ -241,6 +241,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0103_workflow_root_budget.sql"),
     include_str!("../../../migrations/0104_manifest_registry.sql"),
     include_str!("../../../migrations/0105_manifest_registry_mirror.sql"),
+    include_str!("../../../migrations/0106_manifest_registry_checkpoint.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1110,13 +1111,27 @@ fn dispatch_with_context(
             }
             .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["registry", "mirror", "export" | "read"]) if req.route == path => {
-            return if parts[2] == "export" {
-                operation.export_manifest_mirror()
-            } else {
-                operation.read_manifest_mirror()
+        ("POST", ["registry", "mirror", "export" | "read" | "receipt"]) if req.route == path => {
+            return match parts[2] {
+                "export" => operation.export_manifest_mirror(),
+                view => operation.read_manifest_mirror(view == "receipt"),
             }
             .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["registry", "mirror", "checkpoint", "export" | "status"])
+            if req.route == path =>
+        {
+            return if parts[3] == "export" {
+                operation.export_mirror_checkpoint()
+            } else {
+                operation.status_mirror_checkpoint()
+            }
+            .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["registry", "mirror", "checkpoint", "register" | "import"])
+            if req.route == path =>
+        {
+            false
         }
         ("POST", ["registry", "mirror", "authority" | "import"]) if req.route == path => false,
         ("POST", ["registry", "configure" | "authority" | "publish" | "revoke"])
@@ -1223,6 +1238,7 @@ fn dispatch_with_context(
             | ["imports", "rdf-stage", _, "commit"]
             | ["registry", "publish" | "revoke"]
             | ["registry", "mirror", "import"]
+            | ["registry", "mirror", "checkpoint", "register" | "import"]
     ) {
         operation.consume_event()?;
     }
@@ -1257,6 +1273,8 @@ fn dispatch_with_context(
         ["registry", "revoke"] => operation.revoke_manifest_registry(),
         ["registry", "mirror", "authority"] => operation.set_manifest_mirror_authority(),
         ["registry", "mirror", "import"] => operation.import_manifest_mirror(),
+        ["registry", "mirror", "checkpoint", "register"] => operation.register_mirror_checkpoint(),
+        ["registry", "mirror", "checkpoint", "import"] => operation.import_mirror_checkpoint(),
         ["imports", "rdf-mirror", "authority"] => operation.set_rdf_mirror_authority(),
         ["imports", "rdf-mirror", "bind"] => operation.bind_rdf_mirror(),
         ["imports", "rdf-mirror", "unbind"] => operation.unbind_rdf_mirror(),

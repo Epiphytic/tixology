@@ -479,3 +479,82 @@ decoded payload bytes, excluding base64 and envelope overhead. An exact
 replay resends those bytes and returns the first receipt. B retained two
 mirror rows, one for each of two different origins that used the same
 publisher and version.
+
+## L2 reconcile a disconnected mirror
+
+The original publisher signs a checkpoint for the exact manifest with
+`tixology-sign sign-registry-checkpoint`. The version 1 DSSE predicate binds
+the full L1 object selector, an increasing sequence, its Unix timestamp,
+and an `active` or `withdrawn` state. An original registry administrator
+registers the proof. The source checks whether the exact J1 root exists and
+whether its local revocation status agrees. To withdraw a root, revoke it
+locally first and then register its signed withdrawal. The source stops
+serving content and active checkpoint exports immediately after local
+revocation. If the signing authority is unavailable, downstream readers
+can see that the last known checkpoint has aged, but cannot verify the
+withdrawal until a signed proof arrives.
+
+The checkpoint routes are signed POST requests under
+`/projects/{project}/registry/mirror/checkpoint/`.
+
+| Route | Request and result |
+| --- | --- |
+| `register` | An origin administrator supplies `object` and the signed `envelope`. The origin validates the exact local root and its revocation state. |
+| `export` | Use the L1 export grant, `object` and `target_origin`. The result carries the signed checkpoint and bounded relay route as metadata, with no payload attachments. |
+| `import` | The immediate peer adds the destination's L1 import `grant_id` to the export result and signs it. The mirror verifies the original publisher and exact root independently. |
+| `status` | A scoped mirror reader supplies the exact selector. The result includes the latest checkpoint receipt, its age, freshness, and whether payload bytes are retained. |
+
+Reconcile checkpoint metadata first. Request the L1 export only when
+the destination lacks the payload and the verified checkpoint is active.
+A mirror derives freshness from the original signed time. After 30 seconds
+the last active checkpoint reports `stale`; a root with no checkpoint
+reports `unknown`. These observations describe local knowledge and do not
+diagnose connectivity. A disconnected mirror can retain the content it
+already has while local private publications continue. Replaying a
+checkpoint does not extend its freshness.
+
+A new checkpoint advances the sequence atomically with its immutable
+receipt. An exact older active retry may return its historical receipt when
+the latest checkpoint is still active; `status` continues to report the
+latest checkpoint. An origin may also return an existing active receipt
+after local revocation while the signed withdrawal is pending. That receipt
+gives audit evidence and cannot restore export. A newly submitted stale or
+conflicting statement returns HTTP 409.
+
+A verified withdrawal is terminal. It can arrive before a mirror has the
+payload. Subsequent authorized mirror reads, data exports, data imports and
+active checkpoint attempts return HTTP 410. An exact withdrawal replay
+returns its first receipt. The original mirror admission receipt remains
+available through the scoped `/registry/mirror/receipt` route. Withdrawn
+bytes are retained in immutable archival storage and excluded from delivery.
+
+Run `make registry-checkpoint` for the signed three-site fixture on native
+SQLite and local workerd. The fixture blocks B→C mirror traffic at a
+loopback relay, publishes private content at C, and observes C's known
+checkpoint age past its freshness window. It then reconnects C, drops a
+response after a committed withdrawal, and restarts the host before an
+exact replay. The fixture also delivers a withdrawal before payload,
+challenges wrong peer authority and stale or conflicting state, and
+verifies that the C private publication remains available.
+
+| Three-site operation | Decoded payload bytes | Native SQLite | Local workerd |
+| --- | ---: | ---: | ---: |
+| Cold A→B→C delivery | 65,536 | 373.95 ms | 121.34 ms |
+| Warm reconciliation | 0 | 223.50 ms | 59.44 ms |
+| Withdrawal, lost reply, restart and exact retry | 0 | 74.16 ms | 1,158.25 ms |
+
+| Storage sample across A, B and C | Logical mirror and checkpoint documents | Native database files | Workerd database files |
+| --- | ---: | ---: | ---: |
+| Before replication | 0 bytes | 10,444,800 bytes | 11,407,728 bytes |
+| After cold delivery | 101,192 bytes | 10,559,488 bytes | 11,671,408 bytes |
+| During partition | 113,883 bytes | 10,592,256 bytes | 11,984,528 bytes |
+| After reconciliation | 117,668 bytes | 10,600,448 bytes | 11,847,080 bytes |
+
+These samples are from single fixture runs. Transfer counts exclude
+checkpoint envelopes, base64 and HTTP overhead. The cold transfer moves a
+32 KiB payload across two links. Restart latency includes restarting the
+fixture host. Logical storage measures serialized mirror manifests, base64
+attachments, routes, checkpoint envelopes and receipts. Database storage
+samples include the project SQLite database, WAL and shared-memory files
+that exist at each sample. Database and WAL sizes can vary between samples. The combined workerd
+sample after reconciliation was smaller than its partition sample.

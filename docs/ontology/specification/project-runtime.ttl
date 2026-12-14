@@ -20,6 +20,7 @@ tx:edges a tx:Capability ;
 tx:migrations a tx:Capability ;
     rdfs:comment "Version 104 stores the immutable project registry origin, publisher designations by grant and kind, committed manifests and withdrawal receipts. Triggers prevent replacement, update and deletion of origins, manifests and withdrawals." ;
     rdfs:comment "Version 105 stores directional mirror rules and immutable bundles with their original origin, first accepted route and receipt. Triggers prevent update, replacement and deletion of mirrored bundles." ;
+    rdfs:comment "Version 106 adds append-only registry mirror checkpoints. Keep the exact root and kind fixed across increasing sequence numbers. Store the signed envelope, route and receipt. Reject replacement, deletion, time regression and further state changes after withdrawal." ;
     rdfs:label "Transactional schema migration" ;
     rdfs:comment "The disposable schema 25 rewind removes later phased coordination, managed activation and staged workflow evidence dependents before rebuilding their referenced ledgers. The fixture checks that applying the current migration sequence restores the working ledger schema and leaves no foreign-key inconsistencies. It targets disposable projects without managed role attempts.",
         "At preview.10 qualification, default builds on both hosts installed schema 35. Signed upgrades from schema 26 to 35 preserved preview.1 builder evidence. Signed upgrades from schema 27 to 35 preserved preview.2 artifact review evidence.",
@@ -104,7 +105,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0104_manifest_registry.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0086_workflow_managed_activation.sql>,
@@ -175,7 +177,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
@@ -308,7 +311,7 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
 tx:runtime a tx:Capability ;
-    rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export and mirror read as read-only POST requests on both hosts." ;
+    rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export, mirror read, mirror receipt, checkpoint export and checkpoint status as read-only POST requests on both hosts." ;
     rdfs:label "Project runtimes and forest" ;
     rdfs:comment "A shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
     rdfs:seeAlso tx:manifestRegistry, tx:localWorkerdFixtureIsolation,
@@ -321,7 +324,8 @@ tx:runtime a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py>,
@@ -347,9 +351,22 @@ tx:manifestRegistry a tx:Capability ;
 tx:manifestRegistryMirror a tx:Capability ;
     rdfs:label "Mirror a signed publication across at most three declared sites" ;
     tx:partOf tx:manifestRegistry ;
-    rdfs:seeAlso tx:registryManifestEvidence, tx:migrations, tx:cliHttpRecovery, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l1-mirror-an-exact-manifest-across-independent-registries> ;
+    rdfs:seeAlso tx:manifestMirrorCheckpoint, tx:registryManifestEvidence, tx:migrations, tx:cliHttpRecovery, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l1-mirror-an-exact-manifest-across-independent-registries> ;
     rdfs:comment "Use signed POST requests under /projects/{project}/registry/mirror/. Administrators authorize each direction separately for the immediate peer, original origin, publisher, namespace, kind and local grant. Require the signed principal to hold a live nondelegable grant for exactly READ on the export branch or WRITE on the import branch. Reading a mirrored bundle requires separate READ access on /spec/registry-mirror/read/{namespace}/.",
         "Clients carry the original signed envelope and payloads between sites. Servers initiate no outbound requests. Check the target, original signature, exact selector, manifest digest and payloads before accepting an import. The declared route must start at the original origin and end at the immediate peer. Reject cycles, returns to the origin and more than three sites including the destination. The immediate peer can shorten its account of the route. Each site must independently authorize the original publisher and origin.",
-        "Deduplicate by origin, publisher, namespace, name and version. Reject a conflicting root with HTTP 409. An authorized replay through any permitted peer returns the first receipt with the original accepted route and upstream principal. Rule removal or grant revocation stops subsequent transfers under that authority. Withdrawing the local original stops new exports from that source. Existing copies remain readable under local authority without automatic remote withdrawal. Mirroring grants no publication, installation or execution rights." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+        "Deduplicate by origin, publisher, namespace, name and version. Reject a conflicting root with HTTP 409. Before withdrawal, an authorized replay through any permitted peer returns the first receipt with the original accepted route and upstream principal. Rule removal or grant revocation stops subsequent transfers under that authority. Withdrawing the local original stops content and active checkpoint exports from that source. Existing copies remain readable under local authority until an authorized peer delivers the signed withdrawal. The scoped mirror receipt remains available for audit. Mirroring grants no publication, installation or execution rights." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:manifestMirrorCheckpoint a tx:Capability ;
+    rdfs:label "Reconcile signed registry withdrawals after a mirror disconnects" ;
+    tx:partOf tx:manifestRegistryMirror ;
+    rdfs:seeAlso tx:registryManifestEvidence, tx:migrations, tx:cliHttpRecovery, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l2-reconcile-a-disconnected-mirror> ;
+    rdfs:comment "Under /registry/mirror/checkpoint/ the origin administrator registers a publisher-signed checkpoint for an existing local root. New statements must agree with local revocation. Export and import carry metadata only under the same directional grants and route limits as the bundle. Verify the publisher, selector and digest at the receiver. Reject a signed time more than five seconds ahead.",
+        "Commit each new sequence and immutable receipt together. Require increasing sequence and nondecreasing signed time. Return HTTP 409 for stale or conflicting new statements. While the latest checkpoint is active, an exact older retry returns its original receipt without changing the latest status. At the origin this also works after local revocation while a signed withdrawal is pending. It cannot restore export.",
+        "Scoped status reports the latest receipt, payload presence and age from the signed time. An absent checkpoint gives unknown freshness unless the local original is withdrawn. Active state becomes stale at 30 seconds. Replay does not refresh it. Staleness alone permits scoped reads and gives no diagnosis of connectivity.",
+        "A verified withdrawal is terminal even before payload delivery. Return HTTP 410 for subsequent authorized data reads, imports, exports and active checkpoints. An identical withdrawal returns its first receipt. Preserve archived bytes and expose the original admission receipt through /registry/mirror/receipt under separate mirror read authority." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .

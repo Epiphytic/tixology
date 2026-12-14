@@ -6,6 +6,8 @@ use url::Url;
 
 use super::{STATEMENT_TYPE, Subject, SubjectDigest, decode, event_hex, open_payload};
 
+pub mod checkpoint;
+
 pub const PREDICATE_TYPE: &str = "https://tixology.dev/attestations/registry-manifest/v1";
 pub const MAX_FILES: usize = 16;
 pub const MAX_TOTAL_BYTES: u64 = 32 * 1024;
@@ -61,13 +63,13 @@ pub struct Manifest {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Statement {
+struct Statement<T> {
     #[serde(rename = "_type")]
     statement_type: String,
     subject: [Subject; 1],
     #[serde(rename = "predicateType")]
     predicate_type: String,
-    predicate: Manifest,
+    predicate: T,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -251,7 +253,8 @@ pub fn verify(
         super::Error::Signature => Error::Signature,
         _ => Error::Envelope,
     })?;
-    let statement: Statement = serde_json::from_slice(&payload).map_err(|_| Error::Manifest)?;
+    let statement: Statement<Manifest> =
+        serde_json::from_slice(&payload).map_err(|_| Error::Manifest)?;
     let manifest = statement.predicate;
     manifest.validate()?;
     if statement.statement_type != STATEMENT_TYPE

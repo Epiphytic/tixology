@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+mod checkpoint;
+
 const MAX_SITES: usize = 3;
 const TRANSFER_BRANCH: &str = "/spec/registry-mirror/";
 
@@ -253,6 +255,7 @@ impl Operation<'_> {
             &object.rule(Direction::Export, &export.target_origin, &export.grant_id),
             &local,
         )?;
+        self.require_live_mirror_checkpoint(&object)?;
         let (row, route) = if object.origin == local {
             let mut row = self
                 .manifest_registry_entry(&object.key())?
@@ -321,6 +324,7 @@ impl Operation<'_> {
             &transfer.peer_origin,
             &local,
         )?;
+        self.require_live_mirror_checkpoint(&object)?;
         let payloads = verify_attachments(&verified.manifest, transfer.payloads)?;
         if let Some(previous) = self.mirrored_entry(&object)? {
             checked_manifest(&previous, &object)?;
@@ -347,10 +351,7 @@ impl Operation<'_> {
         Ok(receipt)
     }
 
-    pub(crate) fn read_manifest_mirror(&self) -> Result<Value, Failure> {
-        self.registry_signed_body()?;
-        let object: Object = self.parse()?;
-        object.validate()?;
+    fn require_mirror_read(&self, object: &Object) -> Result<(), Failure> {
         if !self.permitted(
             "spec",
             &format!("{TRANSFER_BRANCH}read/{}/", object.namespace),
@@ -358,8 +359,22 @@ impl Operation<'_> {
         )? {
             return Err(Failure::forbidden());
         }
+        Ok(())
+    }
+
+    pub(crate) fn read_manifest_mirror(&self, receipt_only: bool) -> Result<Value, Failure> {
+        self.registry_signed_body()?;
+        let object: Object = self.parse()?;
+        object.validate()?;
+        self.require_mirror_read(&object)?;
+        if !receipt_only {
+            self.require_live_mirror_checkpoint(&object)?;
+        }
         let row = self.mirrored_entry(&object)?.ok_or_else(missing)?;
         let manifest = checked_manifest(&row, &object)?;
+        if receipt_only {
+            return stored(&row, "receipt");
+        }
         Ok(
             json!({"receipt": stored::<Value>(&row, "receipt")?, "manifest": manifest,
                   "envelope": row["envelope"], "payloads": payload_list(&row)?}),

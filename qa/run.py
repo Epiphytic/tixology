@@ -114,6 +114,7 @@ def main(argv=None):
     from approval_tui import exercise as exercise_approval_terminal
     from bound_claim_next import exercise as exercise_bound_claim_next
     from finding_exchange_hosts import exercise as exercise_finding_exchange
+    from manifest_checkpoint import exercise as exercise_manifest_checkpoint
     from manifest_mirror import exercise as exercise_manifest_mirror
     from manifest_registry import exercise as exercise_manifest_registry
     from registry_sync import exercise as exercise_registry_sync
@@ -202,6 +203,7 @@ def main(argv=None):
 
             exercise_manifest_registry(open_host, state / "manifest-registry", signer)
             exercise_manifest_mirror(open_host, state / "manifest-mirror", signer)
+            exercise_manifest_checkpoint(open_host, state / "manifest-checkpoint", signer)
             exercise_registry_sync(cli, open_host, state / "registry-sync", signer)
 
             for name, exercise in (("expiry", expire_rdf_stages), ("cleanup", collect_rdf_stages),
