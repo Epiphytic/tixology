@@ -1,4 +1,4 @@
-.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal
+.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange
 
 UNIT_CRATES := . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
@@ -13,6 +13,7 @@ unit-tests:
 	python3 -B qa/test_telemetry_baseline.py
 	python3 -B qa/test_formatting_trial.py
 	python3 -B qa/test_finding_export.py
+	python3 -B qa/test_finding_exchange.py
 	python3 -B qa/test_stop_supervisor.py
 	python3 -B qa/test_host_lifecycle.py
 	python3 -B qa/test_composable_approval.py
@@ -84,7 +85,7 @@ ratchet:
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --test ratchet --test governance
 	cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --test ratchet
 
-registry: registry-sync registry-rehearsal
+registry: registry-sync registry-rehearsal finding-exchange
 	python3 -B qa/manifest_registry.py native
 	python3 -B qa/manifest_registry.py workerd
 
@@ -95,3 +96,7 @@ registry-sync:
 registry-rehearsal:
 	python3 -B qa/registry_rehearsal.py native
 	python3 -B qa/registry_rehearsal.py workerd
+
+finding-exchange:
+	python3 -B qa/finding_exchange_hosts.py native
+	python3 -B qa/finding_exchange_hosts.py workerd

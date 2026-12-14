@@ -71,6 +71,34 @@ class Destination:
                 "finding destination must be an exact disposable logical origin and namespace")
 
 
+@dataclass(frozen=True)
+class PublisherScope:
+    publisher: str
+    grant_id: str
+
+    def __post_init__(self):
+        require(valid_digest(self.publisher) and isinstance(self.grant_id, str)
+                and re.fullmatch(r"[a-z0-9_-]{1,64}", self.grant_id) is not None,
+                "invalid finding publisher or grant")
+
+
+@dataclass(frozen=True)
+class Correction:
+    origin: str
+    publisher: str
+    namespace: str
+    name: str
+    version: str
+    manifest_digest: str
+
+    def __post_init__(self):
+        Destination(self.origin, self.namespace)
+        require(valid_digest(self.publisher) and valid_digest(self.manifest_digest)
+                and isinstance(self.name, str) and re.fullmatch(r"[a-z0-9_-]{1,64}", self.name)
+                and isinstance(self.version, str) and re.fullmatch(r"[a-z0-9_.-]{1,64}", self.version)
+                and self.version not in (".", ".."), "invalid finding correction reference")
+
+
 def validate_policy(raw, destination, expiry):
     policy = object_fields(read_object(raw), (
         "format", "opt_in", "min_cell", "license", "trial_plan_sha256", "valid_from", "valid_until", "destinations",
@@ -289,10 +317,14 @@ class Finding:
     destination: Destination
     valid_from: int
     expires_at: int
+    publisher_scope: PublisherScope | None = None
 
     def intent(self):
-        return {"destination": asdict(self.destination), "expires_at": self.expires_at,
-                "artifact_sha256": digest(self.artifact)}
+        intent = {"destination": asdict(self.destination), "expires_at": self.expires_at,
+                  "artifact_sha256": digest(self.artifact)}
+        if self.publisher_scope is not None:
+            intent["publisher_scope"] = asdict(self.publisher_scope)
+        return intent
 
     def authority(self):
         intent = self.intent()
@@ -316,17 +348,27 @@ class Finding:
         }
 
 
-def prepare_finding(report_bytes, policy_bytes, destination, expires_at):
+def prepare_finding(report_bytes, policy_bytes, destination, expires_at, *, correction=None, publisher_scope=None):
     require(isinstance(destination, Destination), "finding requires a validated destination")
+    require(publisher_scope is None or isinstance(publisher_scope, PublisherScope),
+            "finding requires an exact publisher scope")
     policy = validate_policy(policy_bytes, destination, expires_at)
-    artifact = canonical(project_report(report_bytes, policy))
+    projection = project_report(report_bytes, policy)
+    if correction is not None:
+        require(isinstance(correction, Correction), "finding correction needs an exact original reference")
+        require(asdict(Destination(correction.origin, correction.namespace)) in policy["destinations"],
+                "finding correction origin and namespace are outside the export policy")
+        projection["correction_of"] = asdict(correction)
+    artifact = canonical(projection)
     return Finding(artifact, digest(report_bytes), digest(canonical(policy)), destination,
-                   policy["valid_from"], expires_at)
+                   policy["valid_from"], expires_at, publisher_scope)
 
 
-def verify_export(signer, *, report_bytes, policy_bytes, artifact, envelope, destination, expires_at, now):
+def verify_export(signer, *, report_bytes, policy_bytes, artifact, envelope, destination, expires_at, now,
+                  correction=None, publisher_scope=None):
     """Reproject the retained report and verify the exact transfer consent offline."""
-    prepared = prepare_finding(report_bytes, policy_bytes, destination, expires_at)
+    prepared = prepare_finding(report_bytes, policy_bytes, destination, expires_at,
+                               correction=correction, publisher_scope=publisher_scope)
     if not isinstance(artifact, bytes) or artifact != prepared.artifact:
         raise InvalidDecision("finding bytes differ from the exact approved projection")
     if not isinstance(envelope, bytes) or not envelope:

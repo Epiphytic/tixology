@@ -292,11 +292,13 @@ tx:composableWorkflowTrial a tx:Capability ;
     rdfs:comment "A separate loopback trial checks deployment and rollback consent, target health and recovery after interrupted responses." ;
     rdfs:comment "A paired formatting trial exercises local Rust tools and compares modeled charges before independent simulated review." ;
     rdfs:comment "A disposable export rehearsal prepares a synthetic finding locally and verifies independent consent for the exact destination." ;
+    rdfs:comment "A separate exchange rehearsal transfers approved findings and corrections between independent disposable registries on loopback." ;
     rdfs:label "Rehearsal of workflow dependencies and independent decisions" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:comment "The twelve-phase plan supplies an importable backlog and a supervised order for exercising qualified components. Importing the seed twice in a fresh project creates each ticket once. Only A1 and D1 start ready. A separate disposable Nostr identity simulates human review of follow-up proposals. The proposer cannot decide either outcome even with an approval grant. Repeating a decision returns its receipt. Only approval creates a child. This rehearsal grants no live authority. The artifact rehearsal exercises scoped decisions on loopback hosts using disposable identities. Production artifact enforcement and registry federation remain outside the rehearsal." ;
-    rdfs:seeAlso tx:reviewedFindingExport, tx:pairedFormattingTrial, tx:simulatedDeploymentApproval, tx:simulatedArtifactApproval, tx:verification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>,
+    rdfs:seeAlso tx:approvedFindingExchange, tx:reviewedFindingExport, tx:pairedFormattingTrial, tx:simulatedDeploymentApproval, tx:simulatedArtifactApproval, tx:verification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>,
@@ -304,7 +306,8 @@ tx:composableWorkflowTrial a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/orchestration.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>,
@@ -488,9 +491,20 @@ tx:pairedFormattingTrial a tx:Capability ;
 tx:reviewedFindingExport a tx:Capability ;
     rdfs:label "Prepare a synthetic optimization finding and verify export consent" ;
     tx:partOf tx:composableWorkflowTrial ;
-    rdfs:seeAlso tx:pairedFormattingTrial, tx:workflowEvidence, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal> ;
+    rdfs:seeAlso tx:approvedFindingExchange, tx:pairedFormattingTrial, tx:workflowEvidence, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal> ;
     rdfs:comment "Require explicit opt-in for the pinned formatting trial plan, a permitted disposable origin and namespace, and an expiry within the policy window. Limit the report and policy to 64 KiB each. Check the canonical report, complete paired cohort, subgroup totals, required usage, final gates and modeled comparison. Accept complete adverse results for review. Require at least five observations and no unknowns in each selected cell.",
         "Emit only the permitted synthetic finding fields with tool versions, method, counts, outcomes, modeled difference, limitations and uncertainty. Omit private digests, raw observations, destination and component cost totals. The CC0-1.0 label applies only to the synthetic fixture.",
-        "The CLI prepares the finding locally. The offline verifier regenerates the exact bytes and checks a separate DSSE approval against their SHA-256, the original report bytes, canonical policy, destination and expiry. The export reviewer uses a different key from the adoption reviewer. Verification returns a receipt without contacting a registry, publishing or authorizing execution." ;
+        "The CLI prepares the finding locally. The offline verifier regenerates the exact bytes and checks a separate DSSE approval against their SHA-256, the original report bytes, canonical policy, destination and expiry. A transfer decision also binds the publisher and publication grant. A correction identifies its original public manifest in the approved bytes. The export reviewer uses a different key from the adoption reviewer. Verification returns a receipt without contacting a registry, publishing or authorizing execution." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/finding-export-policy.json>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:approvedFindingExchange a tx:Capability ;
+    rdfs:label "Exchange approved findings and corrections between disposable registries" ;
+    tx:partOf tx:composableWorkflowTrial ;
+    rdfs:seeAlso tx:reviewedFindingExport, tx:manifestRegistry, tx:cliRegistrySync, tx:cliRegistryRehearsal, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k2-exchange-approved-aggregate-findings> ;
+    rdfs:comment "Map each trusted logical destination to a literal loopback endpoint. Before each publication or retry, verify current independent consent for the exact projection, origin, namespace, publisher, grant and expiry. Send the publication grant ID, publisher-signed manifest and one approved payload. Use the finding SHA-256 as the version. Keep reviewer evidence, policy and trial report local.",
+        "After a lost reply use separate READ authority to recover the existing receipt. Check its project, origin, selector, kind, manifest digest and grant. Expired consent blocks further publication requests. A reader can still audit the receipt after withdrawal. The workflow installer refuses optimization findings.",
+        "A correction requires fresh approval. Bind the original origin, publisher, namespace, name, version and manifest digest in both the projection and signed dependency. Read the original through a separately trusted source and verify its publisher signature, manifest and receipt before sending. Stop if the original is unavailable or differs. Preserve the original record." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .

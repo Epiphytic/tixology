@@ -587,7 +587,9 @@ tx:includeOptimizerOverheadInComparisons a tx:Decision ;
 tx:history tx:includes tx:prepareReviewedFindingChange .
 
 tx:prepareReviewedFindingChange a tx:PullRequest ;
-    tx:number 381 ; tx:state "open" ;
+    tx:number 381 ; tx:state "merged" ;
+    tx:mergeCommit commit:6e345877daa56acb33d080ba885f58b29d4d5c62 ;
+    tx:mergedAt "2026-12-14T12:29:31Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/381> ;
     rdfs:label "feat(qa): prepare a scoped, independently approved trial finding" ;
     tx:workItem "cw-k1", "tixology-7sw" ;
@@ -605,3 +607,24 @@ tx:omitSmallCellCostComponents a tx:Decision ;
     tx:recordedIn tx:prepareReviewedFindingChange ;
     tx:affects tx:reviewedFindingExport ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k1-reviewed-finding-rehearsal> .
+
+tx:history tx:includes tx:exchangeApprovedFindingsChange .
+
+tx:exchangeApprovedFindingsChange a tx:PullRequest ;
+    tx:number 382 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/382> ;
+    rdfs:label "test(registry): exchange approved findings across independent services" ;
+    tx:workItem "cw-k2", "tixology-dei" ;
+    tx:follows tx:prepareReviewedFindingChange ;
+    rdfs:comment "Bind transfer approval to the publisher and grant. Rehearse publication, scoped receipt recovery, resumed sync and independently approved corrections. Add relay observation and lost responses to preview conformance. Update both graphs and reconcile PR 381." ;
+    tx:affects tx:approvedFindingExchange, tx:reviewedFindingExport, tx:composableWorkflowTrial, tx:manifestRegistry, tx:cliRegistrySync, tx:cliRegistryRehearsal, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Native SQLite and local workerd each recovered one publication after a lost response. Scoped receipt readback after restart took 59.29 ms and 43.51 ms respectively. Both transferred 0, 3006 and 0 decoded payload bytes during interruption, resume and unchanged sync. The correction used 3360 bytes. Four exchange tests, nine export tests, six split QA tests and 23 workflow tests passed. All transfers used disposable loopback services." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/382/files>, commit:d1f8407a1c86a18852136c68d24101eeab27a76c, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k2-exchange-approved-aggregate-findings>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_export.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:separateFindingTransferFromAudit a tx:Decision ;
+    rdfs:label "Require scoped consent for every transfer and separate read authority for audit" ;
+    rdfs:comment "Generic projection approval leaves the publishing identity unspecified. Bind each transfer to its publisher and grant. A lost response can be reconciled by reading the receipt without a new publication or disclosure of private review evidence." ;
+    tx:recordedIn tx:exchangeApprovedFindingsChange ;
+    tx:affects tx:approvedFindingExchange, tx:reviewedFindingExport ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k2-exchange-approved-aggregate-findings> .
