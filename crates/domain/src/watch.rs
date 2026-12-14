@@ -34,7 +34,7 @@ pub(super) struct DispatchScope {
     pub task: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum DispatchStage {
     Build,

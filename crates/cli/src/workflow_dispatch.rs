@@ -3,7 +3,7 @@ use clap::{Args, ValueEnum};
 use std::time::Instant;
 use watch_runtime::{connect_watch_until, read_watch};
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Stage {
     Build,
     Review,
@@ -31,6 +31,42 @@ pub(super) struct Selection {
     /// Restrict dispatch to one task within the phase
     #[arg(long, requires = "stage")]
     pub task: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct ClaimSelection {
+    /// Select one workflow queue
+    #[arg(long, requires = "phase")]
+    pub stage: Option<Stage>,
+    /// Allow dispatch to choose among these comma-separated working stages
+    #[arg(long, value_delimiter = ',', requires = "phase")]
+    pub stages: Vec<Stage>,
+    /// Restrict dispatch to one phase
+    #[arg(long, requires = "dispatch_stages")]
+    pub phase: Option<String>,
+    /// Restrict dispatch to one task within the phase
+    #[arg(long, requires = "dispatch_stages")]
+    pub task: Option<String>,
+}
+
+impl ClaimSelection {
+    pub(super) fn is_dispatch(&self) -> bool {
+        self.stage.is_some() || !self.stages.is_empty()
+    }
+
+    fn stages(&self) -> Result<Vec<Stage>> {
+        if let Some(stage) = self.stage {
+            return Ok(vec![stage]);
+        }
+        let selected = [Stage::Integration, Stage::Review, Stage::Build]
+            .into_iter()
+            .filter(|stage| self.stages.contains(stage))
+            .collect::<Vec<_>>();
+        if selected.is_empty() || selected.len() != self.stages.len() {
+            return Err("--stages requires distinct working stages".into());
+        }
+        Ok(selected)
+    }
 }
 
 type Output<T> = std::result::Result<T, CliError>;
@@ -227,7 +263,7 @@ fn snapshot_contents(frame: &Value) -> Value {
 }
 
 pub(super) fn claim(
-    selection: &Selection,
+    selection: &ClaimSelection,
     wait: bool,
     lease_seconds: u64,
     operation_key: Option<&str>,
@@ -239,7 +275,15 @@ pub(super) fn claim(
             "workflow dispatch requires its own role signing session",
         ));
     }
-    let scope = selection.scope().map_err(input_error)?;
+    let stages = selection.stages().map_err(input_error)?;
+    let scope = Scope {
+        stage: stages[0],
+        phase: selection
+            .phase
+            .as_deref()
+            .ok_or_else(|| input_error("set --phase"))?,
+        task: selection.task.as_deref(),
+    };
     let generated;
     let operation_key = if let Some(key) = operation_key {
         validate_id(key).map_err(input_error)?;
@@ -259,8 +303,14 @@ pub(super) fn claim(
         "phase": scope.phase, "stage": scope.stage.name(), "task": scope.task,
         "lease_seconds": lease_seconds, "operation_key": operation_key,
     });
+    if selection.stage.is_none() {
+        body.as_object_mut()
+            .expect("claim body is an object")
+            .remove("stage");
+        body["stages"] = json!(stages.iter().map(|stage| stage.name()).collect::<Vec<_>>());
+    }
     if let Some(path) = provider_observation {
-        if !matches!(scope.stage, Stage::Integration) || scope.task.is_none() {
+        if stages != [Stage::Integration] || scope.task.is_none() {
             return Err(input_error(
                 "--provider-observation requires a specific integration task",
             ));

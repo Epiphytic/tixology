@@ -33,6 +33,7 @@ struct Candidate {
     queued_at: i64,
     accepted_at: i64,
     started: bool,
+    recovery: bool,
     stage: ScheduleStage,
     path: String,
 }
@@ -60,12 +61,13 @@ impl ScheduleStage {
 }
 
 impl Candidate {
-    fn rank(&self, now: i64, aging: i64) -> (bool, i64, Reverse<u8>, bool, i64, &str) {
+    fn rank(&self, now: i64, aging: i64) -> (bool, i64, bool, Reverse<u8>, bool, i64, &str) {
         let aged = now.saturating_sub(self.queued_at) >= aging;
         if aged {
             (
                 false,
                 self.queued_at,
+                false,
                 Reverse(0),
                 false,
                 self.accepted_at,
@@ -75,6 +77,7 @@ impl Candidate {
             (
                 true,
                 0,
+                !self.recovery,
                 Reverse(self.stage.downstream()),
                 !self.started,
                 self.accepted_at,
@@ -327,6 +330,7 @@ impl Operation<'_> {
                 let queued_at = row["queued_at"].as_i64().ok_or_else(Failure::internal)?;
                 let accepted_at = row["accepted_at"].as_i64().ok_or_else(Failure::internal)?;
                 let started = !row["started_at"].is_null();
+                let recovery = self.schedule_recovery(task, role, step, &projection)?;
                 candidates.push(Candidate {
                     row: json!({"task_id": task, "stage": stage.name(), "queued_at": queued_at,
                         "accepted_at": accepted_at, "phase_started": started,
@@ -336,6 +340,7 @@ impl Operation<'_> {
                     queued_at,
                     accepted_at,
                     started,
+                    recovery,
                     stage,
                     path: path.to_owned(),
                 });
@@ -349,6 +354,35 @@ impl Operation<'_> {
             "ready": candidates.into_iter().map(|candidate| candidate.row).collect::<Vec<_>>(),
             "expiry_alerts": alerts,
         }))
+    }
+
+    fn schedule_recovery(
+        &self,
+        task: &str,
+        role: &str,
+        step: &Value,
+        projection: &Value,
+    ) -> Result<bool, Failure> {
+        let Some(generation) = step["expected_generation"]
+            .as_i64()
+            .filter(|generation| *generation > 0)
+        else {
+            return Ok(false);
+        };
+        Ok(!self
+            .query(
+                "SELECT 1 FROM workflow_working_lease_fences
+              WHERE task_id = ?1 AND role = ?2 AND generation = ?3 AND work_revision = ?4
+                AND retired_at IS NULL AND effective_expires_at <= ?5",
+                &[
+                    json!(task),
+                    json!(role),
+                    json!(generation),
+                    projection["work_revision"].clone(),
+                    json!(self.now_micros),
+                ],
+            )?
+            .is_empty())
     }
 
     pub(crate) fn schedule_expiry_alert(
@@ -412,9 +446,20 @@ mod tests {
             queued_at,
             accepted_at,
             started,
+            recovery: false,
             stage,
             path: path.into(),
         }
+    }
+
+    #[test]
+    fn verified_recovery_precedes_fresh_review_but_cannot_starve_an_aged_builder() {
+        let older = candidate("/task/older", ScheduleStage::Build, false, 0, 0);
+        let review = candidate("/task/review", ScheduleStage::Review, true, 1, 4);
+        let mut recovery = candidate("/task/recovery", ScheduleStage::Build, true, 2, 4);
+        recovery.recovery = true;
+        assert!(recovery.rank(9, 10) < review.rank(9, 10));
+        assert!(older.rank(10, 10) < recovery.rank(10, 10));
     }
 
     #[test]

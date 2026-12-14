@@ -498,25 +498,25 @@ enum Command {
         cursor: Option<String>,
     },
     /// Claim the next available task
-    #[command(visible_alias = "next-task")]
+    #[command(visible_alias = "next-task", group(clap::ArgGroup::new("dispatch_stages").args(["stage", "stages"])))]
     ClaimNext {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "stage"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "stage", "stages"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
-        #[arg(long, conflicts_with = "stage")]
+        #[arg(long, conflicts_with_all = ["stage", "stages"])]
         linked_intake: bool,
         /// Write public hook binding and save lease in the native keystore
-        #[arg(long, conflicts_with = "stage")]
+        #[arg(long, conflicts_with_all = ["stage", "stages"])]
         turn_binding: Option<std::path::PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
         #[command(flatten)]
-        selection: workflow_dispatch::Selection,
+        selection: workflow_dispatch::ClaimSelection,
         /// Retry a prior staged dispatch without taking a second lease
-        #[arg(long, requires = "stage")]
+        #[arg(long, requires = "dispatch_stages")]
         operation_key: Option<String>,
         /// Supply fresh provider evidence for a gated integration task
         #[arg(long, requires_all = ["stage", "task"])]
@@ -2101,7 +2101,7 @@ fn run(
             operation_key,
             provider_observation,
             ..
-        } if selection.stage.is_some() => {
+        } if selection.is_dispatch() => {
             return workflow_dispatch::claim(
                 selection,
                 *wait,

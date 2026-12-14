@@ -130,15 +130,27 @@ def main(argv=None):
                         help="compare signed suggestion pool replay on both local hosts")
     args = parser.parse_args(argv)
     if args.suggestion_pool_parity:
+        from workflow_lifecycle_first_event import QUALIFICATION
+        from workflow_phased_coordinator import DIGEST
+        from workflow_role_matching import profile as profile_role_matching
+
         for key in list(os.environ):
             if key.startswith("TIXOLOGY_"):
                 del os.environ[key]
         with tempfile.TemporaryDirectory(prefix="tixology-pool-") as state:
             state = Path(state)
-            os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(state / "registry")
-            os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
+            os.environ.update({
+                "CLOUDFLARE_DEV_REGISTRY_PATH": str(state / "registry"),
+                "CLOUDFLARE_CF_FETCH_ENABLED": "false",
+                "TIXOLOGY_LIFECYCLE_WORKING_ROLES": "1",
+                "TIXOLOGY_LIFECYCLE_PHASED_COORDINATOR": DIGEST,
+                "TIXOLOGY_LIFECYCLE_HARNESS_REVISION": QUALIFICATION["harness_revision"],
+                "TIXOLOGY_LIFECYCLE_HARNESS_SHA256": QUALIFICATION["harness_sha256"],
+                "TIXOLOGY_LIFECYCLE_ENGINE_REVISION": QUALIFICATION["engine_revision"],
+            })
+            worker_with_cached_build = suite_worker()
             with native(state / "native", workflow_role_preview=True) as sqlite:
-                with worker(state / "worker", workflow_role_preview=True) as workerd:
+                with worker_with_cached_build(state / "worker", workflow_role_preview=True) as workerd:
                     subprocess.run(
                         ["cargo", "test", "--locked", "--features", "workflow-role-preview",
                          "--manifest-path", ROOT / "qa/Cargo.toml", "--test", "workflow_runtime",
@@ -147,6 +159,14 @@ def main(argv=None):
                              "TIXOLOGY_TEST_WORKER_URL": workerd},
                         check=True,
                     )
+            cli_manifest = ROOT / "crates/cli/Cargo.toml"
+            subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest,
+                            "--features", "workflow-role-preview", "--bin", "tixology"], check=True)
+            cli = cargo_target(cli_manifest) / "debug/tixology"
+            signer = build_signer()
+            for label, host in (("sqlite", native), ("workerd", worker_with_cached_build)):
+                profile_role_matching(label, lambda directory: host(directory, workflow_role_preview=True),
+                                      state / f"role-matching-{label}", signer, cli)
         return
     signer = build_signer()
     available = {"native": native, "worker": suite_worker()}

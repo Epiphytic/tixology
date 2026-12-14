@@ -32,6 +32,38 @@ review, integration and closeout. The fixture uses a temporary client home
 and a synthetic actor for each loopback request. It compares the returned
 receipt bytes and checks that the project snapshot did not change.
 
+## Qualify mixed-stage claims
+
+`make parity` runs the suggestion-pool replay and the mixed-stage dispatcher
+fixture against SQLite and local workerd using the phased coordinator preview.
+For already built preview hosts, run the dispatcher fixture directly.
+
+```sh
+python3 -B qa/workflow_role_matching.py \
+  --native-bin "$NATIVE" --worker-config "$WORKER_CONFIG" \
+  --signer "$SIGNER" --cli "$CLI"
+```
+
+The fixture qualifies one review slot with two simultaneous eligible reviewers
+and verifies one durable lease. The builder signs with two DPoP keys under the
+same issuer and subject and remains ineligible for review. The waiting CLI
+records signed build demand while capacity is occupied, then claims build work
+within 12 seconds of release and a build arrival while a peer can see review
+work. An aged build replaces a review-only waiter when the same worker asks for
+both stages.
+
+The dispatcher rechecks grants and records the selected lease in one signed
+operation. For eligible work that has crossed the aging threshold, the
+oldest queued item comes first. Fresh candidates favor leases that expired
+on the current work revision, followed by integration, review and build.
+The fixture covers DPoP rotation for a stable issuer and subject. Principals
+that enroll independently still require an authoritative identity link.
+
+On one local Mac run of `make parity`, the fixture took 14.53 seconds on
+SQLite and 4.06 seconds on workerd after compilation. The two-reviewer race
+took 648 ms and 35 ms respectively. Each host offered one review slot and
+retained a single review lease.
+
 ## Measure the queue
 
 Each sample starts from a stopped synthetic database. One final enrollment
