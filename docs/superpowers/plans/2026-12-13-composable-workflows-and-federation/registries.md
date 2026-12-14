@@ -146,3 +146,70 @@ These are fixture wall times from one run per host. They include client
 signing and loopback requests and exclude host startup and compilation.
 The fixtures resolve no logical registry origin and send requests only to
 the two loopback hosts.
+
+## J2 sync and traverse
+
+Supply the logical origin, publisher key and exact manifest digest from the
+local trust decision. The transport origin and project come from the same
+CLI options or signing session used for other project requests.
+
+```bash
+tix --origin "$ENDPOINT" --project "$PROJECT" registry sync \
+  --registry-origin "$REGISTRY_ORIGIN" --publisher "$PUBLISHER" \
+  --namespace "$NAMESPACE" --name "$NAME" --version "$VERSION" \
+  --manifest-digest "$MANIFEST_DIGEST" --cache "$CACHE_DIRECTORY"
+```
+
+Each run reads the current manifest through the server's scoped read API.
+The CLI verifies its DSSE signature, origin, publisher, namespace, name,
+version and manifest digest before inspecting its cache or requesting
+payloads. The server authorizes each payload read with the same scope and
+manifest pin. An HTTP 410 ends the sync even when all bytes are present locally.
+
+The cache lives in an explicit private directory. Each `blob-<sha256>`
+contains one verified raw payload. A sync hashes cached bytes before reuse and
+fetches the file again if those bytes fail verification. The cache writes each
+verified payload atomically, then writes `manifest-<digest>.dsse.json` after all
+payloads pass. Rerun the same sync after interruption to reuse completed
+payloads. The command reports its verified manifest digest, file count, number
+of fetches and decoded payload bytes fetched during that invocation. Cached
+envelopes and blobs are historical evidence and may remain after withdrawal.
+Activation must independently check current authority and the required pins.
+Sync itself performs no imports, activation or dependency traversal.
+
+The signed RDF neighborhood command follows visible named edges across
+imported sources with bounded depth, stable breadth-first order and cycle
+detection. Its logical digest covers visible result entities and statements at
+the requested depth. Equivalent combined and split modules therefore return
+the same results and digest. A direct neighborhood cursor is bound to the
+initiating actor, query and retained source revisions. It can resume after a
+host restart. If a pinned source is retired or becomes unreadable, the next
+page returns HTTP 409 and the caller starts a fresh query, even when the
+logical result did not change. Existing linked intake retains its separate
+pinned historical revision behavior.
+
+Run `make registry-sync` for the disposable SQLite and workerd fixture. It
+intercepts the second payload request, kills the CLI, restarts the server and
+then resumes. It checks signature and digest substitution, repair after local
+byte corruption, denied reads and withdrawn manifests. It imports the synced
+Turtle payloads as either a single source or separate modules, checks hidden
+source filtering, and compares complete results and digests at depths 0, 1,
+and 2. It also checks signed cursor ownership, server restart, source
+replacement and read grant revocation. Release conformance exercises the
+same fixture on each host.
+
+| Case | Payload bytes | Native SQLite wall time | Local workerd wall time |
+| --- | ---: | ---: | ---: |
+| First module before killing the CLI | 4,096 | 72.38 ms | 45.56 ms |
+| Resume after restarting the host | 4,096 | 122.05 ms | 93.24 ms |
+| Repeat the same manifest | 0 | 43.04 ms | 23.90 ms |
+| Fetch one changed module | 4,096 | 74.57 ms | 39.31 ms |
+| Split and combined graph checks | — | 2,866.78 ms | 6,668.73 ms |
+
+These are single fixture runs with two 4 KiB Turtle modules and two signed
+versions. Payload bytes exclude envelopes, headers and base64 overhead.
+The cache holds three distinct payloads (12,288 raw bytes) across the two
+versions, plus their small signed envelopes. Sync wall times include CLI
+startup, signing, loopback HTTP and local writes. Graph wall times also
+include both host restarts. Both hosts returned 1, 3 and 4 visible entities
+at depths 0, 1 and 2, with matching SHA-256 digests at all three depths.
