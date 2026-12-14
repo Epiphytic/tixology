@@ -4,6 +4,8 @@ description: Use only on explicit request in a bound Tixology checkout with opt-
 disable-model-invocation: true
 ---
 
+If an authorized Tixology lookup exposes a learning, workaround, bug, issue, problem, or new work, use [record-findings](../record-findings/SKILL.md). Search opt-in alone gives no Tix write authority.
+
 Use this skill only in a trusted checkout. Respect host and repository search instructions. Do not enable hooks, install tools or start qualification from the skill.
 
 ## Select a query

@@ -10,6 +10,7 @@ unit-tests:
 	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -B qa/test_assignment_inventory.py
 	python3 -B qa/test_assignment_telemetry.py
+	python3 -B qa/plugin_discovery.py FindingGuidance
 	python3 -B qa/test_telemetry_baseline.py
 	python3 -B qa/test_formatting_trial.py
 	python3 -B qa/test_finding_export.py

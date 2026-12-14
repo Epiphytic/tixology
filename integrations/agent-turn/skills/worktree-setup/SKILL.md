@@ -3,6 +3,8 @@ name: worktree-setup
 description: Set up Tixology for a Git repository or enroll a linked Git worktree for a named tix or phase when asked to configure Tixology worktree access.
 ---
 
+When authorized Tixology work exposes a learning, workaround, bug, issue, or problem, use [record-findings](../record-findings/SKILL.md) to capture it and any new work in native Tix. Keep ordinary unbound sessions unmanaged.
+
 Use the installed `tix` CLI. Installing this plugin or loading this skill does not enroll the workspace. For an ordinary coding request in an unbound workspace, leave Tixology alone.
 
 For an ordinary phased pool builder, follow the phased enrollment procedure in the phase-dependency-review skill. The repository supervisor creates a distinct project worker and passes its public identity pointer to the slot launcher. Use the explicit linked-worktree scopes below for other roles or requested isolation.

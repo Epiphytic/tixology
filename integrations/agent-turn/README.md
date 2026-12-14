@@ -4,6 +4,12 @@ Use the plugin to connect an agent session to its tix. A managed worker claims a
 
 At the end of a turn, the plugin records a comment on the tix. It works with Codex, Claude Code, and Google Antigravity. The tix stays in its current state after a regular turn. Codex and Claude Code include `agent-turn:worktree-setup`, `agent-turn:phase-dependency-review` and the explicit [`agent-turn:code-search`](#opt-in-code-search) skill.
 
+Use [`agent-turn:record-findings`](skills/record-findings/SKILL.md) during authorized Tixology work.
+Record lessons, bugs, issues and workarounds on the related tix.
+Check existing work and pending proposals before you propose new work.
+A turn update does not create a follow-up tix.
+Verify the saved record and include its ID and state in the handoff.
+
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
 ## Phased build pool

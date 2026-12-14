@@ -3,6 +3,8 @@ name: phase-dependency-review
 description: Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
 
+Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, issues, problems, and new work from the phase in native Tix. Check live tix and pending proposals before dispatching a follow-up.
+
 Run this review when a coordinator requests high parallelism, before increasing a phase worker limit, or when a handoff changes an assumption other workers rely on.
 
 1. Read the current phase plan, acceptance decisions, active claims and the queue in the coordinator's authorized scope. Use `tix ready` for ready candidates, `tix read ID` for context and `tix status ID` for known queued or active tix. The ready list omits blocked and leased work. Inspect the readable graph for those dependencies. Mark incomplete visibility.
