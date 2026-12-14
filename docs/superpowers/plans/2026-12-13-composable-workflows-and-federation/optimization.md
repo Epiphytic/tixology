@@ -271,3 +271,45 @@ The optimizer cannot approve its own proposals, change its evaluation criteria
 or publish project data. Record the hypothesis, capability, original decision,
 evidence and subsequent reversals in the local graph. Prepare a separate
 publication candidate only when the project opts in.
+
+### Rehearse earlier formatting
+
+The [trial plan](../../../../qa/fixtures/formatting-trial.json) fixes 12 paired
+Rust samples, the observation window, the cost model and the stop rules.
+Each arm has six initially clean samples and six initially misformatted
+samples. Both arms use the same final Rust formatter and Rust tests. The
+candidate also runs the formatter before review. The [trial](../../../../qa/formatting_trial.py)
+uses actual local `rustfmt` and `rustc` to check the fixture inputs.
+
+```sh
+python3 -B qa/formatting_trial.py --scenario normal
+python3 -B qa/formatting_trial.py --scenario drop-usage
+python3 -B qa/test_formatting_trial.py
+```
+
+The report uses the fixed clock and modeled event charges. H2 summarizes
+the modeled review, repair and checking attempts. It also gives the
+separate optimizer and optimizer review charges. Check the observed and unknown denominators for each measure.
+Observed modeled values are available fixture values. The report gives
+zero host-observed attempts. It gives no measurement of real usage, cost or
+savings. The machine reports the actual final gate results for the fixture.
+
+The clean cohort pays for every early check. Both arms count each
+formatting repair. The trial also counts review cycles after a repair.
+The high-overhead case keeps the modeled cost increase, even when review
+cycles decrease. Dropping a usage record gives insufficient evidence and
+suppresses the comparison. A cost cap or failed mandatory gate stops the
+trial. The report retains completed and partial work. The active fixture
+lock returns to the prior digest after each run.
+
+The aggregate report includes the plan and H2 digests, observation window,
+method, tool versions, limitations, uncertainty, gate results and lock
+digests. It contains no private roster, source text, operation keys or
+attempt identifiers. Use only this projection for publication review.
+Evaluate each cell against the publication privacy policy.
+
+A favorable modeled result permits simulated review only. The independent
+fixture signer approves the exact aggregate and candidate lock. A changed report or a
+decision outside the exact approval scope cannot approve it. Hold the prior lock after
+the rehearsal. The approval receipt gives no authority to change a live
+workflow.

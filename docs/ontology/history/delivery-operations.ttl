@@ -2680,7 +2680,9 @@ tx:bindDirectCursorToRetainedRevisions a tx:Decision ;
 tx:history tx:includes tx:rehearseRegistryPackageChange .
 
 tx:rehearseRegistryPackageChange a tx:PullRequest ;
-    tx:number 379 ; tx:state "open" ;
+    tx:number 379 ; tx:state "merged" ;
+    tx:mergeCommit commit:9f1c851c8443f0a03b5d06eefbaf2e0d94e7de6f ;
+    tx:mergedAt "2026-12-14T12:10:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/379> ;
     rdfs:label "feat(registry): rehearse offline package upgrades and retirement" ;
     tx:workItem "cw-j3", "tixology-qoy" ;
