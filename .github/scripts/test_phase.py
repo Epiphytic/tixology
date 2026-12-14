@@ -53,6 +53,29 @@ class Phase(unittest.TestCase):
         self.assertIn("unlabeled", event["types"])
         self.assertIn("releases/v*.md", event["paths"])
 
+    def test_regenerates_notes_for_the_same_unpublished_version(self):
+        import phase
+
+        self.git("update-ref", "refs/tags/v1.2.3", self.base)
+        work = self.commit("feat: phase work (#1)", {})
+        releases = [[{"tag_name": "v1.2.3", "draft": False, "prerelease": False}]]
+        with patch("release.github_pages", return_value=releases):
+            tag, original = phase.notes("x/y", work)
+            path = f"releases/{tag}.md"
+            failed = self.commit("chore(release): complete phase (#2)", {path: original})
+            fixed = self.commit("fix(ci): provision make for release selection (#3)", {})
+            retry_tag, refreshed = phase.notes("x/y", fixed)
+            self.assertEqual(retry_tag, tag)
+            self.assertIn(f"v1.2.3...{fixed}", refreshed)
+            self.assertIn(failed, refreshed)
+            self.assertIn(fixed, refreshed)
+
+            tip = self.commit("release retry", {path: refreshed})
+            pull = dict(number=4, merge_commit_sha=tip, labels=[dict(name="phase-release")],
+                        head=dict(ref=f"release/{tag}", repo=dict(full_name="x/y")))
+            with patch("phase.merged_pulls", return_value=[pull]):
+                self.assertEqual(phase.select("x/y", fixed, tip), (tag, 4))
+
     def test_gates(self):
         self.assertEqual(set(workflow("prepare-release.yml")["on"]), {"workflow_dispatch"})
         jobs = workflow("release.yml")["jobs"]
