@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "hypothesis": "Move the existing Rust formatter before review to reduce modeled review rework.",
+  "window": {
+    "start_ms": 1000,
+    "end_ms": 2600
+  },
+  "cohort": [
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn first() {\n    assert_eq!(2 + 2, 4);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]fn second(){assert_eq!(3+3,6);}\n"
+    },
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn third() {\n    assert_eq!([1, 2].len(), 2);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]\n fn fourth( ){ assert!(true); }\n"
+    },
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn example_5() {\n    assert_eq!(5 + 1, 6);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]fn example_6(){assert_eq!(6+1,7);}\n"
+    },
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn example_7() {\n    assert_eq!(7 + 1, 8);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]fn example_8(){assert_eq!(8+1,9);}\n"
+    },
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn example_9() {\n    assert_eq!(9 + 1, 10);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]fn example_10(){assert_eq!(10+1,11);}\n"
+    },
+    {
+      "class": "initially_clean",
+      "source": "#[test]\nfn example_11() {\n    assert_eq!(11 + 1, 12);\n}\n"
+    },
+    {
+      "class": "initially_dirty",
+      "source": "#[test]fn example_12(){assert_eq!(12+1,13);}\n"
+    }
+  ],
+  "prior_lock": {
+    "required_gates": [
+      "rustfmt",
+      "rust-tests"
+    ],
+    "early_format": false
+  },
+  "candidate_lock": {
+    "required_gates": [
+      "rustfmt",
+      "rust-tests"
+    ],
+    "early_format": true
+  },
+  "event_log": {
+    "early_format": {
+      "compute_ms": 3,
+      "input_tokens": 0,
+      "output_tokens": 0
+    },
+    "format": {
+      "compute_ms": 3,
+      "input_tokens": 0,
+      "output_tokens": 0
+    },
+    "repair": {
+      "compute_ms": 7,
+      "input_tokens": 8,
+      "output_tokens": 2
+    },
+    "review": {
+      "compute_ms": 22,
+      "input_tokens": 16,
+      "output_tokens": 4
+    },
+    "tests": {
+      "compute_ms": 5,
+      "input_tokens": 0,
+      "output_tokens": 0
+    },
+    "optimizer": {
+      "compute_ms": 5,
+      "input_tokens": 12,
+      "output_tokens": 3
+    },
+    "optimizer_review": {
+      "compute_ms": 4,
+      "reviewer_ms": 4,
+      "input_tokens": 8,
+      "output_tokens": 2
+    }
+  },
+  "rules": {
+    "baseline_complete_required": true,
+    "max_candidate_compute_ms": 480,
+    "min_review_cycles_saved": 1,
+    "stop_mandatory_gate_failure": true,
+    "require_complete_usage": true
+  },
+  "scenarios": {
+    "normal": {},
+    "drop-usage": {
+      "drop_candidate_usage_index": 1
+    },
+    "budget-stop": {
+      "max_candidate_compute_ms": 45
+    },
+    "gate-failure": {
+      "fail_candidate_tests_index": 1
+    },
+    "overhead": {
+      "early_format_compute_ms": 30,
+      "max_candidate_compute_ms": 840
+    }
+  }
+}

@@ -50,7 +50,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ) | ("rehearse-release", "release-human-fixture")
         )
         && authority.provider_version == "qa-deployment-v1";
-    if !authority.subject.name.starts_with("simulation-") || !(approval_trial || deployment_trial) {
+    let formatting_trial = context.project == "composable-formatting-trial"
+        && context.repository == "fixture/formatting-trial"
+        && context.environment == "qa-formatting-loopback"
+        && context.action == "rehearse-adopt-formatting"
+        && authority.scope.grant == "formatting-independent-review-fixture"
+        && authority.provider_version == "qa-formatting-v1";
+    if !authority.subject.name.starts_with("simulation-")
+        || !(approval_trial || deployment_trial || formatting_trial)
+    {
         return Err("expected a disposable composable trial authority".into());
     }
     let key = match actor.as_str() {
