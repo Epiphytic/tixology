@@ -2601,3 +2601,25 @@ tx:phaseRelease1360 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49182827109>,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.36.0.md>,
         commit:0a938b88a05b1bb4b37e95aff56c750bae557864 .
+
+tx:history tx:includes tx:recoverConditionalMergeChange .
+
+tx:recoverConditionalMergeChange a tx:PullRequest ;
+    tx:number 374 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/374> ;
+    rdfs:label "feat(cli): recover conditional GitHub merges from durable intent" ;
+    tx:workItem "cw-g1", "tixology-c76" ;
+    tx:follows tx:w2cTaskIntegrationPreviewChange, tx:w2cSingleParentIntegrationPreviewChange ;
+    rdfs:comment "Add a preview CLI command that records durable merge intent and reconciles the observed GitHub effect before signing. Qualify crash recovery on both preview hosts. The repository main branch uses a ruleset and remains on hold under this command. Update both graphs and reconcile PR 373." ;
+    tx:affects tx:cliWorkflowConditionalMerge, tx:cliWorkflowIntegrationPreview, tx:cliWorkflowSingleParentIntegrationPreview, tx:verification, tx:repositoryOntologies ;
+    tx:verification "All six signed scenarios passed on SQLite and local workerd using disposable Git objects and offline GitHub responses. Recovery after interruption with a rival key used one PUT and took 942 ms on SQLite and 470 ms on workerd. The serial CLI preview suite passed 232 tests with 21 ignored. A catalog interruption test failed in parallel and passed alone. After rebase the full parallel preview suite passed 232 tests with 21 ignored in 45.19 seconds. Six split QA checks and preview Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/374/files>, commit:b4764f331f82456f9342bce82325ec7a2228c66c, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#conditional-github-merge-preview>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/journal.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:reconcileAmbiguousMergeBeforeRetry a tx:Decision ;
+    rdfs:label "Recover an uncertain merge through readback" ;
+    rdfs:comment "An interrupted CLI can lose the response after GitHub merges the PR. Keep competing operation keys blocked and recover the receipt from verified evidence without restarting the builder. Permit a reviewed retry only after a definite rejection." ;
+    tx:recordedIn tx:recoverConditionalMergeChange ;
+    tx:affects tx:cliWorkflowConditionalMerge ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/journal.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#conditional-github-merge-preview> .

@@ -649,9 +649,9 @@ tx:cliWorkflowReview a tx:Capability ;
 
 tx:cliWorkflowSingleParentIntegrationPreview a tx:Capability ;
     rdfs:label "Verify GitHub observations and the reviewed single-parent tree before signing" ;
-    rdfs:comment "On the preview.8 pin, the existing authorize and record commands use the single-parent evidence contract. The CLI looks up the exact scoped receipt before seeking new provider observations. For a new result it reads GitHub PR and ref metadata, checks the pinned repository identity and verifies local SHA-1 objects. It establishes the sole parent, matching reviewed tree and target ancestry before signing. This verifies a result shape compatible with squash. GitHub’s historical merge control, branch protection and merge actor remain unverified.",
+    rdfs:comment "On the preview.8 pin, the existing authorize and record commands use the single-parent evidence contract. The CLI looks up the exact scoped receipt before seeking new provider observations. For a new result it reads GitHub PR and ref metadata, checks the pinned repository identity and verifies local SHA-1 objects. It establishes the sole parent, matching reviewed tree and target ancestry before signing. This verifies a result shape compatible with squash. The separate merge command requests squash for a single-parent pin. GitHub’s historical merge control, branch protection and merge actor remain unverified.",
         "The build start and dispatch commands accept the exact preview.8 pin through --workflow-digest and retain preview.7 as the default. Artifact review supports the exact preview.8 digest. The integration commands read provider metadata and Git objects and post signed workflow requests to the relay." ;
-    rdfs:seeAlso tx:cliWorkflowBuildDispatchPreview,
+    rdfs:seeAlso tx:cliWorkflowConditionalMerge, tx:cliWorkflowBuildDispatchPreview,
         tx:w2cSingleParentIntegrationPreviewChange,
         tx:workflowSingleParentIntegrationPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_build.rs>,
@@ -731,24 +731,26 @@ tx:workerCredentialLifecycle a tx:Capability ;
 
 tx:cliWorkflowIntegrationPreview a tx:Capability ;
     rdfs:label "Verify hosted classic merge evidence and sign scoped integration requests" ;
-    rdfs:comment "The CLI performs bounded read-only GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.",
-        "The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Hosted merge and other repository mutations are outside the command contract.",
+    rdfs:comment "Authorize and record perform bounded GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.",
+        "The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Authorize and record leave GitHub unchanged. The separate merge command can submit a conditional write and recover the signed receipt.",
         "The opt-in tix workflow integration authorize and record commands use an exact tix, attempt, grant, operation key and pull request number. Record also takes the exact authorization event, lease generation and local repository. The CLI looks up the original scoped receipt before consulting mutable provider state. A genuine receipt miss permits new verification. Other lookup failures stop the command.",
         "The preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant. Terminal closeout can read the accepted digest for preview.9 through preview.11." ;
-    rdfs:seeAlso tx:cliWorkflowChangedHeadPreview,
+    rdfs:seeAlso tx:cliWorkflowConditionalMerge, tx:cliWorkflowChangedHeadPreview,
         tx:cliWorkflowPhaseChildPreview,
         tx:cliWorkflowReview,
         tx:cliWorkflowTerminalCloseoutPreview,
         tx:w2cTaskIntegrationPreviewChange,
         tx:workflowTaskIntegrationPreview ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/observation.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/src/workflow_integration/observation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_review.rs> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_integration.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
+        <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/cli/tests/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/qa/workflow_changed_head_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_integration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_integration_preview.py> .
@@ -833,3 +835,15 @@ tx:cli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+
+tx:cliWorkflowConditionalMerge a tx:Capability ;
+    rdfs:label "Submit a conditional GitHub merge and recover its integration receipt" ;
+    tx:partOf tx:cliWorkflowIntegrationPreview ;
+    rdfs:seeAlso tx:cliWorkflowSingleParentIntegrationPreview, tx:workflowTaskIntegrationPreview, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#conditional-github-merge-preview> ;
+    rdfs:comment "Under workflow-role-preview, use workflow integration merge with --check to inspect the base, head, reviewed tree, merge method and protection digest. Require strict classic checks with a required context, required approval without bypass, admin enforcement, disabled force pushes and no active rulesets. Hold on unreadable protection.",
+        "Supply the reviewed protection SHA-256 for execution. Check the exact open PR, target base, current revision, authority and live integrator lease. Serialize by immutable repository ID and PR number. All supervisors must share the same local state directory. Persist the intent in a private journal before submitting a merge or squash conditional on the reviewed head. GitHub does not bind the base or protection in this request.",
+        "Look up the scoped receipt first. For an interrupted or ambiguous submission, reuse the original key to reconcile without a second PUT. Check merge time, any acknowledged commit, ordered parents, reviewed tree and ancestry on the target. Hold conflicts for review. A hold leaves the external effect in place. Retain the verified request before posting the signed integration result.",
+        "Only a recorded HTTP 405 or 409 permits an explicit retry. Use --retry-rejected with the previous key and a fresh operation key. Recheck the unchanged candidate and authority. The journal holds up to eight prior rejections and at most 64 KiB." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/journal.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/github/merge.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .

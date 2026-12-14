@@ -513,7 +513,9 @@ tx:requireActivePolicyForChanges a tx:Decision ;
 tx:history tx:includes tx:raiseWorkflowQualityFloorChange .
 
 tx:raiseWorkflowQualityFloorChange a tx:PullRequest ;
-    tx:number 373 ; tx:state "open" ;
+    tx:number 373 ; tx:state "merged" ;
+    tx:mergeCommit commit:5cc38f2ba711456827abf1483d34f6206e24c884 ;
+    tx:mergedAt "2026-12-14T11:13:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/373> ;
     rdfs:label "feat(workflow): replay scoped quality thresholds and recheck pending decisions" ;
     tx:workItem "cw-i1", "tixology-0s3" ;
