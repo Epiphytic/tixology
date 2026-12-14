@@ -212,11 +212,12 @@ tx:hostTurnHooks a tx:Capability ;
         "POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.",
         "The delivery test holds the lock until it observes a private contention count. It checks one accepted delivery and one recovered contention for both immediate and delayed hook startup. The wait for startup and observation is bounded separately from the hook recovery deadline.",
         "The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start." ;
-    rdfs:comment "Agent-turn 0.16.0 registers intake, trace, comments and Stop with --assigned-hook. Without a launch receipt these commands return an empty object, even with inherited binding, intake or trace selectors. Invalid activation stops managed effects. Explicit launcher, provisioning and recovery commands retain separate checks. An explicit launcher can still reach signer preflight before assignment.",
+    rdfs:comment "Starting with 0.16.0, agent-turn registers intake, trace, comments and Stop with --assigned-hook. Without a launch receipt these commands return an empty object, even with inherited binding, intake or trace selectors. Invalid activation stops managed effects. Explicit launcher, provisioning and recovery commands retain separate checks. An explicit launcher can still reach signer preflight before assignment.",
         "The launcher records a private attempt receipt for the host PID and start time, resolved workspace, executable, signer selectors, generation-bound claim and intake. The hook checks ancestry, binding and intake locally. Live authorization verifies the signed claimant and generation before and after reading the linked revision and any role status. It requires no pending revision and rechecks the original local binding. If intake includes workflow authority, the matching signed step must retain its digest, role, live lease generation, event and available route.",
         "Startup pins one session. Resume requires the matching previous receipt. The first validated opening emits assignment_authorized with the attempt ID. This records authorization alone. In-host resets require a new launch. Antigravity callbacks outside the host process tree cannot activate. Native Antigravity and Claude reset behavior still requires qualification." ;
     rdfs:comment "Stop validates the local receipt and queues the outcome with the original binding, attempt, revision and optional workflow proof even during a signing or service outage. Delivery and explicit retry recheck signed authority under the delivery lock. Unavailable checks leave the turn pending. A replacement binding cannot replay the old outbox. For a stale assignment, a matching signed turn receipt can settle a previously attempted send without resending. A conclusive mismatch rejects the turn. An inconclusive receipt read leaves it pending." ;
-    rdfs:seeAlso tx:workflowProcedureInventory,
+    rdfs:comment "With supervisor Stop recovery enabled, an eligible informational turn binds its frozen checkpoint digest to the signed comment. An acknowledgment alone cannot authorize another launch." ;
+    rdfs:seeAlso tx:acknowledgedStopRecovery, tx:workflowProcedureInventory,
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
         tx:boundHostIntake,
@@ -226,7 +227,8 @@ tx:hostTurnHooks a tx:Capability ;
         tx:managedCodexHookPreflight,
         tx:profileRoadmapExecution,
         tx:verification ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/tix_command.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
@@ -243,7 +245,8 @@ tx:hostTurnHooks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json> ;
     tx:partOf tx:tasks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,

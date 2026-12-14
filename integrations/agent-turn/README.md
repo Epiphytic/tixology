@@ -69,6 +69,53 @@ Do not remove a retained claim until you verify the server state.
 Stop the supervisor with SIGTERM.
 Retire the scoped grants after the last verified handoff.
 
+## Recover a supervisor Stop checkpoint
+
+On a dedicated, clean worker checkout, add `--resume-stop-once` to the usual
+`agent-launch.py --loop PRIVATE_STATE_DIRECTORY -- HOST ...` command. Use the
+same private state directory, enrolled signer and worktree when restarting
+the supervisor. Use a fresh host command. The loop waits in `claim-next --wait`
+without running a model while no work is available.
+
+Before a restartable Stop, commit the work on the assigned branch and send
+checkpoint notes to `python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint` on stdin.
+Use this JSON shape. Keep each string within 512 UTF-8 bytes and use empty
+strings for unavailable optional evidence. Keep signing material out of notes.
+
+```json
+{
+  "accepted_work": "Added the eligibility check and committed the regression test",
+  "remaining_objectives": "Verify the branch on the target host",
+  "tests": "python3 -B qa/test_stop_supervisor.py",
+  "evidence": "Exact test or review receipt reference",
+  "blockers": "",
+  "ontology": "",
+  "next_action": "Review the committed change and repeat its focused checks"
+}
+```
+
+The Stop hook freezes the descendant commit and changed tree, branch, worktree
+identity, signed work revision, notes and one-restart budget. Its signed turn
+comment includes the checkpoint digest. The supervisor checks the exact comment
+receipt, live generation, signer, current revision and role where the assignment
+carries role authority. It checks the stopped host identity and the clean checkout
+before reserving one fresh launch. Checkpoint notes remain prior worker observations.
+The next host follows the current signed assignment and receives a fresh session.
+Later tickets have a new intake bundle and their own budget.
+
+An interrupted delivery with no signed receipt holds the claim. A missing Stop,
+empty commit, rewritten or dirty worktree, explicit cancellation, replaced
+generation, pending release intent, or spent budget also holds the claim. Preserve
+the checkout and private state while reconciling with the same signer. A crash
+after the reservation holds the claim even when no second host actually started.
+Once Tixology has closed or released that exact generation, rerun the same
+supervisor command with `--reconcile-stop` in place of `--resume-stop-once`.
+This reads back the signed settlement, archives retained evidence and exits.
+After a proven closeout or handoff following recovery, the supervisor keeps a
+`resumed-*` or `completed-*` state directory with the decision for inspection.
+Review its signed closeout and live users before removing it. Native in-session
+compaction and reset acknowledgment are handled separately from this restart path.
+
 ## Install
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.

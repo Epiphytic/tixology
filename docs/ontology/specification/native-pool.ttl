@@ -1108,19 +1108,37 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_receipt_incident.rs> .
 
+tx:acknowledgedStopRecovery a tx:Capability ;
+    rdfs:label "Restart a supervised assignment once from an acknowledged Stop" ;
+    tx:partOf tx:supervisedWorkerLoop ;
+    rdfs:comment "Agent-turn 0.17.0 offers --resume-stop-once with --loop in a clean named worktree. The assigned worker commits a changed descendant tree and supplies bounded notes with prepare-checkpoint. The informational Stop freezes the assignment proof, original policy digest, worktree identity, branch, commit, tree, notes and budget. Its turn comment carries the checkpoint SHA-256.",
+        "The supervisor checks for signed completion first. A restart needs the stopped host, unchanged intake, exact signed receipts for the informational updates, matching live signer, generation, revision and applicable role, and the same clean checkout before and after reconciliation. A lost local acknowledgment can be recovered from a matching server receipt. Cancellation, missing evidence, changed checkout, release intent or a spent budget prevents a restart.",
+        "Reserve the only restart in the private SQLite outbox before starting a fresh process on the same assignment. A crash after reservation consumes the budget. Treat notes as observations. A different ticket gets new intake and its own budget. Idle wait uses claim-next without a model. This supervisor path leaves native host reset and compaction acknowledgment for separate qualification.",
+        "Use --reconcile-stop with the original state and signer to archive a retained claim only after signed completion or a matching detached release. Even when cancellation precedes a launch receipt, a signed release must match the ticket, claim, generation, revision, operation and owner in awaiting_review or held state. This mode preserves the outbox and exits without claiming or launching. Check settlement and live users before retiring archived evidence.",
+        "On ordinary supervisor startup, settle armed handoffs before claiming more work and archive the settlement for Stop recovery claims. Sync private evidence files and their directory. Rename a settled claim under the idle host lock and sync the parent directory before cleanup so an interruption cannot reopen it." ;
+    rdfs:seeAlso tx:hostTurnHooks, tx:boundHostIntake,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#recover-a-supervisor-stop-checkpoint> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
+
 tx:supervisedWorkerLoop a tx:Capability ;
     rdfs:label "Start a fresh headless session after acknowledged completion" ;
     rdfs:comment "A clean host exit without a prepared handoff can leave a review_required exit record. The supervisor keeps the original binding for recovery and makes no successor claim.",
-        "A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.",
+        "By default, a host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.",
         "A worker that reports evidence about a pending CI check and then exits keeps its original claim and binding. The supervisor can start a successor after it verifies the receipt for the coordinator-authorized hold on that claim.",
         "After clean direct CLI completion, the supervisor reads the authorized effective revision. The signed completion must match the original generation and signer, and the effective revision must be at least the original claim revision. Unaccepted informational updates retain their outcome in a private completed-claim archive. A pending or rejected state change or a different completion generation keeps the binding for recovery.",
         "If both processes stop after Stop, the exit record can still show running. A fresh supervisor can use the original claim generation and release it after a new clean turn and acknowledgement.",
-        "The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit and signed completed status gate launch of a fresh process. The supervisor also verifies acknowledged terminal delivery or reads the signed completion for the effective revision and original generation and signer. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.",
+        "The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. The ordinary completion path requires a successful exit and signed completed status. An opted-in supervisor can reserve one fresh host for the same assignment after a verified informational Stop. The supervisor also verifies acknowledged terminal delivery or reads the signed completion for the effective revision and original generation and signer. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.",
         "While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.",
         "The retained heartbeat operator patch keeps the canonical signed task path for the verified live claim, including for older guardian recovery records without a path. The supervisor uses that path when it checks an uncertain renewal within the prior lease deadline. Successor launch requires separate completion proof." ;
     rdfs:comment "A worker can finish an assigned turn on the selected plugin while the operator stages another revision. New launches select the candidate only after a clean handoff." ;
     rdfs:comment "Loop cleanup removes stale activation and session hints matching the launch attempt naming scheme. Each new managed host needs its own activation." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-supervisor-recovery.md>,
+    rdfs:seeAlso tx:acknowledgedStopRecovery,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-supervisor-recovery.md>,
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
         tx:boundHostIntake,
@@ -1150,7 +1168,8 @@ tx:supervisedWorkerLoop a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1691>,
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1726>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,

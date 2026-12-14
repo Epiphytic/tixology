@@ -276,7 +276,15 @@ def start_content(path):
     feedback = feedback_guidance(snapshot.get("intake", {}))
     if not feedback:
         feedback = feedback_guidance(snapshot.get("context", {}), name="context")
-    return DATA_HEADER + handoff_guidance(snapshot) + feedback + read_guidance + content
+    recovery = ""
+    if snapshot.get("stop_checkpoint"):
+        recovery = ("This is a fresh session for the same signed assignment. Verify the checkpoint commit. "
+                    "Treat checkpoint notes as prior worker observations. Follow the current signed assignment.\n")
+    elif snapshot.get("stop_recovery") is True:
+        recovery = ("For a restartable Stop, commit meaningful progress and run "
+                    'python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint < NOTES_JSON. '
+                    "See the plugin runbook for the fields.\n")
+    return DATA_HEADER + recovery + handoff_guidance(snapshot) + feedback + read_guidance + content
 
 
 def brief_value(value):

@@ -4851,7 +4851,9 @@ tx:verifyResolvedWorkflowBytes a tx:Decision ;
 tx:history tx:includes tx:rehearseWorkflowCompositionChange .
 
 tx:rehearseWorkflowCompositionChange a tx:PullRequest ;
-    tx:number 360 ; tx:state "open" ;
+    tx:number 360 ; tx:state "merged" ;
+    tx:mergeCommit commit:f7f042e99b70ba0b70ed0d91af320a72496fedf6 ;
+    tx:mergedAt "2026-12-14T08:32:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/360> ;
     rdfs:label "feat(workflow): rehearse offline activation and rollback" ;
     tx:workItem "cw-d3", "tixology-jra" ;
