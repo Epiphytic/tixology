@@ -38,9 +38,6 @@ def observe(activation=None):
     event = json.loads(raw)
     name = event.get("hook_event_name")
     if activation:
-        if name == "SessionStart" and event.get("source") == "startup":
-            # The parallel intake hook establishes the first session pin.
-            return
         assignment.authorize(activation, event, os.environ)
     path = Path(os.environ["TIXOLOGY_TURN_BINDING"])
     binding = read_binding(path)
@@ -57,7 +54,7 @@ def observe(activation=None):
         if new_turn(env, path) and isinstance(prompt, str) and prompt:
             record("prompt", env, role="user", coverage="partial", payload=prompt)
         record("gap", env, coverage="unavailable")
-    elif name == "SessionStart" and event.get("source") == "resume":
+    elif activation is None and name == "SessionStart" and event.get("source") == "resume":
         env = event_environment(event, needs_turn=False)
         if env:
             record("resume", env, coverage="partial")

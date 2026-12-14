@@ -7,12 +7,13 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
 
 from intake import CONTEXT, DIGEST, HOST, RESUME, session_id, session_receipt
-from tix_command import recovery_deadline, recovery_options, tix_binary
+from tix_command import identity_selection, recovery_deadline, recovery_options, tix_binary
 from turn_binding import read_binding
 
 
@@ -70,6 +71,7 @@ def prepare(env, binding):
         "host": env[HOST], "intake_snapshot": env[DIGEST], "resume": env.get(RESUME) or "",
         "workspace": str(Path.cwd().resolve()), "binary": tix_binary(env),
         "signer_selectors": {key: env.get(key) for key in SIGNER_SELECTORS},
+        "selection": identity_selection(binding["project"], env=env),
     }
     return path.with_name(f"activation-{attempt}.json"), receipt
 
@@ -108,8 +110,9 @@ def publish(path, receipt, pid, process_start):
 def under_host(pid, identity):
     """Check ancestry and process birth without reading command lines."""
     env = {"PATH": os.defpath, "LC_ALL": "C", "TZ": "UTC"}
+    ps = "/bin/ps" if Path("/bin/ps").exists() else "/usr/bin/ps"
     result = subprocess.run(
-        ["/bin/ps", "-axo", "pid=,ppid=,uid=,stat=,lstart="], env=env,
+        [ps, "-axo", "pid=,ppid=,uid=,stat=,lstart="], env=env,
         stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=2,
     )
     processes = {}
@@ -162,14 +165,16 @@ def pin_session(path, session):
             temporary.flush()
             try:
                 os.link(source, path)
+                return True
             except FileExistsError:
                 if private_json(path).get("session") != session:
                     raise ValueError("hook session differs from the authorized assignment")
         finally:
             source.unlink(missing_ok=True)
+    return False
 
 
-def authorize(activation, event, env):
+def validate_local(activation, event, env, *, allow_open=False):
     host = activation["host"]
     event_key = "hookEventName" if host == "agy" else "hook_event_name"
     session = event.get("conversationId" if host == "agy" else "session_id")
@@ -189,9 +194,13 @@ def authorize(activation, event, env):
     snapshot = json.loads(raw)
     if snapshot.get("revision") != activation["revision"] or workflow_authority(snapshot) != activation["workflow"]:
         raise ValueError("assignment revision or role changed")
-    opening = event.get(event_key) == "SessionStart"
+    opening = allow_open and event.get(event_key) == "SessionStart"
     new = opening and (host == "agy" or event.get("source") == "startup") and not activation["resume"]
-    resumed = opening and activation["resume"] == session
+    resumed = opening and activation["resume"] == session and (
+        host == "agy" or event.get("source") == "resume"
+    )
+    if opening and not (new or resumed):
+        raise ValueError("unsupported assigned session reset. Start a new assigned launch")
     pin = session_pin(Path(env[ACTIVATION]))
     try:
         pinned = private_json(pin).get("session")
@@ -207,29 +216,72 @@ def authorize(activation, event, env):
                 or previous.get("digest") != activation["intake_snapshot"]
                 or previous.get("binding") != {key: binding[key] for key in ("project", "ticket", "claim")}):
             raise ValueError("resume receipt differs from this assignment")
+    return session, opening
+
+
+class StaleAssignment(ValueError):
+    """A signed read or the local binding identifies a different assignment."""
+
+
+def delivery_proof(activation):
+    return {key: activation[key] for key in ("attempt", "binding", "revision", "workflow")}
+
+
+def signed_read(proof, env, deadline, *args):
+    binding = proof["binding"]
+    response = subprocess.run(
+        [tix_binary(env), "--origin", binding["origin"], "--project", binding["project"], *args],
+        check=True, stdin=subprocess.DEVNULL, capture_output=True, **recovery_options(deadline, env=env),
+    )
+    return json.loads(response.stdout)
+
+
+def verify_current(proof, path, env, deadline):
+    binding = proof["binding"]
     expected = {"id": binding["ticket"], "status": "claimed", "claimant": binding["signer"],
                 "generation": binding["generation"]}
-    deadline = recovery_deadline(3000)
+    def verify_generation():
+        status = signed_read(proof, env, deadline, "status", binding["ticket"])
+        if not isinstance(status, dict) or not isinstance(status.get("status"), str):
+            raise ValueError("invalid signed assignment status")
+        if any(status.get(key) != value for key, value in expected.items()):
+            raise StaleAssignment("assignment generation is no longer current")
 
-    def signed(*args):
-        response = subprocess.run(
-            [activation["binary"], "--origin", binding["origin"], "--project", binding["project"], *args],
-            check=True, stdin=subprocess.DEVNULL, capture_output=True, **recovery_options(deadline, env=env),
-        )
-        return json.loads(response.stdout)
-
-    context = signed("request", "GET", f"/tasks/{binding['ticket']}/context/linked")
+    verify_generation()
+    context = signed_read(proof, env, deadline, "request", "GET", f"/tasks/{binding['ticket']}/context/linked")
     if (not isinstance(context, dict) or context.get("project") != binding["project"]
-            or context.get("revision") != activation["revision"]
+            or context.get("revision") != proof["revision"]
             or "pending_revision" not in context or context["pending_revision"] is not None):
-        raise ValueError("signed work revision no longer matches assignment")
-    if activation["workflow"]:
-        verify_workflow(signed("workflow", "status", binding["ticket"]), activation["workflow"], activation["revision"])
-    status = signed("status", binding["ticket"])
-    if (not isinstance(status, dict) or any(status.get(key) != value for key, value in expected.items())
-            or read_binding(path, activity=True) != binding):
-        raise ValueError("assignment generation is no longer current")
-    if opening:
-        pin_session(pin, session)
+        raise StaleAssignment("signed work revision no longer matches assignment")
+    if proof["workflow"]:
+        try:
+            verify_workflow(signed_read(proof, env, deadline, "workflow", "status", binding["ticket"]),
+                            proof["workflow"], proof["revision"])
+        except ValueError as error:
+            raise StaleAssignment(str(error)) from error
+    verify_generation()
+    if read_binding(path, activity=True) != binding:
+        raise StaleAssignment("assignment generation is no longer current")
+
+
+def correlate(activation, env):
+    from trace_context import PREFIX
     env[ATTEMPT] = activation["attempt"]
-    return binding
+    env[PREFIX + "RUN_ID"] = activation["attempt"]
+
+
+def authorize(activation, event, env, *, deadline=None):
+    session, opening = validate_local(activation, event, env, allow_open=True)
+    proof = delivery_proof(activation)
+    verify_current(proof, Path(activation["binding_path"]), env,
+                   min(deadline, recovery_deadline(3000)) if deadline is not None else recovery_deadline(3000))
+    correlate(activation, env)
+    if opening and pin_session(session_pin(Path(env[ACTIVATION])), session):
+        print(json.dumps({"event": "assignment_authorized", "attempt": activation["attempt"]}),
+              file=sys.stderr, flush=True)
+        from trace_context import event_environment, record
+        trace_env = event_environment(event, needs_turn=False)
+        if trace_env:
+            kind = "resume" if activation["resume"] else "launch"
+            record(kind, trace_env, coverage="partial")
+    return activation["binding"]

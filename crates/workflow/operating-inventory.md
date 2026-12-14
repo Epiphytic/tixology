@@ -99,8 +99,9 @@ context read must still report the same revision. A signed status read must
 still report the same owner and generation. New session startup establishes
 one session ID. Later hooks must use that ID or a verified resume of it.
 
-Each launch has a separate attempt ID. The launcher reports that ID after a
-hook validates the assignment and records its session. The role standby
+Each launch has a separate attempt ID. The first opening hook that validates
+the assignment records the session and reports the attempt ID. The trace and
+Stop outbox use the same ID. The role standby
 supervisor validates its separate signed role lease before it starts Claude
 and reports its own authorized attempt. Role-lease prompts use the scoped
 role commands. The ordinary turn hooks have no role-lease activation.
@@ -110,20 +111,24 @@ and a service that answers the signed linked-context and status reads. Keep
 the prior installed version available for already active legacy sessions.
 Explicit operator commands for status, recovery, and credential provisioning
 retain their caller-specific checks. An explicit retry of a gated outbox
-requires its original binding and generation.
+uses its original binding. Stop queues locally during an outage. Live
+signed checks fence every send and replay. An exact signed receipt can
+settle an acknowledged turn without sending it again.
 
 The [assignment inventory test](../../qa/test_assignment_inventory.py) compares
 ordinary and managed hook invocations in temporary fixtures. Each managed
 hook pauses at its first binding read while the ordinary hook processes the
 same event. The ordinary invocation denies project reads, writes, sockets
 and subprocesses. Managed fixtures cover stale role, revision, workspace and
-session, an overwritten binding, a valid successor and outbox replay. Run
+session, in-host session reset, offline Stop, and a predecessor blocked
+during signed verification while its successor sends from a separate outbox. Run
 `python3 -B qa/test_assignment_inventory.py`.
 
 Antigravity callbacks must descend from the supervised CLI process and carry
 its assigned conversation ID. A daemon callback outside that process tree
-fails activation. Qualify native Antigravity and Claude delivery before
-depending on their reset behavior.
+fails activation. Process identity uses `/bin/ps` or `/usr/bin/ps`. Assigned
+sessions require a new launcher activation after `/clear`. Qualify native
+Antigravity and Claude delivery before depending on their reset behavior.
 
 ## Task loop
 

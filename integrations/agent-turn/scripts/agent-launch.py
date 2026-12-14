@@ -2,7 +2,6 @@
 """Attach a Tixology profile to the host process for its credential lifecycle."""
 
 import argparse
-import json
 import os
 import re
 from pathlib import Path
@@ -42,7 +41,9 @@ def attached_host(binary, command):
     except (OSError, ValueError, AttributeError):
         dropped()
         binding = None
-    env = configure(command, binding)
+    activation = os.environ.get(assignment.ACTIVATION)
+    attempt = assignment.private_json(Path(activation))["attempt"] if activation else None
+    env = configure(command, binding, attempt=attempt)
 
     # exec preserves this PID. Register it before the host can run any hooks.
     registered = subprocess.run(
@@ -151,10 +152,7 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         if activation:
             pin = assignment.session_pin(activation[0])
             activation[0].unlink(missing_ok=True)
-            if pin.exists():
-                print(json.dumps({"event": "assignment_authorized", "attempt": activation[1]["attempt"]}),
-                      file=sys.stderr, flush=True)
-                pin.unlink()
+            pin.unlink(missing_ok=True)
         if heartbeat is not None:
             os.close(read_fd)
             heartbeat.record("review_required", child.pid, child.poll())
