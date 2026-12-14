@@ -31,17 +31,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut authority: Authority = serde_json::from_slice(&bytes)?;
     let context = &authority.scope.context;
-    if context.project != "composable-trial"
-        || context.repository != "fixture/approval-trial"
-        || context.environment != "qa-loopback"
-        || !authority.subject.name.starts_with("simulation-")
-        || !authority.scope.grant.starts_with("artifact-human-")
-        || authority.provider_version != "qa-human-v1"
-    {
+    let approval_trial = context.project == "composable-trial"
+        && context.repository == "fixture/approval-trial"
+        && context.environment == "qa-loopback"
+        && authority.scope.grant.starts_with("artifact-human-")
+        && authority.provider_version == "qa-human-v1";
+    let deployment_trial = context.project == "composable-deployment-trial"
+        && context.repository == "fixture/deployment-trial"
+        && matches!(
+            context.environment.as_str(),
+            "qa-deployment-loopback" | "qa-deployment-other"
+        )
+        && matches!(
+            (context.action.as_str(), authority.scope.grant.as_str()),
+            (
+                "rehearse-deploy" | "rehearse-rollback",
+                "deployment-human-fixture"
+            ) | ("rehearse-release", "release-human-fixture")
+        )
+        && authority.provider_version == "qa-deployment-v1";
+    if !authority.subject.name.starts_with("simulation-") || !(approval_trial || deployment_trial) {
         return Err("expected a disposable composable trial authority".into());
     }
     let key = match actor.as_str() {
         "reviewer" => format!("{:064x}", 2),
+        "publisher" if deployment_trial && context.action == "rehearse-release" => {
+            format!("{:064x}", 4)
+        }
         "forged" => {
             let key = format!("{:064x}", 3);
             authority.signer = public_key(&key)?;
