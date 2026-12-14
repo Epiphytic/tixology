@@ -441,6 +441,25 @@ class ReleaseWorkflows(unittest.TestCase):
 
 
 class HistoricalReleaseCheckout(unittest.TestCase):
+    def test_plain_ubuntu_jobs_install_make_before_testing_release_scripts(self):
+        for file in WORKFLOWS.glob("*.yml"):
+            for name, job in workflow(file.name)["jobs"].items():
+                image = job.get("container", "")
+                if isinstance(image, dict):
+                    image = image["image"]
+                if not image.startswith("ubuntu:"):
+                    continue
+                commands = [step.get("run", "") for step in job["steps"]]
+                for index, command in enumerate(commands):
+                    if not any(invocation in command for invocation in (
+                        "unittest discover -s .github/scripts", "unittest test_workflows",
+                    )):
+                        continue
+                    with self.subTest(workflow=file.name, job=name):
+                        packages = re.findall(r"\bapt-get install ([^\n&;]+)", "\n".join(commands[:index]))
+                        self.assertTrue({"make", "build-essential"}.intersection(" ".join(packages).split()),
+                                        "release script tests require make before the suite starts")
+
     def test_release_script_suites_fetch_history_and_trust_the_checked_out_workspace(self):
         for filename, job, invocation in (
             ("release-checks.yml", "install", "unittest discover -s .github/scripts"),
