@@ -252,10 +252,13 @@ fn supports(route: &[&str], transition: &str, _digest: &str) -> bool {
     match (route, transition.strip_prefix(WORKFLOW)) {
         (["events"], Some("approve-ontology-transition" | "approve-tix-transition")) => {
             #[cfg(feature = "workflow-role-preview")]
-            if workflow_review::uses_preview_review(_digest) {
-                return false;
+            {
+                !workflow_review::uses_preview_review(_digest)
             }
-            true
+            #[cfg(not(feature = "workflow-role-preview"))]
+            {
+                true
+            }
         }
         #[cfg(feature = "workflow-role-preview")]
         (["attempts", _, "start"], Some("start-build-transition"))

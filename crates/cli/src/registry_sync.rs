@@ -160,16 +160,11 @@ impl<'a> Cache<'a> {
 }
 
 pub(crate) fn run(
-    command: Command,
+    args: SyncArgs,
     origin: &str,
     project: &str,
     credentials: &Credentials,
 ) -> SyncResult<()> {
-    let args = match command {
-        Command::Sync(args) => args,
-        #[cfg(feature = "workflow-role-preview")]
-        Command::Rehearse(_) => unreachable!("registry rehearsal is offline"),
-    };
     let result = sync(&args, |route, body| {
         query(origin, project, credentials, route, body)
     })?;
