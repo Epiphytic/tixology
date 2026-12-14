@@ -617,14 +617,19 @@ tx:useScopedWorkflowSignatures a tx:Decision ;
 
 tx:history tx:includes tx:consumeProviderEvidenceChange .
 
-tx:consumeProviderEvidenceChange a tx:Change ;
-    rdfs:label "Evaluate pinned provider results and reuse fresh evidence" ;
+tx:consumeProviderEvidenceChange a tx:PullRequest ;
+    tx:number 364 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/364> ;
+    rdfs:label "feat(workflow): consume pinned provider evidence" ;
     tx:workItem "cw-e2", "tixology-ont" ;
     tx:follows tx:verifyWorkflowEvidenceChange ;
-    rdfs:comment "Add a native decision verification command, a local provider consumer, a private evidence cache and review vectors. Record the evidence contract and decision in both ontology graphs and reconcile PR 362." ;
-    tx:affects tx:providerEvidence, tx:workflowEvidence, tx:repositoryOntologies ;
-    tx:verification "The public smoke job 151510920694 succeeded on run 49248069915 attempt 1 at 8346e3133ec105cb2344c28b8999e77e3a79dbe7. The first operation made two GitHub reads and the second reused the matching evidence with zero reads. Signed review vectors and SonarQube and Trivy report checks use local fixtures." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49248069915/job/151510920694>,
+    rdfs:comment "Add a native decision verification command, a local provider consumer, a private evidence cache and review vectors. Document the provider request and replay rules, include the offline suite in unit tests, update both ontology graphs and reconcile PR 363." ;
+    tx:affects tx:providerEvidence, tx:workflowEvidence, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Five provider tests passed. Twelve concurrent operations made two provider calls. Profiling 40 cold and 40 warm operations with 100 jobs measured 80 cold reads and zero warm reads. The public smoke job 151510920694 succeeded on run 49248069915 attempt 1 at 8346e3133ec105cb2344c28b8999e77e3a79dbe7. The first operation made two GitHub reads and the second reused the matching evidence with zero reads. Signed review vectors and SonarQube and Trivy report checks use local fixtures." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/364/files>,
+        commit:d21d7870377e1f0b5cace5feaf73971a16ed723f,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md#consume-existing-provider-results>, <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49248069915/job/151510920694>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/consume_providers.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/provider_model.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/provider_reports.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/test_consume_providers.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/provider_review_vectors.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/fixtures/provider-review-v1.json> .
