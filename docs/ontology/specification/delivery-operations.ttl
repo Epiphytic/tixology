@@ -310,12 +310,11 @@ tx:operations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
 
 tx:pullRequestReleaseCheckConcurrency a tx:Capability ;
-    rdfs:label "Concurrency for pull request release checks" ;
-    rdfs:comment "Phase release checks use the run ID and attempt number. A new pull request run cannot cancel these checks.",
-        "A rerun uses a separate group with its original run ID and its attempt number. GitHub uses the revision from the original run for the rerun.",
-        "Release checks use the pull request number to group first attempts. A new first attempt in the group can cancel an earlier queued or active run. First attempts for other pull requests use different groups." ;
-    rdfs:seeAlso tx:cliReleasePublication ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> ;
+    rdfs:label "Concurrency for pull request smoke tests and release checks" ;
+    rdfs:comment "First attempts of the phase smoke job group by pull request number and cancel superseded work. Reruns and phase releases use the run ID and attempt. The reusable installer and RDF checks run only at the main release commit and use a separate group per run and attempt with cancellation disabled." ;
+    rdfs:seeAlso tx:cliReleasePublication, tx:parallelPhaseChecks ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> ;
     tx:partOf tx:release ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
@@ -727,7 +726,7 @@ tx:cliWorkflowStatus a tx:Capability ;
 
 tx:release a tx:Capability ;
     rdfs:label "Release tooling and operations" ;
-    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. An operator starts a release at the end of a build phase. After the labeled release PR merges into main, the checks must pass before the fleet builds four attested CLI binaries. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Pre-merge release checks use the pull_request event. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. An operator starts a release at the end of a build phase. After the labeled release PR merges into main, the checks must pass before the fleet builds four attested CLI binaries. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Selected ordinary pull requests run one targeted smoke job. A release PR receives a separate notes preview. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
     rdfs:seeAlso tx:privateRunnerFleetRecovery,
         tx:pullRequestReleaseCheckConcurrency ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,

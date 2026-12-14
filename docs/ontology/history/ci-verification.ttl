@@ -804,3 +804,33 @@ tx:reuseVerifiedPhaseDependencies a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+
+tx:history tx:includes tx:minimalPullRequestChecksChange .
+
+tx:minimalPullRequestChecksChange a tx:PullRequest ;
+    tx:number 355 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/355> ;
+    rdfs:label "ci: run one targeted check on ordinary pull requests" ;
+    tx:workItem "tixology-a6z" ;
+    tx:follows tx:assignmentEntryInventoryChange ;
+    rdfs:comment "Select one ARM64 job for ordinary PRs that touch covered paths. Check the split, plan and assignment inventory, then select CI scripts, plugin tests and locked crate checks from the exact diff. Preserve the nine phase suites, installer, RDF preflight and handoffs on release. Reconcile PR 354 and the verification and release contracts." ;
+    tx:affects tx:verification, tx:parallelPhaseChecks, tx:workflowHandoffsConcurrency,
+        tx:pullRequestReleaseCheckConcurrency, tx:ciAptMirrorPayloadRecovery, tx:release,
+        tx:repositoryOntologies ;
+    tx:verification "Local runs passed 35 workflow script tests, 14 fast checks and nine targeted plugin checks." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/355/files>,
+        commit:eaed05d2a3e72a556f0648307e02c49a71e9ad63,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml> .
+
+tx:reserveFullChecksForPhaseRelease a tx:Decision ;
+    rdfs:label "Reserve full qualification for the phase release commit" ;
+    rdfs:comment "Use one job for early feedback to avoid repeated host builds and installer runs during review. Cancel superseded first attempts per PR. Keep retries separate and require complete verification of the release merge before publication." ;
+    tx:affects tx:parallelPhaseChecks, tx:pullRequestReleaseCheckConcurrency, tx:workflowHandoffsConcurrency ;
+    tx:recordedIn tx:minimalPullRequestChecksChange ;
+    tx:supersedes tx:groupFirstReleaseChecksByPullRequest ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .

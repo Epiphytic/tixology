@@ -2,53 +2,18 @@ name: Release checks
 
 on:
   workflow_call:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/scripts/**'
-      - '.github/workflows/release*.yml'
-      - '.github/workflows/workflow-handoffs.yml'
-      - 'deploy/cloudflare/**'
-      - 'crates/cli/**'
-      - 'crates/identity/**'
-      - 'crates/workflow/**'
-      - 'integrations/agent-turn/**'
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'build.rs'
-      - 'migrations/0001_initial.sql'
-      - '.cargo/config*'
-      - 'rust-toolchain*'
-      - 'setup.sh'
-      - 'qa/agent_turn.py'
-      - 'qa/agent_activity.py'
-      - 'qa/test_command_activity.py'
-      - 'qa/codex_delivery_probe.py'
-      - 'qa/host_delivery_contract.py'
-      - 'qa/installer.sh'
-      - 'qa/secret-service.sh'
-      - 'qa/oidc_session.py'
-      - 'qa/macos_keychain.py'
-      - 'qa/test_keychain_fixture.py'
 
 permissions:
   contents: read
   packages: read
 
 concurrency:
-  # First attempts share a group for each PR. Each rerun has its own group.
-  group: >-
-    ${{ github.event_name == 'pull_request' && github.run_attempt == 1
-    && format('release-checks-pr-{0}', github.event.pull_request.number)
-    || format('release-checks-rerun-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  group: release-checks-rerun-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 
 jobs:
   install:
-    # Branches in this repository require write access to push.
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on:
       group: epiphytic-ci
       labels: [self-hosted, Linux, X64, bel-ci]
@@ -64,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/rust-cache
         with:
@@ -120,9 +85,7 @@ jobs:
           SESSION
 
   rdf-preflight:
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +116,7 @@ jobs:
           apt-get install -y --no-install-recommends build-essential ca-certificates curl git
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Run RDF preflight vectors
         env:

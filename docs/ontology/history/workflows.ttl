@@ -404,7 +404,9 @@ tx:reuseProviderEvidenceForWorkflowTrials a tx:Decision ;
 tx:history tx:includes tx:assignmentEntryInventoryChange .
 
 tx:assignmentEntryInventoryChange a tx:PullRequest ;
-    tx:number 354 ; tx:state "open" ;
+    tx:number 354 ; tx:state "merged" ;
+    tx:mergeCommit commit:a3c08e804782074735f745b87451788e1c4f8647 ;
+    tx:mergedAt "2026-12-14T07:21:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/354> ;
     rdfs:label "test(workflow): characterize ordinary and managed assignment entry points" ;
     rdfs:comment "Map the agent-turn manifests and launchers, document the limits of the available adapters and add synthetic hook tests to the unit suite and the split PR smoke job. Select phase checks for inventory or test changes. Reconcile PR 350. Record the legacy binding and explicit launcher behavior for A2. Preserve current runtime behavior. Update the workflow specification and history." ;
