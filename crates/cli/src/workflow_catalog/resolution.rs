@@ -362,10 +362,23 @@ pub(super) struct Qualified {
 }
 
 pub(super) fn qualify(request: &Path, lock: &Path) -> Result<Qualified> {
+    let request = read_document(request, MAX_REQUEST_BYTES, "composition request")?;
+    let lock = read_document(lock, MAX_LOCK_BYTES, "composition lock")?;
+    qualify_bytes(&request, &lock)
+}
+
+pub(super) fn qualify_bytes(request: &[u8], lock: &[u8]) -> Result<Qualified> {
+    if request.len() > MAX_REQUEST_BYTES || lock.len() > MAX_LOCK_BYTES {
+        return Err(invalid("qualification input exceeds the size limit"));
+    }
     let catalog = catalog_contracts().map_err(invalid)?;
-    let mut request = load_request(request)?;
+    let mut request = serde_json::from_slice(request).map_err(invalid)?;
     let (bytes, lock_digest) = canonical_lock(&catalog, &mut request)?;
-    verify_lock(lock, &bytes)?;
+    if lock != bytes {
+        return Err(invalid(
+            "composition lock bytes do not match the resolved request",
+        ));
+    }
     let mut trials = Vec::new();
     for gate in [false, true] {
         request.approval_gate_enabled = gate;
@@ -413,4 +426,20 @@ pub(super) fn test_candidate(directory: &Path, gate: bool) -> Qualified {
     fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
     fs::write(&lock_path, bytes).unwrap();
     qualify(&request_path, &lock_path).unwrap()
+}
+
+#[cfg(test)]
+#[test]
+fn qualification_bytes_obey_d3_input_limits() {
+    let oversized_request = vec![b' '; MAX_REQUEST_BYTES + 1];
+    let oversized_lock = vec![b' '; MAX_LOCK_BYTES + 1];
+    for (request, lock) in [
+        (oversized_request.as_slice(), b"{}".as_slice()),
+        (b"{}".as_slice(), oversized_lock.as_slice()),
+    ] {
+        let Err((_, error)) = qualify_bytes(request, lock) else {
+            panic!("oversized qualification input accepted");
+        };
+        assert!(error.to_string().contains("size limit"), "{error}");
+    }
 }

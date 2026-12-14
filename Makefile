@@ -1,4 +1,4 @@
-.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync
+.PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal
 
 UNIT_CRATES := . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
@@ -82,10 +82,14 @@ ratchet:
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --test ratchet --test governance
 	cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --test ratchet
 
-registry: registry-sync
+registry: registry-sync registry-rehearsal
 	python3 -B qa/manifest_registry.py native
 	python3 -B qa/manifest_registry.py workerd
 
 registry-sync:
 	python3 -B qa/registry_sync.py native
 	python3 -B qa/registry_sync.py workerd
+
+registry-rehearsal:
+	python3 -B qa/registry_rehearsal.py native
+	python3 -B qa/registry_rehearsal.py workerd

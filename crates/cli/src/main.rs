@@ -1604,9 +1604,13 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "workflow-role-preview")]
-    if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command
-        && let Some(result) = workflow_catalog::offline(command)
-    {
+    if let Some(result) = match &options.command {
+        Command::Workflow(WorkflowCommand::Catalog(command)) => workflow_catalog::offline(command),
+        Command::Registry(registry_sync::Command::Rehearse(command)) => {
+            Some(workflow_catalog::rehearse_registry(command))
+        }
+        _ => None,
+    } {
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
