@@ -243,8 +243,10 @@ class AssignmentInventory(unittest.TestCase):
 
     def event(self, host, event):
         if host == "agy":
-            return {"hookEventName": event, "conversationId": "12345678-abcd-1234-abcd-123456789abc", "fullyIdle": True,
-                    "transcriptPath": str(self.transcript)}
+            session = "12345678-abcd-1234-abcd-123456789abc"
+            return {"hookEventName": event, "conversationId": session, "rootConversationId": session,
+                    "fullyIdle": True, "executionNum": 0, "continuationActive": False,
+                    "terminationReason": "NO_TOOL_CALL", "transcriptPath": str(self.transcript)}
         return {
             "hook_event_name": event, "session_id": "12345678-abcd-1234-abcd-123456789abc",
             "source": "resume" if event == "SessionStart" else "startup",
