@@ -80,7 +80,28 @@ Keep the remaining lanes serialized until measurements justify expansion.
    and finding. Restore the previous approved pin, repeat the failed fixture
    and restart with one worker only after reconciliation.
 
-The local trial uses disposable Nostr identities with no live authority. It
-checks signed proposal decisions, self-review refusal, durable outcomes and
-idempotent retries. E3 adds artifact-level consent. Simulations never satisfy
-a real human gate. External publication and deployment require separate grants.
+The local trial uses disposable Nostr identities on a loopback host. It checks
+signed proposal decisions, self-review refusal, durable outcomes and exact
+retries. E3 displays the proposed action, target, ticket revision, base, head,
+artifact SHA-256, policy and workflow digests, environment, grant, and expiry
+before the simulated reviewer can approve or reject.
+
+The QA harness verifies the E1 decision envelope against the current proposal
+and local artifact bytes. SQLite and workerd admit the normal NIP-98 proposal
+requests and enforce their existing reviewer grant and revision checks. This
+simulation supplies no live enforcement or human approval. External publication
+and deployment require separate grants.
+
+The private QA journal commits the authenticated intent before the proposal
+request. After a lost reply it reads the host outcome before it can send a
+request again. At expiry, a byte-for-byte retry of a previously authenticated
+intent can recover a committed receipt by readback only. A competing signed
+decision holds a pending operation across journal reopen. The trial checks both
+cases and also checks revoked grants, stale revisions, and altered signatures,
+artifact names, and digests.
+
+Run `python3 -B qa/composable_trial.py native --artifact-only` for native SQLite
+or `python3 -B qa/composable_trial.py worker --artifact-only` for local workerd.
+Each run creates five disposable proposals and verifies two durable decisions
+and two held conflicts. Omit `--artifact-only` to also run the backlog and
+standard proposal exercise.
