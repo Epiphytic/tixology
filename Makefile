@@ -26,13 +26,15 @@ unit-tests:
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 	done
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
-	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --test workflow_catalog discovers_preview_handoff_without_installing_or_contacting_a_provider
+	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog discovers_preview_handoff_without_installing_or_contacting_a_provider
 
 lint:
 	@set -e; for crate in $(UNIT_CRATES); do \
 		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
 	done
+	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
 	cargo fmt --manifest-path qa/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check

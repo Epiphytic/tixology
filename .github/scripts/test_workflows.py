@@ -145,6 +145,25 @@ esac
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
 
+    def test_pr_smoke_checks_preview_workflow_and_cli_targets(self):
+        for crate in ("workflow", "cli"):
+            with self.subTest(crate=crate):
+                manifest = f"crates/{crate}/Cargo.toml"
+                self.assertEqual(rust_command(manifest), [
+                    "cargo", "check", "--locked", "--manifest-path", manifest,
+                    "--all-targets", "--features", "workflow-role-preview",
+                ])
+
+    def test_release_lint_covers_default_and_preview_profiles(self):
+        result = subprocess.run(
+            ["make", "-n", "lint"], cwd=WORKFLOWS.parents[1],
+            text=True, capture_output=True, check=True,
+        )
+        self.assertIn("cargo clippy --locked --manifest-path $crate/Cargo.toml --all-targets", result.stdout)
+        for crate in ("workflow", "cli"):
+            command = f"cargo clippy --locked --manifest-path crates/{crate}/Cargo.toml"
+            self.assertIn(f"{command} --features workflow-role-preview --all-targets -- -D warnings", result.stdout)
+
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
         self.assertEqual(phase["permissions"], {"contents": "read", "packages": "read"})

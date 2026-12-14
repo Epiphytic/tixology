@@ -459,8 +459,9 @@ tx:workflowCompositionDiscovery a tx:Capability ;
     rdfs:label "Discover bundled development and review contracts offline" ;
     tx:partOf tx:cliWorkflowCatalog ;
     rdfs:comment "A CLI built with workflow-role-preview exposes tix workflow catalog discover. It reads the embedded predetermined-tree working preview 0.5.0-preview and suggestion-pool lifecycle preview 0.3.0-preview. The output identifies its source as bundled-preview and sets execution_authorized to false. Discovery runs before trace setup, leaves the installed catalog untouched and contacts no providers.",
-        "The format version 1 report names the source, package, contract and composition digests. It lists typed ports, transitions, roles, operations, guards, evidence, fixtures and required provider capabilities, actions and authority. The dispatched artifact output and review input must agree on shape, state and evidence. The dispatched-artifact/v1 shape names nine fields spanning the task, workflow digest, work revision, attempt, artifact event and digest, base, head and dispatch event. This declaration check grants no permissions and activates no workflow." ;
-    rdfs:seeAlso tx:workflowPackageValidation, tx:composableWorkflowTrial ;
+        "The discovery API requires the exact bundled source bytes and engine version. The format version 1 report names the source, package, contract and composition digests. Each composition digest is SHA-256 over the compact contract JSON with keys sorted recursively even when the serializer preserves insertion order. Arrays retain their reported order. Omit the composition_digest field when hashing. It lists typed ports, transitions, roles, operations, guards, evidence, fixtures and required provider capabilities, actions and authority. The dispatched artifact output and review input must agree on shape, state and evidence. The dispatched-artifact/v1 shape names nine fields spanning the task, workflow digest, work revision, attempt, artifact event and digest, base, head and dispatch event. The handoff uses the ontology-ready state and committedArtifact evidence. Independent ontology and technical review follow dispatch. Technical approval leads to ready-to-push or approval-request-ready according to the gate. This declaration check grants no permissions and activates no workflow." ;
+    rdfs:seeAlso tx:workflowPackageValidation, tx:composableWorkflowTrial,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md#discover-the-development-and-review-contracts> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-working-preview.ttl>,
@@ -468,7 +469,8 @@ tx:workflowCompositionDiscovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/discovery.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
 
 tx:cliWorkflowCatalog a tx:Capability ;
     rdfs:label "Manage the user-global workflow catalog offline" ;

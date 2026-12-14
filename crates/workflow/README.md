@@ -159,6 +159,16 @@ uses the prior ontology approval. The two technical outputs describe the
 existing approval gate routes. They lead to `ready-to-push` or
 `approval-request-ready` according to the project setting.
 
+Report format version 1 defines these provider capability labels. Each label
+names a requirement for an existing Tix adapter.
+
+| Capability | Adapter action |
+| --- | --- |
+| `tix.workflow.artifact.submit` | Submit the artifact for the current build. |
+| `tix.workflow.artifact.dispatch` | Dispatch the committed artifact for review. |
+| `tix.workflow.review.ontology` | Claim the ontology review and record the decision. |
+| `tix.workflow.review.technical` | Claim the technical review and record the decision. |
+
 Run the selector and offline CLI tests from the repository root.
 
 ```sh

@@ -785,6 +785,15 @@ fn discovers_preview_handoff_without_installing_or_contacting_a_provider() {
     assert_eq!(packages.len(), 2);
     assert_eq!(packages[0]["package"]["version"], "0.5.0-preview");
     assert_eq!(packages[1]["package"]["version"], "0.3.0-preview");
+    // Independently calculated from compact JSON with sorted keys (Python json.dumps).
+    assert_eq!(
+        packages[0]["composition_digest"],
+        "e81b062e93f81445fcd69faf37b4d451b584ada880aca3fc62e974d8ad9d4c22"
+    );
+    assert_eq!(
+        packages[1]["composition_digest"],
+        "30a51b3c255d9e5e0b0f849c86aa09bc490e69688fbb2b9b589af87de88ea280"
+    );
     assert_eq!(
         packages[0]["outputs"][0]["shape"],
         packages[1]["inputs"][0]["shape"]

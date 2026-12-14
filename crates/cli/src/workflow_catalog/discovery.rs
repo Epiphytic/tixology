@@ -60,6 +60,7 @@ pub(super) fn run() -> Result<()> {
     let mut reports = Vec::with_capacity(contracts.len());
     for declaration in &contracts {
         let mut report = contract(declaration);
+        report.sort_all_objects();
         let bytes = serde_json::to_vec(&report).map_err(failure)?;
         report["composition_digest"] = json!(hex::encode(Sha256::digest(bytes)));
         reports.push(report);
