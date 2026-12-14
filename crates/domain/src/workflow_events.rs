@@ -42,6 +42,15 @@ struct SignedStep {
     review: Option<Review>,
 }
 
+#[cfg(feature = "workflow-role-preview")]
+struct LifecycleSnapshot<'a> {
+    task: &'a str,
+    profile: StagedProfile,
+    pin: &'a Value,
+    revision: i64,
+    accepted_at: u64,
+}
+
 fn read_sequence<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u64>, D::Error> {
     u64::deserialize(de).map(Some)
 }
@@ -432,6 +441,14 @@ impl Operation<'_> {
             None => self.pinned_workflow_package(&step.workflow_digest)?,
         };
         #[cfg(feature = "workflow-role-preview")]
+        let lifecycle = profile.map(|profile| LifecycleSnapshot {
+            task: id,
+            profile,
+            pin: &pin,
+            revision,
+            accepted_at: intake.accepted_at,
+        });
+        #[cfg(feature = "workflow-role-preview")]
         let mut lifecycle_next = None;
         let (grant, lineage, mut evidence, builder) = if let Some(enrollment) = artifact_enrollment
         {
@@ -462,15 +479,11 @@ impl Operation<'_> {
             }
             let enrollment = self.enrollment_evidence(binding, &node, grant)?;
             #[cfg(feature = "workflow-role-preview")]
-            if let Some(profile) = profile {
+            if let Some(lifecycle) = &lifecycle {
                 lifecycle_next = Some(self.evaluate_lifecycle_event(
-                    id,
-                    profile,
+                    lifecycle,
                     &package,
                     &step,
-                    &pin,
-                    revision,
-                    &intake,
                     WorkflowAdapter::Enrollment,
                     true,
                     true,
@@ -491,15 +504,11 @@ impl Operation<'_> {
                 ));
             }
             #[cfg(feature = "workflow-role-preview")]
-            if let Some(profile) = profile {
+            if let Some(lifecycle) = &lifecycle {
                 lifecycle_next = Some(self.evaluate_lifecycle_event(
-                    id,
-                    profile,
+                    lifecycle,
                     &package,
                     &step,
-                    &pin,
-                    revision,
-                    &intake,
                     WorkflowAdapter::Suggestion,
                     true,
                     true,
@@ -543,15 +552,11 @@ impl Operation<'_> {
                 None => None,
             };
             #[cfg(feature = "workflow-role-preview")]
-            if let Some(profile) = profile {
+            if let Some(lifecycle) = &lifecycle {
                 lifecycle_next = Some(self.evaluate_lifecycle_event(
-                    id,
-                    profile,
+                    lifecycle,
                     &package,
                     &step,
-                    &pin,
-                    revision,
-                    &intake,
                     WorkflowAdapter::Phase,
                     evidence.is_some(),
                     verified.is_some(),
@@ -865,35 +870,33 @@ impl Operation<'_> {
     #[cfg(feature = "workflow-role-preview")]
     fn evaluate_lifecycle_event<'a>(
         &self,
-        id: &str,
-        profile: StagedProfile,
+        snapshot: &LifecycleSnapshot<'_>,
         package: &'a Package,
         step: &SignedStep,
-        pin: &Value,
-        revision: i64,
-        intake: &Intake,
         adapter: WorkflowAdapter,
         evidence_verified: bool,
         independent: bool,
     ) -> Result<&'a str, Failure> {
-        let stage = pin["state"].as_str().ok_or_else(Failure::internal)?;
+        let stage = snapshot.pin["state"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
         let checkpoints = self.query(
             "SELECT transition, actor, recorded_at, idempotency_key FROM workflow_transition_receipts
              WHERE task_id = ?1 AND digest = ?2 LIMIT 3",
-            &[json!(id), json!(step.workflow_digest)],
+            &[json!(snapshot.task), json!(step.workflow_digest)],
         )?;
         if checkpoints.len() > 2
             || checkpoints.iter().any(|receipt| {
                 receipt["transition"]
                     .as_str()
-                    .and_then(|transition| profile.step(transition))
+                    .and_then(|transition| snapshot.profile.step(transition))
                     .is_none()
             })
         {
             return Err(Failure::internal());
         }
         let mut accepted_requests = std::collections::BTreeSet::new();
-        let mut last_event_at = intake.accepted_at;
+        let mut last_event_at = snapshot.accepted_at;
         for receipt in &checkpoints {
             if receipt["actor"] == self.req.principal {
                 accepted_requests.insert(
@@ -928,7 +931,10 @@ impl Operation<'_> {
             .evaluate_event(
                 SelectionState {
                     stage,
-                    revision: revision.try_into().map_err(|_| Failure::internal())?,
+                    revision: snapshot
+                        .revision
+                        .try_into()
+                        .map_err(|_| Failure::internal())?,
                     now: self
                         .now_micros
                         .try_into()
@@ -964,7 +970,7 @@ impl Operation<'_> {
                         Denied::Guard if !independent => {
                             "workflow lifecycle phase reviewer is not independent"
                         }
-                        Denied::Guard if revision != step.expected_revision => {
+                        Denied::Guard if snapshot.revision != step.expected_revision => {
                             "workflow work revision is stale"
                         }
                         Denied::Guard => "workflow lifecycle event sequence or clock is stale",

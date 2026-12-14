@@ -52,8 +52,37 @@ pub(super) enum ProviderObservation {
     },
     Merged {
         draft: bool,
-        proof: IntegrationProof,
+        proof: Box<IntegrationProof>,
     },
+}
+
+#[cfg(test)]
+#[test]
+fn merged_observation_round_trips_the_nested_proof() {
+    let wire = json!({
+        "kind": "merged",
+        "draft": false,
+        "proof": {
+            "pull_request_id": "PR_example",
+            "pull_request_number": "42",
+            "base_repository_id": "base",
+            "head_repository_id": "head",
+            "target_ref": "refs/heads/main",
+            "head": "a".repeat(40),
+            "merge_commit": "b".repeat(40),
+            "first_parent": "c".repeat(40),
+            "second_parent": "a".repeat(40),
+            "merge_parent_count": 2,
+            "merge_tree": "d".repeat(40),
+            "reviewed_head_tree": "d".repeat(40),
+            "target_tip": "b".repeat(40),
+            "target_contains_merge": true,
+            "reported_merged_at": 1000,
+            "verification": "github",
+        },
+    });
+    let observation: ProviderObservation = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(observation).unwrap(), wire);
 }
 
 #[derive(Deserialize)]
