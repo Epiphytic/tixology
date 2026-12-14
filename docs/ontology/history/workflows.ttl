@@ -558,3 +558,26 @@ tx:requireExplicitRollbackConsent a tx:Decision ;
     tx:recordedIn tx:rehearseDeploymentApprovalChange ;
     tx:affects tx:simulatedDeploymentApproval ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#disposable-deployment-rehearsal> .
+
+tx:history tx:includes tx:trialEarlierFormattingChange .
+
+tx:trialEarlierFormattingChange a tx:PullRequest ;
+    tx:number 380 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/380> ;
+    rdfs:label "test(workflow): trial earlier formatting against a fixed paired cohort" ;
+    tx:workItem "cw-i2", "tixology-zan" ;
+    tx:follows tx:reconcileTelemetryBaselineChange, tx:simulateArtifactApprovalChange ;
+    rdfs:comment "Fix the paired inputs, gates and stop rules before comparing an earlier formatting check. Add the trial to unit tests and scope the QA signer to its adoption decision. Update both graphs and reconcile PR 379." ;
+    tx:affects tx:pairedFormattingTrial, tx:assignmentTelemetryBaseline, tx:composableWorkflowTrial, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The measured run took 2.76 seconds for 24 Rust test executions and 54 formatter invocations. Seven trial, nine baseline, six split QA, eight deployment and four journal tests passed along with strict signer Clippy.",
+        "Under the normal fixture model, both arms required six repairs. Reviews fell from 18 to 12. Modeled compute fell from 552 ms to 438 ms plus 5 ms for optimization and 4 ms for its review, a net 105 ms reduction. Higher early check charges instead increased modeled compute by 219 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/380/files>, commit:99b3ae7c99b4d0cb8a25e34f0109bff4511130f7, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#rehearse-earlier-formatting>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/formatting-trial.json>, <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:includeOptimizerOverheadInComparisons a tx:Decision ;
+    rdfs:label "Account for clean work and optimization costs before review" ;
+    rdfs:comment "Fewer modeled review cycles can still cost more when every input incurs a new check. Charge both the optimizer and its review, retain negative results and withhold decisions when usage is missing." ;
+    tx:follows tx:keepMissingTelemetryUnknown ;
+    tx:recordedIn tx:trialEarlierFormattingChange ;
+    tx:affects tx:pairedFormattingTrial ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#rehearse-earlier-formatting> .

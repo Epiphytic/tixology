@@ -352,6 +352,7 @@ tx:verification a tx:Capability ;
     rdfs:comment "The registry target includes registry-sync. Release conformance checks resumable module downloads and scoped graph traversal on each selected host." ;
     rdfs:comment "The unit suite exercises the deployment rehearsal with synthetic signed decisions and a disposable SQLite target on loopback." ;
     rdfs:comment "The unit target runs the catalog rehearsal test module. The Unix rehearsal lock regression keeps a duplicate descriptor open while checking writer exclusion and immediate reacquisition after guard release. The registry target includes registry-rehearsal. Preview conformance on each host checks offline installation, upgrades, withdrawal and rollback after scoped discovery and sync." ;
+    rdfs:comment "The unit suite checks both favorable and adverse formatting trials, missing usage, enforced stops, lock restoration and signed simulated adoption." ;
     rdfs:label "Reproducible verification and profiling" ;
     rdfs:comment "Native and Worker preview targets run the signed root budget fixture. The split QA tests check both target commands." ;
     rdfs:comment "The unit suite exercises workflow governance with governance-signatures. Strict workflow lint enables that feature together with workflow-role-preview." ;
@@ -401,7 +402,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
@@ -490,9 +492,10 @@ tx:assignmentAttemptTelemetry a tx:Capability ;
 tx:assignmentTelemetryBaseline a tx:Capability ;
     rdfs:label "Report coverage and cost for a fixed assignment cohort" ;
     tx:partOf tx:executionTraceReports ;
-    rdfs:seeAlso tx:assignmentAttemptTelemetry, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#reconcile-a-pinned-cohort> ;
+    rdfs:seeAlso tx:pairedFormattingTrial, tx:assignmentAttemptTelemetry, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/optimization.md#reconcile-a-pinned-cohort> ;
     rdfs:comment "The CLI accepts up to 16 MiB per input. Supply the assignment roster and time window before analysis. Include unclaimed assignments and missing reports. Return aggregates without identifiers. Report the denominator, observed count, unknown count and observed subtotal for each measure. Use a null subtotal when no observation exists.",
         "Measure wait from the first observed queue entry to the first observed start in the window. An assignment without a report contributes no attempt starts or outcomes. Count useful time only from the union of explicit intervals. Keep server counts over each report lifetime separate from timed attempts. Shared trace counters cannot establish total cohort loss.",
         "Codex input includes cache reads. Add Claude uncached input, reads and creation only when all three are available. Review costs also count toward all attempts. Report optimizer costs against their own roster." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/assignment-baseline.json> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/assignment-baseline.json> .
