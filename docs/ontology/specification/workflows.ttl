@@ -103,7 +103,8 @@ tx:workflowPluginQualification a tx:Capability ;
         "The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.",
         "The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.",
         "The signed suggestion-pool test checks the same sequence on native SQLite and local workerd. It compares the workflow state, digest and steps. It compares the receipt transition, digest, initial and final state, actor and work revision. It compares the proposal decision, the number of pending proposals and the IDs in the ready queue. Approval from the proposer returns 403. The independent reviewer approves the proposal and sends the intake event with its proposal ID. A retry returns the same receipt. A retry with a different proposal ID returns 409." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,
+    rdfs:seeAlso tx:workflowLeanQualityQualification,
+        <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,
         <https://github.com/Epiphytic/tixology/pull/129/files>,
         tx:boundLeanWorkflowProofs,
         tx:cliWorkflowReview,
@@ -129,7 +130,8 @@ tx:workflowPluginQualification a tx:Capability ;
         tx:workflowReworkRoleLeasePreview,
         tx:workflowSuggestionIntake,
         tx:workflowSuggestionPoolReplayQualificationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_managed_activation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/w2b-managed-activation.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/rollout-replay.md>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
@@ -137,7 +139,8 @@ tx:workflowPluginQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md#plugin-conformance-and-proof-pilot> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_recovery_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_replay.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_managed_activation.py>,
@@ -301,7 +304,8 @@ tx:agentWorkflows a tx:Capability ;
         "Operators can use the assignment inventory to distinguish direct host startup from an explicit launcher, supervised loop or recovery command. The unit suite checks ordinary and supervised events, stale assignments and successor isolation. Role standby and claim-bound hosts use separate authority.",
         "The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.",
         "The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer." ;
-    rdfs:seeAlso tx:composableWorkflowTrial,
+    rdfs:seeAlso tx:workflowQualityEvaluation,
+        tx:composableWorkflowTrial,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md>,
         <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>,
         tx:agentActivityDashboardActionApiPlan,
@@ -328,7 +332,8 @@ tx:agentWorkflows a tx:Capability ;
         tx:workflowProjectPackageAdmission,
         tx:workflowRuntimePinning,
         tx:workflowScopedRoleStandby ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f0fae652e577eb0c797571f31a221f933110a95/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
@@ -336,7 +341,8 @@ tx:agentWorkflows a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md> ;
     tx:partOf tx:tasks ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/handoff_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
@@ -377,3 +383,24 @@ tx:simulatedArtifactApproval a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/examples/composable-approval.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_composable_approval.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
+
+tx:workflowQualityEvaluation a tx:Capability ;
+    rdfs:label "Assess workflow quality against fixed evidence and policy" ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:seeAlso tx:providerEvidence, tx:workflowLeanQualityQualification,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#evaluate-verified-evidence> ;
+    rdfs:comment "The Rust evaluator returns pass, reject, hold or arbitration with a reason. The caller supplies verified evidence and retains responsibility for authorization and transitions. Within input limits, check the candidate snapshot and the artifact, grant, participation and configured gates before scoring. An evidenced mandatory failure rejects. Missing gate evidence holds. Reviews require independent, distinct principals, signers and evidence. Mixed approval and rejection require arbitration.",
+        "Use exact fractions for the review average and the weighted score across review, maintainability, tests and documentation. Enforce the floor and protected dimensions including correctness before applying absolute, improvement, non-regression, absolute or improvement, absolute and non-regression, or ratcheting rules. Protected dimensions require comparison even at zero weight. The combined absolute and non-regression mode holds without a comparison even below its target. A ratchet uses the supplied confirmed minimum. Missing, uncertain or incompatible baselines cannot establish improvement. Changing between primary and fallback sources prevents comparison of that dimension.",
+        "A bounded assessment includes sorted evidence references and a SHA-256 decision digest binding the policy, samples, comparison, gates and result. More than 32 reviews per sample, 64 gates or 61 configured requirements yields a hold without a decision digest." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/quality/canonical.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/quality_cases.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs> .
+
+tx:workflowLeanQualityQualification a tx:Capability ;
+    rdfs:label "Compare Rust scoring with a Lean quality model" ;
+    tx:partOf tx:workflowPluginQualification ;
+    rdfs:seeAlso tx:workflowQualityEvaluation, tx:workflowLeanApprovalQualification, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md#verify-quality-rules> ;
+    rdfs:comment "The offline workflow-lean verify-quality command checks five theorem axiom reports and replays the proof module in a fresh kernel with the pinned toolchain. The model proves precedence for mandatory gates, conflicting reviews and protected regressions. It also shows that improvement needs a comparison and that an absolute alternative can succeed without one when the target is met.",
+        "Generated cases compare Rust reasons and available candidate scores with Lean across six modes, eight score pairs and seven scenarios. The model assumes validated inputs. The comparison covers these vectors and leaves provider authentication and transition admission to callers." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/quality_cases.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/Quality.lean>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/QualityProof.lean> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/qualification.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/quality_evaluation.rs> .

@@ -3403,7 +3403,9 @@ tx:verifyFreshHostAfterInterruptedStop a tx:Decision ;
 tx:history tx:includes tx:qualifyNativeHostContinuationChange .
 
 tx:qualifyNativeHostContinuationChange a tx:PullRequest ;
-    tx:number 365 ; tx:state "open" ;
+    tx:number 365 ; tx:state "merged" ;
+    tx:mergeCommit commit:eebb14e15647ee53ae361f663ebad8049bfd07be ;
+    tx:mergedAt "2026-12-14T09:43:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/365> ;
     rdfs:label "feat(workflow): qualify OpenCode compaction and Antigravity continuation" ;
     tx:workItem "cw-b3", "tixology-h92" ;
