@@ -777,7 +777,9 @@ tx:history tx:includes tx:parallelPhaseChecksChange .
 
 tx:parallelPhaseChecksChange a tx:PullRequest ;
     rdfs:label "ci: split phase checks and reuse native toolchain images" ;
-    tx:number 352 ; tx:state "open" ;
+    tx:number 352 ; tx:state "merged" ;
+    tx:mergeCommit commit:0a938b88a05b1bb4b37e95aff56c750bae557864 ;
+    tx:mergedAt "2026-12-14T00:06:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/352> ;
     tx:workItem "tixology-8p1" ;
     tx:follows tx:phaseCiImageBuildChange ;
