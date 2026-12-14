@@ -1,14 +1,16 @@
 """Validate release runner routing, build baselines, and checkout trust."""
 
-from fnmatch import fnmatchcase
 from pathlib import Path
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 import yaml
 
+from pr_smoke import rust_command, select
 from release import RELEASE_INPUTS
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
@@ -21,34 +23,127 @@ def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
 
 
-TRUSTED = (
-    "(github.event_name == 'push' && github.ref == 'refs/heads/main') || "
-    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id)"
+MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+INTERNAL_PR = (
+    "github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id"
 )
-HEAD = "${{ github.event.pull_request.head.sha || github.sha }}"
+PR_HEAD = "${{ github.event.pull_request.head.sha }}"
+MAIN_SHA = "${{ github.sha }}"
+
+
+def triggers_pr(path):
+    return any(
+        re.fullmatch(re.escape(pattern).replace(r"\*\*/", "(?:.*/)?")
+                     .replace(r"\*\*", ".*").replace(r"\*", "[^/]*"), path)
+        for pattern in workflow("phase-checks.yml")["on"]["pull_request"]["paths"]
+    )
 
 
 class PhaseWorkflow(unittest.TestCase):
-    def test_composable_plan_and_signed_trial_run_on_pr(self):
+    def test_ordinary_pr_starts_only_one_phase_job(self):
         phase = workflow("phase-checks.yml")
+        smoke = phase["jobs"]["smoke"]
+        self.assertNotIn("strategy", smoke)
+        self.assertEqual(smoke["runs-on"], {"group": "epiphytic-ci", "labels": LINUX_ARM})
+        self.assertEqual(smoke["if"], INTERNAL_PR)
+        checkout = smoke["steps"][0]
+        self.assertEqual(checkout["with"]["ref"], PR_HEAD)
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        for name in ("release-checks.yml", "workflow-handoffs.yml"):
+            with self.subTest(workflow=name):
+                self.assertEqual(workflow(name)["on"], {"workflow_call": ""})
+
+    def test_pr_paths_include_plan_assignment_and_code_and_skip_unrelated_docs(self):
         plan = "docs/superpowers/plans/2026-12-13-composable-workflows-and-federation"
-        for path in (plan + ".md", plan + "/tickets.jsonl", "qa/test_composable_plan.py", "qa/composable_trial.py"):
-            self.assertTrue(any(fnmatchcase(path, pattern) for pattern in phase["on"]["pull_request"]["paths"]), path)
-        commands = phase["jobs"]["smoke"]["steps"][-1]["run"]
-        self.assertIn("test_composable_plan.py", commands)
-        for host in ("native", "worker"):
-            self.assertIn("python3 qa/composable_trial.py " + host, commands)
-
-
-    def test_assignment_inventory_runs_in_split_pr_smoke(self):
-        phase = workflow("phase-checks.yml")
-        patterns = phase["on"]["pull_request"]["paths"]
-        for path in ("qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md"):
+        for path in (
+            plan + ".md", plan + "/tickets.jsonl", "qa/test_composable_plan.py", "qa/composable_trial.py",
+            "qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md",
+            ".github/workflows/workflow-handoffs.yml", "src/rdf.rs", "crates/cli/src/main.rs",
+            "crates/worker/Cargo.toml", "qa/tests/imports.rs", "migrations/0001_initial.sql",
+            "integrations/agent-turn/hooks/hooks.json",
+        ):
             with self.subTest(path=path):
-                self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns), path)
-        commands = phase["jobs"]["smoke"]["steps"][-1]["run"]
-        split = commands.partition("split)")[2].partition(";;")[0]
-        self.assertIn("python3 -B qa/test_assignment_inventory.py", [line.strip() for line in split.splitlines()])
+                self.assertTrue(triggers_pr(path))
+        for path in ("README.md", "crates/cli/README.md", "docs/task-loop.md", "releases/v1.2.3.md"):
+            with self.subTest(path=path):
+                self.assertFalse(triggers_pr(path))
+
+    def test_pr_checks_only_the_selected_inputs(self):
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        for target in ("test_split_qa.py", "test_composable_plan.py", "python3 -B qa/test_assignment_inventory.py"):
+            self.assertTrue(any(target in command for command in commands), target)
+        for target in ("cargo build", "make check", "composable_trial.py", "worker-build", "apt-get"):
+            self.assertTrue(all(target not in command for command in commands), target)
+        cache = next(step for step in steps if step.get("uses") == "./.github/actions/rust-cache")
+        rust = next(step for step in steps if "check-rust" in step.get("run", ""))
+        self.assertEqual(cache["if"], "steps.changed.outputs.rust != ''")
+        self.assertEqual(rust["if"], cache["if"])
+        self.assertEqual(cache["with"]["image"], workflow("phase-checks.yml")["jobs"]["smoke"]["container"]["image"])
+
+    def test_pr_rust_checks_share_only_a_job_local_target(self):
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        rust = next(step for step in steps if "check-rust" in step.get("run", ""))
+        self.assertEqual(rust["env"].get("CARGO_TARGET_DIR"), "${{ runner.temp }}/pr-smoke-target")
+
+    def test_pr_manifest_selection_is_relative_to_the_checkout(self):
+        selected = subprocess.run(
+            [sys.executable, "-B", "pr_smoke.py", "select"], cwd=Path(__file__).parent,
+            input="src/rdf.rs\0crates/worker/src/lib.rs\0", text=True, capture_output=True, check=True,
+        )
+        self.assertIn("rust=Cargo.toml crates/worker/Cargo.toml", selected.stdout.splitlines())
+
+    def test_pr_selection_uses_the_three_dot_diff_and_preserves_failures(self):
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        step = next(step for step in steps if step.get("id") == "changed")
+        self.assertEqual(step["env"], {"BASE_SHA": "${{ github.event.pull_request.base.sha }}", "HEAD_SHA": PR_HEAD})
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "git")
+            fake.write_text(r"""#!/bin/bash
+case "$1" in
+  config) exit 0 ;;
+  rev-parse) echo head ;;
+  diff)
+    test "$*" = "diff --no-renames --name-only -z base...head" || exit 17
+    if [[ "$FAIL" == yes ]]; then exit 23; fi
+    printf 'crates/worker/src/lib.rs\0src/rdf.rs\0'
+    ;;
+  *) exit 18 ;;
+esac
+""")
+            fake.chmod(0o700)
+            env = dict(os.environ, PATH=f"{directory}{os.pathsep}{os.environ['PATH']}",
+                       GITHUB_WORKSPACE=str(WORKFLOWS.parents[1]), BASE_SHA="base", HEAD_SHA="head",
+                       GITHUB_OUTPUT=str(Path(directory, "output")), PYTHONDONTWRITEBYTECODE="1")
+            for fail, code in (("no", 0), ("yes", 23)):
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]],
+                                        env=dict(env, FAIL=fail), cwd=WORKFLOWS.parents[1], check=False)
+                self.assertEqual(result.returncode, code)
+            self.assertEqual(Path(env["GITHUB_OUTPUT"]).read_text(),
+                             "rust=Cargo.toml crates/worker/Cargo.toml\nrelease=false\nplugin=false\n")
+
+    def test_pr_selection_checks_only_changed_crates_and_plugin_fixtures(self):
+        representative_documents = [
+            ".github/scripts/test_workflows.py", "Makefile", "qa/composable_trial.py",
+            "qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md",
+            "docs/ontology/specification/workflows.ttl",
+        ]
+        self.assertEqual(select(representative_documents), {"rust": "", "release": "true", "plugin": "false"})
+        self.assertEqual(select(["integrations/agent-turn/hooks/hooks.json"]),
+                         {"rust": "", "release": "false", "plugin": "true"})
+        self.assertEqual(select(["crates/cli/src/main.rs", "qa/tests/cli.rs", "crates/worker/src/lib.rs",
+                                 "crates/cli/Cargo.lock", "crates/workflow/packages/test.ttl"])["rust"],
+                         "crates/cli/Cargo.toml crates/worker/Cargo.toml crates/workflow/Cargo.toml qa/Cargo.toml")
+        self.assertEqual(select(["crates/removed/Cargo.toml", "crates/removed/src/lib.rs"])["rust"], "")
+        with self.assertRaisesRegex(ValueError, "invalid crate directory"):
+            select(["crates/invalid\nplugin=true/src/lib.rs"])
+        self.assertEqual(rust_command("crates/worker/Cargo.toml"),
+                         ["cargo", "check", "--locked", "--manifest-path", "crates/worker/Cargo.toml",
+                          "--target", "wasm32-unknown-unknown"])
+        self.assertEqual(rust_command("Cargo.toml"),
+                         ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
+                          "--all-targets", "--features", "rdf"])
 
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
@@ -57,19 +152,15 @@ class PhaseWorkflow(unittest.TestCase):
         self.assertIn("github.run_id", phase["concurrency"]["group"])
         self.assertEqual(phase["concurrency"]["cancel-in-progress"],
                          "${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}")
-        self.assertIn(".github/workflows/phase-checks.yml", phase["on"]["pull_request"]["paths"])
+        self.assertTrue(triggers_pr(".github/workflows/phase-checks.yml"))
         for name in ("release-checks", "workflow-handoffs"):
             job = phase["jobs"][name]
             self.assertEqual(job["if"], "github.event_name == 'push'")
             self.assertEqual(job["uses"], f"./.github/workflows/{name}.yml")
             for child in workflow(name + ".yml")["jobs"].values():
-                self.assertEqual(child["if"], TRUSTED)
+                self.assertEqual(child["if"], MAIN_PUSH)
                 checkout = next(step for step in child["steps"] if step.get("uses", "").startswith("actions/checkout@"))
-                self.assertEqual(checkout["with"]["ref"], HEAD)
-        changes = next(step for step in workflow("workflow-handoffs.yml")["jobs"]["handoffs"]["steps"]
-                       if step.get("id") == "changes")
-        self.assertIn('if [[ "$GITHUB_EVENT_NAME" == push ]]', changes["run"])
-        self.assertLess(changes["run"].index("run=true"), changes["run"].index("git diff"))
+                self.assertEqual(checkout["with"]["ref"], MAIN_SHA)
 
     def test_quality_suite_uses_checked_compiler_and_publishes_failures(self):
         job = workflow("phase-checks.yml")["jobs"]["quality"]
@@ -101,7 +192,6 @@ class PhaseWorkflow(unittest.TestCase):
         self.assertIn("packages", workflow("release.yml")["jobs"]["checks"]["permissions"])
         smoke = workflow("phase-checks.yml")["jobs"]["smoke"]
         self.assertIn("github.event_name == 'pull_request'", smoke["if"])
-        self.assertEqual(len(smoke["strategy"]["matrix"]["include"]), 4)
         self.assertNotIn("make check", str(smoke))
         self.assertNotIn("apt-get", str(job))
         for step in steps[-2:]:
@@ -189,52 +279,35 @@ class HandoffWorkflow(unittest.TestCase):
             self.assertEqual(result, "2")
 
 
-    def test_ordinary_runs_coalesce_per_pr_and_reruns_keep_their_own_group(self):
+    def test_release_handoffs_keep_separate_concurrency_and_run_all_checks(self):
         handoffs = workflow("workflow-handoffs.yml")
         self.assertEqual(handoffs["concurrency"], {
-            "group": "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && "
-                     "format('workflow-handoffs-pr-{0}', github.event.pull_request.number) || "
-                     "format('workflow-handoffs-rerun-{0}', github.run_id) }}",
-            "cancel-in-progress": "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}",
+            "group": "workflow-handoffs-rerun-${{ github.run_id }}",
+            "cancel-in-progress": "false",
         })
-        for name in ("release.yml", "release-checks.yml"):
-            release = workflow(name)
-            for config in (release, *release["jobs"].values()):
-                self.assertNotIn("workflow-handoffs-", str(config.get("concurrency", "")))
-
-    def test_required_handoffs_job_checks_the_same_repository_pr_head(self):
-        handoffs = workflow("workflow-handoffs.yml")
-        self.assertEqual(handoffs["name"], "Workflow handoffs")
-        self.assertEqual(handoffs["on"], {"workflow_call": "", "pull_request": {"branches": ["main"]}})
         self.assertEqual(handoffs["permissions"], {"contents": "read", "packages": "read"})
         job = handoffs["jobs"]["handoffs"]
-        self.assertEqual(job["if"], TRUSTED)
+        self.assertEqual(job["if"], MAIN_PUSH)
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
-        checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(checkout["with"]["ref"], HEAD)
+        commands = job["steps"][-1]["run"]
+        self.assertIn("worker-build --release --locked", commands)
+        self.assertIn("qa/ordinary-handoff.sh", commands)
+        self.assertNotIn("if", job["steps"][-1])
 
 
 class ReleaseWorkflows(unittest.TestCase):
-    def test_release_checks_coalesce_first_attempts_per_pr_and_isolate_reruns(self):
-        self.assertEqual(workflow("release-checks.yml").get("concurrency"), {
-            "group": (
-                "${{ github.event_name == 'pull_request' && github.run_attempt == 1 "
-                "&& format('release-checks-pr-{0}', github.event.pull_request.number) "
-                "|| format('release-checks-rerun-{0}-{1}', github.run_id, github.run_attempt) }}"
-            ),
-            "cancel-in-progress": "${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}",
-        })
-
-    def test_release_checks_run_trusted_same_repository_heads_on_bel(self):
+    def test_release_checks_isolate_reruns_at_the_exact_main_commit(self):
         checks = workflow("release-checks.yml")
-        self.assertEqual(set(checks["on"]), {"workflow_call", "pull_request"})
-        self.assertEqual(checks["on"]["pull_request"]["branches"], ["main"])
+        self.assertEqual(checks["concurrency"], {
+            "group": "release-checks-rerun-${{ github.run_id }}-${{ github.run_attempt }}",
+            "cancel-in-progress": "false",
+        })
+        self.assertEqual(checks["permissions"], {"contents": "read", "packages": "read"})
         job = checks["jobs"]["install"]
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
-        self.assertEqual(job["if"], TRUSTED)
-        self.assertEqual(checks["permissions"], {"contents": "read", "packages": "read"})
+        self.assertEqual(job["if"], MAIN_PUSH)
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(checkout["with"]["ref"], HEAD)
+        self.assertEqual(checkout["with"]["ref"], MAIN_SHA)
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
 
     def test_prebuilt_jobs_use_scoped_registry_and_compiler_caches(self):
@@ -258,10 +331,6 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(set(cache["with"]["path"].splitlines()),
                          {"/opt/cargo/registry", "/opt/cargo/git", "/opt/ci-cache/sccache"})
         self.assertIn("RUSTC_WRAPPER=sccache", str(action))
-
-    def test_handoff_workflow_changes_trigger_the_shared_dependency_check(self):
-        paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
-        self.assertIn(".github/workflows/workflow-handoffs.yml", paths)
 
     def test_ci_dependency_download_uses_bounded_retries_and_time(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -292,20 +361,13 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(args[:3], ["--kill-after=5s", "15m", "apt-get"])
                 self.assertIn("--download-only", args)
 
-    def test_compiled_inputs_trigger_the_dependency_check(self):
-        paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
+    def test_compiled_inputs_trigger_pr_smoke(self):
         for source in RELEASE_INPUTS:
             if source.startswith(":(exclude)"):
                 continue
-            candidate = source + "/new_module.rs" if source.endswith("src") else source
+            candidate = source + "/new_module.rs" if source.endswith(("/src", "/packages")) or source == "src" else source
             with self.subTest(path=candidate):
-                parts = candidate.split("/")
-                self.assertTrue(any(
-                    candidate.startswith(pattern[:-2]) if pattern.endswith("/**") else
-                    len(parts) == len(pattern.split("/")) and all(
-                        fnmatchcase(part, glob) for part, glob in zip(parts, pattern.split("/"))
-                    ) for pattern in paths
-                ))
+                self.assertTrue(triggers_pr(candidate))
 
     def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
         select = workflow("release.yml")["jobs"]["select"]

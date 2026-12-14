@@ -2,23 +2,18 @@ name: Workflow handoffs
 
 on:
   workflow_call:
-  pull_request:
-    branches: [main]
 
 permissions:
   contents: read
   packages: read
 
-# Keep retries of historical heads in a separate concurrency group.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('workflow-handoffs-pr-{0}', github.event.pull_request.number) || format('workflow-handoffs-rerun-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+  group: workflow-handoffs-rerun-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   handoffs:
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on:
       group: epiphytic-ci
       labels: [self-hosted, Linux, X64, bel-ci]
@@ -34,37 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check for changes to workflow inputs
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # A phase PR may only add release notes. Qualify the entire phase.
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            echo 'run=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github Makefile Cargo.toml Cargo.lock build.rs \
-              .cargo 'rust-toolchain*' src crates migrations integrations/agent-turn \
-              deploy/native-pool integrations/native-pool qa; then
-            echo 'run=false' >> "$GITHUB_OUTPUT"
-          else
-            rc=$?
-            test "$rc" -eq 1 || exit "$rc"
-            echo 'run=true' >> "$GITHUB_OUTPUT"
-          fi
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/rust-cache
-        if: steps.changes.outputs.run == 'true'
         with:
           image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
           suite: workflow-handoffs
       - name: Verify worker handoffs and observer restartability on SQLite and local workerd
-        if: steps.changes.outputs.run == 'true'
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/handoff-target"
           cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix

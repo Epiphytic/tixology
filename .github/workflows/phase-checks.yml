@@ -5,19 +5,28 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - '.github/workflows/phase-checks.yml'
-      - '.github/actions/rust-cache/**'
+      - '.github/**'
+      - '.cargo/**'
+      - 'rust-toolchain*'
       - 'Makefile'
-      - 'qa/test_split_qa.py'
-      - 'qa/test_assignment_inventory.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'tests/**/*.rs'
+      - 'crates/**/*.rs'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/Cargo.lock'
+      - 'crates/workflow/packages/**'
       - 'crates/workflow/operating-inventory.md'
-      - 'qa/test_composable_plan.py'
-      - 'qa/composable_trial.py'
+      - 'migrations/**/*.sql'
+      - 'integrations/agent-turn/**'
+      - 'qa/**/*.py'
+      - 'qa/**/*.rs'
+      - 'qa/Cargo.toml'
+      - 'qa/Cargo.lock'
       - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md'
       - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/**'
-      - 'qa/run.py'
-      - 'qa/deployment.py'
-      - 'qa/profile.py'
 
 permissions:
   contents: read
@@ -31,8 +40,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
-  # These workflows also run as standalone PR checks. On release, run both
-  # against the exact main commit even when only the release notes changed.
+  # Qualify the exact main commit even when the phase only adds release notes.
   release-checks:
     if: github.event_name == 'push'
     uses: ./.github/workflows/release-checks.yml
@@ -42,28 +50,12 @@ jobs:
 
   smoke:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: model
-            labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
-          - suite: split
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
-          - suite: compiler
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
-          - suite: runtime
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+    timeout-minutes: 20
     runs-on:
       group: epiphytic-ci
-      labels: ${{ matrix.labels }}
+      labels: [self-hosted, Linux, ARM64, laptop-ci]
     container:
-      image: ${{ matrix.image }}
+      image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -71,36 +63,56 @@ jobs:
       run:
         shell: bash
     env:
-      SUITE: ${{ matrix.suite }}
-      IMAGE: ${{ matrix.image }}
-      CARGO_BUILD_JOBS: ${{ matrix.labels[2] == 'ARM64' && '2' || '6' }}
-      RUST_TEST_THREADS: '2'
-      WRANGLER_SEND_METRICS: 'false'
+      CARGO_BUILD_JOBS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/rust-cache
-        with:
-          image: ${{ matrix.image }}
-          suite: ${{ matrix.suite }}
-      - name: Exercise the changed CI inputs
+      - name: Select checks for the exact pull request diff
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          case "$SUITE" in
-            model) "$TIX_WORKFLOW_LEAN" --version
-                   cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean
-                   python3 qa/composable_trial.py worker ;;
-            split) python3 -m unittest discover -s qa -p test_split_qa.py
-                   python3 -m unittest discover -s qa -p test_composable_plan.py
-                   python3 -B qa/test_assignment_inventory.py ;;
-            compiler) cargo check --locked --manifest-path crates/workflow/Cargo.toml
-                      sccache --show-stats ;;
-            runtime) python3 crates/worker/tests/fixture_overlap.py
-                     python3 qa/composable_trial.py native ;;
-            *) exit 1 ;;
-          esac
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          checks=$(git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" |
+            python3 -B .github/scripts/pr_smoke.py select)
+          printf '%s\n' "$checks" >> "$GITHUB_OUTPUT"
+      - name: Check the workflow plan and assignment inventory
+        run: |
+          python3 -B -m unittest discover -s qa -p test_split_qa.py
+          python3 -B -m unittest discover -s qa -p test_composable_plan.py
+          python3 -B qa/test_assignment_inventory.py
+      - name: Check CI and release scripts
+        if: steps.changed.outputs.release == 'true'
+        env:
+          PYTHONPATH: .github/scripts
+        run: >-
+          python3 -B -m unittest test_workflows test_phase test_release
+          test_release_inputs test_publish test_ci_images
+      - name: Check agent-turn fixtures
+        if: steps.changed.outputs.plugin == 'true'
+        run: |
+          umask 0002
+          python3 -B -m unittest discover -s qa -p test_phased_worker.py
+          python3 -B qa/agent_turn.py \
+            AgentTurn.test_stop_sends_one_comment_without_assistant_text_or_state \
+            AgentTurn.test_unbound_or_wrong_project_fails_closed_before_delivery
+      - uses: ./.github/actions/rust-cache
+        if: steps.changed.outputs.rust != ''
+        with:
+          image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          suite: pr-smoke
+      - name: Check changed Rust crates
+        if: steps.changed.outputs.rust != ''
+        env:
+          RUST_MANIFESTS: ${{ steps.changed.outputs.rust }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/pr-smoke-target
+        run: python3 -B .github/scripts/pr_smoke.py check-rust
 
   quality:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
