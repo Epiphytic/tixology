@@ -48,6 +48,8 @@ def rust_command(manifest):
         return [*args, "--target", "wasm32-unknown-unknown"]
     if manifest == "Cargo.toml":
         return [*args, "--all-targets", "--features", "rdf"]
+    if manifest in {"crates/workflow/Cargo.toml", "crates/cli/Cargo.toml"}:
+        return [*args, "--all-targets", "--features", "workflow-role-preview"]
     return [*args, "--all-targets"]
 
 

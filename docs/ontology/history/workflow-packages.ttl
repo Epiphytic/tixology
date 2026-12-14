@@ -4782,3 +4782,35 @@ tx:rdfE1NativeUpgradeChange a tx:PullRequest ;
     tx:follows tx:legacyWorkflowUpgradeFixtureChange ;
     tx:affects tx:workflowRuntimePinning, tx:migrations, tx:verification, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-native-upgrade" .
+
+tx:history tx:includes tx:discoverBundledWorkflowContractsChange .
+
+tx:discoverBundledWorkflowContractsChange a tx:PullRequest ;
+    tx:number 356 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/356> ;
+    rdfs:label "feat(workflow): discover development and review contracts offline" ;
+    tx:workItem "cw-d1", "tixology-cd1" ;
+    tx:follows tx:composableWorkflowFederationPlan ;
+    rdfs:comment "Expose development and review ports from two existing preview packages and check the dispatched artifact boundary. Report the required providers and authority separately from the installed catalog. Document the preview in the workflow guide and add contract and discovery checks to the release unit suite. Sort nested objects before hashing so map storage choices cannot change the composition digests. Check selected workflow and CLI crates with the preview feature on PRs and lint both configurations at release. Reconcile PR 355 and record the discovery contract." ;
+    tx:affects tx:workflowCompositionDiscovery, tx:cliWorkflowCatalog, tx:verification, tx:parallelPhaseChecks, tx:repositoryOntologies ;
+    tx:verification "All 37 CI script tests passed. With workflow-role-preview enabled, two composition tests and 18 CLI catalog tests passed. The CLI fixture checks both composition digests against independent vectors with serde_json/preserve_order enabled in the release unit job. The selector checks both approval routes, incompatible ports and unsupported declarations, sources and engines. The discovery fixture checks identical output before and after installation, unchanged catalog contents and modification time, no connection to the local listener and no execution authority." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/356/files>,
+        commit:81b6975626684c6576eda1811084ce90007d2ec1,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/composition_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/discovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/tickets.jsonl> .
+
+tx:separateDiscoveryFromWorkflowActivation a tx:Decision ;
+    rdfs:label "Inspect preview declarations independently of installation and authority" ;
+    rdfs:comment "Derive the reported steps from the existing bundled package sources. A compatible handoff describes adapter requirements. The host remains responsible for verifying evidence and permission before execution." ;
+    tx:recordedIn tx:discoverBundledWorkflowContractsChange ;
+    tx:affects tx:workflowCompositionDiscovery, tx:cliWorkflowCatalog ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/composition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .

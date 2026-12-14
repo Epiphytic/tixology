@@ -16,6 +16,8 @@ use tixology_workflow::{
 use crate::{CliError, Options, failure, init, input_error, read_workflow_source, setup::config};
 
 mod consent;
+#[cfg(feature = "workflow-role-preview")]
+mod discovery;
 mod preferences;
 
 const NAME: &str = "workflow-catalog.json";
@@ -46,6 +48,9 @@ pub(crate) enum Command {
     Add { file: PathBuf },
     /// Show the metadata of installed workflow packages
     Inspect,
+    /// Describe the bundled preview development and review contracts
+    #[cfg(feature = "workflow-role-preview")]
+    Discover,
     /// Manage local consent for compatible updates from the bundled official inventory
     #[command(subcommand)]
     Consent(consent::Command),
@@ -309,6 +314,11 @@ pub(crate) fn bootstrap(directory: &Path) -> Result<()> {
     .save(directory, &path)
 }
 
+#[cfg(feature = "workflow-role-preview")]
+pub(crate) fn discover() -> Result<()> {
+    discovery::run()
+}
+
 pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let local = if let Command::Add { file } = command {
         let entry = Entry::parse(read_workflow_source(file)?, LOCAL)?;
@@ -332,6 +342,8 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
 
     let official = bundled_entries()?;
     match command {
+        #[cfg(feature = "workflow-role-preview")]
+        Command::Discover => unreachable!("discovery is handled before trace initialization"),
         Command::Inspect => return Catalog::read(&path, &official)?.print(),
         Command::Select { .. } | Command::Selected | Command::Export { .. } => {
             let target = preferences::Target::resolve(options)?;
