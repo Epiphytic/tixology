@@ -1113,17 +1113,19 @@ tx:acknowledgedStopRecovery a tx:Capability ;
     tx:partOf tx:supervisedWorkerLoop ;
     rdfs:comment "Agent-turn 0.17.0 offers --resume-stop-once with --loop in a clean named worktree. The assigned worker commits a changed descendant tree and supplies bounded notes with prepare-checkpoint. The informational Stop freezes the assignment proof, original policy digest, worktree identity, branch, commit, tree, notes and budget. Its turn comment carries the checkpoint SHA-256.",
         "The supervisor checks for signed completion first. A restart needs the stopped host, unchanged intake, exact signed receipts for the informational updates, matching live signer, generation, revision and applicable role, and the same clean checkout before and after reconciliation. A lost local acknowledgment can be recovered from a matching server receipt. Cancellation, missing evidence, changed checkout, release intent or a spent budget prevents a restart.",
-        "Reserve the only restart in the private SQLite outbox before starting a fresh process on the same assignment. A crash after reservation consumes the budget. Treat notes as observations. A different ticket gets new intake and its own budget. Idle wait uses claim-next without a model. This supervisor path leaves native host reset and compaction acknowledgment for separate qualification.",
+        "Reserve the only restart in the private SQLite outbox before starting a fresh process on the same assignment. A crash after reservation consumes the budget. Treat notes as observations. A different ticket gets new intake and its own budget. Idle wait uses claim-next without a model. The Codex and Claude Code trials exercise a fresh process after an unavailable reset. Successful in-session compaction remains unqualified.",
         "Use --reconcile-stop with the original state and signer to archive a retained claim only after signed completion or a matching detached release. Even when cancellation precedes a launch receipt, a signed release must match the ticket, claim, generation, revision, operation and owner in awaiting_review or held state. This mode preserves the outbox and exits without claiming or launching. Check settlement and live users before retiring archived evidence.",
         "On ordinary supervisor startup, settle armed handoffs before claiming more work and archive the settlement for Stop recovery claims. Sync private evidence files and their directory. Rename a settled claim under the idle host lock and sync the parent directory before cleanup so an interruption cannot reopen it." ;
-    rdfs:seeAlso tx:hostTurnHooks, tx:boundHostIntake,
+    rdfs:seeAlso tx:nativeStopRecovery, tx:hostTurnHooks, tx:boundHostIntake,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#recover-a-supervisor-stop-checkpoint> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
 
 tx:supervisedWorkerLoop a tx:Capability ;
     rdfs:label "Start a fresh headless session after acknowledged completion" ;
@@ -1193,3 +1195,13 @@ tx:exclusiveBoundHostLaunch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:partOf tx:supervisedWorkerLoop ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_bound_host_launch.py> .
+
+tx:nativeStopRecovery a tx:Capability ;
+    rdfs:label "Recover an interrupted Codex or Claude Code build in a fresh process" ;
+    tx:partOf tx:acknowledgedStopRecovery ;
+    rdfs:comment "Agent-turn 0.18.0 supplies checkpoint preparation guidance to the initial worker. A fresh Codex SessionStart or Claude Code appended prompt points to stop_checkpoint in the claim context. Verify the commit against the current assignment and treat notes as observations.",
+        "The opt-in native trials interrupt the verified process after the fixture records Stop while delivery remains locally pending. Probing the dead session must yield rejection or no acknowledgment without a model call. Check the single restart reservation, distinct host attempt and fresh provider session with the checkpoint and without prior conversation markers. An overlapping ordinary session makes zero Tix calls. A separate fixture reviewer checks the handed-off commit from a fresh checkout. The trials use installed CLIs, scripted loopback models and a local Tix double with no live grants." ;
+    rdfs:seeAlso tx:boundHostIntake, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#native-host-recovery-check> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/host_lifecycle_service.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py> .
