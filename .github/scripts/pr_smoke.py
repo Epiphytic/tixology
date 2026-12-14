@@ -13,6 +13,7 @@ CRATE_INPUTS = {"Cargo.toml", "Cargo.lock"}
 PLUGIN_TESTS = {
     "qa/agent_turn.py", "qa/test_phased_worker.py", "qa/test_stop_supervisor.py",
     "qa/test_host_lifecycle.py", "qa/native_host_lifecycle.py", "qa/host_lifecycle_service.py",
+    "qa/test_other_host_lifecycle.py", "qa/native_other_host_lifecycle.py",
 }
 
 

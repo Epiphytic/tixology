@@ -101,6 +101,7 @@ jobs:
           python3 -B -m unittest discover -s qa -p test_phased_worker.py
           python3 -B qa/test_stop_supervisor.py
           python3 -B qa/test_host_lifecycle.py
+          python3 -B qa/test_other_host_lifecycle.py
           python3 -B qa/agent_turn.py \
             AgentTurn.test_stop_sends_one_comment_without_assistant_text_or_state \
             AgentTurn.test_unbound_or_wrong_project_fails_closed_before_delivery

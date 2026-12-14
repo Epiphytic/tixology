@@ -14,7 +14,7 @@ from detached_handoff import PROTOCOL
 from turn_binding import read_binding
 
 
-HOSTS = {"codex", "claude", "agy"}
+HOSTS = {"codex", "claude", "agy", "opencode"}
 CONTEXT = "TIXOLOGY_CLAIM_CONTEXT"
 HOST = "TIXOLOGY_INTAKE_HOST"
 RESUME = "TIXOLOGY_INTAKE_RESUME"

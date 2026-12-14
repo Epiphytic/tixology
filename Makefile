@@ -12,6 +12,7 @@ unit-tests:
 	python3 -B qa/test_stop_supervisor.py
 	python3 -B qa/test_host_lifecycle.py
 	python3 -B qa/test_composable_approval.py
+	python3 -B qa/test_other_host_lifecycle.py
 	python3 -B crates/identity/tools/test_verify_upstream.py
 	python3 -m unittest discover -s qa -p test_split_qa.py
 	python3 -B crates/worker/tests/test_fixture_overlap.py

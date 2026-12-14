@@ -12,6 +12,7 @@ import tempfile
 
 import assignment
 import stop_supervisor
+from opencode_adapter import EXIT_UNCONFIRMED
 
 from codex_preflight import require_bound_claim_read
 from detached_handoff import (
@@ -326,6 +327,8 @@ def finish_or_resume(binary, binding, bound, context, revision, env, preflight, 
                      host_status, resume_stop):
     updates = None
     if resume_stop:
+        if host_status == EXIT_UNCONFIRMED:
+            raise ValueError("native session exit remains unconfirmed; hold the retained assignment")
         if host_status in {129, 130, 143}:
             raise SystemExit(host_status)
         updates = read_result([sys.executable, hook, "status"], env=env)

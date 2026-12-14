@@ -135,7 +135,7 @@ def under_host(pid, identity):
     return False
 
 
-def load(env):
+def load(env, *, current_host=False):
     path = env.get(ACTIVATION)
     if not path:
         return None
@@ -148,7 +148,12 @@ def load(env):
     }
     if any(activation.get(key) != value for key, value in selected.items()):
         raise ValueError("assignment selectors or workspace changed")
-    if not under_host(activation.get("pid"), activation.get("process_start")):
+    if current_host:
+        from process_identity import process_start
+        if (activation.get("pid") != os.getpid() or not activation.get("process_start")
+                or process_start(os.getpid()) != activation["process_start"]):
+            raise ValueError("assignment does not belong to this host process")
+    elif not under_host(activation.get("pid"), activation.get("process_start")):
         raise ValueError("assignment does not belong to this host process")
     return activation
 
