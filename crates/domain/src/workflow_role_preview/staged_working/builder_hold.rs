@@ -483,8 +483,8 @@ impl Operation<'_> {
         binding: &EnrollmentBinding,
         step: &mut Value,
     ) -> Result<(), Failure> {
-        if self.working_builder_hold_schema()? {
-            if let Some(row) = self.query(
+        if self.working_builder_hold_schema()?
+            && let Some(row) = self.query(
                 "SELECT proof.checkpoint_event_id
                  FROM workflow_working_role_events event
                  JOIN workflow_working_builder_hold_proofs proof USING (task_id, event_id)
@@ -492,13 +492,13 @@ impl Operation<'_> {
                    AND event.sequence = (SELECT MAX(sequence) FROM workflow_working_role_events WHERE task_id = ?1)
                    AND proof.action = 'resume' AND proof.checkpoint_event_id IS NOT NULL",
                 &[json!(binding.task), json!(binding.digest), json!(binding.revision)],
-            )?.pop() {
-                let event = field(&row, "checkpoint_event_id")?;
-                step["checkpoint_event_id"] = json!(event);
-                step["checkpoint_route"] = json!(format!(
-                    "/tasks/{}/workflow/working-builder-hold/checkpoint/{event}", binding.task
-                ));
-            }
+            )?.pop()
+        {
+            let event = field(&row, "checkpoint_event_id")?;
+            step["checkpoint_event_id"] = json!(event);
+            step["checkpoint_route"] = json!(format!(
+                "/tasks/{}/workflow/working-builder-hold/checkpoint/{event}", binding.task
+            ));
         }
         Ok(())
     }

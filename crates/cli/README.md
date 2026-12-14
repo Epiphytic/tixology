@@ -157,6 +157,21 @@ tixology reassign review "$ASSIGNEE_PUBKEY"
 
 Claim and heartbeat requests accept leases of 1 to 3,600 seconds and default to 60 seconds. Supply the token returned by the claim to subsequent heartbeat and completion calls. You can also set `TIXOLOGY_LEASE_TOKEN` instead of using a token file. Treat claim output, token files, and the token environment variable as credentials.
 
+On workflow preview hosts, `claim-next --stage review --phase release` polls a
+single stage. To allow the server to choose among currently authorized build,
+review and integration assignments in the same phase, use a comma-separated
+selector.
+
+```sh
+tixology claim-next --phase release --stages integration,review,build --wait --operation-key worker-42
+```
+
+The CLI consumes phase notifications and rechecks the signed queue every 30
+seconds while waiting. Reuse the same operation key and selector to replay a
+claim. A named integration task that requires provider evidence uses `--stage
+integration --task ID --provider-observation FILE`. Release and deployment
+roles are outside this dispatcher and are rejected as stage values.
+
 With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It reports redirects as HTTP errors. Successful response bodies go to stdout, and errors go to stderr.
 
 | Exit | Meaning |

@@ -51,18 +51,34 @@ class SplitQA(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in exercise.call_args_list], expected)
 
     def test_parity_never_runs_with_only_one_host(self):
+        matched_hosts = []
+
+        def read_host(label, host, state, signer, cli):
+            with host(state) as origin:
+                matched_hosts.append((label, origin))
+
         with patch.dict(os.environ), \
-                patch.object(run, "native", return_value=nullcontext("sqlite")), \
-                patch.object(run, "worker", return_value=nullcontext("workerd")), \
+                patch.object(run, "native", return_value=nullcontext("sqlite")) as native, \
+                patch.object(run, "worker", return_value=nullcontext("workerd")) as worker, \
+                patch("rdf_semantic_revisions.build_signer") as signer, \
+                patch("workflow_role_matching.profile", side_effect=read_host) as profile, \
                 patch.object(subprocess, "run") as execute:
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
                 run.main(["--host", "native", "--suggestion-pool-parity"])
             self.assertEqual(error.exception.code, 2)
             execute.assert_not_called()
+            profile.assert_not_called()
             run.main(["--suggestion-pool-parity"])
-            execute.assert_called_once()
-            env = execute.call_args.kwargs["env"]
+            parity, cli_build = execute.call_args_list
+            self.assertIn("suggestion_pool_signed_replay_matches_both_hosts", parity.args[0])
+            self.assertIn("build", cli_build.args[0])
+            env = parity.kwargs["env"]
             self.assertEqual((env["TIXOLOGY_TEST_URL"], env["TIXOLOGY_TEST_WORKER_URL"]), ("sqlite", "workerd"))
+            self.assertEqual(matched_hosts, [("sqlite", "sqlite"), ("workerd", "workerd")])
+            signer.assert_called_once_with()
+            for host in (native, worker):
+                self.assertEqual(host.call_count, 2)
+                self.assertTrue(all(call.kwargs["workflow_role_preview"] for call in host.call_args_list))
 
     def test_cold_worker_compilation_precedes_startup_deadline(self):
         for preview in (False, True):

@@ -177,10 +177,10 @@ impl Operation<'_> {
         scope: &DispatchScope,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
         self.require_preview_signed_body()?;
-        let (candidates, alerts) = self.dispatch_candidates(scope, true)?;
+        let (candidates, alerts) = self.dispatch_candidates(scope, &[scope.stage], true)?;
         let mut ready = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            if !self.yield_dispatch_slot(scope, &candidate)? {
+            if !self.yield_dispatch_slot(scope.stage, &candidate)? {
                 ready.push(candidate);
             }
         }
@@ -190,6 +190,7 @@ impl Operation<'_> {
     fn dispatch_candidates(
         &self,
         scope: &DispatchScope,
+        stages: &[DispatchStage],
         require_capacity: bool,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
         let mut schedule =
@@ -202,14 +203,23 @@ impl Operation<'_> {
             Ok(std::mem::take(rows)
                 .into_iter()
                 .filter(|row| {
-                    row["stage"] == scope.stage.name()
+                    stages.iter().any(|stage| row["stage"] == stage.name())
                         && scope.task.as_ref().is_none_or(|id| row["task_id"] == *id)
                 })
                 .collect())
         };
-        let mut tasks = scoped(&mut schedule, "ready")?;
-        for row in &mut tasks {
-            if matches!(scope.stage, DispatchStage::Integration)
+        let mut tasks = Vec::new();
+        for mut row in scoped(&mut schedule, "ready")? {
+            let stage = selected_stage(&row, stages)?;
+            let task = row["task_id"].as_str().ok_or_else(Failure::internal)?;
+            let grant = row["step"]["grant_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let node = self.load_node(task)?;
+            if !self.dispatch_role_grant_live(stage, &node.path, grant)? {
+                continue;
+            }
+            if matches!(stage, DispatchStage::Integration)
                 && row["workflow_digest"]
                     .as_str()
                     .and_then(StagedProfile::recognize)
@@ -218,6 +228,7 @@ impl Operation<'_> {
             {
                 row["requires_provider_observation"] = json!(true);
             }
+            tasks.push(row);
         }
         Ok((tasks, scoped(&mut schedule, "expiry_alerts")?))
     }
@@ -227,14 +238,43 @@ impl Operation<'_> {
 #[serde(deny_unknown_fields)]
 struct ClaimRequest {
     phase: String,
-    stage: DispatchStage,
+    stage: Option<DispatchStage>,
+    stages: Option<Vec<DispatchStage>>,
     task: Option<String>,
     lease_seconds: i64,
     operation_key: String,
     provider_observation: Option<Value>,
 }
 
-fn claim_payload(row: &Value, input: &ClaimRequest) -> Value {
+impl ClaimRequest {
+    fn accepted_stages(&self) -> Result<Vec<DispatchStage>, Failure> {
+        let requested = match (self.stage, self.stages.as_deref()) {
+            (Some(stage), None) => return Ok(vec![stage]),
+            (None, Some(stages)) if !stages.is_empty() => stages,
+            _ => {
+                return Err(Failure::bad_request(
+                    "workflow dispatch requires exactly one stage selector",
+                ));
+            }
+        };
+        let stages: Vec<_> = [
+            DispatchStage::Integration,
+            DispatchStage::Review,
+            DispatchStage::Build,
+        ]
+        .into_iter()
+        .filter(|stage| requested.contains(stage))
+        .collect();
+        if stages.len() != requested.len() {
+            return Err(Failure::bad_request(
+                "workflow dispatch stages must be distinct",
+            ));
+        }
+        Ok(stages)
+    }
+}
+
+fn claim_payload(row: &Value, input: &ClaimRequest, stage: DispatchStage) -> Value {
     let step = &row["step"];
     let key = hex_digest(
         &Sha256::digest(format!(
@@ -251,7 +291,7 @@ fn claim_payload(row: &Value, input: &ClaimRequest) -> Value {
         "lease_seconds": input.lease_seconds,
         "idempotency_key": key,
     });
-    match input.stage {
+    match stage {
         DispatchStage::Build => {
             body["attempt"] = json!(1);
             body["role"] = row["claim_role"].clone();
@@ -283,6 +323,14 @@ fn claim_payload(row: &Value, input: &ClaimRequest) -> Value {
         }
     }
     body
+}
+
+fn selected_stage(row: &Value, stages: &[DispatchStage]) -> Result<DispatchStage, Failure> {
+    stages
+        .iter()
+        .copied()
+        .find(|stage| row["stage"] == stage.name())
+        .ok_or_else(Failure::internal)
 }
 
 fn stage_roles(stage: DispatchStage) -> [&'static str; 2] {
@@ -376,8 +424,9 @@ impl Operation<'_> {
                 "workflow dispatch requires a lease of 1 to 300 seconds",
             ));
         }
+        let stages = input.accepted_stages()?;
         if input.provider_observation.is_some()
-            && (!matches!(input.stage, DispatchStage::Integration) || input.task.is_none())
+            && (stages != [DispatchStage::Integration] || input.task.is_none())
         {
             return Err(Failure::bad_request(
                 "provider observation requires a specific integration task",
@@ -386,13 +435,13 @@ impl Operation<'_> {
         let scope = DispatchScope {
             phase: input.phase.clone(),
             task: input.task.clone(),
-            stage: input.stage,
+            stage: stages[0],
         };
         scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence)?;
         let digest = hex_digest(&Sha256::digest(&self.req.body).into());
         if let Some(entry) = self
             .query(
-                "SELECT request_digest, task_id, role, adapter_body, resumed_receipt FROM workflow_dispatch_claims
+                "SELECT request_digest, task_id, role, stage, adapter_body, resumed_receipt FROM workflow_dispatch_claims
                WHERE actor = ?1 AND operation_key = ?2",
                 &[json!(self.req.principal), json!(input.operation_key)],
             )?
@@ -404,7 +453,9 @@ impl Operation<'_> {
                     "workflow dispatch operation key already used",
                 ));
             }
+            let stage = selected_stage(&entry, &stages)?;
             let mut exact_scope = scope.clone();
+            exact_scope.stage = stage;
             exact_scope.task = Some(
                 entry["task_id"]
                     .as_str()
@@ -417,7 +468,7 @@ impl Operation<'_> {
                 let task = exact_scope.task.as_deref().ok_or_else(Failure::internal)?;
                 let node = self.load_node(task)?;
                 let grant = receipt["lease"]["grant_id"].as_str().ok_or_else(Failure::internal)?;
-                if !self.dispatch_role_grant_live(scope.stage, &node.path, grant)? {
+                if !self.dispatch_role_grant_live(stage, &node.path, grant)? {
                     return Err(Failure::forbidden());
                 }
                 return Ok(receipt);
@@ -425,20 +476,35 @@ impl Operation<'_> {
             let body = entry["adapter_body"]
                 .as_str()
                 .ok_or_else(Failure::internal)?;
-            return self.apply_dispatch_claim(&entry, input.stage, body.as_bytes());
+            return self.apply_dispatch_claim(&entry, stage, body.as_bytes());
         }
 
-        if let Some(live) = self.dispatch_live(&scope)?.into_iter().next() {
-            let receipt = json!({
-                "task_id": live["task_id"], "stage": input.stage.name(), "role": live["role"],
-                "workflow_digest": live["workflow_digest"], "work_revision": live["work_revision"],
-                "lease": live, "resumed": true,
-            });
-            let bytes = serde_json::to_string(&receipt).map_err(|_| Failure::internal())?;
-            self.record_dispatch_claim(&input, &digest, &receipt, None, Some(&bytes))?;
-            return Ok(receipt);
+        if stages.len() > 1 {
+            self.clear_dispatch_waiter(&scope, true)?;
         }
-        let (tasks, _) = self.dispatch_snapshot(&scope)?;
+        for &stage in &stages {
+            let live_scope = DispatchScope {
+                stage,
+                ..scope.clone()
+            };
+            if let Some(live) = self.dispatch_live(&live_scope)?.into_iter().next() {
+                let receipt = json!({
+                    "task_id": live["task_id"], "stage": stage.name(), "role": live["role"],
+                    "workflow_digest": live["workflow_digest"], "work_revision": live["work_revision"],
+                    "lease": live, "resumed": true,
+                });
+                let bytes = serde_json::to_string(&receipt).map_err(|_| Failure::internal())?;
+                self.record_dispatch_claim(&input, &digest, &receipt, stage, None, Some(&bytes))?;
+                return Ok(receipt);
+            }
+        }
+        let (candidates, _) = self.dispatch_candidates(&scope, &stages, true)?;
+        let mut tasks = Vec::new();
+        for candidate in candidates {
+            if !self.yield_dispatch_slot(selected_stage(&candidate, &stages)?, &candidate)? {
+                tasks.push(candidate);
+            }
+        }
         let mut requires_provider = false;
         let candidate = tasks.into_iter().find(|row| {
             if row["requires_provider_observation"] == true && input.provider_observation.is_none()
@@ -455,33 +521,31 @@ impl Operation<'_> {
                     "the selected integration task requires fresh provider observation",
                 ));
             }
-            self.record_dispatch_waiter(&scope)?;
+            self.record_dispatch_waiter(&scope, &stages)?;
             return Ok(json!({"task_id": null, "lease": null}));
         };
-        let body = claim_payload(&row, &input);
+        let stage = selected_stage(&row, &stages)?;
+        let body = claim_payload(&row, &input, stage);
         let bytes = serde_json::to_string(&body).map_err(|_| Failure::internal())?;
         let entry = json!({"task_id": row["task_id"], "role": row["claim_role"]});
-        let response = self.apply_dispatch_claim(&entry, input.stage, bytes.as_bytes())?;
-        self.record_dispatch_claim(&input, &digest, &entry, Some(&bytes), None)?;
+        let response = self.apply_dispatch_claim(&entry, stage, bytes.as_bytes())?;
+        self.record_dispatch_claim(&input, &digest, &entry, stage, Some(&bytes), None)?;
         Ok(response)
     }
 
     /// A capacity-blocked signed poll demonstrates current demand. An idle
     /// heartbeat or a read-only watch alone cannot hold back another worker.
-    fn record_dispatch_waiter(&self, scope: &DispatchScope) -> Result<(), Failure> {
-        self.query(
-            "DELETE FROM workflow_dispatch_waiters
-             WHERE expires_at <= ?1 OR (actor = ?2 AND phase_id = ?3 AND stage = ?4)",
-            &[
-                json!(self.now_micros),
-                json!(self.req.principal),
-                json!(scope.phase),
-                json!(scope.stage.name()),
-            ],
-        )?;
-        let (candidates, _) = self.dispatch_candidates(scope, false)?;
-        // A plain poll cannot establish executable demand when the named
-        // provider observation must be validated by the claim adapter.
+    fn record_dispatch_waiter(
+        &self,
+        scope: &DispatchScope,
+        stages: &[DispatchStage],
+    ) -> Result<(), Failure> {
+        if stages.len() == 1 {
+            self.clear_dispatch_waiter(scope, false)?;
+        }
+        let (candidates, _) = self.dispatch_candidates(scope, stages, false)?;
+        // One signed poll represents demand for one role. Provider evidence
+        // cannot establish demand before the claim adapter validates it.
         let Some(row) = candidates
             .iter()
             .find(|row| row["requires_provider_observation"] != true)
@@ -497,14 +561,33 @@ impl Operation<'_> {
             "INSERT INTO workflow_dispatch_waiters
                 (actor, phase_id, stage, task_id, grant_id, expected_sequence, queued_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            &[json!(self.req.principal), json!(scope.phase), json!(scope.stage.name()),
+            &[json!(self.req.principal), json!(scope.phase), row["stage"].clone(),
               row["task_id"].clone(), row["step"]["grant_id"].clone(),
               row["step"]["expected_sequence"].clone(), row["queued_at"].clone(), json!(expires_at)],
         )?;
         Ok(())
     }
 
-    fn yield_dispatch_slot(&self, scope: &DispatchScope, row: &Value) -> Result<bool, Failure> {
+    fn clear_dispatch_waiter(
+        &self,
+        scope: &DispatchScope,
+        all_stages: bool,
+    ) -> Result<(), Failure> {
+        self.query(
+            "DELETE FROM workflow_dispatch_waiters
+             WHERE expires_at <= ?1 OR (actor = ?2 AND phase_id = ?3 AND (?4 OR stage = ?5))",
+            &[
+                json!(self.now_micros),
+                json!(self.req.principal),
+                json!(scope.phase),
+                json!(u8::from(all_stages)),
+                json!(scope.stage.name()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn yield_dispatch_slot(&self, stage: DispatchStage, row: &Value) -> Result<bool, Failure> {
         let waiters = self.query(
             "SELECT DISTINCT waiter.actor, waiter.phase_id, waiter.stage, waiter.task_id,
                              waiter.grant_id, waiter.expected_sequence, waiter.queued_at
@@ -527,7 +610,7 @@ impl Operation<'_> {
               ORDER BY waiter.queued_at, waiter.task_id LIMIT 64",
             &[
                 row["task_id"].clone(),
-                json!(scope.stage.name()),
+                json!(stage.name()),
                 json!(self.req.principal),
                 json!(self.now_micros),
                 row["queued_at"].clone(),
@@ -579,7 +662,7 @@ impl Operation<'_> {
             Err(err) if matches!(err.status, 403 | 404) => return Ok(false),
             Err(err) => return Err(err),
         }
-        let (candidates, _) = operation.dispatch_candidates(&scope, true)?;
+        let (candidates, _) = operation.dispatch_candidates(&scope, &[scope.stage], true)?;
         Ok(candidates.iter().any(|candidate| {
             candidate["requires_provider_observation"] != true
                 && candidate["step"]["grant_id"] == waiter["grant_id"]
@@ -593,6 +676,7 @@ impl Operation<'_> {
         input: &ClaimRequest,
         digest: &str,
         claim: &Value,
+        stage: DispatchStage,
         adapter_body: Option<&str>,
         resumed_receipt: Option<&str>,
     ) -> Result<(), Failure> {
@@ -601,7 +685,7 @@ impl Operation<'_> {
                  (actor, operation_key, request_digest, task_id, role, stage, adapter_body, resumed_receipt)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             &[json!(self.req.principal), json!(input.operation_key), json!(digest), claim["task_id"].clone(),
-              claim["role"].clone(), json!(input.stage.name()), json!(adapter_body), json!(resumed_receipt)],
+              claim["role"].clone(), json!(stage.name()), json!(adapter_body), json!(resumed_receipt)],
         )?;
         Ok(())
     }
@@ -654,6 +738,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stage_selector_rejects_missing_conflicting_empty_and_duplicate_choices() {
+        for selectors in [
+            json!({}),
+            json!({"stage": "build", "stages": ["review"]}),
+            json!({"stages": []}),
+            json!({"stages": ["review", "review"]}),
+        ] {
+            let mut claim =
+                json!({"phase": "release", "lease_seconds": 60, "operation_key": "key"});
+            claim
+                .as_object_mut()
+                .unwrap()
+                .extend(selectors.as_object().unwrap().clone());
+            assert!(
+                serde_json::from_value::<ClaimRequest>(claim)
+                    .unwrap()
+                    .accepted_stages()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn a_worker_can_request_multiple_role_stages_in_one_operation() {
+        let claim = serde_json::from_value::<ClaimRequest>(json!({
+            "phase": "release", "stages": ["build", "review", "integration"],
+            "lease_seconds": 60, "operation_key": "multi-role-work"
+        }));
+        assert!(
+            claim.is_ok(),
+            "the atomic claim should accept the worker's supported stages"
+        );
+    }
+
+    #[test]
     fn dispatch_cursor_is_canonical_and_bound_to_project_actor_and_selector() {
         let (scope, _) =
             DispatchScope::parse("phase=release&stage=build&task=parser", false).unwrap();
@@ -683,7 +802,8 @@ mod tests {
         let witness = json!({"observed_at": 123, "observation": {"kind": "open"}});
         let scope = ClaimRequest {
             phase: "release".into(),
-            stage: DispatchStage::Integration,
+            stage: Some(DispatchStage::Integration),
+            stages: None,
             task: Some("parser".into()),
             lease_seconds: 30,
             operation_key: "fixture".into(),
@@ -695,7 +815,7 @@ mod tests {
                      "authorization_event_id": "verified-authorization", "approval_digest": "approval-digest",
                      "route": "/ignored-route"},
         });
-        let body = claim_payload(&row, &scope);
+        let body = claim_payload(&row, &scope, DispatchStage::Integration);
         assert_eq!(body["provider_observation"], witness);
         assert_eq!(body["approval_digest"], "approval-digest");
         assert_eq!(body["expected_revision"], 42);
