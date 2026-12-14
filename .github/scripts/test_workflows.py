@@ -29,6 +29,17 @@ HEAD = "${{ github.event.pull_request.head.sha || github.sha }}"
 
 
 class PhaseWorkflow(unittest.TestCase):
+    def test_composable_plan_and_signed_trial_run_on_pr(self):
+        phase = workflow("phase-checks.yml")
+        plan = "docs/superpowers/plans/2026-12-13-composable-workflows-and-federation"
+        for path in (plan + ".md", plan + "/tickets.jsonl", "qa/test_composable_plan.py", "qa/composable_trial.py"):
+            self.assertTrue(any(fnmatchcase(path, pattern) for pattern in phase["on"]["pull_request"]["paths"]), path)
+        commands = phase["jobs"]["smoke"]["steps"][-1]["run"]
+        self.assertIn("test_composable_plan.py", commands)
+        for host in ("native", "worker"):
+            self.assertIn("python3 qa/composable_trial.py " + host, commands)
+
+
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
         self.assertEqual(phase["permissions"], {"contents": "read", "packages": "read"})

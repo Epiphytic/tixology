@@ -188,6 +188,9 @@ def main(argv=None):
                 # against a real service. Isolate the per-user binding registry.
                 client_env = {**os.environ, "XDG_CONFIG_HOME": str(state / "client-config"),
                               "XDG_STATE_HOME": str(state / "client-state")}
+                if not args.workflow_role_preview:
+                    from composable_trial import exercise as exercise_composable
+                    exercise_composable(url, signer)
                 exercise_approval_terminal(cli, url, client_env)
                 # Exercise the symlinked temporary roots used by hosts such as macOS.
                 bound_client = state / "bound-client"

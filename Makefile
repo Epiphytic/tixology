@@ -7,6 +7,7 @@ check: unit runtime
 unit: unit-tests lint
 
 unit-tests:
+	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -m unittest discover -s qa -p test_split_qa.py
 	python3 -B crates/worker/tests/test_fixture_overlap.py
 	python3 qa/agent_turn.py

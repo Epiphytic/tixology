@@ -1,0 +1,234 @@
+# Package composition, governance and delivery
+
+[Initiative plan](../2026-12-13-composable-workflows-and-federation.md) · Phases D to G · [Registries](registries.md)
+
+## Resolve before activation
+
+Compose development, independent review, quality gates, merge, release,
+deployment and governance packages. A package can supply a workflow, policy,
+provider, executor, host adapter, skill or verification fixture. Declare the
+package identity, version, inputs, outputs, required capabilities, allowed
+operations, evidence types, dependencies and supported engine versions.
+
+1. Discover installed skills, plugins, CI workflows and project commands.
+   Show the operator which requirements each can satisfy. Discovery grants
+   no permission to invoke a tool.
+2. Resolve exact compatible versions from approved sources. Reject cycles,
+   missing inputs, ambiguous providers, unreachable required transitions,
+   undeclared permissions and incompatible upgrades.
+3. Compile the supported Turtle contracts. Produce a canonical lock containing
+   package and provider origins, versions, SHA-256 digests, dependencies,
+   policy priorities and the effective policy digest. The same inputs must
+   produce identical bytes regardless of discovery order.
+4. Check the contract against the installed engine and approved operations.
+   Run declared boundary fixtures on the composition, including optional gates
+   in both states. Bind qualification to the engine, harness and lock.
+5. Activate an approved digest at the expected generation. Pin executions.
+   Propose upgrades with a semantic diff and qualification report. Preserve
+   the previous lock for rollback. Migrate live executions explicitly.
+
+A workflow declares an operation. A scoped executor performs it. Reject
+unregistered commands from imported packages. Reuse existing skills and
+provider integrations through narrow adapters before implementing new ones.
+
+## Provider contracts
+
+Use four modes per provider. Disabled providers never run. Advisory results
+are visible. Preferred providers require an explicit fallback when unavailable.
+Required evidence blocks the transition until valid. A provider failure must
+remain distinguishable from a negative finding and from missing data.
+
+| Provider | Evidence to collect |
+| --- | --- |
+| Independent review skill | Decision, score out of ten, blocking findings, rationale and links on the PR |
+| GitHub Actions | Repository, workflow identity, run attempt, checked revision and conclusion of each required job |
+| SonarQube or configured equivalent | Quality gate decision, analysis reference and measured revision |
+| Trivy or configured equivalent | Signed policy result and report reference for the exact artifact |
+| Project tests, Lean and profiling | Commands, tool versions, result digests, baseline and regression decision |
+| Human approval | Verified identity, exact action, artifact, policy, decision and expiry |
+
+Give each provider a grant limited to the evidence type and tix it may update.
+Sign a canonical record with the project, workflow and policy digests, ticket
+revision, artifact event, repository, base and head, artifact SHA-256,
+provider identity and version, decision, time, expiry and receipt reference.
+Publish the permitted summary on the PR. Keep restricted reports scoped.
+One signer cannot supply two independent votes by replaying evidence.
+
+## Evidence interchange and human decisions
+
+Consume provider outputs through maintained clients and verifiers. Reuse
+Actions jobs, existing SonarQube quality gates and Trivy report pipelines.
+Do not implement analyzers or rerun them to display their result. Pin the
+producer, job attempt, configuration, source tree, build inputs and subject.
+Verify provider provenance before reuse. Preserve the original signed bytes
+and restricted report reference. A wrapper signature proves what the adapter
+observed and cannot turn an unauthenticated report into provider testimony.
+
+For E1 use an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+with the artifact SHA-256 in the subject. Use existing predicate types where
+applicable. Version Tix decisions under `https://tixology.dev/attestations/decision/v1`.
+The predicate carries the record above plus the exact action, grant,
+operation ID, upstream receipt digest and intended environment. Preserve
+upstream signatures and verify them under their own trust rules.
+
+For Tix-issued receipts, propose a [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md)
+signer adapter using the existing Nostr identity through a scoped signing
+interface. Use payload type `application/vnd.in-toto+json` and BIP-340 over
+SHA-256 of the DSSE pre-authentication encoding. Verify the original payload
+bytes with an independently authorized public key. Treat key IDs as hints.
+This is a proposed Tix profile. Require cross-verifier test vectors before
+admission. Never export keys or expose an arbitrary signing operation.
+
+Use [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) kind
+27235 for the HTTP request. Keep durable consent in a separately signed
+decision statement. Present the immutable action to the reviewer, including
+the target, revision, head, digest, policy and expiry. Sign approve or reject
+explicitly. Recheck current grants, separation of duties, freshness and
+subject at execution. Persist one outcome per operation. A repeated identical
+decision returns its receipt. Hold conflicting decisions for reconciliation.
+Test with a scripted reviewer on loopback only, with a distinct proposer and
+no live credentials or relay. Include refusal, tampering and revocation.
+
+## Deterministic decision
+
+Check the artifact, current grants, participation history and required gates
+first. Reject stale, conflicting or missing mandatory evidence. Route conflicting
+independent decisions to arbitration. Setup may recommend multiple models.
+The repository owner decides whether to use them. A single-model installation
+can use independent workers.
+
+For a sample policy, store scores as integers from 0 to 1,000. Average the
+accepted independent review scores using exact fractions. Give review,
+maintainability, test quality and documentation weights of 50, 20, 20 and
+10 percent. Reject invalid weights and missing scored inputs unless a declared
+fallback supplies them. Compare the exact weighted sum before rounding for
+display. Never silently redistribute a missing weight.
+
+| Example profile | Required gates | Score and approval |
+| --- | --- | --- |
+| Merge | Current CI, required tests, independent review, no unresolved blockers and configured quality checks | At least 8/10. One independent reviewer. Optional human approval. |
+| Phase release | Merge requirements plus reviewed notes, Lean, profiling and the full project suite | At least 9/10. Two independent reviewers. Recommend human approval. Check provenance before publication. |
+| Deployment | Approved immutable artifact, target permission, health criteria and a rollback procedure | Set environment rules locally. Recommend verified human approval for production. |
+
+For example, scores of 9, 8, 8 and 10 yield 8.7. With all required gates
+satisfied, the merge passes and the example release fails. A failed required
+test blocks both. Record the input digests, exact computation, rule failures
+and final decision. A changed head invalidates the prior decision. Recheck
+base-sensitive evidence after the target branch moves.
+
+### Accept measurable improvement below a target
+
+For existing projects, recommend **absolute or improvement** with mandatory
+gates and limits on regressions in protected dimensions. For new projects,
+recommend an absolute target until a comparable baseline exists. Configure
+merge, release, deployment and optimization decisions independently. The
+profiles above illustrate absolute targets.
+
+Use the same scoring scale for the baseline and candidate. Compute the change
+as the candidate score minus the baseline score. A gain from 5.0 to 5.5 is
+0.5 points on a ten-point scale. Use exact values for comparisons.
+
+| Mode | Condition for passing the score check |
+| --- | --- |
+| `absolute` | Meet or exceed the target. |
+| `improvement` | Gain at least the configured positive number of points. |
+| `non_regression` | Lose no more than the configured tolerance, which defaults to zero. |
+| `absolute_or_improvement` | Meet the target or gain at least the required number of points. |
+| `absolute_and_non_regression` | Meet the target and satisfy the non-regression rule. |
+| `ratcheting` | Meet the last confirmed minimum. Advance it only after [sustained gains](optimization.md). |
+
+Every mode must also meet the configured absolute floor and each protected
+dimension's regression limit. A documentation gain cannot offset a prohibited
+correctness loss. No score overrides a failed mandatory check or approval.
+
+This example permits a gain of 0.2 points to qualify a PR below 8.0.
+
+```yaml
+quality:
+  mode: absolute_or_improvement
+  minimum_score: 8.0
+  minimum_improvement: 0.2
+  absolute_floor: 4.0
+  baseline: target_branch
+  scope: capability
+  regression_limits:
+    correctness: 0.0
+```
+
+Assume all required gates pass and correctness stays constant.
+
+| Baseline | Candidate | Decision | Reason |
+| --- | --- | --- | --- |
+| 5.0 | 5.5 | Pass | The gain exceeds 0.2. |
+| 7.5 | 7.6 | Fail | Neither threshold is met. |
+| 7.5 | 7.7 | Pass | The gain equals 0.2. |
+| 7.9 | 8.0 | Pass | The candidate meets the target. |
+| 9.0 | 8.5 | Pass | The target is met. Use the combined non-regression mode to prevent this drop. |
+| 3.0 | 3.5 | Fail | The candidate remains below the floor. |
+
+For a PR, pin the target branch commit and evaluate the proposed merge result
+against that commit. Select the repository, capability, module or changed code
+as the scope. Use the same scope on both sides. For changed code, record how
+old and new paths correspond. Compare the same provider version, configuration,
+rubric, weights and units. Recompute both measurements if the base moves.
+A new file has no implicit baseline of zero.
+
+For variable measurements, pin the repetition count, aggregation rule and
+uncertainty tolerance before the run. Route inconclusive comparisons to
+review. If evidence cannot be compared, disable the improvement path. Allow
+an absolute decision only if that path is configured and all required
+comparisons, including protected dimensions, are available. Otherwise hold.
+Record both revisions, scores, per-dimension changes, policy digest and the
+rule that decided the result in the signed receipt.
+
+## Govern the rules
+
+Resolve organization, project, workflow and artifact policy in that order.
+A child can override only settings delegated by its parent. Reject conflicts
+with mandatory limits. Show the effective rules and their source at setup.
+
+Permit repository files and authorized Tixology edits. Use an agreed revision
+and checksums to detect changes. Generate a reviewable repository patch for
+server edits. Stop on conflicting edits. An edited file alone cannot activate
+policy. Bootstrap the first trusted identity during explicit repository setup.
+
+Use a governance tix for changes to roles, permissions, providers, gates,
+execution rules, upgrades or governance itself. Record old and proposed
+digests, a semantic diff, affected work, approvals and activation time.
+The active policy authorizes its replacement. Recommend a verifiable human
+decision or a dedicated governance identity. Allow project-defined quorums
+and a separately designated recovery authority. Test key loss and revocation.
+
+By default, recheck stricter gates before pending actions. Apply relaxed
+rules to new work. Keep in-progress workflows pinned unless migrated.
+Enforce current revocations and emergency suspensions at execution time.
+Record the rule that determined the outcome.
+
+## Execute external actions once
+
+- **PR tix.** Track one PR with immutable revisions. For commit workflows,
+  identify the repository and commit instead. Connect review and check
+  receipts to each candidate. Recheck current head and branch protections
+  before a conditional merge. Record the verified merge tree immediately.
+- **Release tix.** Initiate deliberately at a completed phase. Derive notes
+  from the previous stable tag. Review the labeled release PR. For Tixology,
+  connect to [PR #349](https://github.com/Epiphytic/tixology/pull/349) via
+  [manual preparation](../../../../.github/workflows/prepare-release.yml) and the
+  labeled phase-release PR. Record the exact tested merge, qualification run, version,
+  digests and attestations. Keep release authorization separate from
+  permission to publish the built artifacts.
+- **Deployment tix.** Bind the artifact digest, environment, project-defined
+  executor, health checks, rollback target and approval. Record observed
+  deployment state and health. Route failure to the authorized rollback or
+  operator hold. A successful release creates no production permission.
+
+Persist intent with a stable operation key before each external call. If a
+reply is lost, inspect the provider before retrying. Record an existing
+matching effect once. Hold conflicting or unverifiable results. Test a
+successful merge followed by a crash during publication. Never restart the
+builder to recover an integration receipt.
+
+Model gate precedence, signature scope assumptions, revision changes,
+budget bounds and replay in Lean. Compare the Rust decisions with the model.
+Use independent host tests for identity checks, network failures and actual
+provider behavior. State the proof boundary in each report.
