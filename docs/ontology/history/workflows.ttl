@@ -401,8 +401,10 @@ tx:reuseProviderEvidenceForWorkflowTrials a tx:Decision ;
 
 tx:history tx:includes tx:assignmentEntryInventoryChange .
 
-tx:assignmentEntryInventoryChange a tx:Change ;
-    rdfs:label "Characterize ordinary and managed assignment entry points" ;
+tx:assignmentEntryInventoryChange a tx:PullRequest ;
+    tx:number 354 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/354> ;
+    rdfs:label "test(workflow): characterize ordinary and managed assignment entry points" ;
     rdfs:comment "Map the agent-turn manifests and launchers, document the limits of the available adapters and add synthetic hook tests to the unit suite. Record the legacy binding and explicit launcher behavior for A2. Preserve current runtime behavior. Update the workflow specification and history." ;
     tx:workItem "cw-a1", "tixology-0uc" ;
     tx:follows tx:composableWorkflowFederationPlan ;
@@ -412,8 +414,9 @@ tx:assignmentEntryInventoryChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
-        commit:53500c0a7651790d4c7bbf3269e907202c41c25a ;
-    tx:verification "Run python3 -B qa/test_assignment_inventory.py and cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory. The synthetic tests cover the denial probes, hook declarations, managed transport and activation gaps. They leave live host qualification to later work." .
+        <https://github.com/Epiphytic/tixology/pull/354/files>,
+        commit:1c9234a6abb1c9068393f1a1790bfd372d8ffbff ;
+    tx:verification "Run python3 -B qa/test_assignment_inventory.py and cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory. For each declaration, pause the managed hook at its first binding read while the ordinary hook handles the same synthetic event. Check empty ordinary output, unchanged fixture files, denial probes, managed transport calls and activation gaps. They leave live host qualification to later work." .
 
 tx:separateHostHooksFromExplicitLaunch a tx:Decision ;
     rdfs:label "Distinguish ordinary hook isolation from explicit supervisor operations" ;
