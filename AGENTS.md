@@ -191,15 +191,18 @@ Use a squash merge or a merge commit.
 
 The main push starts the release only for changes to release notes.
 The selector checks the merged PR and the notes against the previous tag.
-The workflow must pass the installer, RDF, handoff, Lean, `make check`
-`make profile`, workflow preview and suggestion pool parity checks before
-it builds the binaries. Read the summaries
-and the log artifacts in the run. Maintain `RELEASE_INPUTS` in
+The workflow runs the full suite on the release commit. Separate jobs
+cover the installer, RDF preflight, handoffs, Lean, unit tests, lint,
+native and Worker conformance, preview on both hosts, parity and profiling.
+Read the summaries and log artifacts in the run. Maintain `RELEASE_INPUTS` in
 `.github/scripts/release.py` for compiler dependency checks.
 
 Let the workflow create the tag and publish the release. Check the merge
 SHA, the tag and the four binary attestations. If a job fails, inspect the
-logs. Retry a transient failure on the original run. Preserve the original
+logs. Use `gh run rerun RUN_ID --failed` for a transient failure.
+GitHub keeps the successful jobs for that run. Check the source tree
+and pinned image in the suite logs. Never transfer a result to a different
+commit, image or workflow. Preserve the original
 tag and published asset bytes. For a code failure before tag creation,
 merge the fix and prepare a new PR from main. Delete the old release
 branch first. Resolve the failure before the next phase.
@@ -207,3 +210,17 @@ branch first. Resolve the failure before the next phase.
 Run release and installer checks on the Epiphytic self-hosted fleet defined in [Epiphytic/.github](https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml). Use the `epiphytic-ci` runner group with the appropriate platform labels. The release workflow builds both macOS architectures on Apple Silicon. Keep the installer's signed provenance checks aligned with the release workflow and runner policy.
 
 The maintainer authorizes agents to diagnose, fix, and test the Epiphytic private runners whenever needed. Use the local runner configuration in `~/repos/Epiphytic/.github`. You can apply verified runner repairs without asking the maintainer again. Check that the fleet can admit and finish jobs after the repair. Record the cause, tests, and recovery result on the affected tix.
+
+## Refresh the Linux CI images
+
+Update `.github/ci/Dockerfile` in a PR. A merge starts `ci-images.yml`.
+Check the offline tests on both platforms. Copy the AMD64 and ARM64
+digests from the job summaries to a second PR. Update the image and
+cache inputs together. Keep Lean and profiling on AMD64.
+Use Ubuntu 22.04 for Linux release binaries and RDF platform tests.
+
+The Rust cache contains Cargo sources and compiler outputs. The event,
+Git ref, architecture, image, suite and lock files limit reuse. Do not put
+credentials or test results in this cache. Each phase job uses a fresh
+checkout. A Worker suite can reuse a successful build in the same process
+while the source and configuration stay fixed.

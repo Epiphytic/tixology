@@ -191,7 +191,7 @@ tx:cliReleasePublication a tx:Capability ;
     rdfs:label "Publish attested CLI binaries for a completed phase" ;
     rdfs:comment "Start release preparation manually on main. The action creates a release branch. The operator opens the labeled pull request. The preview checks the label, the source branch, the changed paths and the exact notes at the pull request head. The release notes list first-parent commits since the last stable release. The strongest Angular change in the phase sets one version increment. A breaking change increments the major version. A feature increments the minor version. Other changes increment the patch version.",
         "A push to main that changes releases/v*.md starts selection. Confirm the phase-release label, the release branch in this repository and the merge SHA against GitHub. Check the notes against the previous stable tag and the phase commits. Reject changes outside the versioned notes and the repository ontology Turtle files. A change to a CLI build input alone does not start a release.",
-        "Run the phase checks at the merge SHA before the binary builds. The epiphytic-ci runner group builds the locked tix binary for x86-64 and ARM64 on macOS and GNU/Linux. Ubuntu 22.04 containers retain the glibc 2.35 baseline. Apple Silicon builds and checks both Mach-O architectures. The Intel version check runs when Rosetta is available.",
+        "Run parallel phase checks at the merge SHA before the binary builds. Build release binaries with Rust 1.100.1. The epiphytic-ci runner group builds the locked tix binary for x86-64 and ARM64 on macOS and GNU/Linux. Ubuntu 22.04 containers pinned by digest retain the glibc 2.35 baseline. Apple Silicon builds and checks both Mach-O architectures. The Intel version check runs when Rosetta is available.",
         "Verify the four GitHub build attestations, the tag target and the complete draft asset set before publication. Include the repository notes and the verification run link in the release. Retry temporary failures on the original run. Preserve the tag and published assets on retry. If a code defect blocks tag creation, merge the fix and prepare a new release PR." ;
     rdfs:seeAlso tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
@@ -200,6 +200,7 @@ tx:cliReleasePublication a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-preview.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/runner-rust.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,

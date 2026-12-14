@@ -1,6 +1,7 @@
 """Run the common Rust HTTP contract on disposable local hosts."""
 import argparse
 from contextlib import contextmanager, nullcontext
+from functools import lru_cache, partial, wraps
 import importlib.util
 import json
 import os
@@ -64,36 +65,44 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
         server.stdout.close()
 
 
+def build_worker(wrangler, command, directory):
+    subprocess.run([*wrangler, "--version"], cwd=directory, check=True, timeout=180,
+                   env={**os.environ, "WRANGLER_SEND_METRICS": "false"})
+    subprocess.run(command, cwd=directory, check=True)
+
+
+def suite_worker():
+    """Reuse only a successful build within one suite on an immutable checkout."""
+    build = lru_cache(maxsize=1)(build_worker)
+    return wraps(worker)(partial(worker, _build=build))
+
+
 @contextmanager
 def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False,
-           config=None, workflow_role_preview=False, operator=None, advertised_origin=None):
+           config=None, workflow_role_preview=False, operator=None, advertised_origin=None, _build=build_worker):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     default_config = source.parents[1] / "wrangler.toml"
-    preview_config = (
+    # Keep downloads and compilation outside the fixture's 90-second listener deadline.
+    temporary = (
         tempfile.NamedTemporaryFile(mode="w", suffix=".toml", dir=default_config.parent)
-        if workflow_role_preview and config is None else nullcontext()
+        if config is None else nullcontext()
     )
-    with preview_config as preview:
-        if preview is not None:
-            subprocess.run(
-                ["worker-build", "--release", "--locked", "--out-dir", "build/workflow-preview",
-                 "--features", "workflow-role-preview"],
-                cwd=default_config.parent,
-                check=True,
-            )
-            settings = (
-                default_config.read_text()
-                .replace('[build]\ncommand = "worker-build --release --locked"\n', "")
-                .replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
-            )
-            preview.write(settings)
-            preview.flush()
-            config = Path(preview.name)
+    with temporary as settings:
+        if settings is not None:
+            command = ["worker-build", "--release", "--locked"]
+            source = default_config.read_text().replace('[build]\ncommand = "worker-build --release --locked"\n', "")
+            if workflow_role_preview:
+                command.extend(["--out-dir", "build/workflow-preview", "--features", "workflow-role-preview"])
+                source = source.replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            _build(tuple(local.WRANGLER), tuple(command), default_config.parent)
+            settings.write(source)
+            settings.flush()
+            config = Path(settings.name)
         with local.running(
-            str(config or default_config), state, enabled=True, jwt_config=JWT_CONFIG,
+            str(config), state, enabled=True, jwt_config=JWT_CONFIG,
             cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
             advertised_origin=advertised_origin,
             **({"operator": operator} if operator is not None else {}),
@@ -101,7 +110,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
             yield f"http://127.0.0.1:{port}"
 
 
-if __name__ == "__main__":
+def main(argv=None):
     from approval_tui import exercise as exercise_approval_terminal
     from bound_claim_next import exercise as exercise_bound_claim_next
     from rdf_semantic_revisions import build_signer, exercise as exercise_rdf_semantics
@@ -112,12 +121,14 @@ if __name__ == "__main__":
     )
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow-role-preview", action="store_true",
-                        help="build both hosts with workflow preview and run managed workflow tests")
+                        help="build selected hosts with workflow preview and run managed workflow tests")
     parser.add_argument("--rdf-semantic-only", action="store_true",
-                        help="run the signed RDF semantic revision checks on both hosts")
-    parser.add_argument("--suggestion-pool-parity", action="store_true",
+                        help="run only the signed RDF semantic revision checks")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--host", choices=("native", "worker"), help="run only one host (default both)")
+    target.add_argument("--suggestion-pool-parity", action="store_true",
                         help="compare signed suggestion pool replay on both local hosts")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.suggestion_pool_parity:
         for key in list(os.environ):
             if key.startswith("TIXOLOGY_"):
@@ -136,20 +147,23 @@ if __name__ == "__main__":
                              "TIXOLOGY_TEST_WORKER_URL": workerd},
                         check=True,
                     )
-        raise SystemExit
+        return
     signer = build_signer()
-    for name, host in (("native", native), ("workerd", worker)):
+    available = {"native": native, "worker": suite_worker()}
+    hosts = [available[args.host]] if args.host else list(available.values())
+    for host in hosts:
         exercise_rdf_semantics(
-            name, lambda state: host(state, workflow_role_preview=args.workflow_role_preview), signer
+            "native" if host is native else "workerd",
+            lambda state: host(state, workflow_role_preview=args.workflow_role_preview), signer
         )
     if args.rdf_semantic_only:
-        raise SystemExit
+        return
 
     features = ["--features", "workflow-role-preview"] if args.workflow_role_preview else []
     cli_manifest = ROOT / "crates/cli/Cargo.toml"
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
     cli = str(cargo_target(cli_manifest) / "debug/tixology")
-    for host in (native, worker):
+    for host in hosts:
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state:
             state = Path(state)
             def open_host(directory):
@@ -185,3 +199,7 @@ if __name__ == "__main__":
                     ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
                     env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
                 )
+
+
+if __name__ == "__main__":
+    main()

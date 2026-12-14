@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 # Keep retries of historical heads in a separate concurrency group.
 concurrency:
@@ -21,13 +22,16 @@ jobs:
     runs-on:
       group: epiphytic-ci
       labels: [self-hosted, Linux, X64, bel-ci]
-    container: ubuntu:24.04
+    container:
+      image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
-      - run: apt-get update -qq && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -54,26 +58,15 @@ jobs:
             test "$rc" -eq 1 || exit "$rc"
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.changes.outputs.run == 'true'
-        run: |
-          bash .github/scripts/install-ci-deps.sh \
-            build-essential ca-certificates curl dbus-daemon git gnome-keyring \
-            libsecret-tools libssl-dev pkg-config python3
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: ./.github/actions/rust-cache
         if: steps.changes.outputs.run == 'true'
-        env:
-          # Preserve runner ownership of directories extracted into its rootless workspace.
-          TAR_OPTIONS: --no-same-owner
         with:
-          node-version: '22'
+          image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          suite: workflow-handoffs
       - name: Verify worker handoffs and observer restartability on SQLite and local workerd
         if: steps.changes.outputs.run == 'true'
         run: |
-          source .github/scripts/runner-rust.sh
           export CARGO_TARGET_DIR="$RUNNER_TEMP/handoff-target"
-          rustup target add wasm32-unknown-unknown
-          cargo install worker-build --version 0.9.0 --locked
           cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
           cargo build --locked --manifest-path crates/native/Cargo.toml
           (cd crates/worker && worker-build --release --locked)
