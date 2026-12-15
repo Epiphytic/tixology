@@ -18,6 +18,9 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:seeAlso tx:memoryCriticalityAndSessionOrigin ;
+    rdfs:comment "Schema 118 adds memory criticality, publication and meaningful revision metadata, and verified session origins. Existing memory defaults to medium and recovers publication time without a new period or session attribution. The isolated lifecycle fixture rewinds to schema 117 and verifies forward migration on both hosts." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0118_knowledge_memory_criticality.sql> ;
     rdfs:seeAlso tx:dashboardReaderInvitations ;
     rdfs:comment "Schema 117 stores bounded dashboard invitation state and append-only transition audit. The schema 25 rewind removes the invitation objects before forward replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0117_dashboard_invitations.sql> ;
@@ -29,7 +32,7 @@ tx:migrations a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
-    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 117 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
+    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 118 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
     rdfs:comment "Version 112 builds a separate FTS5 index from existing nodes, comments and published memory. Triggers maintain its source documents and postings in the write transaction." ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Version 111 preserves memory IDs and evidence. It adds lifecycle receipts, retention settings, version tracks, ticket and phase epochs, and indexes for bounded maintenance." ;

@@ -13,7 +13,7 @@ import tomllib
 
 from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import ROOT, native, suite_worker
-from signing import OPERATOR, build_signer
+from signing import OPERATOR, authorize, build_signer
 from slot2_exact_claim import BUILDER, signed
 
 PROJECT = "/projects/ak09-memory"
@@ -22,6 +22,112 @@ GRACE = 2
 BATCH = 64
 WORKFLOW = "https://tixology.dev/workflows/reviewed-build#"
 ENROLLMENT = "a" * 64
+
+
+def criticality(host, state, signer):
+    with host(state) as origin:
+        def call(method, route, *args, **kwargs):
+            return signed(origin, signer, method, PROJECT + route, *args, **kwargs)
+
+        def proof(route, body, session):
+            # Public fixture keys model independent logical sessions sharing
+            # the same authenticated account, including resumption.
+            payload = json.dumps([OPERATOR, body], sort_keys=True, separators=(",", ":")).encode()
+            auth = authorize(signer, "https://memory-session.tixology.invalid", "POST",
+                             PROJECT + route, payload, f"{session:064x}")
+            return body | {"origin_proof": auth}
+
+        call("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+        route = "/memory/importance"
+        draft = DRAFT | {"criticality": "critical", "new_for": 5, "lifetime": {"kind": "permanent"}}
+        created = call("POST", route, proof(route, draft, 21), expect=201)
+        assert created["criticality"] == "critical" and created["meaningful_revision"] == 1
+        assert created["published_at"] == created["meaningful_at"] == created["created_at"]
+        assert created["new"] and created["new_until"] == created["published_at"] + 5
+        assert created["expires_at"] is None
+        first = created["origin_session"]
+        assert first and first == created["revision_session"] == created["last_change_session"]
+        assert call("GET", route) == created
+        call("POST", route, proof(route, draft, 21), expect=409)
+        call("POST", "/memory/forged-author", draft | {"author": first}, expect=400)
+        call("POST", "/memory/forged-session", draft | {"origin_session": first}, expect=400)
+        call("POST", "/memory/wrong-proof", proof(route, draft, 21), expect=400)
+        call("POST", "/memory/wrong-actor", proof("/memory/wrong-actor", draft, 21), actor=2, expect=400)
+        call("POST", "/memory/wrong-body",
+             proof("/memory/wrong-body", draft, 21) | {"criticality": "low"}, expect=400)
+        call("POST", "/memory/no-new", draft | {"new_for": 86401}, expect=400)
+
+        def change(sequence, session, **fields):
+            target = route + "/confirm"
+            body = {"expected_sequence": sequence} | fields
+            receipt = call("POST", target, proof(target, body, session))
+            assert call("GET", f"{route}/receipt/{sequence + 1}")["origin_session"] == receipt["origin_session"]
+            return receipt
+
+        demoted = change(0, 22, criticality="low")
+        second = demoted["origin_session"]
+        assert second and second != first
+        record = call("GET", route)
+        assert record["criticality"] == "low" and record["meaningful_revision"] == 2
+        assert record["origin_session"] == first and record["revision_session"] == second
+        assert record["published_at"] == created["published_at"] and record["new_until"] == created["new_until"]
+        change(1, 21, criticality="low", evidence=["immutable-run"])
+        cosmetic = call("GET", route)
+        assert cosmetic["meaningful_revision"] == 2 and cosmetic["meaningful_at"] == record["meaningful_at"]
+        assert cosmetic["revision_session"] == second and cosmetic["last_change_session"] == first
+        change(2, 21, criticality="high")
+        promoted = call("GET", route)
+        assert promoted["criticality"] == "high" and promoted["meaningful_revision"] == 3
+        assert promoted["revision_session"] == first
+        wait = created["new_until"] - time()
+        sleep(max(0, wait) + 0.02)
+        aged = call("GET", route)
+        assert not aged["new"] and aged["criticality"] == "high" and aged["expires_at"] is None
+        assert aged["new_until"] == promoted["new_until"] and aged["meaningful_at"] == promoted["meaningful_at"]
+        legacy = call("POST", "/memory/unattributed", DRAFT, expect=201)
+        assert legacy["criticality"] == "medium" and not legacy["new"]
+        assert legacy["origin_session"] is None and legacy["last_change_session"] is None
+        replace_route = route + "/replace"
+        replacement = {"expected_sequence": 3, "replacement_id": "inherited", "replacement": DRAFT}
+        call("POST", replace_route, proof(replace_route, replacement, 21))
+        successor = call("GET", "/memory/inherited")
+        assert successor["criticality"] == "high" and not successor["new"]
+        replace_route = "/memory/inherited/replace"
+        replacement = {"expected_sequence": 0, "replacement_id": "override",
+                       "replacement": DRAFT | {"criticality": "low", "new_for": 20}}
+        call("POST", replace_route, proof(replace_route, replacement, 22))
+        overridden = call("GET", "/memory/override")
+        assert overridden["criticality"] == "low" and overridden["new"]
+        assert overridden["new_until"] == overridden["published_at"] + 20
+        print(json.dumps({"criticality_schema": latest_schema_version(), "priority_transitions": 2,
+                          "sessions": 2, "resumed": True, "new_expired": True}))
+
+
+def rewind_criticality(host, state, signer):
+    def call(method, route, *args, **kwargs):
+        return signed(origin, signer, method, PROJECT + route, *args, **kwargs)
+
+    with host(state) as origin:
+        call("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+        seeded = call("POST", "/memory/legacy", DRAFT | {"lifetime": {"kind": "permanent"}}, expect=201)
+    database = project_db(state)
+    with closing(sqlite3.connect(database)) as db, db:
+        assert schema_version(db) == 118
+        db.executescript((ROOT / "qa/fixtures/restore_knowledge_memory_schema_117.sql").read_text())
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tixology_schema'").fetchone():
+            db.execute("UPDATE tixology_schema SET version=117")
+        else:
+            db.execute("PRAGMA user_version = 117")
+        assert schema_version(db) == 117
+    with host(state) as origin:
+        upgraded = call("GET", "/memory/legacy")
+        assert upgraded["body"] == seeded["body"]
+        assert upgraded["published_at"] == upgraded["meaningful_at"] == seeded["created_at"]
+        assert upgraded["meaningful_revision"] == 1 and upgraded["criticality"] == "medium"
+        assert upgraded["origin_session"] is None and upgraded["expires_at"] is None
+        assert not upgraded["new"]
+    with closing(sqlite3.connect(database)) as db:
+        assert schema_version(db) == 118
 
 
 def exercise(host, state, signer, predecessor):
@@ -48,7 +154,10 @@ def exercise(host, state, signer, predecessor):
     sleep(max(0, ttl["expires_at"] - time()))
 
     with host(state) as origin:
-        assert call("GET", "/memory/kept") == keep
+        upgraded = call("GET", "/memory/kept")
+        assert all(upgraded[key] == value for key, value in keep.items())
+        assert upgraded["criticality"] == "medium" and upgraded["published_at"] == keep["created_at"]
+        keep = upgraded
         missing = call("GET", "/memory/missing", expect=404)
         assert call("GET", "/memory/offline", expect=404) == missing
         assert call("POST", "/memory/offline/confirm", {"expected_sequence": 0}, expect=404) == missing
@@ -250,11 +359,17 @@ def exact_worker_boundary(open_worker, configured, root, signer):
             DRAFT, lifetime={"kind": "absolute", "expires_at": expires_at}), expect=201)
         assert saved["created_at"] == expires_at - 1
         assert call("GET", "/memory/boundary") == saved
+        fresh = call("POST", "/memory/fresh", dict(DRAFT, new_for=1, criticality="critical"), expect=201)
+        assert fresh["new"] and fresh["new_until"] == expires_at
 
     freeze(expires_at)
     with open_worker(state, config=fixture) as origin:
         missing = call("GET", "/memory/missing", expect=404)
         assert call("GET", "/memory/boundary", expect=404) == missing
+        call("POST", "/memory/fresh/confirm", {"expected_sequence": 0, "criticality": "low"})
+        aged = call("GET", "/memory/fresh")
+        assert not aged["new"] and aged["criticality"] == "low" and aged["meaningful_revision"] == 2
+        assert aged["published_at"] == expires_at - 1 and aged["meaningful_at"] == expires_at
     with closing(sqlite3.connect(project_db(state))) as db:
         assert db.execute("SELECT pruned_at FROM knowledge_memory WHERE id = 'boundary'").fetchone() == (None,)
     print(json.dumps({"worker_frozen_expiry_boundary": expires_at}))
@@ -269,6 +384,7 @@ def main():
     parser.add_argument("--previous-native", type=Path)
     parser.add_argument("--previous-worker-config", type=Path)
     parser.add_argument("--signer", type=Path)
+    parser.add_argument("--criticality-only", action="store_true")
     args = parser.parse_args()
     open_worker = suite_worker()
     if args.host == "native":
@@ -280,9 +396,12 @@ def main():
     signer = args.signer or build_signer()
     with TemporaryDirectory(prefix="ak09-state-", dir=ROOT) as state:
         root = Path(state)
-        exercise(host, root, signer, previous)
-        if args.host == "workerd":
-            exact_worker_boundary(open_worker, args.worker_config, root, signer)
+        criticality(host, root / "criticality", signer)
+        rewind_criticality(host, root / "rewind", signer)
+        if not args.criticality_only:
+            exercise(host, root / "lifetime", signer, previous)
+            if args.host == "workerd":
+                exact_worker_boundary(open_worker, args.worker_config, root, signer)
 
 
 if __name__ == "__main__":

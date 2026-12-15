@@ -280,6 +280,7 @@ impl Display {
             self.row(&mut out, result).map_err(failure)?;
             if !self.evidence {
                 details(&mut out, "Document", &result["document"]).map_err(failure)?;
+                details(&mut out, "Criticality", &result["criticality"]).map_err(failure)?;
                 details(&mut out, "Lifetime", &result["lifetime"]).map_err(failure)?;
                 details(&mut out, "Lifecycle", &result["lifecycle"]).map_err(failure)?;
                 for key in ["action", "sequence", "replacement_id"] {

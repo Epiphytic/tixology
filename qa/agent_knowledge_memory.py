@@ -75,7 +75,12 @@ def run(host, state, signer, predecessor=None):
         assert signed_record == draft | {"id": "m1", "format": "memory-v1", "author": BUILDER,
                                         "created_at": signed_record["created_at"], "disposition": "published",
                                         "lifetime": FIXTURE["lifetime"],
-                                        "expires_at": signed_record["created_at"] + 30 * DAY}
+                                        "expires_at": signed_record["created_at"] + 30 * DAY,
+                                        "criticality": "medium", "published_at": signed_record["created_at"],
+                                        "meaningful_revision": 1, "meaningful_at": signed_record["created_at"],
+                                        "new_for": None, "new_until": None, "new": False,
+                                        "origin_session": None, "revision_session": None,
+                                        "last_change_session": None}
         assert send("GET", "/memory/m1", actor=4) == signed_record
         create("m1", draft, actor=2, expect=409)
         create("unauthorized", draft, actor=4, expect=403)

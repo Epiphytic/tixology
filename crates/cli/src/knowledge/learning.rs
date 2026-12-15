@@ -12,6 +12,8 @@ const SEQUENCE_LIMIT: u64 = 9_007_199_254_740_991;
 
 #[derive(Subcommand)]
 pub(crate) enum Learn {
+    /// Create or retire the native key for one logical memory session
+    Session(MemorySession),
     /// Show which learning operations the signer can use in a scope
     #[command(visible_alias = "tools")]
     Help(Help),
@@ -23,7 +25,7 @@ pub(crate) enum Learn {
     Confirm(Confirm),
     /// Mark a record as disputed
     Challenge(Change),
-    /// Publish a successor with the existing scope and retire the old record
+    /// Publish a successor with the existing scope and criticality, then retire the old record
     Replace(Replace),
     /// Retire a record
     Retire(Change),
@@ -37,6 +39,25 @@ pub(crate) enum Learn {
     ActivateVersion(ActivateVersion),
     /// Read the active version of a retention track (project administrator)
     Version(Version),
+}
+
+#[derive(Args)]
+pub(crate) struct MemorySession {
+    /// Delete the logical key selected by TIXOLOGY_MEMORY_SESSION
+    #[arg(long)]
+    retire: bool,
+}
+
+impl MemorySession {
+    pub(crate) fn run(&self) -> Output<()> {
+        use std::io::Write;
+        if self.retire {
+            crate::keystore::retire_memory_origin()
+        } else {
+            let capability = crate::keystore::create_memory_origin()?;
+            writeln!(io::stdout().lock(), "{}", capability.as_str()).map_err(failure)
+        }
+    }
 }
 
 #[derive(Args)]
@@ -77,6 +98,9 @@ pub(crate) struct Read {
 
 #[derive(Args)]
 pub(crate) struct Confirm {
+    /// Change memory criticality without changing its publication or new window
+    #[arg(long, value_enum)]
+    criticality: Option<Criticality>,
     #[command(flatten)]
     change: Change,
     #[command(flatten)]
@@ -188,6 +212,12 @@ struct Draft {
     /// Evidence reference. Repeat to supply more references.
     #[arg(long)]
     evidence: Vec<String>,
+    /// Memory criticality. Records default to medium and replacements inherit.
+    #[arg(long, value_enum)]
+    criticality: Option<Criticality>,
+    /// Mark this memory new for 1 to 86400 seconds from publication
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=86_400))]
+    new_for: Option<u64>,
     #[command(flatten)]
     lifetime: Lifetime,
 }
@@ -197,6 +227,15 @@ enum Confidence {
     Observation,
     Hypothesis,
     Verification,
+}
+
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Criticality {
+    Critical,
+    High,
+    Medium,
+    Low,
 }
 
 impl Draft {
@@ -217,10 +256,15 @@ impl Draft {
             .payload()?
             .unwrap_or_else(|| json!({"kind":"ttl","seconds":2_592_000}));
         let evidence = redact_evidence(&self.evidence);
-        Ok(
-            json!({"body":redact_credentials(&body),"scope":scope,"confidence":confidence,
-            "lifetime":lifetime,"evidence":evidence}),
-        )
+        let mut output = json!({"body":redact_credentials(&body),"scope":scope,"confidence":confidence,
+            "lifetime":lifetime,"evidence":evidence});
+        if let Some(criticality) = self.criticality {
+            output["criticality"] = json!(criticality);
+        }
+        if let Some(seconds) = self.new_for {
+            output["new_for"] = json!(seconds);
+        }
+        Ok(output)
     }
 }
 
@@ -406,14 +450,20 @@ impl Connection<'_> {
             _ => {}
         }
         match command {
+            Learn::Session(args) => args.run(),
             Learn::Help(args) => self.learn_help(args),
             Learn::Record(args) => self.record(args),
             Learn::Read(args) => args
                 .output
                 .record(&self.get(record_route(&args.id, args.suggestion)?)?),
-            Learn::Confirm(args) => self.change(args.change, "confirm", args.lifetime.payload()?),
-            Learn::Challenge(args) => self.change(args, "challenge", None),
-            Learn::Retire(args) => self.change(args, "retire", None),
+            Learn::Confirm(args) => self.change(
+                args.change,
+                "confirm",
+                args.lifetime.payload()?,
+                args.criticality,
+            ),
+            Learn::Challenge(args) => self.change(args, "challenge", None, None),
+            Learn::Retire(args) => self.change(args, "retire", None, None),
             Learn::Replace(args) => self.replace(args),
             Learn::Receipt(args) => args
                 .output
@@ -469,11 +519,14 @@ impl Connection<'_> {
         };
         if permissions["write"] == true {
             commands.push(format!("tix learn record ID TEXT --publish {anchor_flags}"));
+            commands.push(format!("tix learn record ID TEXT --publish --criticality critical --new-for 3600 {anchor_flags}"));
             commands.extend(
                 [
                     "tix learn confirm ID --expected-sequence N",
+                    "tix learn confirm ID --expected-sequence N --criticality high",
                     "tix learn challenge ID --expected-sequence N",
                     "tix learn replace ID SUCCESSOR TEXT --expected-sequence N",
+                    "tix learn replace ID SUCCESSOR TEXT --expected-sequence N --criticality low --new-for 3600",
                     "tix learn retire ID --expected-sequence N",
                     "tix learn receipt ID SEQUENCE",
                 ]
@@ -509,6 +562,26 @@ impl Connection<'_> {
         }
     }
 
+    pub(crate) fn memory_session_request(
+        &self,
+        route: &str,
+        mut body: Value,
+    ) -> Output<(Request, Option<String>)> {
+        let mut session = None;
+        if env::var_os("TIXOLOGY_MEMORY_SESSION").is_some()
+            && let Some((proof, handle)) = crate::keystore::memory_origin_proof(
+                self.project,
+                route,
+                &self.principal()?,
+                &body,
+            )?
+        {
+            body["origin_proof"] = json!(proof);
+            session = Some(handle);
+        }
+        Ok((Request::post(route, body), session))
+    }
+
     fn record(&self, args: Record) -> Output<()> {
         validate_id(&args.id).map_err(input_error)?;
         let scope = args.scope.payload(self)?;
@@ -528,12 +601,16 @@ impl Connection<'_> {
             }
         };
         let route = record_route(&args.id, suggestion)?;
-        let result = match self.exchange(Request::post(&route, body.clone()), true) {
+        let (request, session) = self.memory_session_request(&route, body.clone())?;
+        let result = match self.exchange(request, true) {
             Err(error) if error.0 == 3 || status(&error, StatusCode::CONFLICT) => {
                 let actor = self.principal()?;
                 match self.get(&route) {
                     Ok(record)
                         if same_record(&record, &args.id, &body, &actor)
+                            && session
+                                .as_deref()
+                                .is_none_or(|handle| record["origin_session"] == handle)
                             && (suggestion
                                 || (record["disposition"] == "published"
                                     && record.get("review").is_none())) =>
@@ -556,11 +633,20 @@ impl Connection<'_> {
         args.output.acknowledgement(&result, &args.id, "recorded")
     }
 
-    fn change(&self, args: Change, action: &str, lifetime: Option<Value>) -> Output<()> {
+    fn change(
+        &self,
+        args: Change,
+        action: &str,
+        lifetime: Option<Value>,
+        criticality: Option<Criticality>,
+    ) -> Output<()> {
         let mut body = json!({"expected_sequence":args.sequence.expected_sequence,
             "evidence":redact_evidence(&args.evidence)});
         if let Some(lifetime) = lifetime {
             body["lifetime"] = lifetime;
+        }
+        if let Some(criticality) = criticality {
+            body["criticality"] = json!(criticality);
         }
         self.change_request(&args.id, action, body, args.sequence)
     }
@@ -568,17 +654,24 @@ impl Connection<'_> {
     fn replace(&self, args: Replace) -> Output<()> {
         validate_id(&args.replacement_id).map_err(input_error)?;
         let current = self.get(record_route(&args.id, false)?)?;
+        let mut replacement = args.draft.payload(current["scope"].clone())?;
+        if replacement.get("criticality").is_none()
+            && let Some(criticality) = current.get("criticality")
+        {
+            replacement["criticality"] = criticality.clone();
+        }
         let body = json!({"expected_sequence":args.sequence.expected_sequence,"evidence":redact_evidence(&args.change_evidence),
-            "replacement_id":args.replacement_id,"replacement":args.draft.payload(current["scope"].clone())?});
+            "replacement_id":args.replacement_id,"replacement":replacement});
         self.change_request(&args.id, "replace", body, args.sequence)
     }
 
     fn change_request(&self, id: &str, action: &str, body: Value, args: Sequence) -> Output<()> {
         let route = format!("{}/{action}", record_route(id, false)?);
-        let result = match self.exchange(Request::post(route, body.clone()), true) {
+        let (request, session) = self.memory_session_request(&route, body.clone())?;
+        let result = match self.exchange(request, true) {
             Err(error) if error.0 == 3 => {
                 let sequence = args.expected_sequence + 1;
-                self.recover_change(id, action, sequence, &body).ok_or_else(|| {
+                self.recover_change(id, action, sequence, &body, session.as_deref()).ok_or_else(|| {
                     unknown_outcome(format!("check tix learn receipt {id} {sequence} and compare the change before retrying"))
                 })?
             }
@@ -593,6 +686,7 @@ impl Connection<'_> {
         action: &str,
         sequence: u64,
         draft: &Value,
+        session: Option<&str>,
     ) -> Option<Value> {
         // A confirmation receipt stores the resulting lifetime. It cannot
         // distinguish keeping a lifetime from renewing it with the same policy.
@@ -606,6 +700,7 @@ impl Connection<'_> {
             || receipt["actor"] != actor
             || receipt["action"] != action
             || receipt["evidence"] != draft["evidence"]
+            || session.is_some_and(|handle| receipt["origin_session"] != handle)
         {
             return None;
         }
@@ -623,29 +718,33 @@ impl Connection<'_> {
 
     fn review(&self, args: Review, action: &str, disposition: &str) -> Output<()> {
         let route = record_route(&args.id, true)?;
-        let result =
-            match self.exchange(Request::post(format!("{route}/{action}"), json!({})), true) {
-                Err(error) if error.0 == 3 || status(&error, StatusCode::CONFLICT) => {
-                    let actor = self.principal()?;
-                    match self.get(&route) {
-                        Ok(record)
-                            if record["id"] == args.id
-                                && record["disposition"] == disposition
-                                && record["review"]["actor"] == actor =>
-                        {
-                            record
-                        }
-                        _ if error.0 == 3 => {
-                            return Err(unknown_outcome(format!(
-                                "check tix learn read {} --suggestion before retrying the review",
-                                args.id
-                            )));
-                        }
-                        _ => return Err(error),
+        let (request, session) =
+            self.memory_session_request(&format!("{route}/{action}"), json!({}))?;
+        let result = match self.exchange(request, true) {
+            Err(error) if error.0 == 3 || status(&error, StatusCode::CONFLICT) => {
+                let actor = self.principal()?;
+                match self.get(&route) {
+                    Ok(record)
+                        if record["id"] == args.id
+                            && record["disposition"] == disposition
+                            && record["review"]["actor"] == actor
+                            && session.as_deref().is_none_or(|handle| {
+                                record["review"]["origin_session"] == handle
+                            }) =>
+                    {
+                        record
                     }
+                    _ if error.0 == 3 => {
+                        return Err(unknown_outcome(format!(
+                            "check tix learn read {} --suggestion before retrying the review",
+                            args.id
+                        )));
+                    }
+                    _ => return Err(error),
                 }
-                other => other?,
-            };
+            }
+            other => other?,
+        };
         args.output.acknowledgement(&result, &args.id, disposition)
     }
 
@@ -681,7 +780,84 @@ fn redact_evidence(evidence: &[String]) -> Vec<String> {
 fn same_record(record: &Value, id: &str, draft: &Value, actor: &str) -> bool {
     record["id"] == id
         && record["author"] == actor
+        && record["criticality"].as_str().unwrap_or("medium")
+            == draft["criticality"].as_str().unwrap_or("medium")
+        && record["new_for"] == draft["new_for"]
         && ["scope", "body", "confidence", "lifetime", "evidence"]
             .into_iter()
             .all(|key| record.get(key) == draft.get(key))
+}
+
+#[cfg(test)]
+mod criticality_tests {
+    use clap::Parser;
+
+    #[test]
+    fn replacement_accepts_explicit_criticality_and_new_window() {
+        assert!(
+            crate::Options::try_parse_from([
+                "tix",
+                "learn",
+                "replace",
+                "old",
+                "successor",
+                "Updated",
+                "--expected-sequence",
+                "0",
+                "--criticality",
+                "low",
+                "--new-for",
+                "3600",
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn accepts_memory_criticality_new_window_and_session_commands() {
+        for criticality in ["critical", "high", "medium", "low"] {
+            assert!(
+                crate::Options::try_parse_from([
+                    "tix",
+                    "learn",
+                    "record",
+                    "memo",
+                    "Test",
+                    "--criticality",
+                    criticality,
+                    "--new-for",
+                    "3600",
+                    "--project-wide",
+                ])
+                .is_ok()
+            );
+        }
+        assert!(
+            crate::Options::try_parse_from([
+                "tix",
+                "learn",
+                "confirm",
+                "memo",
+                "--criticality",
+                "low",
+                "--expected-sequence",
+                "1",
+            ])
+            .is_ok()
+        );
+        assert!(crate::Options::try_parse_from(["tix", "learn", "session"]).is_ok());
+        assert!(
+            crate::Options::try_parse_from([
+                "tix",
+                "learn",
+                "record",
+                "memo",
+                "Test",
+                "--new-for",
+                "86401",
+                "--project-wide",
+            ])
+            .is_err()
+        );
+    }
 }

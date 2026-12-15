@@ -266,7 +266,7 @@ fn secret(name: &'static str) -> std::result::Result<Option<Zeroizing<String>>, 
     }
 }
 
-fn signing_inputs() -> std::result::Result<(i64, String), CliError> {
+pub(crate) fn signing_inputs() -> std::result::Result<(i64, String), CliError> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(failure)?;

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tixology::redaction::redact_credentials;
@@ -5,8 +7,8 @@ use tixology::redaction::redact_credentials;
 use crate::{Db, Failure, Operation, authority::WRITE, knowledge_policy::valid_label, validate_id};
 
 use super::{
-    Disposition, Draft, MAX_EVIDENCE, MAX_SAFE_INTEGER, MAX_TTL, MemoryLifetime, MemoryScope,
-    canonical_id, credential_free, memory_not_found,
+    Criticality, Disposition, Draft, MAX_EVIDENCE, MAX_SAFE_INTEGER, MAX_TTL, MemoryLifetime,
+    MemoryScope, canonical_id, credential_free, memory_not_found,
 };
 
 pub const MEMORY_LIFECYCLE_SCHEMA_VERSION: u32 = 111;
@@ -142,6 +144,7 @@ struct Change {
     #[serde(default)]
     evidence: Vec<String>,
     lifetime: Option<MemoryLifetime>,
+    criticality: Option<Criticality>,
     replacement_id: Option<String>,
     replacement: Option<Draft>,
 }
@@ -170,7 +173,8 @@ impl Operation<'_> {
         let row = self
             .query(
                 "SELECT m.scope, e.sequence, e.action, e.actor, e.recorded_at, e.evidence,
-                    e.next_lifetime, e.replacement_id
+                    e.next_lifetime, e.replacement_id, e.criticality,
+                    e.origin_session, e.meaningful_revision
              FROM knowledge_memory m JOIN knowledge_memory_lifecycle e ON e.id=m.id
              WHERE m.id=?1 AND e.sequence=?2 AND e.actor=?3",
                 &[json!(id), json!(sequence), json!(self.req.principal)],
@@ -195,7 +199,9 @@ impl Operation<'_> {
                 .map_err(|_| Failure::internal())
         };
         let mut receipt = json!({"id":id,"sequence":sequence,"action":row["action"],
-            "actor":row["actor"],"recorded_at":row["recorded_at"],"evidence":decode("evidence")?});
+            "actor":row["actor"],"recorded_at":row["recorded_at"],"evidence":decode("evidence")?,
+            "criticality":row["criticality"],"origin_session":row["origin_session"],
+            "meaningful_revision":row["meaningful_revision"]});
         if let Some(lifetime) = decode("next_lifetime")? {
             receipt["lifetime"] = lifetime;
         }
@@ -225,7 +231,10 @@ impl Operation<'_> {
             .readable_memory_paths(&scope)?
             .ok_or_else(memory_not_found)?;
         self.require_memory_action(&paths, WRITE)?;
-        let mut change: Change = self.parse()?;
+        let (mut change, session): (Change, _) = self.parse_memory_session()?;
+        if change.criticality.is_some() && action != "confirm" {
+            return Err(Failure::bad_request("change criticality with confirm"));
+        }
         if change.expected_sequence != row.lifecycle_sequence {
             return Err(Failure::new(409, "memory lifecycle sequence changed"));
         }
@@ -278,16 +287,29 @@ impl Operation<'_> {
                 if draft.scope != scope {
                     return Err(Failure::bad_request("replacement memory scope must match"));
                 }
-                self.insert_memory(replacement_id, &mut draft, false)?;
+                draft.criticality.get_or_insert(row.criticality);
+                self.insert_memory(replacement_id, &mut draft, false, session.as_deref())?;
                 replacement = Some(replacement_id);
                 ended_at = Some(now);
             }
             _ => return Err(Failure::bad_request("invalid memory lifecycle change")),
         }
+        let criticality = change.criticality.unwrap_or(row.criticality);
+        let meaningful = criticality != row.criticality
+            || challenged != row.challenged
+            || ended_at.is_some()
+            || self.new_memory_evidence(id, &row.evidence, &evidence)?;
+        let revision = row.meaningful_revision + i64::from(meaningful);
+        if revision > MAX_SAFE_INTEGER {
+            return Err(Failure::new(409, "memory meaningful revision exhausted"));
+        }
         self.query(
             "UPDATE knowledge_memory
              SET lifecycle_sequence = ?2, challenged = ?3, lifetime = ?4, expires_at = ?5,
-                 binding_epoch = ?6, ended_at = ?7
+                 binding_epoch = ?6, ended_at = ?7, criticality = ?8, last_change_session = ?9,
+                 meaningful_revision = ?10,
+                 meaningful_at = CASE WHEN ?11 THEN ?12 ELSE meaningful_at END,
+                 revision_session = CASE WHEN ?11 THEN ?9 ELSE revision_session END
              WHERE id = ?1",
             &[
                 json!(id),
@@ -297,13 +319,18 @@ impl Operation<'_> {
                 json!(expires_at),
                 json!(binding_epoch),
                 json!(ended_at),
+                json!(criticality),
+                json!(session),
+                json!(revision),
+                json!(i64::from(meaningful)),
+                json!(now),
             ],
         )?;
         self.query(
             "INSERT INTO knowledge_memory_lifecycle
                  (id, sequence, action, event_id, actor, recorded_at, evidence,
-                  previous_lifetime, next_lifetime, replacement_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                  previous_lifetime, next_lifetime, replacement_id, criticality, origin_session, meaningful_revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             &[
                 json!(id),
                 json!(sequence),
@@ -314,12 +341,13 @@ impl Operation<'_> {
                 json!(json!(evidence).to_string()),
                 json!(row.lifetime),
                 json!((action == "confirm").then_some(lifetime)),
-                json!(replacement),
+                json!(replacement), json!(criticality), json!(session), json!(revision),
             ],
         )?;
         let mut receipt = json!({
             "id": id, "sequence": sequence, "action": action,
             "actor": self.req.principal, "recorded_at": now, "evidence": evidence,
+            "criticality": criticality, "origin_session": session, "meaningful_revision": revision,
         });
         if let Some(id) = replacement {
             receipt["replacement_id"] = json!(id);
@@ -328,6 +356,33 @@ impl Operation<'_> {
             receipt["expires_at"] = json!(expires_at);
         }
         Ok(receipt)
+    }
+
+    fn new_memory_evidence(
+        &self,
+        id: &str,
+        original: &str,
+        evidence: &[String],
+    ) -> Result<bool, Failure> {
+        let evidence: BTreeSet<_> = evidence
+            .iter()
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty() && *value != "[REDACTED]")
+            .collect();
+        if evidence.is_empty() {
+            return Ok(false);
+        }
+        let rows = self.query(
+            "SELECT 1 FROM json_each(?2) proposed
+             WHERE NOT EXISTS (SELECT 1 FROM json_each(?3) prior WHERE trim(prior.value) = proposed.value)
+               AND NOT EXISTS (
+                 SELECT 1 FROM knowledge_memory_lifecycle change, json_each(change.evidence) prior
+                 WHERE change.id = ?1 AND trim(prior.value) = proposed.value
+               )
+             LIMIT 1",
+            &[json!(id), json!(json!(evidence).to_string()), json!(original)],
+        )?;
+        Ok(!rows.is_empty())
     }
 
     pub(crate) fn configure_memory_retention(&self) -> Result<Value, Failure> {

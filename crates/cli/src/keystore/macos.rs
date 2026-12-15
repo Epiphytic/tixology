@@ -15,6 +15,7 @@ use security_framework::{
 use super::Secret;
 
 const SERVICE: &str = "org.tixology.cli.nostr.v1";
+const MEMORY_ORIGIN_SERVICE: &str = "org.tixology.cli.memory-origin.v1";
 
 fn native_error(error: Error) -> &'static str {
     match error.code() {
@@ -52,6 +53,12 @@ fn selected_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
     if crate::session::active() {
         return Err("native Keychain access is disabled in a signing session");
     }
+    select_without_interaction_guard(path)
+}
+
+// The caller has checked whether this storage service is available to a
+// managed process. Only the separate memory-origin service can bypass it.
+fn select_without_interaction_guard(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
     enforce_interaction_policy()?;
     match path {
         Some(path) if path.is_absolute() => SecKeychain::open(path).map_err(native_error),
@@ -67,11 +74,15 @@ fn current_keychain() -> Result<SecKeychain, &'static str> {
 }
 
 pub(super) fn load(name: &str) -> Result<Option<Secret>, &'static str> {
-    load_from(&current_keychain()?, name)
+    load_from(&current_keychain()?, SERVICE, name)
 }
 
-fn load_from(keychain: &SecKeychain, name: &str) -> Result<Option<Secret>, &'static str> {
-    let (data, _) = match keychain.find_generic_password(SERVICE, name) {
+fn load_from(
+    keychain: &SecKeychain,
+    service: &str,
+    name: &str,
+) -> Result<Option<Secret>, &'static str> {
+    let (data, _) = match keychain.find_generic_password(service, name) {
         Ok(found) => found,
         Err(error) if error.code() == -25300 => return Ok(None),
         Err(error) => return Err(native_error(error)),
@@ -96,7 +107,7 @@ fn create_in(keychain: &SecKeychain, name: &str, secret: &Secret) -> Result<(), 
 }
 
 pub(super) fn load_at(path: &Path, name: &str) -> Result<Option<Secret>, &'static str> {
-    load_from(&selected_keychain(Some(path))?, name)
+    load_from(&selected_keychain(Some(path))?, SERVICE, name)
 }
 
 pub(super) fn create_at(path: &Path, name: &str, secret: &Secret) -> Result<(), &'static str> {
@@ -218,6 +229,34 @@ pub(super) fn delete(name: &str) -> Result<(), &'static str> {
     match keychain.find_generic_password(SERVICE, name) {
         Err(err) if err.code() == -25300 => Ok(()),
         _ => Err("macOS Keychain item was not deleted"),
+    }
+}
+
+fn memory_keychain() -> Result<SecKeychain, &'static str> {
+    let name = env::var_os("TIXOLOGY_KEYCHAIN");
+    select_without_interaction_guard(name.as_deref().map(Path::new))
+}
+
+pub(super) fn create_memory_origin(name: &str, secret: &Secret) -> Result<(), &'static str> {
+    memory_keychain()?
+        .add_generic_password(MEMORY_ORIGIN_SERVICE, name, secret.as_ref())
+        .map_err(native_error)
+}
+
+pub(super) fn load_memory_origin(name: &str) -> Result<Option<Secret>, &'static str> {
+    load_from(&memory_keychain()?, MEMORY_ORIGIN_SERVICE, name)
+}
+
+pub(super) fn delete_memory_origin(name: &str) -> Result<(), &'static str> {
+    let keychain = memory_keychain()?;
+    match keychain.find_generic_password(MEMORY_ORIGIN_SERVICE, name) {
+        Ok((_, item)) => item.delete(),
+        Err(err) if err.code() == -25300 => return Ok(()),
+        Err(err) => return Err(native_error(err)),
+    }
+    match keychain.find_generic_password(MEMORY_ORIGIN_SERVICE, name) {
+        Err(err) if err.code() == -25300 => Ok(()),
+        _ => Err("macOS memory session key was not deleted"),
     }
 }
 
