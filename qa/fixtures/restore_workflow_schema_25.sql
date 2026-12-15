@@ -1,3 +1,6 @@
+-- Remove the schema 114 path index before replaying task migrations.
+DROP INDEX IF EXISTS unfinished_ticket_paths;
+
 -- Retire adaptive admission before the phase schedule and lease tables.
 DROP TRIGGER IF EXISTS workflow_schedule_scaling_role_capacity;
 DROP TRIGGER IF EXISTS workflow_schedule_scaling_ordinary_insert;
