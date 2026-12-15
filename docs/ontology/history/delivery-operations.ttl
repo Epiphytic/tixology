@@ -56,7 +56,9 @@ tx:reportUnavailableRoleEvidenceExplicitly a tx:Decision ;
 tx:history tx:includes tx:codexPluginReleaseSelectionQualificationChange .
 
 tx:codexPluginReleaseSelectionQualificationChange a tx:PullRequest ;
-    tx:number 455 ; tx:state "open" ;
+    tx:number 455 ; tx:state "merged" ;
+    tx:mergeCommit commit:767c156d6ffaba52c6bf05e70112cbf36fee5869 ;
+    tx:mergedAt "2026-12-15T23:32:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/455> ;
     rdfs:label "test(codex): qualify staged plugin selection at fresh launch and resume" ;
     tx:workItem "codex-upgrade-01" ;
