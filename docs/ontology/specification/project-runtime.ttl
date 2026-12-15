@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Version 110 adds knowledge_memory with a project-local ID, scope, evidence, author, lifetime and review state. An index orders records with a finite lifetime by expiry and ID." ;
+    rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:comment "Version 109 adds a comment anchor to each new handoff. An empty array means no prior turn. Existing handoffs retain a null anchor." ;
     rdfs:seeAlso tx:reconciledTaskProgress ;
     rdfs:comment "Version 108 adds immutable rule revisions with the actor, event ID, effective time and optional expiry. A revocation adds a revision without a policy." ;
@@ -110,7 +112,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0109_task_progress_order.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0109_task_progress_order.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0107_task_handoffs.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql>,
@@ -185,7 +188,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,

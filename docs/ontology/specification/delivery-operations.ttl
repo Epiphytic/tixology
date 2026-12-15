@@ -102,10 +102,13 @@ tx:cliWorkflowTaskAuthorizationPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_task_authorization_preview.py> .
 
 tx:executionTraces a tx:Capability ;
+    rdfs:comment "Trace prompts and agent memory use the same filter for common credential formats. Callers must still remove known credentials before capture." ;
+    rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:label "Private execution traces" ;
     rdfs:comment "Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. The local bound-claim capability probe leaves the event count unchanged. A bound assignment read records task context without adding a claim or resume event. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge." ;
     rdfs:seeAlso tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/src/redaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/execution_trace.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,

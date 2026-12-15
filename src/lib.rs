@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "rdf")]
 pub mod rdf;
+pub mod redaction;
 
 /// Maximum signed request envelope size, including JSON encoding.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;

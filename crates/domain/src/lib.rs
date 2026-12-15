@@ -21,6 +21,7 @@ mod external_references;
 mod forest;
 mod history;
 mod imports;
+mod knowledge_memory;
 mod knowledge_policy;
 mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
@@ -248,6 +249,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0107_task_handoffs.sql"),
     include_str!("../../../migrations/0108_knowledge_policy.sql"),
     include_str!("../../../migrations/0109_task_progress_order.sql"),
+    include_str!("../../../migrations/0110_knowledge_memory.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -318,6 +320,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST" && route.starts_with("memory/") {
+        return knowledge_memory::MAX_MEMORY_INPUT_BYTES;
+    }
     if method == "POST"
         && let Some((id, part)) = route
             .strip_prefix("imports/rdf-stage/")
@@ -534,6 +539,16 @@ fn dispatch_with_context(
         ("GET", ["history", id]) => {
             return operation
                 .get_history(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["memory", id]) if req.route == path => {
+            return operation
+                .read_memory(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["memory", id, "suggest"]) if req.route == path => {
+            return operation
+                .read_memory_suggestion(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["history", "query"]) => {
@@ -1237,6 +1252,8 @@ fn dispatch_with_context(
             | ["roots", "recover"],
         ) => true,
         ("POST", ["rules", _, "promote" | "revoke"]) if req.route == path => true,
+        ("POST", ["memory", _] | ["memory", _, "suggest"]) if req.route == path => true,
+        ("POST", ["memory", _, "suggest", "approve" | "reject"]) if req.route == path => false,
         ("POST", ["pool-bindings", _, "remove"] | ["principals", _, "disable"]) => false,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
@@ -1271,6 +1288,9 @@ fn dispatch_with_context(
         ["nodes"] => operation.create_node(),
         ["rules", id, "promote"] => operation.promote_policy(id),
         ["rules", id, "revoke"] => operation.revoke_policy(id),
+        ["memory", id] => operation.store_memory(id, false),
+        ["memory", id, "suggest"] => operation.store_memory(id, true),
+        ["memory", id, "suggest", decision] => operation.review_memory(id, *decision == "approve"),
         ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["nodes", id, "external-references"] => operation.attach_external_reference(id),

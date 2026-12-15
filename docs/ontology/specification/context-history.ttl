@@ -279,13 +279,17 @@ tx:context a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs> .
 
 tx:memory a tx:Capability ;
+    rdfs:comment "Agents can publish scoped evidence, suggest it for independent review and read a published record by ID. These records have their own lifetimes and do not change project policy or historical decisions." ;
+    rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:label "Project memory" ;
     rdfs:comment "Agents append decision records, read historical timelines and search scoped specifications. Search includes history only on request. Export history has a separate optional cap. Scoped proposal reviews and authenticated tix turn records retain their own audit results." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:reviewedProposals a tx:Capability ;
@@ -403,3 +407,20 @@ tx:reconciledTaskProgress a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
+
+tx:scopedAgentMemory a tx:Capability ;
+    rdfs:label "Publish and read scoped agent evidence" ;
+    tx:partOf tx:memory ;
+    rdfs:seeAlso tx:authority, tx:effectiveTicketPolicy, tx:executionTraces, tx:migrations ;
+    rdfs:comment "Signed POST and GET requests to /projects/{project}/memory/{id} publish and read memory-v1 records. The service records the author and creation time. Confidence is observation, hypothesis or verification. A verification needs evidence after redaction.",
+        "Each operation checks read access on every linked ticket and phase or on /task/ when there are no such links. Publishing also requires write access. Related project IDs, capability IRIs, components, files, symbols, tests, platforms and versions describe the subject and grant no access.",
+        "The /suggest route accepts suggestions with suggest access. The author and authorized reviewers can read a suggestion. A different signer with read and approve access can use /suggest/approve or /suggest/reject. Approval preserves the author, confidence and original expiry.",
+        "The default lifetime is 30 days. A finite lifetime can range from one second to 365 days. Permanent publication, suggestion and approval require project administrator authority. Expiry immediately hides the record and keeps the ID reserved. A missing, expired or inaccessible record returns HTTP 404. A duplicate ID returns HTTP 409 only when the caller can read the existing record.",
+        "The service redacts common credential formats in the body and evidence and rejects them in IDs and scope values. The request limit is 16384 bytes and the body limit is 8192 UTF-8 bytes. A record allows 64 scope references including at most 16 ticket and phase links in total. It allows 32 evidence references." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/redaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#save-and-read-memory-ak08> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .

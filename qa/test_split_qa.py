@@ -28,6 +28,8 @@ class SplitQA(unittest.TestCase):
             plan = commands("conformance-" + target)
             self.assertEqual(plan.count("qa/agent_knowledge_handoff.py"), 1)
             self.assertIn("qa/agent_knowledge_handoff.py --host " + host, plan)
+            self.assertEqual(plan.count("qa/agent_knowledge_memory.py"), 1)
+            self.assertIn("qa/agent_knowledge_memory.py --host " + host, plan)
 
 
     def test_ordinary_targets_cover_all_independent_checks_once(self):

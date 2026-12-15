@@ -1172,7 +1172,9 @@ tx:requireExplicitPolicyPromotion a tx:Decision ;
 tx:history tx:includes tx:reconcileTaskProgressChange .
 
 tx:reconcileTaskProgressChange a tx:PullRequest ;
-    tx:number 396 ; tx:state "open" ;
+    tx:number 396 ; tx:state "merged" ;
+    tx:mergeCommit commit:540b2ec0fcfc73a93205d2969e49741162733348 ;
+    tx:mergedAt "2026-12-15T08:54:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/396> ;
     rdfs:label "feat(domain): reconcile progress on claim and resume (AK03)" ;
     tx:workItem "import-ccbad703aee4a0a3a358d5a19d46ce58ca8ac4d8d64e7daed699edf04196c36f" ;
@@ -1195,3 +1197,34 @@ tx:anchorHandoffsToLastTurn a tx:Decision ;
     tx:affects tx:reconciledTaskProgress, tx:taskProgressHandoffs, tx:migrations ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c842f881e771c9a26f7c2a1f7218501b9d49de21/crates/domain/src/task_handoffs.rs>,
         <https://github.com/Epiphytic/tixology/blob/c842f881e771c9a26f7c2a1f7218501b9d49de21/docs/agent-knowledge.md> .
+
+tx:history tx:includes tx:scopedAgentMemoryChange .
+
+tx:scopedAgentMemoryChange a tx:PullRequest ;
+    tx:number 395 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/395> ;
+    rdfs:label "feat(memory): store scoped agent evidence (AK08)" ;
+    tx:workItem "import-da606edb9387e0c0708e667cb75e44e0b0e7ec62bbd45e9fb356e13f0197221e" ;
+    tx:follows tx:executionBriefBaselineChange, tx:reconcileTaskProgressChange ;
+    rdfs:comment "Add schema 110 and signed memory publication, suggestion, review and retrieval by ID. Share the trace credential filter with memory storage. Check expiry at read time. Reserve physical cleanup for AK09. Add both host checks to conformance. Update both graphs and record the merge of PR 396." ;
+    tx:affects tx:scopedAgentMemory, tx:memory, tx:migrations, tx:executionTraces, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_memory.py --host native or use --host workerd. For upgrades supply --previous-native or --previous-worker-config with the schema 109 host. Fresh and upgraded SQLite and local workerd passed. The upgrade retained the imported ticket, comment and history record. Checks included independent review, redaction, inaccessible ID collisions, restart, expiry and revoked access.",
+        "Each upgrade measured 12 representative records and 12 records with 8192-byte bodies, 64 scope references and 32 evidence references. Mean signed write and read times on SQLite were 39.56 and 45.41 ms for representative records and 44.00 and 57.94 ms at the limits. On local workerd they were 9.93 and 8.45 ms and 11.67 and 9.19 ms respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/395/files>,
+        commit:005cfb7e77e93e3440eaf106082a314fac5dd7b2, commit:c04ca5807018c5c273180d96de129650a2cb622b, commit:8343d071fb36be15b79dcf3a914b4a9cb6271df1,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/trace_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/redaction.rs> .
+
+tx:separateEvidenceScopeFromRetention a tx:Decision ;
+    rdfs:label "Check evidence access and lifetime independently" ;
+    rdfs:comment "Use ticket and phase permissions to control access. Check all linked paths again on each read. Keep the original expiry through approval and require explicit administrative authority for permanent retention. Evidence cannot promote a rule." ;
+    tx:follows tx:separateRequiredBriefFromOptionalKnowledge, tx:requireExplicitPolicyPromotion ;
+    tx:recordedIn tx:scopedAgentMemoryChange ;
+    tx:affects tx:scopedAgentMemory, tx:memory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#save-and-read-memory-ak08>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql> .

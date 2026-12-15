@@ -136,3 +136,67 @@ true.
 Use the signed SQLite and workerd tests above. To test an upgrade from
 schema 108, supply `--previous-progress-native PATH` or
 `--previous-progress-worker-config PATH`.
+
+## Save and read memory (AK08)
+
+Send a signed `POST /projects/{project}/memory/{id}` to publish a
+`memory-v1` record. Supply `body` and `confidence`. Use `observation` for
+a report of an event. Use `hypothesis` for an explanation that needs a
+check. Use `verification` for a result with evidence. Supply the evidence
+references in the `evidence` array. The service supplies the author,
+creation time and expiry time. The ID is unique in the project.
+
+Use `scope` to identify the subjects of the record. The signed request
+path selects `scope.project`. You can include these scope fields.
+
+| Field | Value |
+| --- | --- |
+| `tickets`, `phases` | Tix IDs and phase IDs in the current project |
+| `projects` | Related project IDs |
+| `capabilities` | Absolute capability IRIs |
+| `components`, `tests`, `platforms`, `versions` | Labels |
+| `files` | Repository-relative file paths |
+| `symbols` | Objects with a repository-relative `file` and a `name` |
+
+Use stable, qualified names for symbols with known locations. Reference a
+file alone if the location of the symbol is uncertain. Related project IDs
+do not grant access to the record through those projects.
+
+The service checks `read` on each linked tix and phase. A write also
+requires `write` on each of those paths. Use project-wide `/task/` grants
+when the record has no linked tix or phase. Send a signed
+`GET /projects/{project}/memory/{id}` to read a published record. Missing,
+expired and inaccessible records return HTTP 404.
+
+A duplicate ID returns HTTP 409 if the signer can read the record.
+If the record is inaccessible or expired, a duplicate ID returns HTTP 404.
+The service reserves each saved ID after expiry.
+
+Use `POST /projects/{project}/memory/{id}/suggest` with a `suggest` grant
+to save a suggestion. The author and authorized reviewers can read it at
+`GET /projects/{project}/memory/{id}/suggest`. A reviewer needs `read` and
+`approve` on all linked paths. A different signer can approve or reject
+the suggestion with `POST /projects/{project}/memory/{id}/suggest/approve`
+or `POST /projects/{project}/memory/{id}/suggest/reject`. Approval makes
+the record available at the published record URL. The published record
+uses the author, confidence and expiry time from the suggestion.
+
+Use `lifetime` to set retention. The default is 30 days from creation.
+Use `{"kind":"ttl","seconds":86400}` to set a different interval. The
+interval can be from one second to 365 days. Use `{"kind":"permanent"}`
+only with project administrator authority. Approval of a permanent
+suggestion also requires that authority.
+AK09 adds bounded cleanup of expired content and keeps audit evidence.
+
+Remove credentials from the record before you send it. The service
+redacts common credential forms in the body and evidence. If it finds
+these forms in a scope field or ID, it rejects the record. The body limit
+is 8192 UTF-8 bytes. The request limit is 16384 bytes. The scope limit is
+64 references, with a maximum of 16 tix and phase links in total. The
+evidence limit is 32 references. A verification needs at least one
+evidence reference after redaction.
+
+Run `python3 -B qa/agent_knowledge_memory.py --host native` for SQLite.
+Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
+`crates/native/scripts`. To check an upgrade, supply `--previous-native`
+or `--previous-worker-config` for the schema before the memory migration.
