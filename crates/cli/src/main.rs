@@ -1863,10 +1863,10 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
-    if let Command::Stale(args) = &options.command {
-        if let Some(path) = &args.replay {
-            return args.run_replay(path);
-        }
+    if let Command::Stale(args) = &options.command
+        && let Some(path) = &args.replay
+    {
+        return args.run_replay(path);
     }
     if matches!(&options.command, Command::Current(args) if args.id.is_none())
         && env::var_os("TIXOLOGY_TURN_BINDING").is_none()
