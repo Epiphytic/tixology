@@ -7,6 +7,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -30,6 +31,8 @@ MANIFEST = URIRef(HISTORY_V1 + "manifest")
 DESCRIPTOR = URIRef(HISTORY_V1 + "descriptor")
 MAX_SHARDS = 64
 MAX_RAW_BYTES = 64 * 1024 * 1024
+COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+MAIN_REF = "refs/heads/main"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -243,9 +246,58 @@ def git(repo, *args):
 
 
 def require_current_main(repo, revision):
-    advertised = git(repo, "ls-remote", "--exit-code", "origin", "refs/heads/main")
-    if advertised.split() != [revision, "refs/heads/main"]:
+    advertised = git(repo, "ls-remote", "--exit-code", "origin", MAIN_REF)
+    if advertised.split() != [revision, MAIN_REF]:
         raise ValueError("origin/main changed; retry at its current revision")
+
+
+def advertised_main(git_output):
+    advertised = git_output("ls-remote", "--exit-code", "origin", MAIN_REF)
+    revision, separator, ref = advertised.decode("ascii").partition("\t")
+    if not separator or ref != MAIN_REF + "\n" or not COMMIT_SHA.fullmatch(revision):
+        raise ValueError("origin/main advertisement is ambiguous")
+    return revision
+
+
+def require_complete_ancestry(git_output):
+    overrides = {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR",
+        "GIT_GRAFT_FILE", "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY",
+        "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE",
+    }
+    if overrides.intersection(os.environ) or any(
+        key == "GIT_CONFIG" or key.startswith("GIT_CONFIG_") for key in os.environ
+    ):
+        raise ValueError("backfill requires ancestry without Git environment overrides")
+    if git_output("rev-parse", "--is-shallow-repository") != b"false\n":
+        raise ValueError("backfill requires a complete ancestry without shallow history")
+    for name in ("info/grafts", "objects/info/alternates"):
+        location = git_output("rev-parse", "--path-format=absolute", "--git-path", name)
+        path = Path(os.fsdecode(location.removesuffix(b"\n")))
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(f"backfill requires ancestry without {name}")
+    if git_output("for-each-ref", "--count=1", "refs/replace/"):
+        raise ValueError("backfill requires ancestry without replacement refs")
+
+
+def pin_backfill_main(git_output, revision):
+    require_complete_ancestry(git_output)
+    tip = advertised_main(git_output)
+    if git_output("cat-file", "-t", tip) != b"commit\n":
+        raise ValueError("advertised origin/main object is not a commit")
+    ancestry = git_output("rev-list", "--first-parent", tip).decode("ascii").splitlines()
+    if not ancestry or ancestry[0] != tip or revision not in ancestry[1:]:
+        raise ValueError("backfill commit must be a strict first-parent ancestor of origin/main")
+
+    def verify():
+        require_complete_ancestry(git_output)
+        if advertised_main(git_output) != tip:
+            raise ValueError("origin/main changed during history backfill; retry from verified ancestry")
+
+    return verify
 
 
 def export_source(cli, destination, source):
@@ -375,20 +427,38 @@ def signed_cli(args):
 
 def publish(args):
     repo = args.repo.resolve()
-    revision = args.revision
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    backfill_revision = getattr(args, "backfill_history", None)
+    backfill = backfill_revision is not None
+    revision = backfill_revision if backfill else args.revision
+    if not COMMIT_SHA.fullmatch(revision):
         raise ValueError("use the full reviewed main commit")
-    require_current_main(repo, revision)
-    publisher = SignedPublication(signed_cli(args), revision, lambda: require_current_main(repo, revision))
 
     def git_output(*command):
-        return subprocess.check_output(["git", "-C", repo, *command], env=local_git_environment())
+        environment = local_git_environment()
+        options = []
+        if backfill:
+            # Use commit objects for ancestry. Ignore grafts during object reads
+            # even if a graft file appears after the explicit checks.
+            options = ["-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false"]
+            if command[0] in {"rev-list", "log"}:
+                environment["GIT_GRAFT_FILE"] = os.devnull
+        return subprocess.check_output(["git", "-C", repo, *options, *command], env=environment)
 
+    if backfill:
+        verify_revision = pin_backfill_main(git_output, revision)
+    else:
+        def verify_revision():
+            require_current_main(repo, revision)
+
+        verify_revision()
+
+    publisher = SignedPublication(signed_cli(args), revision, verify_revision)
     if git_output("cat-file", "-t", revision) != b"commit\n":
         raise ValueError("use the full reviewed main commit")
+    families = ("history",) if backfill else ("history", "vocabulary", "specification")
     graphs = {
         name: read_ontology(lambda path: read_tree_file(git_output, revision, path), name)
-        for name in ("history", "vocabulary", "specification")
+        for name in families
     }
     for name, ontology in graphs.items():
         raw = ontology.turtle()
@@ -399,18 +469,26 @@ def publish(args):
             paths = [f":(top,literal){path}" for path in ontology.paths]
             last_change = git_output("log", "--first-parent", "-1", "--format=%H", revision,
                                      "--", *paths).decode().strip()
-            if not re.fullmatch(r"[0-9a-f]{40}", last_change):
+            if not COMMIT_SHA.fullmatch(last_change):
                 raise ValueError("cannot determine repository history revision")
-            source = f"history-{last_change[:12]}"
+            prefix = last_change[:12]
+            if backfill:
+                matches = git_output("rev-parse", f"--disambiguate={prefix}").splitlines()
+                if matches != [last_change.encode("ascii")]:
+                    raise ValueError(f"ambiguous repository history source prefix: {prefix}")
+            source = f"history-{prefix}"
 
         if immutable:
             result = publish_history(raw, source, publisher)
         else:
             result = publisher.reconcile(destination, source, raw)
+        if backfill:
+            verify_revision()
         print(json.dumps(dict(revision=revision, source=source, destination=destination, result=result,
                               git_file_sha256=digest(ontology.root), graph_input_sha256=digest(raw),
                               git_files=ontology.paths)), flush=True)
-    require_current_main(repo, revision)
+    if not backfill:
+        verify_revision()
 
 
 if __name__ == "__main__":
@@ -418,6 +496,8 @@ if __name__ == "__main__":
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--revision", help="publish the reviewed main commit")
+    action.add_argument("--backfill-history", metavar="FULL_SHA",
+                        help="recover an immutable history snapshot from an earlier main commit")
     action.add_argument("--read-history", metavar="SOURCE", help="export a repository history snapshot as Turtle")
     parser.add_argument("--origin", required=True)
     parser.add_argument("--project", required=True)

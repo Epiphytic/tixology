@@ -652,3 +652,26 @@ tx:trackRepositoryWorkOnlyInTix a tx:Decision ;
     tx:recordedIn tx:exclusiveTixTrackingChange ;
     tx:affects tx:agentWorkflows, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/980734b354e81bb9029da513b6d99005b4738f2c/AGENTS.md#work-on-the-live-dev-project> .
+
+tx:history tx:includes tx:pendingRepositoryHistoryRecoveryChange .
+
+tx:pendingRepositoryHistoryRecoveryChange a tx:PullRequest ;
+    tx:number 453 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/453> ;
+    rdfs:label "fix(ontology): recover pending history from reviewed main ancestors" ;
+    rdfs:comment "Add an explicit command to recover an immutable history snapshot after main moves. Record the verified merge of PR 452 and update both repository ontology graphs." ;
+    tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
+    tx:follows tx:repositoryHistoryPublicationCapacityChange ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/453/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md#recover-a-pending-history-snapshot>,
+        commit:8ddbad4813786bff066bac24067bde5b1f4eb1ee ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> ;
+    tx:verification "73 Python ontology tests passed. The recovery tests use local Git origins and simulated signed transport. They verify immutable replay, checksum conflicts, rejected ancestry and changes to main before and after uploads. An offline profile used main tip db66ce5e and recovery commit b5d08604. It checked 419 first-parent commits and loaded 19,119 statements from 14 files. Median times were 45.0 ms to verify ancestry, 32.2 ms to check the pinned tip and 478.5 ms to load the graph. In-process packing took a median of 429.6 ms with 8,192 statements and 2 MiB per shard. It produced four shards. The largest held 4,780 statements and 984,357 bytes." .
+
+tx:pinMainForImmutableHistoryRecovery a tx:Decision ;
+    rdfs:label "Pin advertised main for history recovery" ;
+    rdfs:comment "Require an earlier commit on the first-parent history of the advertised main tip. Check that tip again before each upload and before reporting success. Reuse the immutable source, operation and signed checksum checks from the original publication. Limit recovery to history." ;
+    tx:recordedIn tx:pendingRepositoryHistoryRecoveryChange ;
+    tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> .
