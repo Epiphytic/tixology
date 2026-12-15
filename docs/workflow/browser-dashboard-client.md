@@ -4,8 +4,9 @@ The native CLI and browser share canonical request construction and Nostr
 signing in `tixology-identity`. The browser calls the same BIP-340 code as the
 CLI. It signs the HTTP method, canonical URL, fresh nonce, and exact body
 digest. The browser obtains its origin from the same-origin dedicated worker.
-The native CLI uses its configured public origin with the shared canonical
-URL checks.
+The browser appends the validated operation path to the browser-provided
+origin. The native CLI normalizes its configured public origin before
+appending the same path. The parity fixtures compare the signed bytes.
 
 The worker implements four named operations. It cannot sign an arbitrary
 request or disclose an authorization header to its caller.
@@ -110,7 +111,9 @@ quality 11. The synthetic vector binding is excluded from these results.
 The authorization startup uses 6,153 bytes of JavaScript and 43,083 bytes of
 Wasm. These are below the 75 KiB JavaScript and 50 KiB Wasm allowances for
 authorized startup. The graph module adds 23,906 bytes when requested.
-The byte gate runs in the asset build script. The production public shell
+The asset build enforces the two startup budgets. It reports the deferred
+graph size separately. There is no hard limit on deferred code size. The
+64 KiB graph response limit applies to data. The production public shell
 and its 25 KiB gate remain separate from this client module.
 
 On Apple M5 Max with macOS 26.6, Chrome 159.0.8154.59 opened the stored key
