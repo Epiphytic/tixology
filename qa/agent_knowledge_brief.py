@@ -73,12 +73,23 @@ def exercise(origin, signer):
     grant("race-output", "/task/output/", SPLIT, ["read", "claim"])
     grant("prereq", "/task/dep/", BUILDER, ["read"])
     grant("rule-access", "/spec/rules/pair/", BUILDER, ["read"])
+    grant("make-access", "/spec/rules/make/", BUILDER, ["read"])
     grant("spec-access", "/spec/manual/", BUILDER, ["read"])
     grant("outside", "/task/outside/", OTHER, ["read", "claim"])
     grant("race-policy", "/spec/rules/pair/", SPLIT, ["read"])
+    grant("race-make", "/spec/rules/make/", SPLIT, ["read"])
     grant("race-manual", "/spec/manual/", SPLIT, ["read"])
 
-    template = FIXTURE["fresh"]["payload"]["task"]["document"]
+    template = FIXTURE["fresh"]["payload"]["task"]["document"] | {
+        "ticket_schema_version": 1,
+        "issue_type": "bug",
+        "acceptance_criteria": ["Compare the exact bytes.", "Compare the exact bytes."],
+        "required_skills": ["output-fixture", "output-fixture", "review-evidence"],
+        "files": ["Makefile", "Makefile"],
+        "external_ref": "https://example.test/old",
+        "externalReferences": [{"target": "https://example.test/current", "relation": "references",
+                                "label": "Reviewed specification"}],
+    }
     node("output", "/task/output/", **(template | {
         "affected": {"files": ["src/out.rs"]},
         "workflow": {"role": "builder", "steps": ["test", "fix", "review"]},
@@ -100,6 +111,7 @@ def exercise(origin, signer):
     for id, body in (("required", "Required signed evidence"), ("optional", "OPTIONAL-MEMORY-MARKER")):
         send("POST", f"/memory/{id}", {"body": body, "confidence": "observation",
                                       "scope": {"tickets": ["output"]}}, expect=201)
+    promote("make", "Makefile", {"kind": "test", "test": "make-check"})
     promote("pair", "src/out.rs", {"kind": "paired_file_edit", "file": "docs/out.md"})
     promote("irrelevant", "other.rs", {"kind": "paired_file_edit", "file": "PRIVATE-RULE-MARKER"})
 
@@ -117,11 +129,22 @@ def exercise(origin, signer):
     assert payload["generation"] == fresh["generation"] and payload["revision"] == fresh["revision"]
     assert payload["task"]["id"] == "output" and payload["task"]["status"] == "claimed"
     assert payload["task"]["document"]["criteria"] == template["criteria"]
+    requirements = payload["requirements"]
+    assert requirements["source"] == {"ticket": "output", "revision": fresh["revision"], "schema": "v1"}
+    assert requirements["fields"]["issue_type"] == "/task/document/issue_type"
+    assert requirements["criteria"] == ["/task/document/acceptance_criteria/0"]
+    assert requirements["skills"] == ["/task/document/required_skills/0", "/task/document/required_skills/2"]
+    assert requirements["files"] == ["/task/document/files/0", "/task/document/affected/files/0"]
+    assert requirements["references"] == ["/references/0", "/references/1"]
+    assert requirements["external_references"] == ["/task/document/externalReferences/0"]
+    assert requirements["file_policy"] == "/policy/requirements"
+    assert b"output-fixture" not in wire(requirements)
+    assert b"PRIVATE" not in wire(requirements)
     assert payload["progress"]["next_action"] == template["first_action"]
     assert payload["workflow"]["steps"] == ["test", "fix", "review"]
-    assert [rule["id"] for rule in payload["rules"]] == ["legacy-rule", "pair"]
+    assert [rule["id"] for rule in payload["rules"]] == ["legacy-rule", "make", "pair"]
     assert payload["rules"][0]["authority"] == "pinned-context"
-    assert payload["rules"][1]["requirements"][0]["file"] == "docs/out.md"
+    assert payload["rules"][2]["requirements"][0]["file"] == "docs/out.md"
     assert payload["dependencies"][0]["status"] == "completed"
     assert payload["dependencies"][0]["outcome"] == "Predecessor outcome"
     assert all(text in wire(payload).decode() for text in ("Pinned requirement with full body.", "Required signed evidence"))
@@ -137,6 +160,7 @@ def exercise(origin, signer):
     assert reported["state"]["pr"] == "https://example.test/pull/7"
     assert reported["verification"]["results"] == [{"result": "Failure reproduced.", "evidence": ["job-8"]}]
     assert reported["blockers"] == ["Runner unavailable."]
+    assert reported["requirements"] == requirements
     assert wire(reported).count(b"Failure reproduced.") == 1
     assert "comments" not in reported["progress"]
     assert "remaining" not in reported["progress"]["handoff"]
@@ -150,9 +174,11 @@ def exercise(origin, signer):
     send("PATCH", "/nodes/legacy-rule", {"expected_version": 1, "document": {"description": "Live rule change"}})
     send("PATCH", "/nodes/manual", {"expected_version": 1, "document": {"description": "Live manual change"}})
     proposal = send("PATCH", "/nodes/output", {"revision": fresh["revision"],
-                     "document": template | {"description": "Pending new assignment"}})
+                     "document": template | {"description": "Pending new assignment",
+                                               "acceptance_criteria": "Approve the new output."}})
     pending = verify(read("output"))
     assert pending["task"]["document"] == payload["task"]["document"]
+    assert pending["requirements"] == requirements
     change, = pending["pending_changes"]
     assert change["revision"] == proposal["pending_revision"]["revision"]
     assert change["task"]["document"] == proposal["pending_revision"]["task"]["document"]
@@ -169,7 +195,10 @@ def exercise(origin, signer):
     send("POST", TASK + "/ack", {"revision": pending["input_revisions"]["pending"], "token": fresh["token"]}, actor=2)
     resumed = send("POST", "/tasks/claim-next", REQUEST, actor=2)
     assert resumed["resumed"] and resumed["generation"] == fresh["generation"]
-    assert b"Pending new assignment" in wire(verify(resumed["execution_brief"]))
+    revised_brief = verify(resumed["execution_brief"])
+    assert b"Pending new assignment" in wire(revised_brief)
+    assert revised_brief["requirements"]["criteria"] == ["/task/document/acceptance_criteria"]
+    assert revised_brief["requirements"]["source"]["revision"] == pending["input_revisions"]["pending"]
 
     grant("exact", "/task/exact/", BUILDER, ["read", "claim"])
     detail = {"operation_id": "a" * 64, "path": "/task/exact/", "signer": BUILDER,
@@ -178,7 +207,10 @@ def exercise(origin, signer):
     exact = send("POST", "/tasks/exact/claim", REQUEST | {"exact": detail}, actor=2, raw=True)
     exact_ms = (perf_counter() - exact_start) * 1000
     exact_body = json.loads(exact)
-    assert verify(exact_body["execution_brief"])["task"]["document"]["criteria"] == template["criteria"]
+    exact_brief = verify(exact_body["execution_brief"])
+    assert exact_brief["task"]["document"]["criteria"] == template["criteria"]
+    assert exact_brief["requirements"]["criteria"] == requirements["criteria"]
+    assert exact_brief["requirements"]["source"]["ticket"] == "exact"
     checkpoint("/tasks/exact", exact_body, "exact-progress")
     assert send("POST", "/tasks/exact/claim", REQUEST | {"exact": detail}, actor=2, raw=True) == exact
     assert verify(read("exact"))["blockers"] == ["Runner unavailable."]
@@ -217,7 +249,8 @@ def exercise(origin, signer):
     send("POST", path, REQUEST, actor=2, expect=413)
     assert send("GET", "/tasks/oversized/status")["status"] == "open"
     legacy = send("POST", path, {"lease_seconds": 120}, actor=2)
-    assert "context" in legacy and "execution_brief" not in legacy
+    assert "context" in legacy and "execution_brief" not in legacy and "requirements" not in legacy
+    assert legacy["task"]["document"]["required_skills"] == template["required_skills"]
     status = send("GET", "/tasks/oversized/status")
     read("oversized", 2, 413)
     assert send("GET", "/tasks/oversized/status") == status

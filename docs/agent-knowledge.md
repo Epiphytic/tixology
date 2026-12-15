@@ -15,6 +15,45 @@ transition. A comment reports an observation. None of these changes a rule.
 The default search covers specifications and optional history. See
 `docs/search.md`. Keep that default.
 
+## Structured requirements in the execution brief
+
+Ordinary and exact claims include `payload.requirements` when they
+negotiate `execution-brief-v1`. A managed worker or reviewer with an
+active role lease receives the same index in its verified execution
+brief. The index describes the effective revision. A pending revision
+stays in `pending_changes` until the active worker acknowledges it.
+A resumed brief keeps the existing progress and handoff data.
+
+`assignment-requirements-v1` uses JSON pointers relative to `payload`.
+Use these pointers to read the verified values in place. For example,
+`/task/document/acceptance_criteria/0` selects the first acceptance
+criterion in the pinned document. The `source` gives the tix ID,
+effective revision and recognized ticket schema. The other entries
+have these meanings.
+
+| Entry | Source |
+| --- | --- |
+| `fields` | Applicable typed fields such as issue type, reproduction, behavior, design and due date |
+| `criteria` | Nonempty typed acceptance criteria, with legacy criteria as the fallback |
+| `skills` | Distinct required skill names in the order they appear |
+| `files` | Declared paths that the signed file policy recognizes |
+| `references` | The authorized reference records already in the brief |
+| `external_references` | Valid nonempty `externalReferences`, with `external_ref` as the fallback |
+| `file_policy` | The signed policy requirements and their rule sources |
+
+A version 1 or recognizable legacy document can supply typed
+requirements. An unsupported or non-object document keeps its original
+form and supplies only the authorized reference and file-policy pointers.
+The index omits unavailable references and keeps the first occurrence of
+a repeated criterion, skill, file or external reference. An unavailable
+required reference still stops the brief. Read the policy before work.
+Check any file access through the existing signed path-policy operation.
+
+Clients can use the same execution brief format and digest validation.
+The document, reference bodies, workflow artifact and handoff keep their
+existing locations. A claim without execution brief negotiation keeps
+the legacy response format.
+
 ## Integration order and ownership
 
 Start each dependent task after the prerequisite merges and passes its checks.

@@ -30,6 +30,9 @@ FORMAT = "execution-brief-v1"
 TASK = PROJECT + "/tasks/assignment"
 BRIEF = TASK + "/execution-brief"
 DOCUMENT = {
+    "ticket_schema_version": 1,
+    "issue_type": "bug",
+    "required_skills": ["review-evidence"],
     "description": "Preserve exact output.",
     "criteria": ["Test newline handling."],
     "first_action": "Read the fixture.",
@@ -127,6 +130,11 @@ def assignment(send, _state):
     assert capabilities["managed_execution_brief"] == FORMAT
     assert capabilities["project"] == payload["project"]
     assert payload["task"]["document"] == DOCUMENT
+    requirements = payload["requirements"]
+    assert requirements["source"] == {"ticket": "assignment", "revision": revision, "schema": "v1"}
+    assert requirements["criteria"] == ["/task/document/criteria/0"]
+    assert requirements["skills"] == ["/task/document/required_skills/0"]
+    assert requirements["references"] == ["/references/0"]
     assert payload["progress"]["next_action"] == DOCUMENT["first_action"]
     rule = next(rule for rule in payload["rules"] if rule["id"] == "output-pair")
     assert any(requirement["file"] == "tests/output.rs" for requirement in rule["requirements"]), rule
@@ -147,6 +155,7 @@ def assignment(send, _state):
     }, actor=3)
     resumed, _ = verify(send, TASK, lease, 3)
     assert resumed["progress"]["remaining"] == ["check the output."]
+    assert resumed["requirements"] == requirements
     assert resumed["workflow"]["state"] == BUILD + "in-progress"
     send("POST", PROJECT + f"/grants/{enrollment_grant}/revoke", actor=6)
     send("GET", TASK + "/workflow", actor=3)
@@ -181,12 +190,20 @@ def review_and_integrate(send, state):
             evidence = send("GET", PROJECT + artifact["route"], actor=actor)
             assert evidence["event_id"] == artifact["event_id"] == body["artifact_event_id"]
             assert evidence["sha256"] == artifact["sha256"]
+            requirements = payload["requirements"]
+            assert requirements["source"] == {"ticket": "reviewed", "revision": lease["work_revision"], "schema": "v1"}
+            assert requirements["criteria"] == ["/task/document/criteria/0"]
+            assert requirements["skills"] == ["/task/document/required_skills/0"]
+            assert requirements["file_policy"] == "/policy/requirements"
+            assert b"review-evidence" not in wire(requirements)
             seen.add(lease["role"])
             send("GET", task + "/execution-brief", actor=3, status=404)
         return result
 
     case = prepare(
-        with_brief, package=PACKAGE, intake_setup=lambda client, _: enroll(client, "reviewed"),
+        with_brief, package=PACKAGE, intake_setup=lambda client, _: enroll(
+            client, "reviewed", document={key: value for key, value in DOCUMENT.items() if key != "required_references"},
+        ),
     )
     assert seen == {BUILD + "ontology-reviewer", BUILD + "technical-reviewer"}
     send("GET", task + "/execution-brief", actor=4, status=404)
