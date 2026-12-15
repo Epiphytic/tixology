@@ -410,3 +410,66 @@ The proofs operate on resolved host facts and a sequence of atomic
 operations. Signed requests and storage tests check the production
 authorization, clock, lease, and collection inputs. Harness tests check
 delivery state across real context resets.
+
+## Find previous work (AK11)
+
+Send a signed POST to `/projects/{project}/search`. Use this request to find
+work on one file.
+
+```json
+{
+  "mode": "previous_work",
+  "selector": {"kind": "file", "value": "crates/domain/src/search.rs"},
+  "depth": 4,
+  "limit": 20
+}
+```
+
+| Selector kind | Value |
+| --- | --- |
+| `file` | Repository-relative file path |
+| `component` | Exact component label |
+| `capability` | Absolute capability IRI |
+| `ticket` | Native Tix ID |
+| `phase` | Native phase ID |
+| `error_signature` | Exact error signature |
+| `symbol` | Exact symbol name, with an optional repository-relative `file` in the selector |
+
+The service follows visible RDF links between files, symbols, capabilities,
+changes, decisions, attempts and fixes. It uses the source and local
+endpoint grants on each statement. For a native ticket or phase, it checks
+the anchor grant before it reads related records. For a memory record, it
+checks each linked task and phase grant and the record's lifetime. The
+service does not search comment text for a similar symbol or error.
+
+For file queries, the service reads `code:physicalPath`, `tx:file` and
+repository paths in GitHub source links. Use `tx:renamedFrom` between file
+entities to connect old paths to new paths. For components and errors,
+publish `tx:component` and `tx:errorSignature` literals. For tickets and
+phases, publish `tx:workItem` and `tx:phase` literals. Use the canonical
+local node IRI for a Tix endpoint that requires its own read grant. Use
+`code:label` or `code:qualifiedName` on a `code:Symbol` with a
+`code:physicalMemberOf` edge to a file entity. If more than one readable
+symbol matches, the response gives `resolution: "ambiguous"` and a list of
+candidates. Use the exact file and qualified name to refine the request.
+
+Each item gives its kind, distance, applicability and evidence. RDF
+items give the readable source bindings and versions. A code citation can
+give a file, commit and line range. A GitHub line citation requires a
+40- or 64-digit commit in the source URL. A moving branch line citation is
+omitted. Memory applicability gives the record's stored scope. Check its
+verification and challenge status before you use the record. A comment is
+a report. Its applicability gives the reported task revision when available.
+
+Depth can be from zero to four. The result limit can be from one to 100.
+Items sort by shortest distance, kind and ID. The response sets `truncated`
+when more readable items match. It sets `complete` to false when the
+readable RDF sources have pending or unavailable indexes. HTTP 429 means
+the query exceeded a work limit. Lower the depth or use a more specific
+selector. The walk permits up to 256 entities, 1,024 assertion visits and
+256 KiB of assertion data. Native record reads also have work limits.
+
+Run `python3 -B qa/agent_knowledge_previous_work.py --host native` for
+SQLite. Use `--host workerd` for local workerd. Set `PYTHONPATH` to
+`crates/native/scripts`. Use `--profile 8` to compare eight signed reads
+at depths one and four for a capability with 120 related decisions.
