@@ -1023,8 +1023,9 @@ impl Operation<'_> {
         }
         self.query(
             "INSERT INTO task_turn_updates
-             (task_id, owner, claim_id, turn_id, request_digest, comment, recorded_at, kind)
-             VALUES (?1, ?2, '', ?3, '', ?4, ?5, 'comment')
+             (task_id, owner, claim_id, turn_id, request_digest, comment, recorded_at, kind, revision)
+             VALUES (?1, ?2, '', ?3, '', ?4, ?5, 'comment',
+                     coalesce((SELECT effective_revision FROM task_work_state WHERE task_id = ?1), ?6))
              RETURNING rowid AS sequence, task_id, owner, comment, recorded_at, kind",
             &[
                 json!(id),
@@ -1032,6 +1033,7 @@ impl Operation<'_> {
                 json!(self.req.event_id),
                 json!(comment),
                 json!(self.req.now),
+                json!(node.version),
             ],
         )?
         .pop()
@@ -1175,8 +1177,9 @@ impl Operation<'_> {
         }
         self.check_lease(id, token)?;
         self.query(
-            "INSERT INTO task_turn_updates (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO task_turn_updates (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     (SELECT effective_revision FROM task_work_state WHERE task_id = ?1))",
             &params,
         )?;
         if input.state.as_deref() == Some("completed") {
