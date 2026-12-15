@@ -52,7 +52,7 @@ A cycle lists a path back to the first milestone.
 `assumptions` lists possible outstanding events and evidence for the
 modeled routes. A valid future `defer_until` date is a conditional wait.
 Calendar dates start at midnight UTC. An invalid value is unknown.
-Unmodeled workflow and coverage routes are also unknown.
+Unmodeled managed workflow, budget, and coverage routes are also unknown.
 `repair_options` lists review actions only.
 
 Findings are sorted by severity and then by milestone name. The service

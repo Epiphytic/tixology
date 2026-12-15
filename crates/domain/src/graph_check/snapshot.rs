@@ -101,16 +101,21 @@ pub(super) fn load(
 ) -> Result<Option<Snapshot>, Failure> {
     let Some(tasks) = read::<Task>(
         operation,
-        "SELECT n.id, n.task_open AS open, n.accepted_at,
-                (EXISTS (SELECT 1 FROM task_workflow_pins WHERE task_id = n.id)
-                  OR EXISTS (SELECT 1 FROM workflow_task_coverage_latest
+        concat!(
+            "SELECT n.id, n.task_open AS open, n.accepted_at,
+                (NOT (",
+            crate::workflow_packages::legacy_workflow_gate!(),
+            " AND ",
+            crate::workflow_packages::unbudgeted_workflow_gate!(),
+            ") OR EXISTS (SELECT 1 FROM workflow_task_coverage_latest
                              WHERE covered_task_id = n.id AND decision = 'approve')) AS opaque,
                 CASE WHEN json_type(n.document, '$.defer_until') IS NULL THEN NULL
                      WHEN json_type(n.document, '$.defer_until') = 'text'
                         AND length(json_extract(n.document, '$.defer_until')) <= 80
                      THEN json_extract(n.document, '$.defer_until') ELSE '' END AS defer_until
          FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
-         WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL LIMIT ?1",
+         WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL LIMIT ?1"
+        ),
         MAX_TASKS,
         None,
     )?
@@ -296,7 +301,7 @@ impl Snapshot {
             projection.graph.goals.push(goal.clone());
             let mut requires = task_requires.remove(task.id.as_str()).unwrap_or_default();
             if task.opaque != 0 {
-                // The snapshot does not prove what gates an arbitrary pinned or covered route needs.
+                // The snapshot does not prove what gates an arbitrary managed or covered route needs.
                 let unknown = projection.assumption(
                     format!("workflow/{}", task.id),
                     "workflow_evidence",
