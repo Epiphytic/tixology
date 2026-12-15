@@ -89,12 +89,16 @@ tx:historyEntries a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:search a tx:Capability ;
+    rdfs:comment "Select unified mode to search project records together. POST /search/rebuild regenerates both indexes." ;
+    rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:label "Grant-filtered FTS5 search" ;
-    rdfs:comment "POST /search matches titles, document summaries and string aliases with case- and accent-insensitive literal prefix terms. Every term must match. Queries accept at most 512 bytes and require a letter or digit. The readable spec index is searched by default and include_history adds readable history, including superseded entries. Tix are excluded. Authorization precedes scoring and limiting. Title matches score 4, summary matches 2 and aliases 1, with canonical path breaking ties. Results carry ID, path, tree, title, version and score. The limit defaults to 20 and accepts 1 to 100. Writes update the index in their transaction and POST /search/rebuild lets the operator rebuild it." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
+    rdfs:comment "In default mode, POST /search matches titles, document summaries and string aliases with case- and accent-insensitive literal prefix terms. Every term must match. Queries accept at most 512 bytes and require a letter or digit. The readable spec index is searched by default and include_history adds readable history, including superseded entries. This mode excludes tix. Authorization precedes scoring and limiting. Title matches score 4, summary matches 2 and aliases 1, with canonical path breaking ties. Results carry ID, path, tree, title, version and score. The limit defaults to 20 and accepts 1 to 100. Writes update the index in their transaction and POST /search/rebuild lets the operator rebuild it." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_search.sql> ;
     tx:partOf tx:memory ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs> .
 
 tx:serialization a tx:Capability ;
@@ -283,16 +287,20 @@ tx:context a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs> .
 
 tx:memory a tx:Capability ;
+    rdfs:comment "Unified search can return published memory with evidence, confidence and challenge status. Search does not renew a memory." ;
+    rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Agents can publish scoped evidence, suggest it for independent review and read a published record by ID. These records have their own lifetimes and do not change project policy or historical decisions." ;
     rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:label "Project memory" ;
-    rdfs:comment "Agents append decision records, read historical timelines and search scoped specifications. Search includes history only on request. Export history has a separate optional cap. Scoped proposal reviews and authenticated tix turn records retain their own audit results." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+    rdfs:comment "Agents append decision records, read historical timelines and search scoped specifications. The default search includes history only on request. Export history has a separate optional cap. Scoped proposal reviews and authenticated tix turn records retain their own audit results." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
@@ -472,3 +480,20 @@ tx:agentMemoryLifecycle a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> .
+
+tx:unifiedKnowledgeSearch a tx:Capability ;
+    rdfs:label "Search authorized project records together" ;
+    tx:partOf tx:search ;
+    rdfs:seeAlso tx:scopedAgentMemory, tx:agentMemoryLifecycle, tx:migrations ;
+    rdfs:comment "A signed POST to /projects/{project}/search with mode unified searches specifications, history, active and completed tickets, substantive comments and live published memory. It skips empty comments and simple heartbeat and lease renewal messages. The response gives hits, total and next_offset.",
+        "Each request checks current access and intersects scope.path with readable branches. A memory requires access to every linked ticket and phase or to /task/ if it has no links. At least one authorization path must fall in the requested branch. Each scope array with values on both sides must have a common value. Unknown scope fields return HTTP 400.",
+        "The service checks expiry and applicability before scoring, counting and paging. Matches add four points for the title, two for the body and one for the aliases and ID field. Ties use path, kind and source ID. The default limit is 20 and the maximum is 100.",
+        "Hits include source identity, excerpt, evidence, score, verification and a date when available. Comments are reports. A known comment revision gives a stale flag relative to the effective ticket revision. Memory hits retain the published confidence and challenge status." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0112_knowledge_search.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/search.md#search-across-project-records>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#search-across-project-records-ak10> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py> .

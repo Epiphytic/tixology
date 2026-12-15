@@ -1262,7 +1262,9 @@ tx:bindBriefToCurrentClaim a tx:Decision ;
 tx:history tx:includes tx:agentMemoryLifecycleChange .
 
 tx:agentMemoryLifecycleChange a tx:PullRequest ;
-    tx:number 398 ; tx:state "open" ;
+    tx:number 398 ; tx:state "merged" ;
+    tx:mergeCommit commit:3081379c0e141308441e842c27ca2a820f79523e ;
+    tx:mergedAt "2026-12-15T09:22:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/398> ;
     rdfs:label "feat(memory): enforce scoped retention and automatic pruning (AK09)" ;
     tx:workItem "import-769524beb5d4c1d569a5442021a99c733e9a3f69dce8970805f3eb70d6ffc89c" ;
@@ -1286,3 +1288,29 @@ tx:separateMemoryExpiryFromCollection a tx:Decision ;
     tx:affects tx:scopedAgentMemory, tx:agentMemoryLifecycle ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c89270feaaa930533c1a9632222f4d6bc52f6cc5/crates/domain/src/knowledge_memory/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/c89270feaaa930533c1a9632222f4d6bc52f6cc5/migrations/0111_knowledge_memory_lifecycle.sql> .
+
+tx:history tx:includes tx:unifiedKnowledgeSearchChange .
+
+tx:unifiedKnowledgeSearchChange a tx:PullRequest ;
+    tx:number 399 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/399> ;
+    rdfs:label "feat(search): query authorized project knowledge together (AK10)" ;
+    tx:workItem "import-3cdd0e15aab6a238a3d6452d3639a1e219bb927eec51e438341f8e5741b4f2b6" ;
+    tx:follows tx:agentMemoryLifecycleChange ;
+    rdfs:comment "Add optional unified search and schema 112. Keep the default specification search and its optional history results. Add signed conformance checks for both hosts, update both graphs and record the merge of PR 398." ;
+    tx:affects tx:unifiedKnowledgeSearch, tx:search, tx:memory, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed upgrades from schema 111 passed on SQLite and local workerd. Checks covered stale comments, unknown scope rejection, expiry, rebuild and unchanged public pages after hidden writes. Seven split QA tests passed.",
+        "Run PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_search.py --host native --previous-native PATH --profile 60 for SQLite. Use --host workerd --previous-worker-config PATH --profile 120 for the Worker. At page limits of 20 and 100, five signed requests per limit averaged 35.29 and 38.69 ms for 120 SQLite hits and 17.10 and 22.02 ms for 240 workerd hits." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/399/files>, commit:111260a2da7bfa869bca31338180a7184ac366a3,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py> .
+
+tx:rankVisibleKnowledgeByField a tx:Decision ;
+    rdfs:label "Keep hidden records out of search scores and counts" ;
+    rdfs:comment "Check each candidate against live access and memory lifetime before ranking. Use fixed field weights so a change in hidden records cannot alter visible scores or page boundaries." ;
+    tx:follows tx:exactSearchScopes, tx:separateMemoryExpiryFromCollection ;
+    tx:recordedIn tx:unifiedKnowledgeSearchChange ;
+    tx:affects tx:unifiedKnowledgeSearch, tx:search ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/111260a2da7bfa869bca31338180a7184ac366a3/crates/domain/src/search/unified.rs>,
+        <https://github.com/Epiphytic/tixology/blob/111260a2da7bfa869bca31338180a7184ac366a3/qa/agent_knowledge_search.py> .

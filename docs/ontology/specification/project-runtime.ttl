@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Version 112 builds a separate FTS5 index from existing nodes, comments and published memory. Triggers maintain its source documents and postings in the write transaction." ;
+    rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Version 111 preserves memory IDs and evidence. It adds lifecycle receipts, retention settings, version tracks, ticket and phase epochs, and indexes for bounded maintenance." ;
     rdfs:seeAlso tx:agentMemoryLifecycle ;
     rdfs:comment "Version 110 adds knowledge_memory with a project-local ID, scope, evidence, author, lifetime and review state. An index orders records with a finite lifetime by expiry and ID." ;
@@ -114,7 +116,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0111_knowledge_memory_lifecycle.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0112_knowledge_search.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0111_knowledge_memory_lifecycle.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0109_task_progress_order.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
@@ -191,7 +194,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
