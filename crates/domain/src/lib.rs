@@ -503,7 +503,7 @@ fn dispatch_with_context(
         .split('/')
         .collect();
     if graph_check::guard::route(req, &parts) {
-        return guard_graph_mutation(db, req, project, now_micros, || {
+        return graph_check::guard::guard_request(&operation, &parts, || {
             dispatch_route(&operation, path, &parts, transport)
         });
     }

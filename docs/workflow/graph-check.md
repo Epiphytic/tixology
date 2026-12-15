@@ -99,11 +99,18 @@ still detect a mandatory prerequisite with no completion route.
 A scoped client receives the conflict without identifiers for the
 affected work. Use a signer with root task read access to diagnose it.
 
-The write check covers up to 4,096 tasks, 512 phases, and 32,768
-relationships in each input set or in the expanded phase prerequisites.
+The write check covers up to 4,096 relevant tasks, 512 unfinished
+phases, and 32,768 relationships in each input set or in the expanded
+phase prerequisites. Successful task completion and verified phase
+integration remove work from these limits. An unsuccessful resolution
+of required phase work still counts because its completion is missing.
+
 If the service cannot check the graph within these limits, it rejects
-the graph change and rolls it back. These limits are separate from
-the smaller limits for the diagnostic command.
+graph edits and rolls them back. Successful task completion and
+verified phase integration can continue after the usual checks for
+authority, revision, and evidence. This lets an older project return
+under the limits in more than one step. The diagnostic command has
+separate, smaller limits.
 
 The check runs after task creation, graph edits, and phase and workflow
 changes. It also checks applied revisions, proposal approvals, handoffs,

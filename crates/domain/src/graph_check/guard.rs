@@ -21,9 +21,38 @@ pub fn guard_graph_mutation<T>(
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let operation = Operation::new(db, req, project, now_micros);
-    let before = infeasible(&operation)?;
+    check(&operation, false, apply)
+}
+
+pub(crate) fn guard_request<T>(
+    operation: &Operation<'_>,
+    parts: &[&str],
+    apply: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    check(operation, verified_completion(operation.req, parts), apply)
+}
+
+pub(crate) fn guard_verified_integration<T>(
+    operation: &Operation<'_>,
+    apply: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    check(operation, true, apply)
+}
+
+fn check<T>(
+    operation: &Operation<'_>,
+    completes_successfully: bool,
+    apply: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let before = infeasible(operation)?;
     let result = apply()?;
-    let after = infeasible(&operation)?;
+    // A successful completion only adds completion evidence. The exact
+    // operation still enforces its lease, authority, revision, and proof.
+    // Allow it even while the project remains over a snapshot bound.
+    if before.is_none() && completes_successfully {
+        return Ok(result);
+    }
+    let after = infeasible(operation)?;
     if let (Some(before), Some(after)) = (before, after)
         && after.is_subset(&before)
     {
@@ -54,6 +83,25 @@ fn infeasible(operation: &Operation<'_>) -> Result<Option<BTreeSet<String>>, Fai
     ))
 }
 
+fn verified_completion(request: &Request, parts: &[&str]) -> bool {
+    match (request.method.as_str(), parts) {
+        (
+            "POST",
+            ["tasks", _, "complete"]
+            | ["tasks", _, "detached-review", "closeout"]
+            | ["tasks", _, "workflow", "attempts", _, "closeout"],
+        ) => true,
+        ("POST", ["tasks", _, "resolve"]) => serde_json::from_slice::<Value>(&request.body)
+            .is_ok_and(|body| body["outcome"] == "fixed"),
+        ("POST", ["tasks", _, "turn"]) => completes_turn(request),
+        _ => false,
+    }
+}
+
+fn completes_turn(request: &Request) -> bool {
+    serde_json::from_slice::<Value>(&request.body).is_ok_and(|body| body["state"] == "completed")
+}
+
 pub(crate) fn route(request: &Request, parts: &[&str]) -> bool {
     if request.is_read_only() {
         return false;
@@ -73,8 +121,7 @@ pub(crate) fn route(request: &Request, parts: &[&str]) -> bool {
                 _ => unreachable!(),
             }
         }
-        ("POST", ["tasks", _, "turn"]) => serde_json::from_slice::<Value>(&request.body)
-            .is_ok_and(|body| body["state"] == "completed"),
+        ("POST", ["tasks", _, "turn"]) => completes_turn(request),
         ("PUT" | "PATCH", ["nodes", _]) => serde_json::from_slice::<Value>(&request.body)
             .is_ok_and(|body| body.get("document").is_some()),
         (

@@ -102,20 +102,18 @@ pub fn record_verified_phase_integration(
     now_micros: i64,
     proof: VerifiedPhaseIntegration<'_>,
 ) -> Result<Value, Failure> {
-    crate::guard_graph_mutation(db, req, "", now_micros, || {
-        apply_verified_phase_integration(db, req, now_micros, proof)
+    let operation = Operation::new(db, req, "", now_micros);
+    crate::graph_check::guard::guard_verified_integration(&operation, || {
+        apply_verified_phase_integration(&operation, proof)
     })
 }
 
 fn apply_verified_phase_integration(
-    db: &dyn Db,
-    req: &Request,
-    now_micros: i64,
+    operation: &Operation<'_>,
     proof: VerifiedPhaseIntegration<'_>,
 ) -> Result<Value, Failure> {
     validate_revision(proof.revision)?;
     validate_revision(proof.merge_commit)?;
-    let operation = Operation::new(db, req, "", now_micros);
     let phase = operation.workflow_phase(proof.phase_id)?;
     if phase.revision.as_deref() != Some(proof.revision) {
         return Err(conflict("integration proof is for a stale phase revision"));

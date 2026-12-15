@@ -159,3 +159,125 @@ fn an_edit_that_exceeds_the_guard_bound_rolls_back() {
         4096
     );
 }
+
+fn request(
+    connection: &mut Connection,
+    event: &str,
+    path: &str,
+    body: Value,
+) -> Result<Value, Failure> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    let principal = "a".repeat(64);
+    let req = Request {
+        method: "POST".into(),
+        route: path.into(),
+        body: serde_json::to_vec(&body).unwrap(),
+        principal: principal.clone(),
+        event_id: event.into(),
+        valid_until: 1000,
+        now: 100,
+        operator: principal,
+    };
+    let outcome =
+        tixology_domain::dispatch_project(&Sqlite(&transaction), &req, "large", 100_000_000);
+    match outcome {
+        Ok(reply) => {
+            transaction.commit().unwrap();
+            Ok(reply.body)
+        }
+        Err(error) => {
+            transaction.rollback().unwrap();
+            Err(error)
+        }
+    }
+}
+
+#[test]
+fn verified_completion_can_reduce_a_legacy_graph_in_steps_while_over_limit() {
+    let mut conn = migrated();
+    request(
+        &mut conn,
+        "bootstrap",
+        "/bootstrap",
+        json!({"recipient":"a".repeat(64)}),
+    )
+    .unwrap();
+    conn.execute_batch(
+        "WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<4099)
+         INSERT INTO nodes(id,path,title,task_open,accepted_at)
+         SELECT 'large-' || i, '/task/large-' || i || '/', 'Fixture', 1, 1 FROM seq;
+         INSERT INTO edges (from_id,to_id,kind) VALUES ('large-2','large-1','depends_on');",
+    )
+    .unwrap();
+    let overflow = request(
+        &mut conn,
+        "unsafe-add",
+        "/nodes",
+        json!({"id":"extra","path":"/task/extra/","title":"Extra"}),
+    )
+    .unwrap_err();
+    assert_eq!(overflow.status, 409);
+    let unsafe_resolution = request(&mut conn, "unsafe-resolve", "/tasks/large-1/resolve",
+        json!({"outcome":"obsolete","expected_version":1,"reason":"Fixture","evidence":["urn:fixture:legacy"]})).unwrap_err();
+    assert_eq!(unsafe_resolution.status, 409);
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM task_resolution_events", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let open = |conn: &Connection| {
+        conn.query_row("SELECT count(*) FROM nodes WHERE task_open=1", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(open(&conn), 4099);
+    for (task, expected) in [
+        ("large-1", 4098),
+        ("large-2", 4097),
+        ("large-3", 4096),
+        ("large-4", 4095),
+    ] {
+        let lease = request(
+            &mut conn,
+            &format!("claim-{task}"),
+            &format!("/tasks/{task}/claim"),
+            json!({"lease_seconds":60}),
+        )
+        .unwrap();
+        let completion = request(
+            &mut conn,
+            &format!("complete-{task}"),
+            &format!("/tasks/{task}/complete"),
+            json!({"token":lease["token"],"revision":lease["revision"]}),
+        );
+        assert!(completion.is_ok(), "completion of {task}: {completion:?}");
+        assert_eq!(open(&conn), expected);
+    }
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM nodes", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        4099
+    );
+    request(
+        &mut conn,
+        "safe-add",
+        "/nodes",
+        json!({"id":"extra","path":"/task/extra/","title":"Extra"}),
+    )
+    .unwrap();
+    assert_eq!(open(&conn), 4096);
+    assert_eq!(
+        request(
+            &mut conn,
+            "safe-metadata",
+            "/edges",
+            json!({"kind":"references","from_id":"large-1","to_id":"large-2"})
+        )
+        .unwrap()["kind"],
+        "references"
+    );
+}

@@ -102,17 +102,20 @@ pub(super) struct Limits {
     tasks: usize,
     phases: usize,
     relationships: usize,
+    include_verified_phases: bool,
 }
 
 pub(super) const DIAGNOSTIC_LIMITS: Limits = Limits {
     tasks: MAX_TASKS,
     phases: MAX_PHASES,
     relationships: MAX_RELATIONSHIPS,
+    include_verified_phases: true,
 };
 pub(super) const WRITE_LIMITS: Limits = Limits {
     tasks: 4_096,
     phases: 512,
     relationships: 32_768,
+    include_verified_phases: false,
 };
 
 pub(super) fn load(
@@ -156,12 +159,14 @@ pub(super) fn load(
     else {
         return Ok(None);
     };
+    let include_verified = json!(i64::from(limits.include_verified_phases));
     let Some(phases) = read::<Phase>(
         operation,
         "SELECT id, stage, revision FROM workflow_phases
-         WHERE path >= '/task/' AND path < '/task0' LIMIT ?1",
+         WHERE path >= '/task/' AND path < '/task0'
+           AND (?2 = 1 OR stage IS NOT 'verified_integration') LIMIT ?1",
         limits.phases,
-        None,
+        Some(&include_verified),
     )?
     else {
         return Ok(None);
@@ -200,10 +205,13 @@ pub(super) fn load(
     };
     let Some(phase_edges) = read::<Edge>(
         operation,
-        "SELECT consumer_id AS consumer, producer_id AS producer, override_revision AS revision
-         FROM workflow_phase_prerequisites LIMIT ?1",
+        "SELECT edge.consumer_id AS consumer, edge.producer_id AS producer,
+                edge.override_revision AS revision
+         FROM workflow_phase_prerequisites edge
+         JOIN workflow_phases producer ON producer.id = edge.producer_id
+         WHERE ?2 = 1 OR producer.stage IS NOT 'verified_integration' LIMIT ?1",
         limits.relationships,
-        None,
+        Some(&include_verified),
     )?
     else {
         return Ok(None);
