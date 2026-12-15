@@ -377,8 +377,9 @@ tx:atomicPhasePlansChange a tx:PullRequest ;
     tx:follows tx:transactionalGraphSolvabilityGuardChange ;
     rdfs:comment "Add signed phase plan preview and atomic application, final-graph validation, deterministic references and schema 122 receipts. Update both graphs and record the merge of PR 449." ;
     tx:affects tx:atomicPhasePlans, tx:phaseAcceptanceGates, tx:transactionalGraphSolvabilityGuard, tx:migrations, tx:verification, tx:repositoryOntologies ;
-    tx:verification "After the expected initial failures, seven signed plan tests and CLI smoke passed on SQLite and local workerd. Seventeen related cases passed per host and fourteen schema rewind tests passed. At the limit of 64 tasks, 256 relationships and 32 milestones, preview and apply took 190 and 188 ms on SQLite and 140 and 126 ms on workerd." ;
+    tx:verification "Eight signed plan cases ran across SQLite and local workerd, including rejection of an unknown top-level field on preview and apply before a corrected apply succeeds. CLI smoke passed on both hosts. Seventeen related cases passed per host and fourteen schema catalogue rewind tests passed. The signed deferral fixture reproduced the stale schema assertion and then verified the rewind to schema 120 and upgrade to the current schema on both hosts. At the limit of 64 tasks, 256 relationships and 32 milestones, preview and apply took 190 and 188 ms on SQLite and 140 and 126 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/456/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/phase-plans.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_plan.rs> .
 

@@ -232,7 +232,7 @@ tx:graphSolvabilitySolver a tx:Capability ;
 tx:atomicPhasePlans a tx:Capability ;
     rdfs:label "Preview and apply a versioned phase plan atomically" ;
     rdfs:comment "Signed phase preview and apply use a version 1 plan with deterministic task IDs, local relationships and milestone prerequisites. Check destination approval and task write authority, existing references and exact external versions. Version 1 supports up to 64 tasks, 256 relationships and 32 milestones. Plans exclude workflow packages that require frozen integration targets.",
-        "Preview validates the same final graph and policy writes as apply and rolls back. Apply requires the matching digest and commits the phase, tasks, relationship edges, pins and receipt in one transaction. Built-in ticket lint and signed admission rules apply. A matching replay under the same principal and key can recover the receipt while references remain readable. Changed content under the same key gives HTTP 409." ;
+        "Preview validates the same final graph and policy writes as apply and rolls back. Apply requires the matching digest and commits the phase, tasks, relationship edges, pins and receipt in one transaction. Built-in ticket lint and signed admission rules apply. A matching replay under the same principal and key can recover the receipt while references remain readable. Changed content under the same key gives HTTP 409. An unknown top-level field returns HTTP 400 on either route and leaves the destination unchanged." ;
     tx:partOf tx:phaseAcceptanceGates ;
     rdfs:seeAlso tx:transactionalGraphSolvabilityGuard, tx:signedTaskLifecyclePolicy, tx:atomicPhasePlansChange, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/phase-plans.md> ;
