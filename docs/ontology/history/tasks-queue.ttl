@@ -1075,7 +1075,9 @@ tx:saveScopedCompletionSuggestions a tx:Decision ;
 tx:history tx:includes tx:phaseStatusSnapshotChange .
 
 tx:phaseStatusSnapshotChange a tx:PullRequest ;
-    tx:number 460 ; tx:state "open" ;
+    tx:number 460 ; tx:state "merged" ;
+    tx:mergeCommit commit:a4cc7224c6c3bd27557e8f32ded15d824fac95a6 ;
+    tx:mergedAt "2026-12-15T23:37:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/460> ;
     rdfs:label "feat(phases): report verified productive capacity" ;
     tx:workItem "au-21" ;

@@ -374,13 +374,130 @@ print(path)
     printf '%s\n' "$installed"
 }
 
+verify_release_attestation() {
+    local artifact=$1 result
+    result=$(gh attestation verify "$artifact" \
+        --hostname "$host" \
+        --repo "$repo" \
+        --cert-identity "https://$host/$repo/.github/workflows/release.yml@$source_ref" \
+        --cert-oidc-issuer https://token.actions.githubusercontent.com \
+        --source-ref "$source_ref" \
+        --source-digest "$object_sha" \
+        --format json \
+        --jq 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == "self-hosted")') ||
+        return 1
+    [[ "$result" == true ]]
+}
+
+codex_release_enrollment() {
+    python3 -I - "$enroll_codex" <<'PYTHON'
+import os
+from pathlib import Path
+import sys
+
+home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+if not home.is_dir():
+    print("hold:Codex home is unavailable" if sys.argv[1] == "yes" else "skip")
+    raise SystemExit
+try:
+    home = home.resolve(strict=True)
+    state = home / "tixology-releases"
+    config = home / "config.toml"
+    text = config.read_text(encoding="utf-8") if config.exists() else ""
+    try:
+        import tomllib
+    except ImportError:
+        # Without a TOML parser, only establish absence. Never infer consent
+        # or disregard a possible pin from an unparsed configuration.
+        text = text.casefold()
+        possible_enrollment = (
+            sys.argv[1] == "yes" or os.path.lexists(state)
+            or os.path.lexists(home / "plugins/cache/tixology/agent-turn")
+            or "tixology" in text or "\\u" in text
+        )
+        print("hold:use Python 3.11+ on PATH to verify Codex enrollment and marketplace"
+              if possible_enrollment else "skip")
+        raise SystemExit
+    data = tomllib.loads(text)
+    enabled = data.get("plugins", {}).get("agent-turn@tixology", {}).get("enabled") is True
+    if not (enabled or state.exists() or sys.argv[1] == "yes"):
+        print("skip")
+        raise SystemExit
+    source = data.get("marketplaces", {}).get("tixology", {})
+    if (source.get("ref") or source.get("source_type") == "local"
+            or source.get("source") not in (None, "https://github.com/Epiphytic/tixology.git",
+                                            "https://github.com/Epiphytic/tixology")):
+        print("hold:operator marketplace pin or customized source")
+    elif "\n" in str(state) or "\r" in str(state):
+        print("hold:invalid Codex home path")
+    else:
+        print("stage:" + str(state))
+except (OSError, ValueError, AttributeError):
+    print("hold:cannot read the Codex enrollment or marketplace")
+PYTHON
+}
+
+stage_codex_release() {
+    local enrollment state codex_version bundle="$download_stage/tix-agent-turn.zip"
+    if ! command -v python3 >/dev/null 2>&1; then
+        [[ "$enroll_codex" != yes ]] ||
+            printf 'tix setup: Hold %s plugin: Python 3.11+ is unavailable.\n' "$tag" >&2
+        return 0
+    fi
+    enrollment=$(codex_release_enrollment) || enrollment='hold:cannot inspect Codex enrollment'
+    case "$enrollment" in
+        skip) return 1 ;;
+        hold:*) printf 'tix setup: Hold %s plugin: %s.\n' "$tag" "${enrollment#hold:}" >&2; return 0 ;;
+        stage:*) state=${enrollment#stage:} ;;
+        *) printf 'tix setup: Hold %s plugin: invalid enrollment.\n' "$tag" >&2; return 0 ;;
+    esac
+    if ! codex_version=$(codex --version 2>/dev/null) ||
+        [[ ! "$codex_version" =~ ^codex-cli[[:space:]]([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+        printf 'tix setup: Hold %s plugin: cannot determine a stable Codex version.\n' "$tag" >&2
+        return 0
+    fi
+    codex_version=${BASH_REMATCH[1]}
+    if ! gh release download "$tag" --repo "$host/$repo" --pattern tix-agent-turn.zip --output "$bundle"; then
+        printf 'tix setup: Hold %s plugin: bundled release asset unavailable.\n' "$tag" >&2
+        return 0
+    fi
+    if ! verify_release_attestation "$bundle"; then
+        printf 'tix setup: Hold %s plugin: release attestation did not verify.\n' "$tag" >&2
+        return 0
+    fi
+    if [[ $(codex_release_enrollment) != "$enrollment" ]]; then
+        printf 'tix setup: Hold %s plugin: enrollment or marketplace changed during download.\n' "$tag" >&2
+        return 0
+    fi
+    if ! python3 -I -B - "$bundle" "$download_stage/stage.py" <<'PYTHON'
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+asset, helper = map(Path, sys.argv[1:])
+if asset.stat().st_size > 16 * 1024 * 1024:
+    raise SystemExit("Codex release archive exceeds size limit")
+with ZipFile(asset) as archive:
+    entries = [entry for entry in archive.infolist() if entry.filename == "stage.py"]
+    if len(entries) != 1 or entries[0].file_size > 65536:
+        raise SystemExit("Codex release archive is missing its staging helper")
+    with helper.open("xb") as output:
+        output.write(archive.read(entries[0]))
+PYTHON
+    then
+        printf 'tix setup: Hold %s plugin: cannot prepare the attested bundle.\n' "$tag" >&2
+        return 0
+    fi
+    python3 -I -B "$download_stage/stage.py" "$state" "$bundle" "$tag" "$object_sha" "$codex_version" || return 0
+}
+
 main() {
     local repo=Epiphytic/tixology
     local host=github.com
     local source_ref=refs/heads/main
     local install_dir="${TIX_INSTALL_DIR:-${HOME:?Set HOME or TIX_INSTALL_DIR}/.local/bin}"
     local os arch platform asset tag object_type object_sha tag_depth=0
-    local codex_checkout= review_codex=no installed_plugin=
+    local codex_checkout= review_codex=no installed_plugin= enroll_codex=no
 
     case "${1:-}" in
         --check-codex-hooks|--review-codex-hooks)
@@ -398,8 +515,12 @@ main() {
                 -f "$codex_checkout/integrations/agent-turn/hooks/hooks.json" ]] ||
                 fail "Cannot find the Tixology Codex marketplace and plugin in $codex_checkout."
             ;;
+        --enroll-codex-updates)
+            [[ "$#" == 1 ]] || fail "Specify one Codex enrollment operation."
+            enroll_codex=yes
+            ;;
         '') ;;
-        *) fail "Usage: bash setup.sh [--codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]]" ;;
+        *) fail "Usage: bash setup.sh [--enroll-codex-updates | --codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]]" ;;
     esac
 
     case "$install_dir" in
@@ -465,19 +586,8 @@ main() {
     gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$download_stage/$asset" ||
         fail "Cannot download $asset from $tag. Check that the release includes the asset and your credentials can read it."
     # Require the runner environment from a verified signing certificate.
-    local self_hosted
-    self_hosted=$(gh attestation verify "$download_stage/$asset" \
-        --hostname "$host" \
-        --repo "$repo" \
-        --cert-identity "https://$host/$repo/.github/workflows/release.yml@$source_ref" \
-        --cert-oidc-issuer https://token.actions.githubusercontent.com \
-        --source-ref "$source_ref" \
-        --source-digest "$object_sha" \
-        --format json \
-        --jq 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == "self-hosted")') ||
-        fail "Attestation verification failed for $asset at $tag ($object_sha). Check your GitHub access and upgrade gh if it does not recognize a verification flag."
-    [[ "$self_hosted" == true ]] ||
-        fail "No verified attestation for $asset at $tag ($object_sha) came from a self-hosted runner."
+    verify_release_attestation "$download_stage/$asset" ||
+        fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
 
     if [[ -n "$codex_checkout" ]]; then
         installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
@@ -510,7 +620,9 @@ main() {
             return "$readiness"
         fi
     else
-        codex_readiness no "" no
+        if ! stage_codex_release; then
+            codex_readiness no "" no
+        fi
     fi
     case ":${PATH:-}:" in
         *":$install_dir:"*) ;;
