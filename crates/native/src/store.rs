@@ -15,13 +15,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     ACTION_SCHEMA_VERSION, DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot,
-    DeploymentVersion, Failure, MIGRATIONS, PoolEvidence, RDF_STAGE_EXPIRY_SCHEMA_VERSION, Reply,
-    Request, SecretTransport, WatchEvent, WatchFilter, applied_deployment_version,
-    apply_deployment_page, authorize_deployment_bootstrap, authorize_federated_watch,
-    authorize_federated_watch_event, deployment_projection_pending, deployment_snapshot_page,
-    deployment_version, dispatch_authenticated_project, dispatch_deployment, drain_watch_events,
-    next_action_deadline, next_deadline, next_rdf_stage_deadline, parse_root_recipient,
-    pending_project_migrations, reap_action_evidence, reap_expired, reap_rdf_stages,
+    DeploymentVersion, Failure, MEMORY_LIFECYCLE_SCHEMA_VERSION, MIGRATIONS, PoolEvidence,
+    RDF_STAGE_EXPIRY_SCHEMA_VERSION, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
+    applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
+    authorize_federated_watch, authorize_federated_watch_event, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_authenticated_project,
+    dispatch_deployment, drain_watch_events, next_action_deadline, next_deadline,
+    next_memory_deadline, next_rdf_stage_deadline, parse_root_recipient,
+    pending_project_migrations, reap_action_evidence, reap_expired, reap_memory, reap_rdf_stages,
     require_legacy_authority,
 };
 
@@ -634,10 +635,23 @@ fn maintain_project(
     } else {
         None
     };
+    let memory_deadline = if version >= MEMORY_LIFECYCLE_SCHEMA_VERSION {
+        let mut deadline = next_memory_deadline(&db).map_err(|error| error.body.to_string())?;
+        if deadline.is_some_and(|due| due <= now) {
+            reap_memory(&db, now).map_err(|error| error.body.to_string())?;
+            deadline = next_memory_deadline(&db)
+                .map_err(|error| error.body.to_string())?
+                .map(|deadline| deadline.max(now + 1));
+        }
+        deadline
+    } else {
+        None
+    };
     let next = lease_deadline
         .into_iter()
         .chain(action_deadline)
         .chain(rdf_deadline)
+        .chain(memory_deadline)
         .min();
     #[cfg(feature = "workflow-role-preview")]
     let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {
@@ -2568,6 +2582,144 @@ mod scheduler_tests {
             )
             .unwrap();
         connection
+    }
+
+    #[test]
+    fn memory_visibility_and_collection_use_separate_clock_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("memory.sqlite3");
+        let mut connection =
+            open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+        migrate(&mut connection).unwrap();
+        let watches = WatchHub::default();
+        let operator = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let call = |method: &str, route: &str, body: Value, now: i64, event: i64| {
+            tixology_domain::dispatch_project(
+                &Sqlite(&connection),
+                &Request {
+                    method: method.into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.into(),
+                    event_id: format!("{event:064x}"),
+                    operator: operator.into(),
+                    valid_until: i64::MAX,
+                    now,
+                },
+                "memory-test",
+                now * 1_000_000,
+            )
+            .map(|reply| reply.body)
+        };
+
+        call("POST", "/bootstrap", json!({"recipient": operator}), 100, 1).unwrap();
+        call(
+            "POST",
+            "/memory-retention",
+            json!({"grace_seconds": 10}),
+            100,
+            2,
+        )
+        .unwrap();
+        let record = call(
+            "POST",
+            "/memory/evidence",
+            json!({"body": "fixture", "confidence": "verification", "evidence": ["audit-proof"],
+                   "lifetime": {"kind": "absolute", "expires_at": 105}}),
+            100,
+            3,
+        )
+        .unwrap();
+        assert_eq!(
+            call("GET", "/memory/evidence", Value::Null, 104, 4).unwrap(),
+            record
+        );
+        assert_eq!(
+            call("GET", "/memory/evidence", Value::Null, 105, 5)
+                .unwrap_err()
+                .status,
+            404
+        );
+        assert_eq!(
+            call("GET", "/memory/evidence", Value::Null, 112, 6)
+                .unwrap_err()
+                .status,
+            404
+        );
+
+        let payload = || {
+            connection.query_row(
+                "SELECT body, scope, evidence, pruned_at FROM knowledge_memory WHERE id = 'evidence'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                          row.get::<_, String>(2)?, row.get::<_, Option<i64>>(3)?)),
+            ).unwrap()
+        };
+        assert_eq!(maintain_project(&path, &watches, 114).unwrap(), Some(115));
+        assert_eq!(payload().0, "fixture");
+        // Skip the scheduled collection, then restart maintenance twice.
+        assert_eq!(maintain_project(&path, &watches, 121).unwrap(), None);
+        assert_eq!(maintain_project(&path, &watches, 122).unwrap(), None);
+        assert_eq!(
+            payload(),
+            (
+                "".into(),
+                "{}".into(),
+                "[\"audit-proof\"]".into(),
+                Some(121)
+            )
+        );
+
+        call(
+            "POST",
+            "/phases",
+            json!({"id": "phase", "path": "/task/phase/"}),
+            123,
+            7,
+        )
+        .unwrap();
+        let scoped = json!({"scope": {"phases": ["phase"]}, "body": "phase fixture",
+                           "confidence": "observation",
+                           "lifetime": {"kind": "phase", "phase": "phase"}});
+        call("POST", "/memory/phase", scoped.clone(), 123, 8).unwrap();
+        connection
+            .execute(
+                "UPDATE workflow_phases SET stage = 'verified_integration', merge_commit = 'proof'
+             WHERE id = 'phase'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            call("GET", "/memory/phase", Value::Null, 124, 9)
+                .unwrap_err()
+                .status,
+            404
+        );
+        connection.execute(
+            "UPDATE workflow_phases SET stage = 'building', merge_commit = NULL WHERE id = 'phase'",
+            [],
+        ).unwrap();
+        assert_eq!(
+            call("GET", "/memory/phase", Value::Null, 125, 10)
+                .unwrap_err()
+                .status,
+            404
+        );
+        assert_eq!(
+            call("POST", "/memory/phase", scoped.clone(), 125, 11)
+                .unwrap_err()
+                .status,
+            404
+        );
+        call("POST", "/memory/phase-reopened", scoped, 126, 12).unwrap();
+        assert_eq!(maintain_project(&path, &watches, 126).unwrap(), Some(151));
+        assert_eq!(maintain_project(&path, &watches, 151).unwrap(), Some(161));
+        assert_eq!(maintain_project(&path, &watches, 161).unwrap(), Some(181));
+        assert!(call("GET", "/memory/phase-reopened", Value::Null, 161, 13).is_ok());
     }
 
     #[test]

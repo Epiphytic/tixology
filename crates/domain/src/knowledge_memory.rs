@@ -20,10 +20,14 @@ const MAX_EVIDENCE: usize = 32;
 const MAX_BODY_BYTES: usize = 8192;
 pub(super) const MAX_MEMORY_INPUT_BYTES: usize = 16_384;
 
+mod lifecycle;
+pub use lifecycle::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
+
 const ACTIVE_RECORD: &str = "
 SELECT id, scope, body, confidence, evidence, lifetime, author, created_at, expires_at,
-       disposition, reviewer, reviewed_at
-FROM knowledge_memory WHERE id = ?1 AND (expires_at IS NULL OR expires_at > ?2)";
+       disposition, reviewer, reviewed_at, lifecycle_sequence, challenged, binding_epoch
+FROM knowledge_memory WHERE id = ?1 AND ended_at IS NULL
+    AND (expires_at IS NULL OR expires_at > ?2)";
 
 // Missing or non-task targets remain explicit so a lookup cannot acquire
 // broader visibility if an authorization anchor disappears.
@@ -34,7 +38,7 @@ UNION
 SELECT p.path FROM json_each(?2) phase
   LEFT JOIN workflow_phases p ON p.id = phase.value";
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct MemoryScope {
     project: Option<String>,
@@ -132,7 +136,35 @@ enum Confidence {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum MemoryLifetime {
-    Ttl { seconds: i64 },
+    #[serde(alias = "project_ttl")]
+    Ttl {
+        seconds: i64,
+    },
+    Absolute {
+        expires_at: i64,
+    },
+    Session {
+        ticket: String,
+        generation: String,
+    },
+    Ticket {
+        ticket: String,
+    },
+    Phase {
+        phase: String,
+    },
+    WorkflowRun {
+        ticket: String,
+        enrollment: String,
+    },
+    Version {
+        track: String,
+        version: String,
+    },
+    Revision {
+        ticket: String,
+        revision: i64,
+    },
     Permanent {},
 }
 
@@ -140,27 +172,6 @@ impl Default for MemoryLifetime {
     fn default() -> Self {
         Self::Ttl {
             seconds: DEFAULT_TTL,
-        }
-    }
-}
-
-impl MemoryLifetime {
-    fn expiry(&self, operation: &Operation<'_>) -> Result<Option<i64>, Failure> {
-        match self {
-            Self::Ttl { seconds } if (1..=MAX_TTL).contains(seconds) => {
-                let expires = operation
-                    .req
-                    .now
-                    .checked_add(*seconds)
-                    .filter(|expiry| *expiry <= MAX_SAFE_INTEGER)
-                    .ok_or_else(|| Failure::bad_request("invalid memory expiry"))?;
-                Ok(Some(expires))
-            }
-            Self::Ttl { .. } => Err(Failure::bad_request("invalid memory lifetime")),
-            Self::Permanent {} => {
-                operation.require_project_administrator()?;
-                Ok(None)
-            }
         }
     }
 }
@@ -233,6 +244,9 @@ struct MemoryRow {
     disposition: Disposition,
     reviewer: Option<String>,
     reviewed_at: Option<i64>,
+    lifecycle_sequence: i64,
+    challenged: i64,
+    binding_epoch: i64,
 }
 
 impl MemoryRow {
@@ -257,6 +271,11 @@ impl MemoryRow {
         if let Some(actor) = &self.reviewer {
             value["review"] = json!({"actor": actor, "time": self.reviewed_at});
         }
+        if self.lifecycle_sequence > 0 {
+            value["lifecycle"] = json!({
+                "sequence": self.lifecycle_sequence, "challenged": self.challenged == 1,
+            });
+        }
         Ok(value)
     }
 }
@@ -270,13 +289,20 @@ impl Operation<'_> {
         let mut input: Draft = self
             .parse()
             .map_err(|_| Failure::bad_request("invalid memory body"))?;
+        self.insert_memory(id, &mut input, suggestion)?;
+        self.active_memory(id)?
+            .ok_or_else(Failure::internal)?
+            .response()
+    }
+
+    fn insert_memory(&self, id: &str, input: &mut Draft, suggestion: bool) -> Result<(), Failure> {
         input.scope.bind(self.project)?;
         let paths = self
             .readable_memory_paths(&input.scope)?
             .ok_or_else(memory_not_found)?;
         let action = if suggestion { SUGGEST } else { WRITE };
         self.require_memory_action(&paths, action)?;
-        let expires_at = input.lifetime.expiry(self)?;
+        let (expires_at, binding_epoch) = input.lifetime.prepare(self, &input.scope)?;
         input.redact()?;
         let disposition = if suggestion {
             Disposition::Suggested
@@ -285,14 +311,14 @@ impl Operation<'_> {
         };
         let inserted = self.query(
             "INSERT INTO knowledge_memory
-                 (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, expires_at, disposition)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, expires_at, disposition, binding_epoch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO NOTHING RETURNING id",
             &[
                 json!(id), json!(json!(input.scope).to_string()), json!(input.body), json!(input.confidence),
                 json!(json!(input.evidence).to_string()), json!(json!(input.lifetime).to_string()),
                 json!(self.req.principal), json!(self.req.event_id), json!(self.req.now), json!(expires_at),
-                json!(disposition),
+                json!(disposition), json!(binding_epoch),
             ],
         )?;
         if inserted.is_empty() {
@@ -302,9 +328,7 @@ impl Operation<'_> {
                 memory_not_found()
             });
         }
-        self.active_memory(id)?
-            .ok_or_else(Failure::internal)?
-            .response()
+        Ok(())
     }
 
     pub(super) fn read_memory(&self, id: &str) -> Result<Value, Failure> {
@@ -395,11 +419,17 @@ impl Operation<'_> {
     }
 
     fn active_memory(&self, id: &str) -> Result<Option<MemoryRow>, Failure> {
-        self.query(ACTIVE_RECORD, &[json!(id), json!(self.req.now)])?
+        let row: Option<MemoryRow> = self
+            .query(ACTIVE_RECORD, &[json!(id), json!(self.req.now)])?
             .pop()
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|_| Failure::internal())
+            .map_err(|_| Failure::internal())?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let binding = row.lifetime()?.binding(self.db, self.req.now)?;
+        Ok((binding == Some(row.binding_epoch)).then_some(row))
     }
 
     fn readable_memory_paths(
