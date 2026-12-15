@@ -19,7 +19,7 @@ tx:edges a tx:Capability ;
 
 tx:migrations a tx:Capability ;
     rdfs:seeAlso tx:atomicPhasePlans ;
-    rdfs:comment "Schema 122 stores exact phase plan apply receipts. Rewind fixtures remove these receipts before replay." ;
+    rdfs:comment "Schema 122 stores exact phase plan apply receipts. Rewind fixtures remove these receipts before replay. The signed deferral fixture verifies the rewind to schema 120 and checks the replayed schema against the current migration inventory." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0122_phase_plan_receipts.sql> ;
     rdfs:seeAlso tx:operationalTaskDeferral ;
     rdfs:comment "Schema 121 adds operational deferral state and replay receipts. The schema 25 rewind removes these objects before replay. The signed deferral fixture rewinds to schema 120 and checks the current schema before rewind and after replay on both hosts." ;

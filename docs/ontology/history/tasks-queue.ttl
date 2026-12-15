@@ -375,7 +375,7 @@ tx:atomicPhasePlansChange a tx:PullRequest ;
     rdfs:label "feat(phases): create a task graph atomically from a versioned plan" ;
     tx:workItem "au-17" ;
     tx:follows tx:transactionalGraphSolvabilityGuardChange ;
-    rdfs:comment "Add signed phase plan preview and atomic application, final-graph validation, deterministic references and schema 122 receipts. Update both graphs and record the merge of PR 449." ;
+    rdfs:comment "Add signed phase plan preview and atomic application, final-graph validation, deterministic references and schema 122 receipts. Update both graphs and record the merge of PR 451." ;
     tx:affects tx:atomicPhasePlans, tx:phaseAcceptanceGates, tx:transactionalGraphSolvabilityGuard, tx:migrations, tx:verification, tx:repositoryOntologies ;
     tx:verification "Eight signed plan cases ran across SQLite and local workerd, including rejection of an unknown top-level field on preview and apply before a corrected apply succeeds. CLI smoke passed on both hosts. Seventeen related cases passed per host and fourteen schema catalogue rewind tests passed. The signed deferral fixture reproduced the stale schema assertion and then verified the rewind to schema 120 and upgrade to the current schema on both hosts. At the limit of 64 tasks, 256 relationships and 32 milestones, preview and apply took 190 and 188 ms on SQLite and 140 and 126 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/456/files>,
@@ -995,7 +995,9 @@ tx:scaleFromProductiveWork a tx:Decision ;
 tx:history tx:includes tx:dispatchEligibilityExplanationChange .
 
 tx:dispatchEligibilityExplanationChange a tx:PullRequest ;
-    tx:number 451 ; tx:state "open" ;
+    tx:number 451 ; tx:state "merged" ;
+    tx:mergeCommit commit:fd2279bef1ae9d84e7544ec7dfb7dffcda62df3e ;
+    tx:mergedAt "2026-12-15T22:45:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/451> ;
     rdfs:label "feat(tasks): explain task and workflow dispatch eligibility" ;
     tx:workItem "au-19" ;
