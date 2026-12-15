@@ -128,7 +128,11 @@ pub fn record_verified_phase_integration(
         .query(
             "SELECT 1 AS incomplete FROM workflow_phase_members m
          JOIN nodes n ON n.id = m.task_id
-         WHERE m.phase_id = ?1 AND n.accepted_at IS NOT NULL AND n.task_open = 1 LIMIT 1",
+         WHERE m.phase_id = ?1 AND n.accepted_at IS NOT NULL
+           AND (n.task_open = 1 OR EXISTS (
+               SELECT 1 FROM task_resolution_current resolution
+               WHERE resolution.task_id = n.id AND resolution.outcome <> 'fixed'
+           )) LIMIT 1",
             &[json!(proof.phase_id)],
         )?
         .is_empty()

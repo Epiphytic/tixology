@@ -1,3 +1,11 @@
+DROP TRIGGER IF EXISTS task_resolution_phase_gate;
+DROP TRIGGER IF EXISTS task_resolution_watch;
+DROP TRIGGER IF EXISTS task_resolution_no_update;
+DROP TRIGGER IF EXISTS task_resolution_no_delete;
+DROP TRIGGER IF EXISTS task_resolution_no_reopen;
+DROP TRIGGER IF EXISTS task_resolution_no_completion_insert;
+DROP TRIGGER IF EXISTS task_resolution_no_completion_update;
+
 DROP TABLE IF EXISTS finding_capture_receipts;
 
 
@@ -414,6 +422,8 @@ FROM nodes n
 LEFT JOIN task_state s ON s.task_id = n.id
 LEFT JOIN task_leases l ON l.task_id = n.id
 WHERE substr(n.path, 1, 6) = '/task/';
+DROP VIEW IF EXISTS task_resolution_current;
+DROP TABLE IF EXISTS task_resolution_events;
 DROP TABLE task_detached_review_receipts;
 DROP TABLE task_detached_review;
 -- Remove the schema 44 publication objects before replaying migrations.

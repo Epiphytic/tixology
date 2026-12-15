@@ -50,6 +50,7 @@ mod task_claim_review;
 mod task_detached_review;
 mod task_handoffs;
 mod task_progress;
+mod task_resolution;
 mod task_revisions;
 pub mod ticket_fields;
 mod ticket_list;
@@ -262,6 +263,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0113_workflow_schedule_scaling.sql"),
     include_str!("../../../migrations/0114_unfinished_ticket_paths.sql"),
     include_str!("../../../migrations/0115_finding_capture_receipts.sql"),
+    include_str!("../../../migrations/0116_task_resolutions.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -994,6 +996,16 @@ fn dispatch_with_context(
                 | "recovery-approval" | "checkpoint",
             ],
         ) if req.route == path => false,
+        ("GET", ["tasks", id, "resolution"]) if req.route == path => {
+            return operation
+                .read_task_resolution(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", id, "resolve"]) if req.route == path => {
+            return operation
+                .resolve_task(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "status"]) => {
             let include_latest =
                 req.route.strip_prefix(path) == Some(tixology::TASK_STATUS_LATEST_COMMAND_QUERY);

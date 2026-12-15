@@ -30,6 +30,7 @@ enum Status {
     Held,
     Accepted,
     Completed,
+    Resolved,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -135,10 +136,10 @@ impl Operation<'_> {
                 .join(" OR ");
             format!("{{title body aliases}} : ({terms}) AND scope : ({scope})")
         });
-        let default_completion = if matches!(filters.status, Some(Status::Completed)) {
-            Completion::Completed
-        } else {
-            Completion::Unfinished
+        let default_completion = match filters.status {
+            Some(Status::Completed) => Completion::Completed,
+            Some(Status::Resolved) => Completion::All,
+            _ => Completion::Unfinished,
         };
         let completion = filters.completion.unwrap_or(default_completion);
         filters.completion = Some(completion);
@@ -174,7 +175,11 @@ impl Operation<'_> {
         // and completed variants can use the ordinary unique path index.
         let (completion, path_index) = match completion {
             Completion::Unfinished => ("n.task_open = 1", "INDEXED BY unfinished_ticket_paths"),
-            Completion::Completed => ("n.task_open = 0", ""),
+            Completion::Completed => (
+                "n.task_open = 0 AND EXISTS (SELECT 1 FROM task_state done
+                                            WHERE done.task_id = n.id AND done.completed_at IS NOT NULL)",
+                "",
+            ),
             Completion::All => ("1", ""),
         };
         let sql = LIST

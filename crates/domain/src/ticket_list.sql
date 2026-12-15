@@ -55,7 +55,7 @@ WITH text_matches AS MATERIALIZED (
               AND EXISTS (SELECT 1 FROM json_each(fields, '$.discovery') WHERE value = ?2 ->> '$.discovery'))
       )
 ), activity AS MATERIALIZED (
-    SELECT n.*, state.assignee, lease.owner AS claimant, lease.expires_at,
+    SELECT n.*, state.assignee, state.completed_at, lease.owner AS claimant, lease.expires_at,
            review.state AS detached_state, review.owner AS detached_owner,
            review.next_owner, review.reviewer, review.review_expires_at,
            CASE WHEN pin.state GLOB 'https://tixology.dev/workflows/reviewed-build#*'
@@ -83,7 +83,7 @@ WITH text_matches AS MATERIALIZED (
     LEFT JOIN task_detached_review review ON review.task_id = n.id
     LEFT JOIN task_workflow_pins pin ON pin.task_id = n.id
 ), live AS MATERIALIZED (
-    SELECT n.id, n.path, n.title, n.version, n.priority, n.accepted_at, n.task_open, n.issue_type,
+    SELECT n.id, n.path, n.title, n.version, n.priority, n.accepted_at, n.task_open, n.issue_type, n.completed_at,
            coalesce(n.claimant, n.working_lease ->> '$.owner',
                     CASE WHEN n.detached_state = 'reviewing' AND n.review_expires_at > ?3
                          THEN n.reviewer END,
@@ -114,7 +114,8 @@ WITH text_matches AS MATERIALIZED (
     FROM activity n
 ), classified AS MATERIALIZED (
     SELECT n.*, CASE
-        WHEN n.task_open = 0 THEN 'completed'
+        WHEN n.completed_at IS NOT NULL THEN 'completed'
+        WHEN n.task_open = 0 THEN 'resolved'
         WHEN n.review <> 'none' THEN n.review
         WHEN n.lease_expires_at IS NOT NULL THEN 'claimed'
         WHEN EXISTS (

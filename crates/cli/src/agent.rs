@@ -7,6 +7,7 @@ use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 
 pub(crate) mod add;
 mod current;
+pub(crate) mod resolution;
 pub(super) use current::AssignmentArgs;
 mod exact_claim;
 mod execution_brief;
@@ -646,6 +647,8 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        Command::Resolve(args) => resolution::resolve(&c, args)?,
+        Command::Resolution { id } => resolution::read(&c, &id)?,
         Command::Add(args) => add::run(&c, args)?,
         Command::Context(args) => print_json(&current::view(&c, args, true)?)?,
         Command::Current(args) => print_json(&current::view(&c, args, false)?)?,

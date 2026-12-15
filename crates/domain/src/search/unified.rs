@@ -27,13 +27,14 @@ WITH ranked AS MATERIALIZED (
     CROSS JOIN knowledge_search_documents d ON d.key = knowledge_search_fts.rowid
     LEFT JOIN nodes n ON n.id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[0]' ELSE d.id END
         AND d.kind <> 'memory' AND n.path = d.path
+    LEFT JOIN task_state s ON d.kind = 'ticket' AND s.task_id = n.id AND ?5 = 'completed'
     LEFT JOIN task_turn_updates t ON d.kind = 'comment' AND t.task_id = n.id
         AND t.owner = CASE d.kind WHEN 'comment' THEN d.id ->> '$[1]' END
         AND t.claim_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[2]' END
         AND t.turn_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[3]' END
     WHERE knowledge_search_fts MATCH ?1
       AND CASE ?5
-          WHEN 'completed' THEN d.kind = 'ticket' AND n.task_open = 0
+          WHEN 'completed' THEN d.kind = 'ticket' AND s.completed_at IS NOT NULL
           WHEN 'unfinished' THEN CASE d.kind
               WHEN 'ticket' THEN n.task_open = 1
               WHEN 'comment' THEN n.task_open = 1
@@ -72,7 +73,11 @@ SELECT counts.total, page.kind, page.score, page.path,
        COALESCE(m.created_at, t.recorded_at, h.recorded_at, s.completed_at,
                 r.recorded_at, n.accepted_at / 1000000) AS recorded_at,
        t.task_id AS ticket_id, t.rowid AS sequence, h.commit_hash, h.kind AS history_kind,
-       CASE WHEN page.kind = 'ticket' THEN CASE n.task_open WHEN 1 THEN 'active' ELSE 'completed' END END AS status,
+       CASE WHEN page.kind = 'ticket' THEN
+           CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
+                WHEN n.task_open = 0 THEN 'resolved'
+                ELSE 'active' END
+       END AS status,
        CASE page.kind WHEN 'ticket' THEN COALESCE(w.effective_revision, n.version)
                       WHEN 'comment' THEN t.revision ELSE n.version END AS version,
        CASE WHEN t.revision IS NOT NULL THEN t.revision <> COALESCE(w.effective_revision, n.version) END AS stale,

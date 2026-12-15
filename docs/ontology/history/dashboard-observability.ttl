@@ -410,7 +410,9 @@ tx:taskCommandExecutionHistoryChange a tx:PullRequest ;
 tx:history tx:includes tx:dashboardBrowserAccessProofChange .
 
 tx:dashboardBrowserAccessProofChange a tx:PullRequest ;
-    tx:number 436 ; tx:state "open" ;
+    tx:number 436 ; tx:state "merged" ;
+    tx:mergeCommit commit:77678dbfa1b9088c13dd03e09f0947733d0698b8 ;
+    tx:mergedAt "2026-12-15T20:18:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/436> ;
     rdfs:label "docs(dashboard): design trusted browser access" ;
     tx:workItem "dash-web-01" ;

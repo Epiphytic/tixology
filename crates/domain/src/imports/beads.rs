@@ -51,6 +51,7 @@ struct Current {
     local_time: Option<i64>,
     completed_at: Option<i64>,
     native_completed: i64,
+    resolution_outcome: Option<String>,
     dependencies: Option<String>,
     lease_deadline: Option<i64>,
 }
@@ -433,10 +434,12 @@ impl Operation<'_> {
     fn imported_task(&self, input: &Import, external: &str) -> Result<Option<Current>, Failure> {
         self.query(
             "SELECT i.task_id, n.path, n.title, n.document, i.source_time, i.local_time,
-                    s.completed_at, i.native_completed, i.dependencies, l.expires_at AS lease_deadline
+                    s.completed_at, i.native_completed, resolution.outcome AS resolution_outcome,
+                    i.dependencies, l.expires_at AS lease_deadline
              FROM import_tasks i JOIN nodes n ON n.id = i.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
              LEFT JOIN task_leases l ON l.task_id = n.id
+             LEFT JOIN task_resolution_current resolution ON resolution.task_id = n.id
              WHERE i.destination = ?1 AND i.source = ?2 AND i.external_id = ?3",
             &[
                 json!(input.destination),
@@ -504,6 +507,17 @@ impl Operation<'_> {
     fn write_beads_task(&self, input: &Import, candidate: &Candidate) -> Result<(), Failure> {
         let issue = &candidate.issue;
         let completion = issue.completed_at.map(completion_seconds);
+        if let Some(outcome) = candidate
+            .current
+            .as_ref()
+            .and_then(|current| current.resolution_outcome.as_deref())
+            && (outcome != "fixed" || completion.is_none())
+        {
+            return Err(conflict(
+                &issue.id,
+                "the explicit task resolution controls imported status",
+            ));
+        }
         if completion.is_some()
             && !candidate.has_native_completion()
             && self.workflow_pin(&candidate.id)?.is_some()

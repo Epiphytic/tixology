@@ -1,15 +1,23 @@
 use super::*;
 
 const ANCHOR: &str = "
-SELECT n.id,n.path,n.title,CASE n.task_open WHEN 1 THEN 'active' ELSE 'completed' END AS status
-FROM nodes n WHERE ?1='ticket' AND n.id=?2 AND substr(n.path,1,6)='/task/'
+SELECT n.id,n.path,n.title,
+       CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
+            WHEN n.task_open = 0 THEN 'resolved'
+            ELSE 'active' END AS status
+FROM nodes n LEFT JOIN task_state s ON s.task_id=n.id
+WHERE ?1='ticket' AND n.id=?2 AND substr(n.path,1,6)='/task/'
 UNION ALL
 SELECT p.id,p.path,p.id AS title,p.stage AS status
 FROM workflow_phases p WHERE ?1='phase' AND p.id=?2";
 
 const PHASE_TASKS: &str = "
-SELECT n.id,n.path,n.title,CASE n.task_open WHEN 1 THEN 'active' ELSE 'completed' END AS status
+SELECT n.id,n.path,n.title,
+       CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
+            WHEN n.task_open = 0 THEN 'resolved'
+            ELSE 'active' END AS status
 FROM workflow_phase_members m CROSS JOIN nodes n ON n.id=m.task_id
+LEFT JOIN task_state s ON s.task_id=n.id
 WHERE m.phase_id=?1 AND EXISTS (
     SELECT 1 FROM json_each(?2) b WHERE substr(n.path,1,length(b.value))=b.value
 )
