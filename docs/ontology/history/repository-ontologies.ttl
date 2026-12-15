@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:mutableOntologyStatementCapacityChange .
+
+tx:mutableOntologyStatementCapacityChange a tx:PullRequest ;
+    tx:number 428 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/428> ;
+    rdfs:label "fix(ontology): restore specification publication and guard the upload limit" ;
+    tx:workItem "ontology-spec-capacity" ;
+    rdfs:comment "Group adjacent plain comments under each specification subject. Add Rust QA and pull request smoke coverage for the mutable graph budget. Update both graphs and record the merge of PR 425." ;
+    tx:affects tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies, tx:verification ;
+    tx:verification "The Python and Rust budget checks rejected the 8194-statement specification. The pull request smoke trigger test failed before the path and test coverage fix. Independent expansion recovered all original comment paragraphs and verified graph isomorphism with the base graph. Before this PR record, CLI preflight measured 7360 statements and 1801349 bytes in 37 parts. The updated checks passed 26 publisher tests, 26 workflow tests and seven Rust ontology tests with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/428/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> .
+
+tx:groupPlainSpecificationCommentsWithinBudget a tx:Decision ;
+    rdfs:label "Group adjacent plain comments to fit one mutable source" ;
+    rdfs:comment "Keep the existing mutable source and signed version checks. Join adjacent plain comments for one subject with two newline characters. Preserve the paragraph text and other statements. Measure the assembled specification and vocabulary against the deployed statement limit." ;
+    tx:recordedIn tx:mutableOntologyStatementCapacityChange ;
+    tx:affects tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/428/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
 tx:maintainIndependentOntologyReview a tx:Decision ;
     rdfs:label "Give ongoing main-ontology review to an independent role" ;
     rdfs:comment "Use existing scoped proposal and approval commands in a separately supervised reviewer session. The reviewer checks full versioned replacements with a distinct signer, and the coordinator tracks decisions and divergence from the reviewed repository source." ;

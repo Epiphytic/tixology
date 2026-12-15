@@ -6,6 +6,10 @@ on:
     branches: [main]
     paths:
       - '.github/**'
+      - 'docs/ontology/**/*.ttl'
+      - 'deploy/cloudflare/tests/test_publish_ontology.py'
+      - 'deploy/cloudflare/publish_ontology.py'
+      - 'deploy/cloudflare/repository_ontology_transport.py'
       - '.cargo/**'
       - 'rust-toolchain*'
       - 'Makefile'
@@ -87,6 +91,8 @@ jobs:
           python3 -B -m unittest discover -s qa -p test_split_qa.py
           python3 -B -m unittest discover -s qa -p test_composable_plan.py
           python3 -B qa/test_assignment_inventory.py
+      - name: Check mutable ontology publication capacity
+        run: python3 -B -m unittest deploy.cloudflare.tests.test_publish_ontology.Publication.test_mutable_repository_graphs_fit_single_stage_statement_limit
       - name: Check CI and release scripts
         if: steps.changed.outputs.release == 'true'
         env:

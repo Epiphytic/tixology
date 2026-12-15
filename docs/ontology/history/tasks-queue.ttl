@@ -86,7 +86,9 @@ tx:keepTypedFieldsInTaskDocuments a tx:Decision ;
 tx:history tx:includes tx:graphSolvabilityReportChange .
 
 tx:graphSolvabilityReportChange a tx:PullRequest ;
-    tx:number 425 ; tx:state "open" ;
+    tx:number 425 ; tx:state "merged" ;
+    tx:mergeCommit commit:1f12b8077da8e9e4b227f1b8bc2fd110abef8f0e ;
+    tx:mergedAt "2026-12-15T19:29:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/425> ;
     rdfs:label "feat(cli): check current and proposed graph solvability" ;
     tx:workItem "au-15" ;
