@@ -212,6 +212,29 @@ tx:shareTemplateAndLintFieldRules a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ticket_lint.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md> .
 
+tx:history tx:includes tx:stalePhaseAssignmentsChange .
+
+tx:stalePhaseAssignmentsChange a tx:PullRequest ;
+    tx:number 432 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/432> ;
+    rdfs:label "feat(cli): diagnose stale phase assignments" ;
+    tx:workItem "au-20" ;
+    tx:follows tx:productivePhaseScalingChange ;
+    rdfs:comment "Add signed stale assignment diagnostics and local replay. Apply evidence limits after selecting readable lease windows. Update both graphs and record the merge of PR 430." ;
+    tx:affects tx:stalePhaseAssignments, tx:productivePhaseScaling, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:verification "After observing the expected pre-fix failures, seven classifier and sixteen preview scheduling tests passed. Signed scenarios passed in 15.03 seconds on SQLite and 10.80 seconds on local workerd. A set of 4097 pre-lease events fit after filtering, and 4097 in-scope events returned HTTP 413. Local replay at 512 assignments and 4096 events had a median of 22.38 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/432/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/stale.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .
+
+tx:classifyStaleEvidenceWithinLeaseWindows a tx:Decision ;
+    rdfs:label "Apply stale evidence limits to readable lease windows" ;
+    rdfs:comment "Keep each event's original time. Select visible assignments and apply each matching stage's lease window before counting retained events. A live lease alone gives no evidence of a running process." ;
+    tx:recordedIn tx:stalePhaseAssignmentsChange ;
+    tx:affects tx:stalePhaseAssignments, tx:productivePhaseScaling ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/stale.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;

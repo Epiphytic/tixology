@@ -492,7 +492,22 @@ tx:workflowRootBudget a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs> .
 
+tx:stalePhaseAssignments a tx:Capability ;
+    rdfs:label "Diagnose stale assignments from scoped evidence" ;
+    rdfs:comment "A signed preview read to POST /workflow/stale checks administrator authority and readable phase and task scope. It reports live or expired leases for unfinished tix. Results show the stage, lease window, state, last verified progress, distinct retries and bounded wait evidence. Results omit actor IDs and underlying evidence content.",
+        "Live assessment counts only evidence inside readable assignment lease windows and up to the observation time. Repeated digests and heartbeats add no progress. Missing worker visibility can give unknown. The live query rejects more than 512 readable assignments or 4096 in-scope evidence events. Local replay uses the same classifier and accepts up to 2 MiB, 512 assignments and 4096 events." ;
+    tx:partOf tx:productivePhaseScaling ;
+    rdfs:seeAlso tx:stalePhaseAssignmentsChange, tx:cli,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/stale.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/src/stale.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/stale.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/stale.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/src/stale.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/scaling.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .
+
 tx:productivePhaseScaling a tx:Capability ;
+    rdfs:seeAlso tx:stalePhaseAssignments ;
     rdfs:label "Adjust phase build capacity from observed progress" ;
     tx:partOf tx:boundedPhaseScheduling ;
     rdfs:comment "A project administrator inspects scaling on the signed preview schedule and posts observations to /phases/PHASE/schedule/scaling. A decision records its settings, evidence interval, active task IDs and start times, ready IDs, active and productive counts, limit, proposed tasks, reason, rolling metrics and next check. The decision retains at most 4096 observations from the current interval. The phase ledger preserves the original evidence timestamps. The administrator can set the observation window, evidence lifetime and worker budget. Zero budget pauses new builds.\n\nEach task's scaling_scope identifies files, named regions, interfaces and intended changes. Disjoint regions can share a file. A whole-file claim conflicts with any region of that file. Shared interfaces or changes conflict across files. A missing or invalid scope runs alone. Ranked suggestions confer no lease.\n\nFresh file changes, test results, advancing logs or resolved findings count as progress. Replayed evidence keeps its original timestamp. Closeout receipts supply accepted outcomes. A productive window can add one slot when independent demand exceeds available slots. Repeated weak windows or interference attributed to overlapping assignments reduce admissions and leave active claims to drain. An empty queue reports zero and can restart on new work." ;
