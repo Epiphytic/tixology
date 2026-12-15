@@ -82,6 +82,16 @@ def run(host, state, signer, predecessor=None):
         create("suggest-only", draft, actor=3, expect=403)
         create("read-only", draft, actor=4, expect=403, suggestion=True)
 
+        permanent = draft | {"lifetime": {"kind": "permanent"}}
+        create("denied-permanent", permanent, actor=2, expect=403)
+        create("denied-permanent-suggest", permanent, actor=2, suggestion=True, expect=403)
+        retained = create("retained", permanent)
+        assert retained["lifetime"] == {"kind": "permanent"} and retained["expires_at"] is None
+        permanent_proposal = create("permanent-proposal", permanent, suggestion=True)
+        send("POST", "/memory/permanent-proposal/suggest/approve", {}, actor=2, expect=403)
+        assert send("GET", "/memory/permanent-proposal/suggest", actor=2) == permanent_proposal
+        assert send("GET", "/memory/permanent-proposal", actor=2, expect=404) == missing
+
         multi = draft | {"confidence": "verification", "scope": draft["scope"] | {
             "tickets": [imported, "followup-ticket"], "phases": ["output", "followup"],
             "projects": [NEIGHBOR.rsplit("/", 1)[-1], "another-project"],
@@ -100,6 +110,8 @@ def run(host, state, signer, predecessor=None):
         assert record["expires_at"] == record["created_at"] + DAY
         assert send("GET", "/memory/multi", actor=2, expect=404) == missing
         assert send("GET", "/memory/multi", actor=4, expect=404) == missing
+        assert create("multi", draft, actor=2, expect=404) == missing
+        assert create("multi", draft, actor=2, expect=404, suggestion=True) == missing
         send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201, project=NEIGHBOR)
         assert send("GET", "/memory/multi", expect=404, project=NEIGHBOR) == missing
         send("POST", "/memory/multi", {"body": "Second project", "confidence": "observation"},
@@ -114,6 +126,11 @@ def run(host, state, signer, predecessor=None):
         assert send("GET", "/memory/proposal/suggest", actor=4, expect=404) == missing
         assert send("GET", "/memory/proposal/suggest", actor=3) == proposed
         assert send("GET", "/memory/proposal/suggest", actor=2) == proposed
+        grant("output-other-suggester", SPLIT, "/task/output/", ["suggest"])
+        assert create("proposal", hypothesis | {"body": "Replacement attempt"}, actor=4,
+                      expect=404, suggestion=True) == missing
+        assert send("GET", "/memory/proposal/suggest", actor=2) == proposed
+        create("proposal", hypothesis, actor=3, expect=409, suggestion=True)
         send("POST", "/memory/proposal/suggest/approve", {}, actor=3, expect=403)
         accepted = send("POST", "/memory/proposal/suggest/approve", {}, actor=2)
         assert accepted["confidence"] == "hypothesis" and accepted["disposition"] == "published"
@@ -126,11 +143,6 @@ def run(host, state, signer, predecessor=None):
         assert rejected["disposition"] == "rejected"
         assert send("GET", "/memory/own-proposal", expect=404) == missing
 
-        permanent = draft | {"lifetime": {"kind": "permanent"}}
-        create("denied-permanent", permanent, actor=2, expect=403)
-        create("denied-permanent-suggest", permanent, actor=2, suggestion=True, expect=403)
-        retained = create("retained", permanent)
-        assert retained["lifetime"] == {"kind": "permanent"} and retained["expires_at"] is None
         create("root-record", {"body": "Project scope", "confidence": "observation"}, actor=2, expect=404)
         create("root-record", {"body": "Project scope", "confidence": "observation"})
         assert send("GET", "/memory/root-record", actor=2, expect=404) == missing
@@ -189,6 +201,8 @@ def run(host, state, signer, predecessor=None):
     with host(state) as origin:
         assert send("GET", "/memory/m1", actor=4) == signed_record
         assert send("GET", "/memory/retained") == retained
+        assert send("GET", "/memory/short", expect=404) == missing
+        assert create("short", draft, expect=404) == missing
         assert send("GET", "/memory/short", expect=404) == missing
         send("POST", "/grants/output-reader/revoke")
         assert send("GET", "/memory/m1", actor=4, expect=404) == missing

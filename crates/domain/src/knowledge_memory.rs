@@ -296,7 +296,11 @@ impl Operation<'_> {
             ],
         )?;
         if inserted.is_empty() {
-            return Err(Failure::new(409, "memory ID already recorded"));
+            return Err(if self.memory_id_readable(id)? {
+                Failure::new(409, "memory ID already recorded")
+            } else {
+                memory_not_found()
+            });
         }
         self.active_memory(id)?
             .ok_or_else(Failure::internal)?
@@ -324,7 +328,7 @@ impl Operation<'_> {
 
     pub(super) fn read_memory_suggestion(&self, id: &str) -> Result<Value, Failure> {
         let (row, paths) = self.memory_suggestion(id)?;
-        if row.author != self.req.principal && !self.has_memory_action(&paths, APPROVE)? {
+        if !self.can_read_memory_suggestion(&row, &paths)? {
             return Err(memory_not_found());
         }
         row.response()
@@ -369,6 +373,25 @@ impl Operation<'_> {
             .readable_memory_paths(&row.scope()?)?
             .ok_or_else(memory_not_found)?;
         Ok((row, paths))
+    }
+
+    fn memory_id_readable(&self, id: &str) -> Result<bool, Failure> {
+        let Some(row) = self.active_memory(id)? else {
+            return Ok(false);
+        };
+        let Some(paths) = self.readable_memory_paths(&row.scope()?)? else {
+            return Ok(false);
+        };
+        Ok(row.disposition == Disposition::Published
+            || self.can_read_memory_suggestion(&row, &paths)?)
+    }
+
+    fn can_read_memory_suggestion(
+        &self,
+        row: &MemoryRow,
+        paths: &BTreeSet<String>,
+    ) -> Result<bool, Failure> {
+        Ok(row.author == self.req.principal || self.has_memory_action(paths, APPROVE)?)
     }
 
     fn active_memory(&self, id: &str) -> Result<Option<MemoryRow>, Failure> {

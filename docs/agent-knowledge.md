@@ -168,6 +168,10 @@ when the record has no linked tix or phase. Send a signed
 `GET /projects/{project}/memory/{id}` to read a published record. Missing,
 expired and inaccessible records return HTTP 404.
 
+A duplicate ID returns HTTP 409 if the signer can read the record.
+If the record is inaccessible or expired, a duplicate ID returns HTTP 404.
+The service reserves each saved ID after expiry.
+
 Use `POST /projects/{project}/memory/{id}/suggest` with a `suggest` grant
 to save a suggestion. The author and authorized reviewers can read it at
 `GET /projects/{project}/memory/{id}/suggest`. A reviewer needs `read` and
@@ -181,7 +185,8 @@ Use `lifetime` to set retention. The default is 30 days from creation.
 Use `{"kind":"ttl","seconds":86400}` to set a different interval. The
 interval can be from one second to 365 days. Use `{"kind":"permanent"}`
 only with project administrator authority. Approval of a permanent
-suggestion also requires that authority. The expiry time starts at creation.
+suggestion also requires that authority.
+AK09 adds bounded cleanup of expired content and keeps audit evidence.
 
 Remove credentials from the record before you send it. The service
 redacts common credential forms in the body and evidence. If it finds
