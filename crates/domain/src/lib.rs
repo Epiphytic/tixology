@@ -592,6 +592,11 @@ fn dispatch_route(
                 .get_history(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["memory-eligibility"]) if req.route == path => {
+            return operation
+                .memory_eligibility()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["memory", id]) if req.route == path => {
             return operation
                 .read_memory(id)

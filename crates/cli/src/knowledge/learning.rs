@@ -19,6 +19,8 @@ pub(crate) enum Learn {
     Help(Help),
     /// Save evidence under a stable ID, publishing or suggesting according to the scope grants
     Record(Record),
+    /// Select eligible memory IDs for the verified session without returning memory content
+    Eligible(Eligibility),
     /// Reread one available memory record
     Read(Read),
     /// Confirm a record and optionally change its lifetime
@@ -84,6 +86,13 @@ pub(crate) struct Record {
     publish: bool,
     #[command(flatten)]
     output: WriteDisplay,
+}
+
+#[derive(Args)]
+pub(crate) struct Eligibility {
+    /// Read scope, candidate IDs, or policy JSON from a file or stdin (-)
+    #[arg(long = "json", value_name = "FILE", default_value = "-")]
+    file: PathBuf,
 }
 
 #[derive(Args)]
@@ -453,6 +462,7 @@ impl Connection<'_> {
             Learn::Session(args) => args.run(),
             Learn::Help(args) => self.learn_help(args),
             Learn::Record(args) => self.record(args),
+            Learn::Eligible(args) => self.eligible(args),
             Learn::Read(args) => args
                 .output
                 .record(&self.get(record_route(&args.id, args.suggestion)?)?),
@@ -498,6 +508,7 @@ impl Connection<'_> {
         let mut commands = vec![
             "tix search QUERY".to_owned(),
             "tix learn read ID".to_owned(),
+            "tix learn eligible --json FILE".to_owned(),
         ];
         let mut anchors = Vec::new();
         for (flag, key) in [("--ticket", "tickets"), ("--phase", "phases")] {
@@ -580,6 +591,24 @@ impl Connection<'_> {
             session = Some(handle);
         }
         Ok((Request::post(route, body), session))
+    }
+
+    fn eligible(&self, args: Eligibility) -> Output<()> {
+        let body: Value = serde_json::from_slice(&read_input(&args.file).map_err(input_error)?)
+            .map_err(|_| input_error("invalid memory eligibility JSON"))?;
+        if !body.is_object() || body.get("origin_proof").is_some() {
+            return Err(input_error(
+                "supply eligibility options without an origin proof",
+            ));
+        }
+        let (request, session) = self.memory_session_request("/memory-eligibility", body)?;
+        if session.is_none() {
+            return Err(input_error(
+                "memory eligibility requires TIXOLOGY_MEMORY_SESSION",
+            ));
+        }
+        let response = self.exchange(request, false)?;
+        super::render::json(&mut io::stdout().lock(), &response)
     }
 
     fn record(&self, args: Record) -> Output<()> {
@@ -858,6 +887,19 @@ mod criticality_tests {
                 "--project-wide",
             ])
             .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod eligibility_command_tests {
+    use clap::Parser;
+
+    #[test]
+    fn eligibility_accepts_a_local_json_input_and_defaults_to_stdin() {
+        assert!(crate::Options::try_parse_from(["tix", "learn", "eligible"]).is_ok());
+        assert!(
+            crate::Options::try_parse_from(["tix", "learn", "eligible", "--json", "-"]).is_ok()
         );
     }
 }

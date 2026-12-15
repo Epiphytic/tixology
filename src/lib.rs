@@ -136,6 +136,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                 || route == "/imports/validate"
                 || matches!(route, "/graph/check" | "/graph/dependencies")
                 || route == "/tasks/add/preview"
+                || route == "/memory-eligibility"
                 || matches!(route, "/tasks/list" | "/tasks/duplicates")
                 || route == "/workflow/stale"
                 || route == "/schemas/read"
@@ -192,4 +193,11 @@ fn graph_dependencies_is_an_exact_read_route() {
         assert!(!is_read_only("POST", route));
     }
     assert!(!is_read_only("PATCH", "/graph/dependencies"));
+}
+
+#[test]
+fn memory_eligibility_is_an_exact_read_route() {
+    assert!(is_read_only("POST", "/memory-eligibility"));
+    assert!(!is_read_only("POST", "/memory-eligibility?override=1"));
+    assert!(!is_read_only("POST", "/memory-eligibility/other"));
 }

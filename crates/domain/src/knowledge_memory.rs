@@ -21,6 +21,7 @@ const MAX_EVIDENCE: usize = 32;
 const MAX_BODY_BYTES: usize = 8192;
 pub(super) const MAX_MEMORY_INPUT_BYTES: usize = 16_384;
 
+mod eligibility;
 mod lifecycle;
 pub use lifecycle::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 
