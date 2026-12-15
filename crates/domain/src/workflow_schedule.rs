@@ -57,7 +57,7 @@ impl Operation<'_> {
     }
 
     #[cfg(not(feature = "workflow-role-preview"))]
-    fn adaptive_build_has_capacity(
+    pub(super) fn adaptive_build_has_capacity(
         &self,
         task: &str,
         replacing_ordinary_lease: bool,
@@ -78,7 +78,7 @@ impl Operation<'_> {
                 &[
                     json!(task),
                     json!(self.now_micros),
-                    json!(replacing_ordinary_lease),
+                    json!(u8::from(replacing_ordinary_lease)),
                 ],
             )?
             .is_empty())

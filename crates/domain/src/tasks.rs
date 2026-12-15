@@ -420,18 +420,12 @@ impl Operation<'_> {
             };
             let mut remaining = &ranges[ranges.partition_point(|(_, upper)| *upper <= cursor)..];
             while let Some(((lower, upper), rest)) = remaining.split_first() {
-                let page = self.query(
-                    READY_TASKS,
-                    &[
-                        json!(self.req.now),
-                        json!(self.req.principal),
-                        json!((*lower).max(cursor)),
-                        json!(upper),
-                        json!(cursor),
-                        json!(usize::from(limit) - tasks.len()),
-                        json!(priority),
-                        json!(self.now_micros),
-                    ],
+                let page = self.ready_range(
+                    lower,
+                    upper,
+                    cursor,
+                    priority,
+                    usize::from(limit) - tasks.len(),
                 )?;
                 remaining = rest;
                 if page.is_empty() && !remaining.is_empty() {
@@ -459,6 +453,57 @@ impl Operation<'_> {
             below = priority;
         }
         Ok(tasks)
+    }
+
+    fn ready_range(
+        &self,
+        lower: &str,
+        upper: &str,
+        cursor: &str,
+        priority: i64,
+        limit: usize,
+    ) -> Result<Vec<Value>, Failure> {
+        let mut ready = Vec::new();
+        let mut after = cursor.to_owned();
+        let mut page_size = limit;
+        loop {
+            let page = self.query(
+                READY_TASKS,
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    json!(lower.max(&after)),
+                    json!(upper),
+                    json!(after),
+                    json!(page_size),
+                    json!(priority),
+                    json!(self.now_micros),
+                ],
+            )?;
+            let filled = page.len() == page_size;
+            if let Some(last) = page.last() {
+                after = last["path"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?
+                    .to_owned();
+            }
+            for row in page {
+                let task = row["id"].as_str().ok_or_else(Failure::internal)?;
+                if self.adaptive_build_has_capacity(task, false)? {
+                    ready.push(row);
+                    if ready.len() == limit {
+                        return Ok(ready);
+                    }
+                }
+            }
+            if !filled {
+                break;
+            }
+            // A blocked candidate can hide the next eligible sibling. Batch
+            // the following indexed scan once we know the range has conflicts.
+            page_size = limit.max(32);
+        }
+        Ok(ready)
     }
 
     pub(super) fn ready_tasks(&self) -> Result<Value, Failure> {
@@ -1576,6 +1621,30 @@ mod tests {
         assert_eq!(reply["resumed"], true);
         assert_eq!(reply["token"], "same-token");
         assert_eq!(reply["expires_at"], 30);
+    }
+
+    #[test]
+    fn ordinary_ready_queue_skips_a_conflicting_adaptive_candidate() {
+        let db = queue_fixture();
+        db.conn
+            .execute_batch(
+                r#"INSERT INTO workflow_phases (id, path, accepted_at, accepted_by)
+               VALUES ('phase', '/task/scope/adaptive/', 1, 'operator');
+               INSERT INTO workflow_phase_schedule_policy VALUES ('phase', 3, 3, 1, 1, 60, 3);
+               UPDATE nodes SET priority = 245 WHERE id = 'target';
+               INSERT INTO workflow_schedule_scaling_decisions
+                 (phase_id, recorded_at, event_id, build_limit, observation, decision)
+               VALUES ('phase', 1, 'fixture-tick', 2, '{}', '{}');
+               INSERT INTO nodes (id, path, title, accepted_at, priority, document)
+               VALUES ('active', '/task/scope/adaptive/active/', 'Active', 1, 245,
+                         '{"scaling_scope":{"files":["busy.rs"]}}'),
+                      ('blocked', '/task/scope/adaptive/blocked/', 'Blocked', 1, 245,
+                         '{"scaling_scope":{"files":["busy.rs"]}}');
+               INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at)
+               VALUES ('active', 'other-worker', 'token', 30, 1000000);"#,
+            )
+            .unwrap();
+        queue_steps(&db);
     }
 
     #[test]

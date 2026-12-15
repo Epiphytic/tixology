@@ -361,7 +361,7 @@ impl Operation<'_> {
              WHERE member.phase_id = ?1 AND node.task_open = 1 AND node.accepted_at IS NOT NULL
                AND (?3 IS NULL OR node.id = ?3)
              ORDER BY node.path LIMIT ?2",
-            &[json!(phase), json!(MAX_CANDIDATES + 1), json!(task_filter), json!(include_scope)],
+            &[json!(phase), json!(MAX_CANDIDATES + 1), json!(task_filter), json!(u8::from(include_scope))],
         )?;
         if rows.len() > MAX_CANDIDATES {
             return Err(Failure::new(
