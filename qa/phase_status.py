@@ -116,6 +116,29 @@ def exercise(host, cli, signer):
         assert mismatch["code"] == "action_reporter_mismatch", mismatch
         assert call("GET", report)["workers"] == before["workers"]
 
+        commit_lease = call("POST", "/tasks/one/force", {"lease_seconds": 120})
+        now = time_ns() // 1_000_000
+        run_id = f"{now:012x}70008000000000000003"
+        call("POST", "/tasks/one/actions/runs", {
+            "project": project, "task": "one", "generation": commit_lease["generation"],
+            "run_id": run_id, "worktree_id": "3" * 32, "host": "codex",
+        })
+        assert call("GET", report)["workers"] == before["workers"]
+        for event, outcome, head, expected in (
+            ("failed-commit", "failure", "a" * 40, before["workers"]),
+            ("commit-without-head", "success", None, before["workers"]),
+            ("commit-with-head", "success", "a" * 40, after["workers"]),
+        ):
+            payload = {"operation": "commit", "outcome": outcome, "elapsed_ms": 10}
+            if head is not None:
+                payload["head"] = head
+            call("POST", "/tasks/one/actions", {"run_id": run_id, "events": [{
+                "event_id": event, "observed_at": time_ns() // 1_000_000_000,
+                "type": "git_command", "version": 1, "payload": payload,
+            }]})
+            current = call("GET", report)
+            assert current["workers"] == expected, (event, current)
+
         samples = []
         for _ in range(12):
             start = perf_counter()
