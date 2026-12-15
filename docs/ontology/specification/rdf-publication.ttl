@@ -143,6 +143,8 @@ tx:orderedRdfPackingV1 a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/rdf_packing.rs> .
 
 tx:rdfStagingQuotaDiagnostics a tx:Capability ;
+    rdfs:seeAlso tx:rdfRetainedStagingCapacityChange ;
+    rdfs:comment "Each project admits up to 4096 retained staging rows, including open transfers, committed receipts and expired rows awaiting maintenance. The separate limits are 16 open transfers per project, four per principal and 256 MiB reserved bytes per project. Commit receipts expire after seven days. A live transfer has a 24-hour idle deadline." ;
     rdfs:label "Inspect retained RDF staging capacity" ;
     rdfs:comment "A signed administrator GET /imports/rdf-stage/quota returns project evaluation time, retained and expired rows, unexpired committed receipts, open transfers, reserved bytes, limits and the oldest live receipt expiry. It returns aggregate usage without transfer identifiers or content. A caller without administrator authority receives HTTP 403.",
         "A staged upload at capacity returns HTTP 429. The administrator response identifies the first applicable limit. Other callers receive the existing error message. A bounded CLI retry can report a recognized staging category while retaining the unknown request outcome. Receipt retention and publication retention are separate." ;

@@ -656,7 +656,9 @@ tx:trackRepositoryWorkOnlyInTix a tx:Decision ;
 tx:history tx:includes tx:pendingRepositoryHistoryRecoveryChange .
 
 tx:pendingRepositoryHistoryRecoveryChange a tx:PullRequest ;
-    tx:number 453 ; tx:state "open" ;
+    tx:number 453 ; tx:state "merged" ;
+    tx:mergeCommit commit:0bfadc4aeb20efea59fc0db955394c4525aba7f4 ;
+    tx:mergedAt "2026-12-15T22:15:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/453> ;
     rdfs:label "fix(ontology): recover pending history from reviewed main ancestors" ;
     rdfs:comment "Add an explicit command to recover an immutable history snapshot after main moves. Record the verified merge of PR 452 and update both repository ontology graphs." ;
