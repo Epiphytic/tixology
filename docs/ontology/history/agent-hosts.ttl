@@ -833,7 +833,7 @@ tx:liveAgentMemoryDeliveryChange a tx:PullRequest ;
     rdfs:label "feat(agent-turn): deliver relevant memories before file work" ;
     tx:workItem "au-36" ;
     tx:follows tx:authenticatedMemoryEligibilityChange, tx:localCommitNotificationsChange ;
-    rdfs:comment "Add bounded memory delivery to assigned agent hooks and recheck exact revisions before offering them. Update both graphs and record the merge of PR 444." ;
+    rdfs:comment "Add bounded memory delivery to assigned agent hooks and recheck exact revisions before offering them. Update both graphs and record the merge of PR 446." ;
     tx:affects tx:liveAgentMemoryDelivery, tx:agentNotificationDeliveryLedger, tx:hostTurnHooks, tx:verification, tx:repositoryOntologies ;
     tx:verification "Twenty-six memory and assignment tests, 13 ledger tests, eight commit tests and eight SQLite memory tests passed. The deadline regression preserved the cursor and offer attempts through three exhausted hooks and delivered the pending result when time was available. On macOS five isolated runs of each ten-hook fixture using a fake CLI took median 2.52 seconds for Codex and 2.30 seconds for Claude Code, including installation and fixture setup." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/445/files>,
