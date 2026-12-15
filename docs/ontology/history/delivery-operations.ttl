@@ -2893,7 +2893,9 @@ tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
 tx:history tx:includes tx:sessionScopedCodingChange .
 
 tx:sessionScopedCodingChange a tx:PullRequest ;
-    tx:number 417 ; tx:state "open" ;
+    tx:number 417 ; tx:state "merged" ;
+    tx:mergeCommit commit:5a9d917efe923d944d3da608e9642b91db9e4ac2 ;
+    tx:mergedAt "2026-12-15T18:38:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/417> ;
     rdfs:label "feat(cli): keep a scoped signer for each coding session" ;
     tx:workItem "workflow-session-signing" ;

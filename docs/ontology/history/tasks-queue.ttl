@@ -602,7 +602,9 @@ tx:preserveUnsettledWorkflowCharges a tx:Decision ;
 tx:history tx:includes tx:productivePhaseScalingChange .
 
 tx:productivePhaseScalingChange a tx:PullRequest ;
-    tx:number 415 ; tx:state "open" ;
+    tx:number 415 ; tx:state "merged" ;
+    tx:mergeCommit commit:60a0e4604f7a19e59c76386870efbf7e75c25a62 ;
+    tx:mergedAt "2026-12-15T18:33:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/415> ;
     rdfs:label "feat(workflow): scale phase builders from evidence of productive work" ;
     tx:workItem "workflow-productive-scaling" ;
