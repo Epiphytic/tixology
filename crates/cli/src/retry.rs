@@ -42,6 +42,7 @@ impl Replay {
             | ["tasks", "list"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
             ["graph", "check"]
+            | ["memory-eligibility"]
             | ["tasks", "add", "preview"]
             | ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]

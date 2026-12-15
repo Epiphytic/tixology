@@ -88,7 +88,7 @@ fn publication_and_new_boundary_are_independent_of_meaningful_edits() {
 #[test]
 fn schema_117_memory_backfills_existing_publication_without_attributing_a_session() {
     let db = Sqlite(Connection::open_in_memory().unwrap());
-    let (upgrade, previous) = MIGRATIONS.split_last().unwrap();
+    let (previous, upgrades) = MIGRATIONS.split_at(117);
     for migration in previous {
         db.0.execute_batch(migration).unwrap();
     }
@@ -102,7 +102,9 @@ fn schema_117_memory_backfills_existing_publication_without_attributing_a_sessio
                 'published','reviewer','review-event',120);",
     )
     .unwrap();
-    db.0.execute_batch(upgrade).unwrap();
+    for migration in upgrades {
+        db.0.execute_batch(migration).unwrap();
+    }
     let read = memory_request(&db, 130, "GET", "/memory/legacy", Value::Null);
     assert_eq!(read["body"], "stored");
     assert_eq!(read["criticality"], "medium");
@@ -199,4 +201,128 @@ fn stale_session_proof_fails_closed_and_fresh_retry_cannot_republish() {
         memory_request(&db, 165, "GET", route, Value::Null),
         published
     );
+}
+
+#[test]
+fn delivery_eligibility_filters_before_rank_and_keeps_memory_searchable() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    for migration in MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    memory_request(&db, 90, "POST", "/bootstrap", json!({"recipient": ACCOUNT}));
+    let context = json!({"files":["src/fixture.rs"]});
+    let different = json!({"files":["src/other.rs"]});
+    for (index, (id, criticality, scope, session, new_for)) in [
+        ("critical", "critical", &context, Some(22), None),
+        ("self", "critical", &context, Some(21), None),
+        ("irrelevant", "critical", &different, Some(22), None),
+        ("old-low", "low", &context, Some(22), None),
+        ("explicit-new", "low", &context, Some(22), Some(86_400)),
+        ("unknown", "critical", &context, None, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let route = format!("/memory/{id}");
+        let now = 100 + index as i64;
+        let mut body = json!({"body":"fixture evidence","confidence":"observation",
+            "criticality":criticality,"scope":scope,"new_for":new_for});
+        if let Some(session) = session {
+            session_proof(&mut body, &route, session, now);
+        }
+        memory_request(&db, now, "POST", &route, body);
+    }
+    let changed = "/memory/self-edit";
+    let mut created = json!({"body":"fixture","confidence":"observation","criticality":"critical",
+        "scope":context,"new_for":86400});
+    session_proof(&mut created, changed, 22, 200);
+    memory_request(&db, 200, "POST", changed, created);
+    let change = "/memory/self-edit/confirm";
+    let mut edited = json!({"expected_sequence":0,"evidence":["new-evidence"]});
+    session_proof(&mut edited, change, 21, 201);
+    memory_request(&db, 201, "POST", change, edited);
+    let route = "/memory-eligibility";
+    let mut input = json!({"scope":context,"policy":{"threshold":100,"brand_new_seconds":0}});
+    session_proof(&mut input, route, 21, 5000);
+    let reply = memory_request(&db, 5000, "POST", route, input);
+    let rows = reply["candidates"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["critical", "explicit-new"]
+    );
+    assert_eq!(rows[0]["reason"], "critical");
+    assert_eq!(rows[1]["reason"], "explicit_new");
+    assert!(rows.iter().all(|row| row.get("body").is_none()));
+    assert_eq!(
+        memory_request(&db, 5001, "GET", "/memory/old-low", Value::Null)["body"],
+        "fixture evidence"
+    );
+}
+
+fn session_proof(body: &mut Value, route: &str, session: u8, now: i64) {
+    let (target, payload) =
+        tixology_identity::memory_session::statement(PROJECT, route, ACCOUNT, body);
+    body["origin_proof"] = json!(
+        tixology_identity::sign(
+            &format!("{session:064x}"),
+            &target,
+            "POST",
+            &payload,
+            now,
+            "fixture",
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn discovery_cursor_survives_earlier_expiry_and_reaches_sparse_eligible_records() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    for migration in MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    memory_request(&db, 90, "POST", "/bootstrap", json!({"recipient": ACCOUNT}));
+    let origin = tixology_identity::public_key(&format!("{:064x}", 22)).unwrap();
+    db.0.execute(
+        r#"WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < 255)
+         INSERT INTO knowledge_memory
+            (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, expires_at,
+             disposition, criticality, published_at, meaningful_revision, meaningful_at, origin_session, revision_session)
+         SELECT printf('a%03d', n), '{"project":"fixture","files":["src/fixture.rs"]}',
+            'fixture', 'observation', '[]', '{"kind":"ttl","seconds":10000}', 'actor',
+            printf('event-%03d', n), 100, 10000, 'published', 'low', 100, 1, 100, ?1, ?1 FROM seq"#,
+        [&origin],
+    ).unwrap();
+    let late = "/memory/z-final";
+    let mut draft = json!({"body":"newly discovered","confidence":"observation",
+        "criticality":"critical","scope":{"files":["src/fixture.rs"]}});
+    session_proof(&mut draft, late, 22, 110);
+    memory_request(&db, 110, "POST", late, draft);
+
+    let route = "/memory-eligibility";
+    let mut tied = json!({"scope":{"files":["src/fixture.rs"]},"ids":["a002","a001"]});
+    session_proof(&mut tied, route, 21, 4999);
+    let ties = memory_request(&db, 4999, "POST", route, tied);
+    assert_eq!(ties["candidates"][0]["id"], "a001");
+    assert_eq!(ties["candidates"][1]["id"], "a002");
+    assert_eq!(ties["candidates"][0]["rank"], ties["candidates"][1]["rank"]);
+    let options = json!({"scope":{"files":["src/fixture.rs"]},"page_size":256,"policy":{"threshold":100,"brand_new_seconds":0}});
+    let mut request = options.clone();
+    session_proof(&mut request, route, 21, 5000);
+    let first = memory_request(&db, 5000, "POST", route, request);
+    assert_eq!(first["candidates"], json!([]));
+    assert_eq!(first["next_cursor"], "a255");
+    db.0.execute(
+        "UPDATE knowledge_memory SET expires_at=5001 WHERE id='a000'",
+        [],
+    )
+    .unwrap();
+    let mut request = options;
+    request["after"] = first["next_cursor"].clone();
+    session_proof(&mut request, route, 21, 5001);
+    let next = memory_request(&db, 5001, "POST", route, request);
+    assert_eq!(next["candidates"][0]["id"], "z-final");
+    assert!(next["next_cursor"].is_null());
 }

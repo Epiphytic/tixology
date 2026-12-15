@@ -293,7 +293,9 @@ tx:retainVerifiedProgressForOverLimitGraphRepair a tx:Decision ;
 tx:history tx:includes tx:ticketDuplicateCandidatesChange .
 
 tx:ticketDuplicateCandidatesChange a tx:PullRequest ;
-    tx:number 442 ; tx:state "open" ;
+    tx:number 442 ; tx:state "merged" ;
+    tx:mergeCommit commit:4d0b1a580f5604968a99440298b8606c03b1af2c ;
+    tx:mergedAt "2026-12-15T21:05:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/442> ;
     rdfs:label "feat(tasks): rank readable duplicate ticket candidates" ;
     tx:workItem "au-23" ;
