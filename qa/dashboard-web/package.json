@@ -1,0 +1,9 @@
+{
+  "name": "tix-dashboard-browser-proof",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@noble/curves": "https://registry.npmjs.org/@noble/curves/-/curves-2.0.1.tgz",
+    "@noble/hashes": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.0.1.tgz"
+  }
+}
