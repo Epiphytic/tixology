@@ -9,7 +9,7 @@ import sys
 import time
 
 import assignment
-from memory_delivery import (OPTIONAL_FAILURES, PAGE_SIZE, deliver_page, delivery_policy,
+from memory_delivery import (OPTIONAL_FAILURES, PAGE_SIZE, deliver_page, delivery_budget_available, delivery_policy,
                              eligibility, query_with_policy)
 from notification_delivery import Audience, DeliveryLedger, ID, key
 from path_policy import Ledger, denied, footprint, signed_policy
@@ -123,6 +123,8 @@ def handle(event, env):
                     query["after"] = cursor
                 page = eligibility(request, query_with_policy(query, policy),
                                    checked_audience.session if checked_audience else None)
+                if not delivery_budget_available(deadline):
+                    break
                 if checked_audience is None:
                     audience = Audience(project_scope(binding), page["session"])
                     ledger = DeliveryLedger.for_workspace(workspace)
@@ -131,7 +133,7 @@ def handle(event, env):
                         return {}
                     checked_audience = audience
                 notices, next_cursor = deliver_page(ledger, checked_audience, scope, cursor,
-                                                     request, page=page, policy=policy)
+                                                     request, page=page, policy=policy, deadline=deadline)
                 if notices or next_cursor == cursor:
                     break
                 cursor = next_cursor

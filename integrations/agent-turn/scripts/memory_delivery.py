@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import subprocess
+from time import monotonic
 
 from notification_delivery import Change, LedgerCapacityError
 
@@ -18,6 +19,7 @@ PROVENANCE = ("published_at", "meaningful_at", "meaningful_revision",
               "origin_session", "revision_session")
 PAGE_SIZE = 16
 MAX_CONTEXT_BYTES = 24 * 1024
+MIN_DELIVERY_SECONDS = 0.25
 OPTIONAL_FAILURES = (OSError, ValueError, TypeError, KeyError, AttributeError,
                      sqlite3.Error, subprocess.SubprocessError, LedgerCapacityError)
 
@@ -74,13 +76,19 @@ def authorized_record(request, audience, scope, candidate, policy):
     return notice if len(json.dumps(notice, ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES else None
 
 
-def deliver_page(ledger, audience, scope, after, request, *, page=None, policy=None):
+def delivery_budget_available(deadline):
+    return deadline - monotonic() >= MIN_DELIVERY_SECONDS
+
+
+def deliver_page(ledger, audience, scope, after, request, *, deadline, page=None, policy=None):
     """Consume one page, pausing its cursor while any candidate still needs a read."""
     if page is None:
         body = {"scope": scope, "page_size": PAGE_SIZE}
         if after is not None:
             body["after"] = after
         page = eligibility(request, query_with_policy(body, policy), audience.session)
+    if not delivery_budget_available(deadline):
+        return [], after
     next_cursor = page["next_cursor"]
     if next_cursor is not None and (
         not isinstance(next_cursor, str) or not next_cursor or after is not None and next_cursor <= after
@@ -104,6 +112,10 @@ def deliver_page(ledger, audience, scope, after, request, *, page=None, policy=N
                 return False
             return notice is not None
 
+        # The ledger uses wall time for its durable retry window. Check the
+        # hook's separate monotonic deadline before reserving an attempt.
+        if not delivery_budget_available(deadline):
+            return [], after
         receipt = ledger.offer(audience, change, authorize)
         if receipt:
             ledger.confirm(audience, receipt)
@@ -113,4 +125,4 @@ def deliver_page(ledger, audience, scope, after, request, *, page=None, policy=N
         if attempted:
             return [], after
         pending |= ledger.retry_at(audience, change) is not None
-    return [], after if pending else next_cursor
+    return [], after if pending or not delivery_budget_available(deadline) else next_cursor
