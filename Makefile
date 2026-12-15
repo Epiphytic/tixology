@@ -7,6 +7,7 @@ check: unit runtime
 unit: unit-tests lint
 
 unit-tests:
+	python3 -B qa/test_execution_brief.py
 	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -B qa/test_assignment_inventory.py
 	python3 -B qa/test_assignment_telemetry.py
@@ -61,12 +62,14 @@ runtime: conformance-native conformance-worker
 conformance-native:
 	python3 qa/run.py --host native
 	python3 qa/deployment.py native
+	python3 -B qa/agent_knowledge_handoff.py --host native
 
 conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py --host worker
 	python3 qa/deployment.py worker
+	python3 -B qa/agent_knowledge_handoff.py --host workerd
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

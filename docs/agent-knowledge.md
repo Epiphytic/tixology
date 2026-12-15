@@ -73,3 +73,29 @@ Allow up to 512 extra input tokens per fixture for provenance and policy
 compared with the supervised prompt and its required read. Never shorten
 required content to meet a limit. Investigate a regression before rollout.
 AK15 measures real calls, tokens, latency and cost per accepted change.
+
+## Save a progress report (AK02)
+
+To save progress without releasing the claim, send a signed POST request
+to `/tasks/{id}/detached-review/checkpoint`. Supply the claim token, claim ID,
+generation, revision, operation ID and `progress`. Keep lease data private.
+For a handoff, include `progress` in the submit, hold or decision request.
+The service records progress and the transition in one transaction.
+
+Use the `resume.payload.progress.handoff` example in the fixture. Copy only
+`completed`, `remaining`, `next_action`, `failed_attempts`, `blockers`,
+`verification` and `state` into the report. Add `expected_sequence`.
+Use zero before the first report. Then use the last recorded sequence.
+Each verification entry contains a result string and an evidence array.
+The service supplies the actor, ticket, revision, generation, operation ID,
+sequence and time. The stored record can contain up to 16384 UTF-8 bytes.
+
+After a lost response, repeat the same request with the same operation ID.
+If another report won the race, reconcile the current handoff before writing.
+Check `context.handoff` on claim and `handoff` on review acquisition.
+Compare the reported revision and commit with the assignment and checkout.
+Treat each verification result as a report until you check its evidence.
+
+Run `python3 -B qa/agent_knowledge_handoff.py --host native` for SQLite.
+Use `--host workerd` for the local Worker. To test an upgrade, supply
+`--previous-native PATH` or `--previous-worker-config PATH` from schema 106.
