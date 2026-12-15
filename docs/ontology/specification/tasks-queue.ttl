@@ -191,7 +191,7 @@ tx:scopedGraphDependencies a tx:Capability ;
 tx:graphSolvabilityReport a tx:Capability ;
     rdfs:seeAlso tx:scopedGraphDependencies ;
     rdfs:label "Assess current and proposed task graph solvability" ;
-    rdfs:comment "The signed POST /graph/check route evaluates one read-only snapshot. It can apply up to 100 hypothetical dependency or phase prerequisite changes in order. It reports current and proposed outcomes from the same snapshot.\n\nFull visibility requires project-wide task read authority. Narrower task reads get a fixed incomplete response with no milestone IDs or counts before graph or endpoint lookup. Callers without task read authority receive HTTP 403. A snapshot beyond 500 unfinished tasks, 100 phases or the applicable 4000-entry relationship bounds is unknown.\n\nThe version 1 report gives severity-ordered findings with bounded witnesses and truncation indicators. Supported waits can be conditional. Unmodeled workflow, budget or coverage routes can be unknown. The CLI prints the selected view and returns 0 for feasible or conditional, 4 for unknown and 5 for infeasible. It uses the proposed outcome when one is available." ;
+    rdfs:comment "The signed POST /graph/check route evaluates one read-only snapshot. It can apply up to 100 hypothetical dependency or phase prerequisite changes in order. It reports current and proposed outcomes from the same snapshot.\n\nFull visibility requires project-wide task read authority. Narrower task reads get a fixed incomplete response with no milestone IDs or counts before graph or endpoint lookup. Callers without task read authority receive HTTP 403. A snapshot beyond 500 unfinished tasks, 100 phases or the applicable 4000-entry relationship bounds is unknown.\n\nThe version 1 report gives severity-ordered findings with bounded witnesses and truncation indicators. Supported waits can be conditional. Feasible and conditional witnesses include waits only from supported routes and can include several supported alternatives. Unmodeled workflow, budget or coverage routes can be unknown. The CLI prints the selected view and returns 0 for feasible or conditional, 4 for unknown and 5 for infeasible. It uses the proposed outcome when one is available." ;
     tx:partOf tx:graphSolvabilitySolver ;
     rdfs:seeAlso tx:cli, tx:graphSolvabilityReportChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md> ;
@@ -223,7 +223,7 @@ tx:graphSolvabilitySolver a tx:Capability ;
     rdfs:label "Compute completion goal solvability in the domain" ;
     rdfs:comment "Classify a normalized snapshot of exact facts and rules. Return one outcome per distinct goal in goal-name order. Each rule requires all its prerequisites. Separate rules can produce the same fact. For each assumption level, a fixed-point worklist processes each attainable fact and each prerequisite occurrence at most once.\n\nEvaluate opaque rules only at the unknown level. Each opaque rule carries prerequisites known to be necessary for that route. It can make a goal unknown when those prerequisites are attainable. A supported route can still establish a feasible or conditional result. Callers supply normalized facts and rules for the selected snapshot." ;
     tx:partOf tx:phaseAcceptanceGates ;
-    rdfs:seeAlso tx:graphSolvabilityOracle, tx:graphSolvabilityFixedPointChange,
+    rdfs:seeAlso tx:graphSolvabilityOracle, tx:graphSolvabilityFixedPointChange, tx:graphSolvabilityModelQualification,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md#domain-solver> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_solvability.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs>,
@@ -631,6 +631,19 @@ tx:dispatchEligibilityExplanation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .
 
+
+tx:graphSolvabilityModelQualification a tx:Capability ;
+    rdfs:label "Verify finite-rule solvability and fixed-point bounds" ;
+    rdfs:comment "The pinned Lean verifier checks that known rules derive feasible and conditional facts under their stated assumptions. A certified fixed upper bound can exclude a missing fact even when opaque routes are allowed. An uncertified bound gives unknown. The verifier checks theorem dependencies, replays the compiled proof in the pinned kernel and replays shared graph vectors. Rust and the independent Python reachable-state oracle check the same vectors and generated outcome digests. The proof covers normalized finite rules. Signed host fixtures cover projection, authority and transaction isolation." ;
+    tx:partOf tx:graphSolvabilitySolver ;
+    rdfs:seeAlso tx:graphSolvabilityOracle, tx:graphSolvabilityReport, tx:graphSolvabilityBoundsQualificationChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md#graph-safety-qualification> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/GraphSafety.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/graph_safety.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/graph-safety.tsv>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
 
 tx:completionSuggestions a tx:Capability ;
     rdfs:label "Suggest newly eligible direct dependents at ordinary completion" ;
