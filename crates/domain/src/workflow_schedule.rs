@@ -1,6 +1,36 @@
 use crate::{Failure, Operation};
 use serde_json::json;
 
+const MAX_ADAPTIVE_CANDIDATES: usize = 512;
+
+#[derive(Default)]
+pub(super) struct AdaptiveBuildScan {
+    examined: usize,
+    #[cfg(feature = "workflow-role-preview")]
+    scopes: adaptive::ActiveBuilderScopes,
+}
+
+impl AdaptiveBuildScan {
+    pub(super) fn page_size(&self, requested: usize) -> usize {
+        // One lookahead distinguishes exhaustion from exceeding the bound.
+        requested.min(MAX_ADAPTIVE_CANDIDATES - self.examined + 1)
+    }
+
+    pub(super) fn can_build(&mut self, op: &Operation<'_>, task: &str) -> Result<bool, Failure> {
+        if self.examined == MAX_ADAPTIVE_CANDIDATES {
+            return Err(Failure::new(
+                413,
+                "ordinary build queue exceeds the adaptive examination bound",
+            ));
+        }
+        self.examined += 1;
+        #[cfg(feature = "workflow-role-preview")]
+        return op.adaptive_build_capacity_except(task, false, None, &mut self.scopes);
+        #[cfg(not(feature = "workflow-role-preview"))]
+        op.adaptive_build_has_capacity(task, false)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ScheduleStage {
     Build,

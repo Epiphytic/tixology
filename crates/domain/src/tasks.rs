@@ -11,6 +11,7 @@ use crate::{
     validate_id,
     workflow_artifacts::valid_sha256,
     workflow_packages::legacy_workflow_gate,
+    workflow_schedule::AdaptiveBuildScan,
 };
 
 const MAX_LEASE_SECONDS: i64 = 3600;
@@ -398,6 +399,7 @@ impl Operation<'_> {
         let ranges = eligible;
         let mut below = after_priority.unwrap_or(i64::from(u8::MAX)) + 1;
         let mut tasks = Vec::new();
+        let mut scan = AdaptiveBuildScan::default();
         // Only visit occupied priority levels. The same index then seeks directly
         // to the granted path range at each level.
         loop {
@@ -426,6 +428,7 @@ impl Operation<'_> {
                     cursor,
                     priority,
                     usize::from(limit) - tasks.len(),
+                    &mut scan,
                 )?;
                 remaining = rest;
                 if page.is_empty() && !remaining.is_empty() {
@@ -462,11 +465,13 @@ impl Operation<'_> {
         cursor: &str,
         priority: i64,
         limit: usize,
+        scan: &mut AdaptiveBuildScan,
     ) -> Result<Vec<Value>, Failure> {
         let mut ready = Vec::new();
         let mut after = cursor.to_owned();
-        let mut page_size = limit;
+        let mut batch = limit;
         loop {
+            let page_size = scan.page_size(batch);
             let page = self.query(
                 READY_TASKS,
                 &[
@@ -489,7 +494,7 @@ impl Operation<'_> {
             }
             for row in page {
                 let task = row["id"].as_str().ok_or_else(Failure::internal)?;
-                if self.adaptive_build_has_capacity(task, false)? {
+                if scan.can_build(self, task)? {
                     ready.push(row);
                     if ready.len() == limit {
                         return Ok(ready);
@@ -501,7 +506,7 @@ impl Operation<'_> {
             }
             // A blocked candidate can hide the next eligible sibling. Batch
             // the following indexed scan once we know the range has conflicts.
-            page_size = limit.max(32);
+            batch = limit.max(32);
         }
         Ok(ready)
     }
@@ -1645,6 +1650,42 @@ mod tests {
             )
             .unwrap();
         queue_steps(&db);
+    }
+
+    #[test]
+    fn ordinary_ready_queue_bounds_blocked_candidates_across_priorities() {
+        let db = queue_fixture();
+        db.conn.execute_batch(
+            "INSERT INTO workflow_phases (id, path, accepted_at, accepted_by)
+             VALUES ('phase', '/task/scope/adaptive/', 1, 'operator');
+             INSERT INTO workflow_phase_schedule_policy VALUES ('phase', 3, 3, 1, 1, 60, 3);
+             INSERT INTO workflow_schedule_scaling_decisions
+               (phase_id, recorded_at, event_id, build_limit, observation, decision)
+             VALUES ('phase', 1, 'pause', 0, '{}', '{}');
+             WITH RECURSIVE numbers(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 513)
+             INSERT INTO nodes (id, path, title, accepted_at, priority)
+             SELECT printf('blocked-%04d', i), printf('/task/scope/adaptive/%04d/', i),
+                    'Paused', 1, 245 + i % 2 FROM numbers;",
+        ).unwrap();
+        let req = Request {
+            method: "GET".into(),
+            route: "/tasks/ready".into(),
+            body: vec![],
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &req, "", 10_000_000);
+        assert_eq!(op.ready_queue("", 1).unwrap_err().status, 413);
+        db.conn
+            .execute(
+                "UPDATE nodes SET priority = 0 WHERE id IN ('blocked-0513', 'blocked-0512')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(op.ready_queue("", 1).unwrap()[0]["id"], "target");
     }
 
     #[test]

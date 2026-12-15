@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, btree_map::Entry};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -11,6 +13,8 @@ const DEFAULT_BUDGET: u64 = 5;
 const MAX_EVENTS: usize = 64;
 const MAX_OBSERVATIONS: usize = 4096;
 const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
+
+pub(super) type ActiveBuilderScopes = BTreeMap<String, Vec<(String, Value)>>;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,14 +99,20 @@ impl Operation<'_> {
         task: &str,
         replacing_ordinary_lease: bool,
     ) -> Result<bool, Failure> {
-        self.adaptive_build_capacity_except(task, replacing_ordinary_lease, None)
+        self.adaptive_build_capacity_except(
+            task,
+            replacing_ordinary_lease,
+            None,
+            &mut BTreeMap::new(),
+        )
     }
 
-    fn adaptive_build_capacity_except(
+    pub(super) fn adaptive_build_capacity_except(
         &self,
         task: &str,
         replacing_ordinary_lease: bool,
         except: Option<&str>,
+        scopes: &mut ActiveBuilderScopes,
     ) -> Result<bool, Failure> {
         let phases = self.query(
             "SELECT limits.phase_id, limits.build_limit, node.document
@@ -117,18 +127,32 @@ impl Operation<'_> {
             let limit = phase["build_limit"]
                 .as_u64()
                 .ok_or_else(Failure::internal)?;
-            let mut active = self.active_scaling_builders(id)?;
-            if replacing_ordinary_lease {
-                active.retain(|row| row["id"] != task);
+            if limit == 0 {
+                return Ok(false);
             }
-            if active.len() as u64 >= limit {
+            let active = match scopes.entry(id.to_owned()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(
+                    self.active_scaling_builders(id)?
+                        .into_iter()
+                        .map(|row| {
+                            let task = row["id"].as_str().ok_or_else(Failure::internal)?.to_owned();
+                            Ok((task, task_scope(&row["document"])?))
+                        })
+                        .collect::<Result<_, Failure>>()?,
+                ),
+            };
+            let occupants = || {
+                active
+                    .iter()
+                    .filter(|(id, _)| !replacing_ordinary_lease || id != task)
+            };
+            if occupants().count() as u64 >= limit {
                 return Ok(false);
             }
             let scope = task_scope(&phase["document"])?;
-            for participant in active {
-                if !scaling::compatible(&scope, &task_scope(&participant["document"])?) {
-                    return Ok(false);
-                }
+            if occupants().any(|(_, participant)| !scaling::compatible(&scope, participant)) {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -140,7 +164,12 @@ impl Operation<'_> {
         task: &str,
     ) -> Result<bool, Failure> {
         if !self.static_schedule_has_capacity(task, super::ScheduleStage::Build, false)?
-            || !self.adaptive_build_capacity_except(task, false, Some(phase))?
+            || !self.adaptive_build_capacity_except(
+                task,
+                false,
+                Some(phase),
+                &mut BTreeMap::new(),
+            )?
         {
             return Ok(false);
         }
