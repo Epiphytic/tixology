@@ -267,7 +267,9 @@ tx:requireOriginalCompletionAfterUnsuccessfulResolution a tx:Decision ;
 tx:history tx:includes tx:transactionalGraphSolvabilityGuardChange .
 
 tx:transactionalGraphSolvabilityGuardChange a tx:PullRequest ;
-    tx:number 439 ; tx:state "open" ;
+    tx:number 439 ; tx:state "merged" ;
+    tx:mergeCommit commit:5497787e2a03a5d6e9e5c74cb4d419fd8e198102 ;
+    tx:mergedAt "2026-12-15T20:47:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/439> ;
     rdfs:label "feat(tasks): guard graph solvability in write transactions" ;
     tx:workItem "au-14" ;
