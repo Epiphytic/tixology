@@ -88,18 +88,22 @@ tx:boundClaimEnrollmentProof a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs> .
 
 tx:claimResume a tx:Capability ;
+    rdfs:seeAlso tx:claimExecutionBrief ;
+    rdfs:comment "A request for execution-brief-v1 checks current access and assembles the brief again on resume. A failed brief read leaves an existing lease available for recovery." ;
     rdfs:label "Resume the current principal and preserve lease identity" ;
-    rdfs:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by tix ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output. Automatic request retries require a known pre-send failure. A lost claim response can leave a live claim and returns an uncertain outcome without automatic replay. After the server accepts a claim, failure to persist its local binding or lease bookkeeping returns exit 3 and directs the caller to check the tix and binding." ;
+    rdfs:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by tix ID. Resumption preserves the token, claim identity and deadline. The default response adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output. Automatic request retries require a known pre-send failure. A lost claim response can leave a live claim and returns an uncertain outcome without automatic replay. After the server accepts a claim, failure to persist its local binding or lease bookkeeping returns exit 3 and directs the caller to check the tix and binding." ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
         tx:cliHttpRecovery,
         tx:currentOntologyIntake,
         tx:linkedOntologyIntake,
         tx:workflowQueueWatches ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
     tx:partOf tx:queue ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .

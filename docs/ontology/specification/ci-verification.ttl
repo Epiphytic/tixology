@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:claimExecutionBrief ;
+    rdfs:comment "Each host conformance target checks signed execution briefs. The script reports a digest for comparison after it removes generation, event and time differences." ;
     rdfs:comment "Each host conformance target checks signed memory operations, expiry, access changes and storage limits. The same script accepts a previous host for upgrade tests." ;
     rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:comment "The unit target checks the execution brief examples. Each host conformance target checks signed progress reports across restart and replay." ;
@@ -411,7 +413,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_execution_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
