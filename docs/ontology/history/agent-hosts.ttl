@@ -850,3 +850,27 @@ tx:recheckMemoryRevisionBeforeHookOffer a tx:Decision ;
     tx:affects tx:liveAgentMemoryDelivery ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/memory_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_memory_delivery.py> .
+
+tx:history tx:includes tx:liveNotificationHostQualificationChange .
+
+tx:liveNotificationHostQualificationChange a tx:PullRequest ;
+    tx:number 449 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/449> ;
+    rdfs:label "test(agent-turn): qualify live notifications across Codex and Claude" ;
+    tx:workItem "au-37" ;
+    tx:follows tx:liveAgentMemoryDeliveryChange ;
+    rdfs:comment "Qualify installed hosts with loopback synthetic model and CLI fixtures. Exercise signed authorization separately. Update both graphs and record the merge of PR 448." ;
+    tx:affects tx:liveNotificationHostQualification, tx:liveAgentMemoryDelivery, tx:localCommitNotifications, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Codex and Claude Code each suppressed critical and fresh creator and meaningful editor candidates returned by the fixture. Across all eight cases there were zero body reads and zero notices. Seeded startup advice arrived with the first request. Late optional advice arrived after the tool executed. Both rollback fixtures restored initial plugin bytes and modes. Thirty-one unit and assignment tests, 13 ledger regressions and eight commit regressions passed. Two Claude automatic runs, one on-demand run and one separate critical-editor run exceeded the exit deadline. A fresh editor run passed. Signed SQLite and local workerd checks ran separately." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/449/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live-notification-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_notification_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/memory_eligibility.py> .
+
+tx:qualifyOptionalAdviceAtObservedHostBoundary a tx:Decision ;
+    rdfs:label "Measure optional advice at the observed host request boundary" ;
+    rdfs:comment "Check the first request for claim-seeded advice and the continuation for late advice. Observe whether the tool already completed at delivery. Use separate signed service tests for authorization and eligibility." ;
+    tx:recordedIn tx:liveNotificationHostQualificationChange ;
+    tx:affects tx:liveNotificationHostQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/live-notification-qualification.md#receipt-order>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_notification_delivery.py> .
