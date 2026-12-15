@@ -192,6 +192,46 @@ existing lease available for recovery.
 Run `PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native`
 for SQLite. Use `--host workerd` for the local Worker.
 
+## Check new paths during work (AK07)
+
+The execution brief gives `policy.path_check` when the service supports
+`path-policy-v1`. Use the reviewed agent-turn plugin with Codex or Claude
+Code for this brief. The plugin checks file operations before they run.
+It checks the current claim, assignment revision and signed rules. A
+rename checks its source and destination. A symbolic link checks its
+name and target. The hook stops the operation if it cannot check a
+required permission or read an applicable rule.
+
+For a new obligation, read the rule in the tool response. Run the
+acknowledgment command from that response. Then repeat the operation.
+The acknowledgment records receipt in the current session. It does
+not give permission to use the path. The plugin checks permissions and
+the current rule revision again before the repeated operation. The
+plugin gives each rule revision once per session until a context reset.
+After a clear or compaction, the plugin checks the rules again and
+restores applicable obligations.
+
+Use a tool with explicit file paths when the hook cannot determine the
+paths of a shell command. The checked tool paths include file tools,
+supported shell forms and model tool calls that the host sends to
+`PreToolUse`. Keep the host sandbox enabled. The plugin checks actual
+changes against current policy before it prepares a review handoff or
+completion. A required paired file must occur in the same change.
+
+For an explicit read, send signed `POST /tasks/{id}/policy/check`.
+Supply `revision`, `generation`, `paths`, `access` and `unknown`.
+For a managed role, give its numeric generation and `event_id`.
+Supply repository-relative file paths. Use `read`, `edit` or `test`
+for `access`. Use `unknown: true` when the list is incomplete.
+Use `include_declared_revision_paths: true` to add paths from the
+assignment. If `unresolved_paths` is true, provide exact paths before
+you act. The service limits the list to 256 paths. The hook does not
+search memory.
+
+Run `PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_path_policy.py --host native`
+for SQLite. Use `--host workerd` for the local Worker. Run
+`python3 -B qa/codex_startup_receipt.py` for the installed Codex hook.
+
 ## Save and read memory (AK08)
 
 Send a signed `POST /projects/{project}/memory/{id}` to publish a

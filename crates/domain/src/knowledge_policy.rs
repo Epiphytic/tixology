@@ -33,7 +33,7 @@ WHERE edge.id > ?7 AND edge.effective_at <= ?1
   AND (edge.policy ->> '$.selector.phase' IS NULL OR edge.policy ->> '$.selector.phase' IN (SELECT value FROM json_each(?3)))
   AND (edge.policy ->> '$.selector.capability' IS NULL OR edge.policy ->> '$.selector.capability' IN (SELECT value FROM json_each(?4)))
   AND (edge.policy ->> '$.selector.component' IS NULL OR edge.policy ->> '$.selector.component' IN (SELECT value FROM json_each(?5)))
-  AND (edge.policy ->> '$.selector.file' IS NULL OR edge.policy ->> '$.selector.file' IN (SELECT value FROM json_each(?6)))
+  AND (?9 OR edge.policy ->> '$.selector.file' IS NULL OR edge.policy ->> '$.selector.file' IN (SELECT value FROM json_each(?6)))
   AND NOT EXISTS (
       SELECT 1 FROM knowledge_policy_revisions newer
       WHERE newer.id = edge.id AND newer.revision > edge.revision AND newer.effective_at <= ?1
@@ -200,6 +200,40 @@ struct Affected {
     capabilities: BTreeSet<String>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PathAccess {
+    Read,
+    Edit,
+    Test,
+}
+
+impl PathAccess {
+    fn applies(self, requirement: &Requirement) -> bool {
+        match (&requirement.obligation, self) {
+            (_, Self::Edit) => true,
+            (Obligation::Permission { action, .. }, Self::Read) => action == "read",
+            (Obligation::Permission { action, .. }, Self::Test) => {
+                matches!(action.as_str(), "read" | "write")
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathCheck {
+    generation: Value,
+    revision: i64,
+    event_id: Option<String>,
+    paths: Vec<String>,
+    access: PathAccess,
+    unknown: bool,
+    #[serde(default)]
+    include_declared_revision_paths: bool,
+}
+
 impl Affected {
     fn from_ticket(task: &Value) -> Result<Self, Failure> {
         let mut affected = Self::default();
@@ -331,14 +365,79 @@ impl Operation<'_> {
             Some(revision) => self.work_revision_content(id, revision)?,
             None => node.response()?,
         };
-        let affected = Affected::from_ticket(&task)?;
+        self.resolve_policy(&node, revision, &task, None)
+    }
+
+    /// Recheck the caller's active lease and policy before an observed path operation.
+    /// The body supplies extra path information, never additional authority.
+    pub(super) fn check_path_policy(&self, id: &str) -> Result<Value, Failure> {
+        let check: PathCheck = self.parse()?;
+        if check.paths.len() > MAX_AFFECTED_ITEMS
+            || check.paths.iter().any(|path| !valid_repo_path(path, false))
+        {
+            return Err(bad_policy("invalid path policy footprint"));
+        }
+        let node = self.load_node(id)?;
+        if check.event_id.is_some() {
+            #[cfg(feature = "workflow-role-preview")]
+            {
+                let lease = self.active_brief_role_lease(&node)?;
+                if lease["generation"] != check.generation
+                    || lease["event_id"] != json!(check.event_id)
+                {
+                    return Err(not_found());
+                }
+            }
+            #[cfg(not(feature = "workflow-role-preview"))]
+            return Err(not_found());
+        } else {
+            let lease = self.owned_context_lease(id)?;
+            let status = self.get_task_status(id, false)?;
+            if lease["generation"] != check.generation
+                || status["status"] != "claimed"
+                || status["generation"] != check.generation
+                || status["claimant"] != self.req.principal
+            {
+                return Err(not_found());
+            }
+        }
+        let work = self.work_state(id)?.ok_or_else(not_found)?;
+        if work.effective_revision != check.revision || work.pending_revision.is_some() {
+            return Err(Failure::new(
+                409,
+                "path policy requires the current assignment revision",
+            ));
+        }
+        let task = self.work_revision_content(id, check.revision)?;
+        self.resolve_policy(&node, Some(check.revision), &task, Some(check))
+    }
+
+    fn resolve_policy(
+        &self,
+        node: &crate::forest::StoredNode,
+        revision: Option<i64>,
+        task: &Value,
+        check: Option<PathCheck>,
+    ) -> Result<Value, Failure> {
+        let id = &node.id;
+        let mut affected = Affected::from_ticket(task)?;
+        let unknown = check.as_ref().is_some_and(|input| input.unknown);
+        let access = check.as_ref().map(|input| input.access);
+        if let Some(check) = check {
+            if !check.include_declared_revision_paths {
+                affected.files.clear();
+            }
+            for path in check.paths {
+                insert_affected(&mut affected.files, &path)?;
+            }
+        }
         let phases: Vec<_> = self.query(
             "SELECT phase.id FROM workflow_phase_members member JOIN workflow_phases phase ON phase.id = member.phase_id
              WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
             &[json!(id), json!(node.path)],
         )?.into_iter().map(|row| row["id"].clone()).collect();
         let readable = self.read_branches()?;
-        let matched = self.matching_rule_revisions(id, &phases, &affected, &readable)?;
+        let matched = self.matching_rule_revisions(id, &phases, &affected, unknown)?;
         let rows = self.query(MATCHED_RULES, &[json!(json!(matched).to_string())])?;
         let grants = self.effective_grants()?;
         let permitted = |path: &str, action| {
@@ -351,11 +450,40 @@ impl Operation<'_> {
         };
         let mut rules = Vec::new();
         let mut effects = BTreeMap::<Obligation, BTreeMap<Effect, Vec<Value>>>::new();
+        let mut unresolved_paths = false;
         let mut bytes = 0;
         for row in rows {
             let content = row["policy"].as_str().ok_or_else(Failure::internal)?;
-            let policy: Policy = serde_json::from_str(content).map_err(|_| Failure::internal())?;
+            let mut policy: Policy =
+                serde_json::from_str(content).map_err(|_| Failure::internal())?;
             let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+            if let Some(access) = access {
+                policy
+                    .requirements
+                    .retain(|requirement| access.applies(requirement));
+                if policy.requirements.is_empty() {
+                    continue;
+                }
+            }
+            let rule_path = format!("{RULES_PATH}{id}/");
+            if !readable.iter().any(|branch| rule_path.starts_with(branch)) {
+                return Err(Failure::new(403, "applicable policy is not readable"));
+            }
+            if unknown {
+                let file = policy.selector.file.as_deref();
+                let pattern = policy.selector.path_pattern.as_deref();
+                if file.is_some_and(|file| !affected.files.contains(file))
+                    || !matches_path_pattern(pattern, file, &affected.files)
+                {
+                    unresolved_paths |= matches!(access, Some(PathAccess::Edit))
+                        || policy.requirements.iter().any(|requirement| {
+                            requirement.effect == Effect::Forbid
+                                || matches!(&requirement.obligation, Obligation::Permission { action, path }
+                                    if permission_bit(action).is_some_and(|action| !permitted(path, action)))
+                        });
+                    continue;
+                }
+            }
             let source = json!({"id":id,"revision":row["revision"]});
             bytes += content.len();
             if bytes > MAX_RESULT_BYTES {
@@ -407,10 +535,14 @@ impl Operation<'_> {
                 requirements.push(requirement);
             }
         }
-        let result = json!({"format":"effective-policy-v1", "project":self.project, "ticket":id,
+        let mut result = json!({"format":"effective-policy-v1", "project":self.project, "ticket":id,
             "revision":revision, "task_version":task["version"], "paths":affected.files, "rules":rules,
             "ready":conflicts.is_empty() && missing_permissions.is_empty(),
             "requirements":requirements, "conflicts":conflicts, "missing_permissions":missing_permissions});
+        if access.is_some() {
+            result["format"] = json!("path-policy-v1");
+            result["unresolved_paths"] = json!(unresolved_paths);
+        }
         if result.to_string().len() > MAX_RESULT_BYTES {
             return Err(policy_limit());
         }
@@ -422,7 +554,7 @@ impl Operation<'_> {
         ticket: &str,
         phases: &[Value],
         affected: &Affected,
-        readable: &[String],
+        unknown: bool,
     ) -> Result<Vec<Value>, Failure> {
         let mut args = [
             json!(self.req.now),
@@ -433,6 +565,7 @@ impl Operation<'_> {
             json!(json!(affected.files).to_string()),
             json!(""),
             json!(CANDIDATE_PAGE),
+            json!(unknown),
         ];
         let mut matched = Vec::new();
         let mut scanned = 0;
@@ -446,16 +579,14 @@ impl Operation<'_> {
             }
             for row in &rows {
                 let rule = row["id"].as_str().ok_or_else(Failure::internal)?;
-                if !matches_path_pattern(
-                    row["pattern"].as_str(),
-                    row["file"].as_str(),
-                    &affected.files,
-                ) {
+                if !unknown
+                    && !matches_path_pattern(
+                        row["pattern"].as_str(),
+                        row["file"].as_str(),
+                        &affected.files,
+                    )
+                {
                     continue;
-                }
-                let rule_path = format!("{RULES_PATH}{rule}/");
-                if !readable.iter().any(|branch| rule_path.starts_with(branch)) {
-                    return Err(Failure::new(403, "applicable policy is not readable"));
                 }
                 if matched.len() == MAX_RULES {
                     return Err(policy_limit());
