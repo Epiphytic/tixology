@@ -7,6 +7,7 @@ use crate::{Failure, Operation, authority::READ, validate_id};
 
 pub(super) mod dependencies;
 mod diagnosis;
+pub(super) mod guard;
 mod snapshot;
 
 const MAX_CHANGES: usize = 100;
@@ -80,12 +81,20 @@ impl Operation<'_> {
                 input.changes.map(|_| incomplete),
             ));
         }
-        let Some(snapshot) = snapshot::load(self, input.changes.as_deref().unwrap_or_default())?
+        let Some(snapshot) = snapshot::load(
+            self,
+            input.changes.as_deref().unwrap_or_default(),
+            snapshot::DIAGNOSTIC_LIMITS,
+        )?
         else {
             let limited = unknown("complete", "snapshot_limit");
             return Ok(report(limited.clone(), input.changes.map(|_| limited)));
         };
-        let current = diagnosis::evaluate(snapshot.project(&snapshot.edges, self.req.now));
+        let current = diagnosis::evaluate(snapshot.project(
+            &snapshot.edges,
+            self.req.now,
+            snapshot::DIAGNOSTIC_LIMITS,
+        ));
         let proposed = input
             .changes
             .map(|changes| {
@@ -108,7 +117,11 @@ impl Operation<'_> {
                         }
                     }
                 }
-                Ok(diagnosis::evaluate(snapshot.project(&edges, self.req.now)))
+                Ok(diagnosis::evaluate(snapshot.project(
+                    &edges,
+                    self.req.now,
+                    snapshot::DIAGNOSTIC_LIMITS,
+                )))
             })
             .transpose()?;
         Ok(report(current, proposed))
