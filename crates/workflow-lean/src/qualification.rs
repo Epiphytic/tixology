@@ -227,6 +227,63 @@ pub fn verify_agent_knowledge(lean: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn verify_graph_safety(lean: &Path) -> io::Result<()> {
+    const MODEL: &[u8] = include_bytes!("../lean/GraphSafety.lean");
+    const VECTORS: &str = include_str!("../../../qa/fixtures/graph-safety.tsv");
+    const THEOREMS: &[&str] = &[
+        "sound",
+        "preserves",
+        "fixed_closed",
+        "complete_at_fixpoint",
+        "feasible_supported",
+        "conditional_supported",
+        "infeasible_excludes_upper",
+        "entails_monotone",
+    ];
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let directory = PrivateDirectory::create()?;
+    let cwd = &directory.0;
+    toolchain.check_version(cwd)?;
+    check_frozen_source(MODEL)?;
+    toolchain.compile(cwd, "GraphSafety", MODEL)?;
+
+    let mut reports = String::from("import GraphSafety\n");
+    for theorem in THEOREMS {
+        reports.push_str(&format!("#print axioms GraphSafety.{theorem}\n"));
+    }
+    let report = toolchain.compile(cwd, "GraphSafetyReports", reports.as_bytes())?;
+    check_axiom_reports(&report, "GraphSafety", THEOREMS)?;
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "GraphSafety"],
+        "graph safety proof kernel replay",
+    )?;
+
+    fs::write(cwd.join("graph-safety.tsv"), VECTORS)?;
+    let count = VECTORS
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .count();
+    let run = toolchain.execute(
+        &toolchain.compiler,
+        cwd,
+        &["--run", "GraphSafety.lean", "graph-safety.tsv"],
+        "graph safety vector replay",
+    )?;
+    if count == 0 || run != format!("{count} graph vectors verified\n") {
+        return Err(io::Error::other("incomplete graph safety vector replay"));
+    }
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during graph safety qualification",
+        ));
+    }
+    println!("Graph safety proofs and {count} shared vectors verified.");
+    Ok(())
+}
+
 fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
     let hashes = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let manifest = hashes(bundle.manifest.as_bytes());

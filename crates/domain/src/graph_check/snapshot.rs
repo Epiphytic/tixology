@@ -503,4 +503,84 @@ mod tests {
                 .contains(&"workflow/covered".into())
         );
     }
+    #[test]
+    #[ignore = "measure deep and wide projection and solver work at configured write limits"]
+    fn profile_graph_safety_write_limits() {
+        use std::time::Instant;
+
+        let ids: Vec<_> = (0..WRITE_LIMITS.tasks)
+            .map(|index| format!("task-{index:04}"))
+            .collect();
+        let mut snapshot = Snapshot {
+            tasks: ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    (
+                        id.clone(),
+                        Task {
+                            id: id.clone(),
+                            open: 1,
+                            unsuccessful_resolution: 0,
+                            accepted_at: Some(1),
+                            opaque: 0,
+                            covering_task_id: None,
+                            defer_until: (index == 0).then(|| "2099-01-01".into()),
+                            scheduled_deferral: None,
+                        },
+                    )
+                })
+                .collect(),
+            phases: BTreeMap::new(),
+            members: Vec::new(),
+            edges: BTreeMap::new(),
+            named_endpoints: BTreeMap::new(),
+        };
+        let dependency =
+            |from: usize, to: usize| ((Kind::DependsOn, ids[from].clone(), ids[to].clone()), None);
+        for width in [false, true] {
+            let shape = if width { "wide" } else { "deep" };
+            snapshot.edges = if width {
+                (1..8)
+                    .map(|task| dependency(task, 0))
+                    .chain(
+                        (8..ids.len())
+                            .flat_map(|task| (0..8).map(move |gate| dependency(task, gate))),
+                    )
+                    .collect()
+            } else {
+                (1..ids.len())
+                    .map(|task| dependency(task, task - 1))
+                    .collect()
+            };
+            if width {
+                let remaining = WRITE_LIMITS.relationships - snapshot.edges.len();
+                snapshot
+                    .edges
+                    .extend((9..9 + remaining).map(|task| dependency(task, 8)));
+                assert_eq!(snapshot.edges.len(), WRITE_LIMITS.relationships);
+            }
+            let mut samples = Vec::new();
+            for _ in 0..11 {
+                let start = Instant::now();
+                let projection = snapshot.project(&snapshot.edges, 0, WRITE_LIMITS).unwrap();
+                let outcomes = classify(&projection.graph);
+                samples.push(start.elapsed().as_micros());
+                assert_eq!(outcomes.len(), WRITE_LIMITS.tasks);
+                assert!(
+                    outcomes
+                        .values()
+                        .all(|outcome| *outcome == Outcome::Conditional)
+                );
+            }
+            samples.sort_unstable();
+            println!(
+                "{shape}: {} tasks, {} relationships, projection and classify median={} us, max={} us",
+                ids.len(),
+                snapshot.edges.len(),
+                samples[samples.len() / 2],
+                samples[samples.len() - 1]
+            );
+        }
+    }
 }

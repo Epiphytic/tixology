@@ -52,6 +52,9 @@ pub(super) fn evaluate(projection: Option<Projection>) -> Value {
     let mut links: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for rule in &projection.graph.rules {
         let outcome = outcomes[rule.produces.as_str()];
+        if rule.opaque && matches!(outcome, Outcome::Feasible | Outcome::Conditional) {
+            continue;
+        }
         if outcome != Outcome::Infeasible
             && rule
                 .requires
@@ -164,4 +167,101 @@ fn first_cycle<'a>(goal: &'a str, links: &Links<'a>) -> Vec<&'a str> {
         }
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph_solvability::{Graph, Rule};
+
+    #[test]
+    fn conditional_explanation_excludes_waits_only_on_opaque_routes() {
+        let report = evaluate(Some(Projection {
+            graph: Graph {
+                goals: vec!["goal".into()],
+                external: vec!["supported-wait".into(), "opaque-wait".into()],
+                rules: [("supported-wait", false), ("opaque-wait", true)]
+                    .into_iter()
+                    .map(|(fact, opaque)| Rule {
+                        produces: "goal".into(),
+                        requires: vec![fact.into()],
+                        opaque,
+                    })
+                    .collect(),
+                ..Graph::default()
+            },
+            assumptions: [
+                ("supported-wait".into(), "external"),
+                ("opaque-wait".into(), "external"),
+            ]
+            .into(),
+        }));
+        assert_eq!(report["outcome"], "conditional");
+        assert_eq!(
+            report["findings"][0]["witness"]["assumptions"],
+            json!([{"fact":"supported-wait","kind":"external"}])
+        );
+    }
+    #[test]
+    fn bounded_cycle_and_wait_explanations_survive_one_hundred_shuffles() {
+        let rules = [
+            ("a", vec!["b", "c"], false),
+            ("b", vec!["a"], false),
+            ("c", vec!["b"], false),
+            ("wait", vec!["external-a"], false),
+            ("wait", vec!["external-b"], false),
+            ("wait", vec!["external-c"], true),
+            ("opaque", vec!["wait", "unread"], true),
+        ]
+        .into_iter()
+        .map(|(produces, requires, opaque)| Rule {
+            produces: produces.into(),
+            requires: requires.into_iter().map(String::from).collect(),
+            opaque,
+        })
+        .collect();
+        let mut graph = Graph {
+            goals: ["a", "b", "c", "wait", "opaque"].map(String::from).into(),
+            external: ["external-a", "external-b", "external-c"]
+                .map(String::from)
+                .into(),
+            unknown: vec!["unread".into()],
+            rules,
+            ..Graph::default()
+        };
+        let verdict = |graph| {
+            evaluate(Some(Projection {
+                graph,
+                assumptions: [
+                    ("external-a".into(), "external"),
+                    ("external-b".into(), "external"),
+                    ("external-c".into(), "external"),
+                    ("unread".into(), "workflow_evidence"),
+                ]
+                .into(),
+            }))
+        };
+        let expected = verdict(graph.clone());
+        let findings = expected["findings"].as_array().unwrap();
+        assert!(findings.iter().any(|finding| finding["repair_options"]
+            == json!(["review_cycle_requirements", "provide_valid_alternative"])));
+        let mut seed = 0x0803_2026_u32;
+        fn shuffle<T>(items: &mut [T], seed: &mut u32) {
+            for index in (1..items.len()).rev() {
+                *seed ^= *seed << 13;
+                *seed ^= *seed >> 17;
+                *seed ^= *seed << 5;
+                items.swap(index, *seed as usize % (index + 1));
+            }
+        }
+        for round in 0..100 {
+            shuffle(&mut graph.goals, &mut seed);
+            shuffle(&mut graph.external, &mut seed);
+            shuffle(&mut graph.rules, &mut seed);
+            for rule in &mut graph.rules {
+                shuffle(&mut rule.requires, &mut seed);
+            }
+            assert_eq!(verdict(graph.clone()), expected, "shuffle {round}");
+        }
+    }
 }

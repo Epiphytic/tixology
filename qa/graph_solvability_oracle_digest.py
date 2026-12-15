@@ -1,7 +1,9 @@
 """Regenerate the Rust conformance test digests from the offline Python oracle."""
 
+import argparse
 from hashlib import sha256
 from itertools import product
+from pathlib import Path
 
 from graph_solvability_oracle import Action, Outcome, classify
 
@@ -39,6 +41,32 @@ def alternative_cases():
             )
 
 
+def random_cases():
+    """Use a portable xorshift32 stream shared with the Rust differential test."""
+    state = 0x6D2B79F5
+
+    def draw(bound):
+        nonlocal state
+        state ^= (state << 13) & 0xffffffff
+        state ^= state >> 17
+        state ^= (state << 5) & 0xffffffff
+        return state % bound
+
+    facts = ("a", "b", "c", "d", "e", "f")
+    for _ in range(512):
+        assumptions = [subset(facts, draw(1 << len(facts))) for _ in range(3)]
+        rules = []
+        for _ in range(draw(19)):
+            fact = facts[draw(len(facts))]
+            opaque = draw(4) == 0
+            requires = frozenset(facts[draw(len(facts))] for _ in range(draw(6)))
+            rules.append(Action(fact, requires, opaque))
+        yield facts, classify(
+            facts, rules, initial=assumptions[0], external=assumptions[1],
+            unknown=assumptions[2],
+        )
+
+
 def digest(cases):
     result = sha256()
     for facts, outcomes in cases:
@@ -47,5 +75,18 @@ def digest(cases):
 
 
 if __name__ == "__main__":
-    print("dependencies", digest(dependency_cases()))
-    print("alternatives", digest(alternative_cases()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="compare with the checked-in digests")
+    arguments = parser.parse_args()
+    observed = {
+        "dependencies": digest(dependency_cases()),
+        "alternatives": digest(alternative_cases()),
+        "randomized": digest(random_cases()),
+    }
+    if arguments.check:
+        fixture = Path(__file__).parent / "fixtures/graph-oracle-digests.tsv"
+        expected = dict(row.split("\t") for row in fixture.read_text().splitlines())
+        if expected != observed:
+            raise SystemExit(f"Graph oracle digest mismatch: {observed}")
+    for name, value in observed.items():
+        print(f"{name}\t{value}")

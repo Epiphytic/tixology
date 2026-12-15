@@ -247,3 +247,66 @@ fn graph_check_reports_unknown_above_the_task_bound() {
     assert_eq!(above_limit["current"]["reason"], "snapshot_limit");
     assert_eq!(above_limit["current"]["findings"], json!([]));
 }
+
+#[test]
+fn signed_explanations_keep_cycles_and_valid_repairs_stable() {
+    let p = Project::new();
+    p.bootstrap();
+    for id in ["a", "b", "c", "d", "independent"] {
+        node(&p, id, json!({}));
+    }
+    for (from, to) in [("a", "b"), ("c", "d")] {
+        p.check(
+            1,
+            "POST",
+            "/edges",
+            Some(json!({"from_id":from,"to_id":to,"kind":"depends_on"})),
+            201,
+        );
+    }
+    let edits = [
+        json!({"op":"add","kind":"depends_on","from":"b","to":"a"}),
+        json!({"op":"add","kind":"depends_on","from":"d","to":"c"}),
+        json!({"op":"add","kind":"depends_on","from":"independent","to":"a"}),
+    ];
+    let proposed = p.check(
+        1,
+        "POST",
+        "/graph/check",
+        Some(json!({"changes":edits})),
+        200,
+    );
+    assert_eq!(proposed["current"]["outcome"], "feasible");
+    assert_eq!(proposed["proposed"]["outcome"], "infeasible");
+    for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let changes = order.map(|index| &edits[index]);
+        assert_eq!(
+            p.check(
+                1,
+                "POST",
+                "/graph/check",
+                Some(json!({"changes":changes})),
+                200
+            ),
+            proposed
+        );
+    }
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":"b","to_id":"a","kind":"depends_on"})),
+        409,
+    );
+    let repaired = p.check(
+        1,
+        "POST",
+        "/graph/check",
+        Some(json!({"changes":[
+            edits[0], {"op":"remove","kind":"depends_on","from":"a","to":"b"}
+        ]})),
+        200,
+    );
+    assert_eq!(repaired["current"], proposed["current"]);
+    assert_eq!(repaired["proposed"]["outcome"], "feasible");
+}
