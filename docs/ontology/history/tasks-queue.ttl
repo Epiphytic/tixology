@@ -272,9 +272,9 @@ tx:transactionalGraphSolvabilityGuardChange a tx:PullRequest ;
     rdfs:label "feat(tasks): guard graph solvability in write transactions" ;
     tx:workItem "au-14" ;
     tx:follows tx:graphSolvabilityFixedPointChange, tx:taskResolutionHistoryChange ;
-    rdfs:comment "Check before and after solvability inside graph writes, including revision withdrawal. Preserve rollback and allow verified progress to repair an older over-limit graph. Update both graphs and record the merge of PR 437." ;
+    rdfs:comment "Check before and after solvability inside graph writes, including revision withdrawal. Preserve rollback and allow verified progress to repair an older over-limit graph. Update both graphs and record the merge of PR 438." ;
     tx:affects tx:transactionalGraphSolvabilityGuard, tx:graphSolvabilitySolver, tx:phaseAcceptanceGates, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Expected regressions failed before implementation. Signed native SQLite and local workerd verified transactional rollback and repair of a legacy graph with 4099 tix. The withdrawal and dangling phase regressions passed after fixes. Preview runtime passed 35 cases with two manual tests ignored. With 500 tasks, 100 edges and 15 writes, median write time was 224.725 ms on SQLite and 94.284 ms on workerd." ;
+    tx:verification "Expected regressions failed before implementation. Signed native SQLite and local workerd verified transactional rollback and repair of a legacy graph with 4099 tix. Signed withdrawal and dangling phase producer regressions passed after fixes. Invitation checks passed on both hosts. Preview runtime passed 35 cases on each host with two manual tests ignored on each. With 500 tasks, 100 edges and 15 writes, median write time was 224.725 ms on SQLite and 94.284 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/439/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md#graph-changes>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_write_guard.rs>,

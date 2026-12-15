@@ -460,7 +460,9 @@ tx:approveOnlyExactPairedBrowserKey a tx:Decision ;
 tx:history tx:includes tx:portableDashboardBrowserClientChange .
 
 tx:portableDashboardBrowserClientChange a tx:PullRequest ;
-    tx:number 438 ; tx:state "open" ;
+    tx:number 438 ; tx:state "merged" ;
+    tx:mergeCommit commit:0a14d55a14f24ce302d935a3a19f04f982b39ebf ;
+    tx:mergedAt "2026-12-15T20:42:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/438> ;
     rdfs:label "feat(dashboard): share Rust browser signing and deferred graph navigation" ;
     tx:workItem "dash-web-02" ;
