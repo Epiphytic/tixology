@@ -194,6 +194,9 @@ tx:siteSetup a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:cliReleasePublication a tx:Capability ;
+    rdfs:comment "After verifying publication, install the latest stable CLI locally with setup.sh from the verified release checkout. Check both command versions outside the checkout before closing the release." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> ;
+    rdfs:seeAlso tx:cliInstaller ;
     rdfs:comment "Check the tag target and store the four expected names, byte counts and SHA-256 digests in the draft notes before uploading. Check the release identity, GitHub Actions publisher, exact notes, PR and run link. Reuse matching uploaded assets and send only missing files. Hold on duplicate names, incomplete uploads, unexpected assets, altered bytes or missing draft commitments.",
         "Check the complete asset set, tag target and release metadata before and after publication. An existing published release can omit the digest list if the original notes, release identity, tag and four assets still match." ;
     rdfs:label "Publish attested CLI binaries for a completed phase" ;
