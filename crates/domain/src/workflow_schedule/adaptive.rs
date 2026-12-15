@@ -259,10 +259,7 @@ impl Operation<'_> {
             } else {
                 limit
             };
-            input
-                .as_object_mut()
-                .ok_or_else(Failure::internal)?
-                .remove("previous");
+            let observation = decision_records(&input, &mut result, horizon / MICROS);
             self.query(
                 "INSERT INTO workflow_schedule_scaling_decisions
                  (phase_id, recorded_at, event_id, build_limit, observation, decision)
@@ -272,7 +269,7 @@ impl Operation<'_> {
                     json!(self.now_micros),
                     json!(self.req.event_id),
                     json!(limit),
-                    json!(input.to_string()),
+                    json!(observation.to_string()),
                     json!(result.to_string()),
                 ],
             )?;
@@ -395,5 +392,60 @@ impl Operation<'_> {
                 event
             })
             .collect())
+    }
+}
+
+fn decision_records(input: &Value, decision: &mut Value, floor: i64) -> Value {
+    if let Some(seen) = decision["state"]["seen"].as_array_mut() {
+        seen.retain(|event| event["at"].as_i64().is_some_and(|at| at >= floor));
+        if seen.len() > MAX_OBSERVATIONS {
+            seen.sort_by_key(|event| event["at"].as_i64());
+            seen.drain(..seen.len() - MAX_OBSERVATIONS);
+        }
+    }
+    // The phase ledger retains the original event and its first receipt time.
+    // Repeat only the examination interval and the tested task IDs here.
+    let ready: Vec<_> = input["ready"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|candidate| &candidate["id"])
+        .collect();
+    let active: Vec<_> = input["active"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|assignment| json!({"id": assignment["id"], "start": assignment["start"]}))
+        .collect();
+    json!({
+        "now": input["now"], "window": input["window"], "ttl": input["ttl"],
+        "budget": input["budget"], "ceiling": input["ceiling"], "evidence_from": floor,
+        "active": active, "ready": ready,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_receipt_keeps_only_current_evidence_and_compact_observation() {
+        let evidence = json!([{"id": "a", "digest": "old", "at": 9}, {"id": "a", "digest": "current", "at": 10}]);
+        let input = json!({
+            "now": 12, "window": 1, "ttl": 1, "budget": 2, "ceiling": 3,
+            "active": [{"id": "a", "start": 1}], "ready": [{"id": "b", "scope": {"files": ["b.rs"]}}],
+            "events": evidence, "previous": {"limit": 2}
+        });
+        let mut decision = json!({"limit": 2, "state": {"seen": evidence, "backoff_until": 15}});
+        let observation = decision_records(&input, &mut decision, 10);
+        assert_eq!(
+            decision["state"]["seen"],
+            json!([{"id": "a", "digest": "current", "at": 10}])
+        );
+        assert_eq!(decision["state"]["backoff_until"], 15);
+        assert!(observation.get("events").is_none());
+        assert_eq!(observation["evidence_from"], 10);
+        assert_eq!(observation["ready"], json!(["b"]));
+        assert_eq!(observation["ttl"], 1);
     }
 }
