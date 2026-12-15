@@ -36,6 +36,14 @@ class ExecutionBrief(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     measure(broken)
 
+    def test_larger_worker_prompt_cannot_raise_the_limit(self):
+        from brief_baseline import measure
+        vector = self.vectors['fresh']
+        def count(text):
+            return range(727 if text.startswith('{"payload"') else 1000)
+        with self.assertRaisesRegex(ValueError, 'cost'):
+            measure(vector, count)
+
     def test_discretionary_knowledge_stays_out(self):
         for case in ('fresh', 'resume'):
             self.assertNotIn(self.vectors['memory']['body'], json.dumps(self.vectors[case]))

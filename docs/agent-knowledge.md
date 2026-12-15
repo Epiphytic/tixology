@@ -21,7 +21,8 @@ Start each dependent task after the prerequisite merges and passes its checks.
 Reserve migration 0107 for AK02 progress, 0108 for AK04 policy selectors,
 0109 for AK08 memory, and 0110 for AK10 search. Integrate migrations in
 number order. AK03 reads the AK02 records and existing comments.
-AK07 uses local session state. Neither requires a new SQL migration. Recheck the sequence on main before each merge. Test upgrades
+AK07 uses local session state. Neither requires a new SQL migration.
+Recheck the sequence on main before each merge. Test upgrades
 from the preceding version on SQLite and workerd. Keep old clients operational.
 
 1. AK02 saves a versioned handoff in the transition transaction. Use the
@@ -63,7 +64,8 @@ tiktoken and run `python3 -B qa/brief_baseline.py`. Use o200k_base.
 Count AGENTS.md separately. Compare the supervised prompt plus one combined
 local read with the inline snapshot and the proposed brief. Count visible
 input and tool results. Exclude provider overhead and reasoning from this
-fixture measurement. Preserve the baseline when host behavior changes.
+fixture measurement. The frozen worker totals at 741f5c77 are 214 tokens for a fresh
+assignment and 442 tokens on resume. Use these limits after a host change.
 
 Require the correct first action for every case. Allow zero additional
 assignment reads, zero missed obligations and zero optional notifications.

@@ -19,7 +19,7 @@ def measure(vector, encode=None):
     payload = vector['payload']
     if hashlib.sha256(wire(payload).encode()).hexdigest() != vector['sha256']:
         raise ValueError('changed payload')
-    if not {'rules', 'task', 'progress', 'workflow', 'references'} <= payload.keys():
+    if not {'revision', 'project', 'rules', 'task', 'progress', 'workflow', 'references'} <= payload.keys():
         raise ValueError('missing execution inputs')
     task = payload['task']
     progress = payload['progress']
@@ -37,7 +37,7 @@ def measure(vector, encode=None):
         result = subprocess.check_output(['jq', selector + ']', str(path)], text=True)
     brief = wire(vector)
     action = progress['next_action']
-    required = [action, task['document']['description'], *payload['rules'][0]['requirements']]
+    required = [action, task['document']['description'], *(item for rule in payload['rules'] for item in rule['requirements'])]
 
     def missing(prompt):
         return int(any(item not in prompt for item in required))
@@ -49,7 +49,9 @@ def measure(vector, encode=None):
     if encode:
         report.update(worker_tokens=len(encode(worker)) + len(encode(result)),
                       inline_tokens=len(encode(inline)), brief_tokens=len(encode(brief)))
-        if report['brief_tokens'] > report['worker_tokens'] + 512:
+        # Frozen at 741f5c77 with o200k_base. Live prompt growth cannot raise the limit.
+        baseline = 442 if progress['handoff'] else 214
+        if report['brief_tokens'] > baseline + 512:
             raise ValueError('brief cost exceeds the reviewed limit')
     return report
 
