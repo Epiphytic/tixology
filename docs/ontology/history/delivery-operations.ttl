@@ -56,7 +56,9 @@ tx:reportUnavailableRoleEvidenceExplicitly a tx:Decision ;
 tx:history tx:includes tx:codexPluginReleaseSelectionQualificationChange .
 
 tx:codexPluginReleaseSelectionQualificationChange a tx:PullRequest ;
-    tx:number 455 ; tx:state "open" ;
+    tx:number 455 ; tx:state "merged" ;
+    tx:mergeCommit commit:767c156d6ffaba52c6bf05e70112cbf36fee5869 ;
+    tx:mergedAt "2026-12-15T23:32:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/455> ;
     rdfs:label "test(codex): qualify staged plugin selection at fresh launch and resume" ;
     tx:workItem "codex-upgrade-01" ;
@@ -3041,3 +3043,30 @@ tx:keepCodingSignerScopedToHost a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/417/files>,
         <https://github.com/Epiphytic/tixology/blob/513b8856d1071f5b29872a32052bc1a4382ade94/integrations/agent-turn/scripts/role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs> .
+
+
+tx:history tx:includes tx:codexStablePluginStagingChange .
+
+tx:codexStablePluginStagingChange a tx:PullRequest ;
+    tx:number 462 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/462> ;
+    rdfs:label "feat(codex): stage verified stable plugin bundles during setup" ;
+    tx:workItem "codex-upgrade-02" ;
+    tx:follows tx:codexPluginReleaseSelectionQualificationChange ;
+    rdfs:comment "Bundle agent-turn as an attested stable release asset. Stage it during ordinary setup for enrolled Codex homes. Keep activation and hook review at the eligible-launch boundary. Update both graphs and record the confirmed merges of PRs 455, 457 and 460." ;
+    tx:affects tx:codexStablePluginStaging, tx:cliInstaller, tx:codexPluginReleaseSelectionQualification, tx:release, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Ten disposable installer and staging tests passed. They cover enrolled and CLI-only setup, opt-in, pin changes during download, unavailable or partially downloaded archives, provenance rejection, damaged payloads and modes, release and host skew, concurrent retries, abandoned work, and disk exhaustion before replacing the pending receipt. The existing installer checks and 53 release tooling tests passed. Two builds from the same Git commit produced identical 694258-byte archives from 51 plugin files. Five local staging runs of the built package measured a median of 46.05 ms and a maximum of 47.04 ms. These runs used disposable homes and mocked GitHub responses for installer provenance." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/462/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup> .
+
+tx:publishVerifiedCodexCandidateBeforeSelection a tx:Decision ;
+    rdfs:label "Publish a verified release candidate before recording pending selection" ;
+    rdfs:comment "Attest the bundle from the same stable release commit as the CLI. Reconcile the release archive and candidate manifest before atomically writing pending selection. Keep the original marketplace, installed versions and trust available for sessions and operator pins. A pending receipt describes a local candidate for later launch review." ;
+    tx:recordedIn tx:codexStablePluginStagingChange ;
+    tx:affects tx:codexStablePluginStaging ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh> .

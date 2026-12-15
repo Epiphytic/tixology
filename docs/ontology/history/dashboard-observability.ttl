@@ -486,7 +486,9 @@ tx:deferBrowserGraphProjection a tx:Decision ;
 tx:history tx:includes tx:dashboardBrowserIdentityLifecycleChange .
 
 tx:dashboardBrowserIdentityLifecycleChange a tx:PullRequest ;
-    tx:number 457 ; tx:state "open" ;
+    tx:number 457 ; tx:state "merged" ;
+    tx:mergeCommit commit:ed64a1dd8b11982dbf8e11903baebcea69c4bbc7 ;
+    tx:mergedAt "2026-12-15T23:26:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/457> ;
     rdfs:label "feat(dashboard): manage an enrolled browser identity" ;
     tx:workItem "dash-web-03" ;
