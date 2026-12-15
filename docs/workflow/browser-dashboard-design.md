@@ -111,6 +111,10 @@ permission or parse failure.
 
 ## Proof and reproducibility
 
+The measurements and browser results below come from one Mac. The proof
+requires macOS with Google Chrome and Firefox installed in `/Applications`.
+It uses Chrome’s mock Keychain option and disposable profiles for both browsers.
+
 The proof in `qa/dashboard-web` uses Node 22 to install two pinned, integrity-
 checked packages, then runs only disposable synthetic project and browser
 fixtures. It uses the actual Rust native verifier and grant checks. The fixture
