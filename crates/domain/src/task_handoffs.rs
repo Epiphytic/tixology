@@ -4,6 +4,11 @@ use serde_json::{Value, json};
 use crate::{Failure, Operation, phase_acceptance::validate_revision, tasks::MAX_SAFE_INTEGER};
 
 const MAX_HANDOFF_BYTES: usize = 16_384;
+pub(super) struct StoredHandoff {
+    pub(super) record: Value,
+    pub(super) comment_sequence: Option<i64>,
+    pub(super) missing_comment_anchor: bool,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -42,17 +47,37 @@ impl Operation<'_> {
         excluded_generation: Option<&str>,
         reply: &mut Value,
     ) -> Result<(), Failure> {
-        if let Some(row) = self
+        if let Some(handoff) = self.latest_handoff(id, excluded_generation)? {
+            reply["handoff"] = handoff.record;
+        }
+        Ok(())
+    }
+
+    pub(super) fn latest_handoff(
+        &self,
+        id: &str,
+        excluded_generation: Option<&str>,
+    ) -> Result<Option<StoredHandoff>, Failure> {
+        self
             .query(
-                "SELECT record FROM task_progress_handoffs WHERE task_id = ?1
-                  AND (?2 IS NULL OR generation <> ?2) ORDER BY sequence DESC LIMIT 1",
+                "SELECT h.record, CASE WHEN h.comment_anchor = '[]' THEN 0 ELSE t.rowid END AS comment_sequence,
+                        h.comment_anchor IS NOT NULL AND h.comment_anchor <> '[]' AND t.rowid IS NULL AS missing_anchor
+                 FROM task_progress_handoffs h
+                 LEFT JOIN task_turn_updates t ON t.task_id = h.task_id
+                    AND t.owner = json_extract(h.comment_anchor, '$[0]')
+                    AND t.claim_id = json_extract(h.comment_anchor, '$[1]')
+                    AND t.turn_id = json_extract(h.comment_anchor, '$[2]')
+                 WHERE h.task_id = ?1 AND (?2 IS NULL OR h.generation <> ?2)
+                 ORDER BY h.sequence DESC LIMIT 1",
                 &[json!(id), json!(excluded_generation)],
             )?
             .pop()
-        {
-            reply["handoff"] = parse_record(&row)?;
-        }
-        Ok(())
+            .map(|row| Ok(StoredHandoff {
+                record: parse_record(&row)?,
+                comment_sequence: row["comment_sequence"].as_i64(),
+                missing_comment_anchor: row["missing_anchor"] == 1,
+            }))
+            .transpose()
     }
 
     pub(super) fn checkpoint_replay(
@@ -65,7 +90,7 @@ impl Operation<'_> {
         let Some(row) = self
             .query(
                 "SELECT actor, checkpoint_digest, record FROM task_progress_handoffs
-             WHERE task_id = ?1 AND generation = ?2 AND operation_id = ?3",
+                 WHERE task_id = ?1 AND generation = ?2 AND operation_id = ?3",
                 &[json!(id), json!(generation), json!(operation)],
             )?
             .pop()
@@ -127,9 +152,15 @@ impl Operation<'_> {
         if encoded.len() > MAX_HANDOFF_BYTES {
             return Err(Failure::new(413, "handoff exceeds 16384 bytes"));
         }
+        // Keep the last turn's immutable identity so the order survives rowid
+        // renumbering. An empty anchor means the task had no turns at this point.
         let inserted = self.query(
-            "INSERT INTO task_progress_handoffs (task_id, sequence, generation, operation_id, actor, checkpoint_digest, record)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+            "INSERT INTO task_progress_handoffs
+                 (task_id, sequence, generation, operation_id, actor, checkpoint_digest, record, comment_anchor)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, coalesce((
+                 SELECT json_array(owner, claim_id, turn_id) FROM task_turn_updates
+                 WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1
+             ), '[]')
              WHERE COALESCE((SELECT max(sequence) FROM task_progress_handoffs WHERE task_id = ?1), 0) = ?2 - 1
              ON CONFLICT DO NOTHING RETURNING sequence",
             &[json!(id), json!(sequence), json!(generation), json!(operation),

@@ -5,6 +5,7 @@ use crate::{
     Failure, Operation,
     authority::{ACTIONS, CLAIM, READ, SUGGEST, WRITE},
     forest::not_found,
+    task_progress::ProgressInputs,
 };
 
 const REFERENCE_BYTES: usize = 256 * 1024;
@@ -441,7 +442,7 @@ impl Operation<'_> {
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
         };
         let offset = context_offset(cursor, &cursor_for)?;
-        let feedback = if (intake || !include_ontologies) && cursor.is_none() {
+        let feedback = if cursor.is_none() {
             self.detached_review_feedback(&task, token)?
         } else {
             None
@@ -567,13 +568,29 @@ impl Operation<'_> {
                 .take(PAGE_SIZE + 1)
                 .collect()
         };
+        self.describe_work_state(id, &mut response)?;
         if cursor.is_none() {
-            self.attach_latest_handoff(id, None, &mut response)?;
+            let handoff = self.latest_handoff(id, None)?;
+            if task_actions & READ != 0 {
+                response["progress"] = self.reconcile_task_progress(ProgressInputs {
+                    task: &task,
+                    revision: response["revision"].as_i64().unwrap_or(task.version),
+                    pending_revision: response["pending_revision"]["revision"].as_i64(),
+                    handoff: handoff.as_ref(),
+                    review_feedback: feedback.as_ref(),
+                    observed_head: None,
+                })?;
+            }
+            if let Some(handoff) = handoff {
+                response["handoff"] = handoff.record;
+            }
         }
-        if let Some(feedback) = feedback {
+        if (intake || !include_ontologies)
+            && let Some(feedback) = feedback
+        {
             response["detached_review_feedback"] = feedback;
         }
-        let mut bytes = ["handoff", "detached_review_feedback"]
+        let mut bytes = ["handoff", "detached_review_feedback", "progress"]
             .into_iter()
             .filter_map(|key| response.get(key))
             .map(|value| value.to_string().len())
@@ -616,7 +633,6 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?
                 .push(item);
         }
-        self.describe_work_state(id, &mut response)?;
         Ok(response)
     }
     pub(super) fn archived_revision_context(

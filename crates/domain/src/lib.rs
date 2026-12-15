@@ -43,6 +43,7 @@ mod secrets;
 mod task_claim_review;
 mod task_detached_review;
 mod task_handoffs;
+mod task_progress;
 mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
@@ -246,6 +247,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0106_manifest_registry_checkpoint.sql"),
     include_str!("../../../migrations/0107_task_handoffs.sql"),
     include_str!("../../../migrations/0108_knowledge_policy.sql"),
+    include_str!("../../../migrations/0109_task_progress_order.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

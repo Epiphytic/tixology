@@ -19,9 +19,9 @@ The default search covers specifications and optional history. See
 
 Start each dependent task after the prerequisite merges and passes its checks.
 Reserve migration 0107 for AK02 progress, 0108 for AK04 policy selectors,
-0109 for AK08 memory, and 0110 for AK10 search. Integrate migrations in
-number order. AK03 reads the AK02 records and existing comments.
-AK07 uses local session state. Neither requires a new SQL migration.
+0109 for AK03 progress order, 0110 for AK08 memory, and 0111 for AK10 search.
+Integrate migrations in number order. AK03 uses migration 0109 to record
+the turn order at each new handoff. AK07 uses local session state.
 Recheck the sequence on main before each merge. Test upgrades
 from the preceding version on SQLite and workerd. Keep old clients operational.
 
@@ -92,10 +92,47 @@ sequence and time. The stored record can contain up to 16384 UTF-8 bytes.
 
 After a lost response, repeat the same request with the same operation ID.
 If another report won the race, reconcile the current handoff before writing.
-Check `context.handoff` on claim and `handoff` on review acquisition.
+Check `context.handoff` on an ordinary claim. Check the top-level `handoff`
+on an exact reservation claim or a detached review acquisition.
 Compare the reported revision and commit with the assignment and checkout.
 Treat each verification result as a report until you check its evidence.
 
 Run `python3 -B qa/agent_knowledge_handoff.py --host native` for SQLite.
 Use `--host workerd` for the local Worker. To test an upgrade, supply
 `--previous-native PATH` or `--previous-worker-config PATH` from schema 106.
+
+## Read current progress (AK03)
+
+Read `context.progress` on an ordinary claim or resume. Read `progress`
+on the first page of the context or intake response. Use the task revision
+and the current checkout commit to check whether a handoff applies.
+
+`source` identifies the base report. `next_action_source` identifies the
+record for the next action. `work_reports` links each reported item to a
+source by field and array index. A comment can report work on a line that
+starts with `Completed:`, `Remaining:`, or `Next:`. The service records
+each suggestion as reported data. Apply the signed assignment and rules
+before you act on a suggestion. Use `latest_comment` if the task has no
+applicable handoff. The response supplies the full text of that comment.
+
+`verification` contains reported results and evidence. `review` identifies
+a verified review decision and its reviewed commit. A verified decision
+confirms the review record and the artifact it covers. Check the evidence
+for each reported test result. Read `unknowns` for missing data. Read
+`conflicts` for a stale revision, a different commit, or conflicting reports.
+Check `pending_revision` for an assignment change.
+If a turn supplies a revision, the service uses it to check for stale work.
+Other new comments record the active assignment revision at receipt.
+
+New handoffs record the identity of the last turn. The service uses this
+identity to order later comments in the same second. For older handoffs,
+the service uses the report timestamps. If two timestamps are equal, the
+response gives the comment an unknown order. It keeps the text as evidence.
+Lease renewals and comments that only report a heartbeat do not supply
+work. The response includes up to 20 comments and about 16 KiB of comment
+data. Read `/tasks/{id}/turns` for more records when `history_truncated` is
+true.
+
+Use the signed SQLite and workerd tests above. To test an upgrade from
+schema 108, supply `--previous-progress-native PATH` or
+`--previous-progress-worker-config PATH`.
