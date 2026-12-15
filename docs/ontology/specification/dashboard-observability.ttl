@@ -143,7 +143,20 @@ tx:dashboardReaderInvitations a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invitation_hosts.py> .
 
+tx:dashboardBrowserIdentityLifecycle a tx:Capability ;
+    rdfs:label "Manage an enrolled browser identity in its origin and profile" ;
+    rdfs:comment "Open loads an existing identity. Explicit enrollment creates one when the store is empty and uses the committed record when another tab wins the enrollment race. The worker returns the public fingerprint and recovery guidance. The browser stores a wrapped scalar and a nonexportable wrapping key bound to the origin. Closed private profiles and cleared storage can require new enrollment.",
+        "Logout releases the worker's in-memory signer. Device removal deletes only the matching stored identity in one write transaction. An obsolete worker cannot delete its replacement. New signed operations check the stored identity and fail when it is missing, replaced or unavailable. An issuer revokes the separate server grant. A new device uses a new invitation." ;
+    tx:partOf tx:portableDashboardBrowserClient ;
+    rdfs:seeAlso tx:dashboardReaderInvitations, tx:dashboardBrowserIdentityLifecycleChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#browser-identity-lifecycle> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/proof.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+
 tx:portableDashboardBrowserClient a tx:Capability ;
+    rdfs:seeAlso tx:dashboardBrowserIdentityLifecycle ;
     rdfs:label "Share dashboard request signing and graph navigation across Rust targets" ;
     rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation pair and receipt operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.",
         "The deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page." ;

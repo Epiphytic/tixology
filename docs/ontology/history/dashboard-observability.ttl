@@ -482,3 +482,26 @@ tx:deferBrowserGraphProjection a tx:Decision ;
     tx:affects tx:portableDashboardBrowserClient ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/navigation.rs> .
+
+tx:history tx:includes tx:dashboardBrowserIdentityLifecycleChange .
+
+tx:dashboardBrowserIdentityLifecycleChange a tx:PullRequest ;
+    tx:number 457 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/457> ;
+    rdfs:label "feat(dashboard): manage an enrolled browser identity" ;
+    tx:workItem "dash-web-03" ;
+    tx:follows tx:portableDashboardBrowserClientChange ;
+    rdfs:comment "Add explicit enrollment, reopening, logout and local identity removal. Provide public fingerprint and recovery guidance through worker responses. Update both graphs and record the merge of PR 449." ;
+    tx:affects tx:dashboardBrowserIdentityLifecycle, tx:portableDashboardBrowserClient, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Chrome rejected the new explicit enrollment action before implementation. Nine synthetic loopback visits passed per browser in desktop Chrome and Firefox with a prebuilt native verifier and synthetic signer. Cases covered continuity, profile and origin isolation, a two-tab race, nonexportable stored wrapping, logout, device removal, stale signing and deletion refusal, re-enrollment, denied and cleared storage, and private restart. Final signed read samples took 24 and 32 ms respectively. Brotli startup JavaScript and Wasm measured 6540 and 44848 bytes. All-feature Wasm Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/457/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#browser-identity-lifecycle>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+
+tx:checkCurrentWrappedIdentityBeforeSigning a tx:Decision ;
+    rdfs:label "Check the current stored browser identity before signing" ;
+    rdfs:comment "Keep origin-bound nonexportable wrapping and require explicit enrollment. Check that the stored identity still belongs to the loaded signer before a new request. Delete it only when the matching record is present in the same write transaction. Keep server grant revocation with the issuer." ;
+    tx:recordedIn tx:dashboardBrowserIdentityLifecycleChange ;
+    tx:affects tx:dashboardBrowserIdentityLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/proof.mjs> .
