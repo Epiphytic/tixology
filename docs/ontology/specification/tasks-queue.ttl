@@ -360,7 +360,23 @@ tx:scopedTicketList a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> .
 
+tx:scopedFindingCapture a tx:Capability ;
+    rdfs:label "Capture a scoped finding as a tix or proposal" ;
+    rdfs:comment "The signed capture uses the bound task or an explicit parent. It checks access to both the parent and the source. A bound capture records discovered_from as provenance. The service selects direct creation when the actor can write the parent and new path, or a follow-up proposal when the actor can suggest. Use dry-run to inspect the planned ID, parent version, priority and mode.",
+        "Schema 115 records a durable result for the signed actor and key. An exact repeat checks current read authority and returns that result. The input includes the exact source task, claim and generation of a bound turn. Reusing the key with changed input or a replacement binding gives HTTP 409. Preview leaves the key available. An expected parent version can detect a changed parent before capture." ;
+    tx:partOf tx:tasks ;
+    rdfs:seeAlso tx:typedTicketFields, tx:cli, tx:migrations, tx:scopedFindingCaptureChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/add-finding.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/add.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0115_finding_capture_receipts.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
 tx:tasks a tx:Capability ;
+    rdfs:seeAlso tx:scopedFindingCapture ;
     rdfs:seeAlso tx:scopedTicketList ;
     rdfs:seeAlso tx:typedTicketFields ;
     rdfs:label "Agent tix handoff and leasing" ;

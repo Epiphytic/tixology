@@ -8,6 +8,7 @@ use tixology::Node;
 use crate::{
     Db, Failure, Operation,
     authority::{APPROVE, READ, SUGGEST, WRITE, scoped_actions},
+    finding_capture::Metadata as CaptureMetadata,
     forest::{DEFAULT_TASK_PRIORITY, StoredNode, UpdateNode, tree, validated},
     imports::{PreparedRdf, RdfEdit, validate_binding},
     ticket_fields, validate_id,
@@ -54,6 +55,8 @@ enum Change {
             skip_serializing_if = "Option::is_none"
         )]
         ticket_fields: Option<Map<String, Value>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        capture: Option<CaptureMetadata>,
     },
     OntologyEdit {
         edits: Vec<RdfEdit>,
@@ -96,7 +99,7 @@ impl Scopes {
             && self.change.iter().all(|path| permits(path, action))
     }
 
-    fn task(node: &StoredNode) -> Self {
+    pub(super) fn task(node: &StoredNode) -> Self {
         Self {
             change: BTreeSet::from([node.path.clone()]),
             read: BTreeSet::new(),
@@ -373,6 +376,17 @@ impl Operation<'_> {
 
     pub(super) fn propose(&self) -> Result<Value, Failure> {
         let change: Change = self.parse()?;
+        if matches!(
+            &change,
+            Change::FollowUp {
+                capture: Some(_),
+                ..
+            }
+        ) {
+            return Err(Failure::bad_request(
+                "finding provenance is set by task capture",
+            ));
+        }
         if let Change::OntologyPatch(patch) = &change {
             let (edit, graph, scopes) = self.resolve_patch(patch, true)?;
             self.require_suggestion(&scopes)?;
@@ -389,6 +403,20 @@ impl Operation<'_> {
             return Ok(response);
         }
         let (scopes, before) = self.prepare_proposal(&change)?;
+        self.insert_proposal(&json!(change), &scopes, &before, None)
+    }
+
+    pub(super) fn captured_follow_up(
+        &self,
+        change: Value,
+        preview: bool,
+    ) -> Result<Value, Failure> {
+        let change: Change = serde_json::from_value(change).map_err(|_| Failure::internal())?;
+        let (scopes, before) = self.prepare_proposal(&change)?;
+        if preview {
+            return Ok(Value::Null);
+        }
+        self.consume_event()?;
         self.insert_proposal(&json!(change), &scopes, &before, None)
     }
 
@@ -518,9 +546,16 @@ impl Operation<'_> {
                 title,
                 description,
                 ticket_fields,
+                capture,
             } => {
                 let parent = self.task_for_proposal(parent_id)?;
-                let scopes = Scopes::task(&parent);
+                let mut scopes = Scopes::task(&parent);
+                if let Some(source) = capture
+                    .as_ref()
+                    .and_then(|capture| capture.discovered_from.as_ref())
+                {
+                    scopes.read.insert(self.task_for_proposal(source)?.path);
+                }
                 self.require_suggestion(&scopes)?;
                 check_base(*expected_version, parent.version)?;
                 child_of(&parent, id, title)?;
@@ -723,17 +758,27 @@ impl Operation<'_> {
                 title,
                 description,
                 ticket_fields,
+                capture,
             } => {
                 let parent = self.task_for_proposal(&parent_id)?;
                 check_base(expected_version, parent.version)?;
                 let child = child_of(&parent, &id, &title)?;
                 self.check_vacant_child(&child)?;
-                let document = if description.is_some() || ticket_fields.is_some() {
+                let mut document = if description.is_some() || ticket_fields.is_some() {
                     patch_task_document(json!({}), description, ticket_fields)?
                 } else {
                     Value::Null
                 };
-                Ok(Approval::Create(child, document))
+                let priority = if let Some(capture) = capture {
+                    if document.is_null() {
+                        document = json!({});
+                    }
+                    capture.document(&mut document);
+                    capture.priority
+                } else {
+                    DEFAULT_TASK_PRIORITY
+                };
+                Ok(Approval::Create(child, document, priority))
             }
             Change::OntologyEdit { edits } => {
                 let prepared = edits
@@ -753,9 +798,8 @@ impl Operation<'_> {
 
     fn apply_approval(&self, action: Approval) -> Result<Vec<Value>, Failure> {
         match action {
-            Approval::Create(node, document) => {
-                let result =
-                    self.insert_validated_node(document, node, DEFAULT_TASK_PRIORITY, None, None)?;
+            Approval::Create(node, document, priority) => {
+                let result = self.insert_validated_node(document, node, priority, None, None)?;
                 Ok(vec![json!({"id":result["id"],"version":result["version"]})])
             }
             Approval::Edit(node, input) => {
@@ -799,7 +843,7 @@ impl Operation<'_> {
 
 enum Approval {
     StagedRdf(String),
-    Create(Node, Value),
+    Create(Node, Value, u8),
     Edit(StoredNode, UpdateNode),
     Patch(RdfEdit, PreparedRdf),
     Rdf(Vec<(RdfEdit, PreparedRdf)>),

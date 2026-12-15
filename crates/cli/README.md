@@ -69,6 +69,12 @@ local hook files, inherited signing session, and service protocols.
 Use `--offline` to skip service requests and `--json` for automation.
 [Doctor reference](../../docs/workflow/cli-doctor.md).
 
+## Capture a finding
+
+Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
+Use `--dry-run` to check whether the service can create a tix or submit a
+follow-up proposal. [Finding capture reference](../../docs/workflow/add-finding.md).
+
 ## Install from source
 
 Run these commands in a Tixology checkout.

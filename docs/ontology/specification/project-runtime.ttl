@@ -23,7 +23,7 @@ tx:migrations a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
-    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 114 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
+    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 115 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
     rdfs:comment "Version 112 builds a separate FTS5 index from existing nodes, comments and published memory. Triggers maintain its source documents and postings in the write transaction." ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Version 111 preserves memory IDs and evidence. It adds lifecycle receipts, retention settings, version tracks, ticket and phase epochs, and indexes for bounded maintenance." ;

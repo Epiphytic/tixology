@@ -139,7 +139,9 @@ tx:seekUnfinishedTicketsWithinReadableBranches a tx:Decision ;
 tx:history tx:includes tx:scopedGraphDependenciesChange .
 
 tx:scopedGraphDependenciesChange a tx:PullRequest ;
-    tx:number 430 ; tx:state "open" ;
+    tx:number 430 ; tx:state "merged" ;
+    tx:mergeCommit commit:9fb40f96d136169c8b2677e8002336f7fbb4a0b3 ;
+    tx:mergedAt "2026-12-15T20:00:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/430> ;
     rdfs:label "feat(cli): inspect scoped task and phase dependencies" ;
     tx:workItem "au-18" ;
@@ -148,6 +150,7 @@ tx:scopedGraphDependenciesChange a tx:PullRequest ;
     tx:affects tx:scopedGraphDependencies, tx:graphSolvabilityReport, tx:claimExecutionBrief, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:verification "Each of native SQLite and local workerd passed three traversal and four graph-check cases. Verified brief parity SHA-256 was 79bc21078df7f5d33026ff45381a8653f88f624e83cbefbacb738820c20b81e5. A mixed graph page took 42.40 ms on SQLite and 12.10 ms on workerd. Four CLI tests and two domain tests passed. The exact route classification regression failed before the fix and both shared library tests passed after it. After the AU06 integration, three traversal cases passed on each signed host and both hosts produced identical briefs with digest prefix 2bdb12ae." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/430/files>,
+        commit:9fb40f96d136169c8b2677e8002336f7fbb4a0b3,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md#inspect-dependencies>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_dependencies.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py> .
@@ -159,6 +162,30 @@ tx:inspectHistoricalDependenciesByExplicitSelection a tx:Decision ;
     tx:affects tx:scopedGraphDependencies, tx:claimExecutionBrief ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md#inspect-dependencies>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs> .
+
+tx:history tx:includes tx:scopedFindingCaptureChange .
+
+tx:scopedFindingCaptureChange a tx:PullRequest ;
+    tx:number 431 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/431> ;
+    rdfs:label "feat(cli): capture scoped findings with tix add" ;
+    tx:workItem "au-07" ;
+    tx:follows tx:typedTicketFieldsChange ;
+    rdfs:comment "Add bounded signed preview, direct creation and follow-up proposal paths with schema 115 capture receipts. Update both graphs and record the merge of PR 430." ;
+    tx:affects tx:scopedFindingCapture, tx:tasks, tx:cli, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Five signed cases passed on each of native SQLite and local workerd. Seven legacy proposal cases, three CLI cases and fourteen schema tests passed. Workflow preview compilation passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/431/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/add-finding.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0115_finding_capture_receipts.sql> .
+
+tx:bindFindingReplayToExactSourceTurn a tx:Decision ;
+    rdfs:label "Include the exact source turn in a finding capture key check" ;
+    rdfs:comment "Bind durable results to the signed actor and capture key. Include the source task, claim and generation in the input checked for replay. After reassignment, a replacement binding needs a separate capture key. Verify current read authority before returning a receipt." ;
+    tx:recordedIn tx:scopedFindingCaptureChange ;
+    tx:affects tx:scopedFindingCapture ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs> .
 
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 

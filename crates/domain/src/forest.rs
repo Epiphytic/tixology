@@ -204,11 +204,12 @@ impl Operation<'_> {
         &self,
         document: Value,
         node: Node,
+        priority: u8,
     ) -> Result<Value, Failure> {
         self.insert_validated_node_with_acceptance(
             document,
             node,
-            DEFAULT_TASK_PRIORITY,
+            priority,
             None,
             None,
             NewTaskAcceptance::Explicit,
