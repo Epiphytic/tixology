@@ -246,6 +246,9 @@ tx:proposeAcceptedPhaseGates a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:queue a tx:Capability ;
+    rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit or a conflicting scope. An eligible task farther down the queue can still receive a claim." ;
+    rdfs:seeAlso tx:productivePhaseScaling ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
     rdfs:label "Ordered ready queue and atomic claims" ;
     rdfs:comment "A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.",
         "On schema 67, a direct dependency on a staged 0.5.0-preview tix stays blocked after signed integration reconciliation. Signed staged closeout produces the ordinary completion that satisfies the dependency.",
@@ -326,6 +329,11 @@ tx:tasks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
 
 tx:boundedPhaseScheduling a tx:Capability ;
+    rdfs:comment "An adaptive phase starts with one build slot. Each claim checks the current allowance and competing scopes in every applicable phase. Review, integration, total capacity and the pinned profile retain their own limits. Unscoped phases without a decision retain their existing static policy." ;
+    rdfs:seeAlso tx:productivePhaseScaling ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_dispatch_profile.py> ;
     rdfs:label "Reserve build, review and integration leases inside phase limits" ;
     rdfs:comment "A project administrator sets an accepted phase's signed schedule policy. Overall capacity is 1 to 64 live leases. Each stage limit is bounded by that overall limit. The policy applies through every enclosing phase and counts ordinary build leases with supported staged builder, reviewer and integrator leases. Configurations that conflict with current occupancy or contain open pins without scheduled leases are refused. A successful claim and its capacity reservation share the write transaction. Current lease fences include renewals and retirements. Handoff, retirement, expiry or completion releases the applicable slot.",
         "A signed phase schedule read requires phase read access and returns policy, occupancy, idle listeners, scoped staged readiness and expiry alerts. Readiness examines at most 512 open, accepted staged pins and uses the signed workflow step for the current revision, digest, role and expected state. Listener heartbeats last 1 to 300 seconds. The idle count excludes actors holding a live slot in the phase. Registration does not reserve capacity. A bound of 1 to 16 successive unsuccessful expiries for a staged role raises an alert and blocks a new claim.",
@@ -409,3 +417,23 @@ tx:workflowRootBudget a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/integration.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/reviews.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_role_preview/staged_working/renewals.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/budget.rs> .
+
+tx:productivePhaseScaling a tx:Capability ;
+    rdfs:label "Adjust phase build capacity from observed progress" ;
+    tx:partOf tx:boundedPhaseScheduling ;
+    rdfs:comment "A project administrator inspects scaling on the signed preview schedule and posts observations to /phases/PHASE/schedule/scaling. A decision records its inputs, active and productive counts, limit, proposed tasks, reason, rolling metrics and next check. The administrator can set the observation window, evidence lifetime and worker budget. Zero budget pauses new builds.",
+        "Each task's scaling_scope identifies files, named regions, interfaces and intended changes. Disjoint regions can share a file. A whole-file claim conflicts with any region of that file. Shared interfaces or changes conflict across files. A missing or invalid scope runs alone. Ranked suggestions confer no lease.",
+        "Fresh file changes, test results, advancing logs or resolved findings count as progress. Replayed evidence keeps its original timestamp. Closeout receipts supply accepted outcomes. A productive window can add one slot when independent demand exceeds available slots. Repeated weak windows or interference attributed to overlapping assignments reduce admissions and leave active claims to drain. An empty queue reports zero and can restart on new work." ;
+    rdfs:seeAlso tx:workflowScopedRoleStandby, tx:queue, tx:migrations, tx:productivePhaseScalingChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/phase-schedule.md#productive-build-capacity> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/adaptive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/scaling.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/scaling.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_productive_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .

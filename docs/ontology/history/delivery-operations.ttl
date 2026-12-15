@@ -2875,7 +2875,9 @@ tx:history tx:includes tx:phaseRelease1380AfterInstaller .
 
 tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.38.0" ;
-    tx:number 414 ; tx:state "open" ;
+    tx:number 414 ; tx:state "merged" ;
+    tx:mergeCommit commit:14d395a2a02cf292c60337071bf94c9d01997f98 ;
+    tx:mergedAt "2026-12-15T13:46:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/414> ;
     tx:workItem "agent-knowledge" ;
     tx:follows tx:installerHookInventoryChange ;

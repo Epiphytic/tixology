@@ -574,3 +574,30 @@ tx:preserveUnsettledWorkflowCharges a tx:Decision ;
     tx:recordedIn tx:limitWorkflowRootBudgetChange ;
     tx:affects tx:workflowRootBudget, tx:boundedPhaseScheduling ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0103_workflow_root_budget.sql>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_budget/stops.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py> .
+
+tx:history tx:includes tx:productivePhaseScalingChange .
+
+tx:productivePhaseScalingChange a tx:PullRequest ;
+    tx:number 415 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/415> ;
+    rdfs:label "feat(workflow): scale phase builders from evidence of productive work" ;
+    tx:workItem "workflow-productive-scaling" ;
+    tx:follows tx:boundedPhaseSchedulingChange, tx:workflowScopedRoleStandbyChange ;
+    rdfs:comment "Add durable scaling observations, administrator decisions and live build admission checks. Have the agent-turn 0.26.0 supervisor reassess demand and progress while workers run. Update the ordinary ready scan, schema rewind, dispatch profiler, workflow inventory and both graphs. Record the merge of PR 414." ;
+    tx:affects tx:productivePhaseScaling, tx:boundedPhaseScheduling, tx:queue, tx:migrations,
+        tx:workflowScopedRoleStandby, tx:workflowProcedureInventory, tx:repositoryOntologies ;
+    tx:verification "The controlled-clock comparison ran 30 tasks against five files. Adaptive and fixed five-slot runs both took 27 simulated seconds. The adaptive run had zero conflict pairs and the fixed run had ten. Fixed one-slot and two-slot runs took 90 and 48 seconds. The signed scaling fixture passed on native SQLite in 15.88 seconds and local workerd in 9.33 seconds, including contention, expiry and restart with the original evidence timestamp." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/415/files>,
+        commit:c0906b3e4a1ef4cc2d785abda818d132ab089112,
+        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/docs/workflow/phase-schedule.md>,
+        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/qa/workflow_scaling.py> .
+
+tx:scaleFromProductiveWork a tx:Decision ;
+    rdfs:label "Use measured progress to set the next build allowance" ;
+    rdfs:comment "Keep the administrator's limits as ceilings and preserve the owning profile's constraints. Separate idle listeners, active claims and recent work. Require compatible ownership and independent demand before opening another slot. Count interference only when another assignment is identified. Reduce new admissions without cancelling useful work." ;
+    tx:recordedIn tx:productivePhaseScalingChange ;
+    tx:affects tx:productivePhaseScaling, tx:boundedPhaseScheduling, tx:workflowScopedRoleStandby ;
+    rdfs:seeAlso tx:reserveEveryEnclosingPhaseSlot ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/crates/domain/src/workflow_schedule/scaling.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/crates/domain/src/workflow_schedule/adaptive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/integrations/agent-turn/scripts/role_standby.py> .

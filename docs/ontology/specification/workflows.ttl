@@ -387,6 +387,11 @@ tx:agentWorkflows a tx:Capability ;
 
 
 tx:workflowScopedRoleStandby a tx:Capability ;
+    rdfs:comment "In agent-turn 0.26.0 a multi-builder supervisor waits for an administrator's signed scaling decision before dispatch. Recovery-only mode skips new admissions. The parent watches claim and milestone files, establishes a fresh baseline for declared workspace files and periodically reassesses capacity. A failed observation backs off. Each listener keeps its own enrolled signer." ;
+    rdfs:seeAlso tx:productivePhaseScaling ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#run-a-pool-with-multiple-builders> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_productive_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> ;
     rdfs:seeAlso tx:signedPathPolicy ;
     rdfs:comment "For a managed brief with path checks the launcher creates a private activation for the role process and workspace. Each signed check includes the active generation, work revision and lease event ID." ;
     rdfs:comment "When the preview host advertises managed_execution_brief, standby checks the project, task, revision, role, lease digest, generation, event and usable step before launch. It requires at least five seconds left on the lease. A failed check retains the claim as brief_held for recovery." ;
