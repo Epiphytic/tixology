@@ -92,14 +92,19 @@ command starts no new lease.
 The server checks current read and claim scope, signed policy, deferral,
 phase and review gates, and capacity. It examines up to 128 matching
 dependents and sets `suggestions_truncated` if its scan or result reaches
-the limit with more entries. Unrelated ready work and managed stages use
+the limit with more entries. The scan filters by accessible branches before
+applying the bound. Individual permission and readiness checks can exclude
+the entire page. When truncated, use `tix ready` for a separate queue view.
+Unrelated ready work and managed stages use
 their own queues. A completion without `--suggest-next` has its usual
 response.
 
 For a signed API retry, send the same lease token, optional revision and
 `"suggest_next": true` to `POST /tasks/TICKET_ID/complete`. The original
 suggestions are saved with the completion. A retry applies current read
-scope and adds no new suggestions. To retry from the CLI after local lease
+scope and adds no new suggestions. The first write consumes the signed
+event. A matching receipt lookup is read-only and can be repeated while
+the request remains valid. To retry from the CLI after local lease
 retirement, supply the original token with `--token-file`.
 
 ## Defer a tix
