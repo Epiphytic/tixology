@@ -257,7 +257,7 @@ impl<'a> Connection<'a> {
         })
     }
 
-    fn get(&self, route: impl Into<String>) -> Output<Value> {
+    pub(crate) fn get(&self, route: impl Into<String>) -> Output<Value> {
         self.exchange(Request::new(Method::GET, route, None), false)
     }
 
@@ -326,8 +326,12 @@ impl<'a> Connection<'a> {
             "text": args.text, "path": args.path, "cursor": args.cursor, "limit": args.limit,
             "completion": args.completion.selection(),
         });
-        let result = self.exchange(Request::post("/tasks/list", body), false)?;
+        let result = self.ticket_list_page(body)?;
         args.output.results(&result, "items")
+    }
+
+    pub(crate) fn ticket_list_page(&self, body: Value) -> Output<Value> {
+        self.exchange(Request::post("/tasks/list", body), false)
     }
 
     pub(crate) fn search(&self, args: Search) -> Output<()> {

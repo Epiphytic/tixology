@@ -75,6 +75,12 @@ Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
 Use `--dry-run` to check whether the service can create a tix or submit a
 follow-up proposal. [Finding capture reference](../../docs/workflow/add-finding.md).
 
+## Draft and lint tickets
+
+Use `tix template TYPE` to print a draft document. Use `tix lint` to
+check unfinished tix or add a ticket ID or `--phase` to limit the
+check. See [ticket lint and project rules](../../docs/ticket-fields.md#create-a-draft-and-check-tickets).
+
 ## Install from source
 
 Run these commands in a Tixology checkout.
@@ -293,6 +299,7 @@ With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It
 | `1` | The server returned an HTTP error or local request preparation failed. |
 | `2` | Input or configuration was invalid. |
 | `3` | The CLI could not confirm the outcome or deliver the complete success response. |
+| `4` | Lint reported findings or the graph check returned an unknown result. |
 
 The CLI recovers transient interruptions quietly for up to 15 seconds. Reads can be repeated. For a mutation, recovery depends on whether the request was sent, whether the endpoint guarantees idempotency, and whether a signed read can confirm the outcome. Authorization, invalid input and conflicting independent edits surface immediately. A supervisor that owns a shorter deadline can pass the remaining milliseconds in `TIXOLOGY_RECOVERY_BUDGET_MS`. Zero permits the initial operation and disables retries.
 
