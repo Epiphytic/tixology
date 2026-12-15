@@ -3439,7 +3439,7 @@ tx:historicalNativeActivityReviewChange a tx:PullRequest ;
     rdfs:label "feat(native-pool): review retained activity without replaying historical events" ;
     tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" ;
     tx:follows tx:nativePoolTerminalActivityReattachmentChange ;
-    rdfs:comment "Add offline review of pinned historical activity evidence while retaining outbox delivery state and custody evidence. Update the detached-reassignment fixture for the current claim capability probe. Update both graphs and reconcile the merge of PR 450." ;
+    rdfs:comment "Add offline review of pinned historical activity evidence while retaining outbox delivery state and custody evidence. Update the detached-reassignment fixture for the current claim capability probe. Update both graphs and reconcile the merge of PR 451." ;
     tx:affects tx:reviewHistoricalNativeActivity, tx:boundHostActivity, tx:verification, tx:repositoryOntologies ;
     tx:verification "Ten synthetic tests checked exact stale rows, complete admitted history, refusals and byte-identical inputs. The 128-row sample took 61.45 ms for 69,632 source bytes and produced a 25,348-byte private proof.",
         "Three simulated detached worker launch cases failed on the rebased base when the subprocess mock refused claim-next --capabilities. The fixture now advertises the current local capabilities and checks the execution-brief claim arguments. Fourteen detached-reassignment cases passed and three host-gated cases were skipped. The mock stops before any acquisition." ;
