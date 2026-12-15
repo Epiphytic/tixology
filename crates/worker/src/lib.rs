@@ -98,7 +98,26 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
 }
 
 #[event(fetch)]
-async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response> {
+async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let url = request.url()?;
+    if !tixology_domain::is_dashboard_invitation_target(url.path()) {
+        return fetch_request(request, env).await;
+    }
+    let response = if request.method() != Method::Post || url.query().is_some() {
+        error_response("route not found", 404)?
+    } else {
+        match fetch_request(request, env).await {
+            Ok(response) => response,
+            Err(_) => error_response("invitation service unavailable", 503)?,
+        }
+    };
+    let headers = response.headers().clone();
+    headers.set("Cache-Control", "no-store")?;
+    headers.set("Referrer-Policy", "no-referrer")?;
+    Ok(response.with_headers(headers))
+}
+
+async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
     let config = |key| {
         env.var(key)
             .ok()
