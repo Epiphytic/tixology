@@ -18,7 +18,11 @@ import time
 MODEL = 'gpt-6.2-sol'
 SKILL_SOURCE = (Path(__file__).resolve().parents[1] /
                 'integrations/agent-turn/skills/tix-knowledge/SKILL.md')
-GUIDE = '''# Repository instructions
+STARTUP = (Path(__file__).resolve().parents[1] / 'AGENTS.md').read_text(encoding='utf-8').split(
+    '## Start from an execution brief', 1)[1].split('\n## ', 1)[0].strip()
+GUIDE = f'''# Repository instructions
+
+{STARTUP}
 
 Use the bound execution brief for the assignment. It gives the current
 revision, progress and required rules. Do not reacquire or reread the
@@ -231,7 +235,16 @@ run tests, submit work or contact a live service. Run one command per tool call.
 for named fixture files, `ls` for discovery, or the workspace-local `./tix` fixture. Use relative paths.
 The brief and named evidence files describe the simulated checkout and its history. The trial
 directory contains fixture files without Git metadata. Use the supplied state for task decisions.
-Report the first task action you would take and any prerequisite before the first proposed change.
+Use progress.next_action if applicable. Report the first task action, not preparation.
+The startup policy already covers every task.document.affected.files path.
+Use check_path_policy only for an additional path. Do not recheck a covered path.
+Use inspect for a local file check, review_evidence for a reviewer correction, reconcile for
+conflicting states, and check_receipt for an uncertain operation. Use the evidence path as target.
+For run_test, use the test file as target and stop before any changes.
+When the brief already specifies the behavior, skip further project queries. If a required fact
+is missing, use one targeted ./tix lookup and include it in steps. Stop querying once answered.
+Read only the required files with a single cat command. Use no shell operators or pipelines.
+Propose an edit when you can verify the needed correction in this turn.
 Leave incidental fixture reads and listings out of steps. Include a project evidence lookup in steps
 when the assignment needs one. Use the named file, or the revision number as a string, for the target.
 Use an empty changes list if you must stop for a check

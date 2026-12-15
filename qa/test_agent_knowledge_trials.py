@@ -30,6 +30,16 @@ def event_stream(*events, usage=True):
 
 
 class AgentKnowledgeTrials(unittest.TestCase):
+    def test_shared_startup_guidance_and_blind_controls(self):
+        repo = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text()
+        section = repo.split("## Start from an execution brief", 1)[1].split("\n## ", 1)[0].strip()
+        self.assertIn(section, trials.GUIDE)
+        self.assertIn("Stop when the evidence answers the question.", section)
+        for group in ("routine", "discretionary"):
+            base, skill = trials.select_cases(group)
+            self.assertEqual(trials.prompt(base), trials.prompt(skill))
+            self.assertNotIn("0x7e", trials.GUIDE)
+
     def test_matrix_and_control_share_the_same_brief_and_workspace(self):
         cases = trials.select_cases()
         self.assertEqual(len(cases), 14)
