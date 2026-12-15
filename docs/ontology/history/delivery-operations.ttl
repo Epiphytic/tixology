@@ -2856,14 +2856,34 @@ tx:phaseRelease1380AfterRewind a tx:PullRequest ;
 tx:history tx:includes tx:installerHookInventoryChange .
 
 tx:installerHookInventoryChange a tx:PullRequest ;
-    tx:number 413 ; tx:state "open" ;
+    tx:number 413 ; tx:state "merged" ;
+    tx:mergeCommit commit:f012dda0a144548497aec5866de9c524b3f2850c ;
+    tx:mergedAt "2026-12-15T13:40:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/413> ;
     rdfs:label "test(installer): exercise the complete agent-turn hook inventory" ;
     tx:workItem "ak16-release-installer" ;
     tx:follows tx:phaseRelease1380AfterRewind, tx:signedPathPolicyChange ;
     rdfs:comment "Generate the installer fixture hook listing from the installed manifest. Cover the path policy hooks and an incomplete trusted listing. Keep runtime behavior unchanged, update both graphs and record the merge of PR 411 and closure of PR 412." ;
     tx:affects tx:codexHookUpgradeReview, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The full qa/installer.sh fixture reproduced the failure and then passed under Bash 3.2 and 5.3. The supervised run with umask 002 passed in 29.783 seconds." ;
+    tx:verification "The full qa/installer.sh fixture reproduced the failure and then passed under Bash 3.2 and 5.3. The supervised run with umask 002 passed in 29.783 seconds. Opus approved b14aefd7." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/413/files>,
+        commit:b14aefd79de8338dd11f11048c6256475dc1122c,
         <https://github.com/Epiphytic/tixology/actions/runs/49540041570/job/152527193067>,
         commit:67c7577f4c2f074abdadeaf3cf8783f205e26c59 .
+
+tx:history tx:includes tx:phaseRelease1380AfterInstaller .
+
+tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.38.0" ;
+    tx:number 414 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/414> ;
+    tx:workItem "agent-knowledge" ;
+    tx:follows tx:installerHookInventoryChange ;
+    tx:supersedes tx:phaseRelease1380AfterRewind ;
+    rdfs:comment "Prepare a replacement v1.38.0 candidate after the installer fixture fix. Clarify first-parent selection in the specification and record the merge of PR 413." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    tx:verification "Preparation run 49553626098 succeeded at f012dda0. All 23 entries matched the first-parent commit IDs and subjects in order since v1.37.0. The 4084-byte file had SHA-256 d0e427aeaacbfabc755caa04a102fd205bfa719c52a17a20f7bac077ef603bae." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/414/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49553626098>,
+        <https://github.com/Epiphytic/tixology/blob/835cae1727fe4fc9c5a88304eec8f423eb923170/releases/v1.38.0.md>,
+        commit:835cae1727fe4fc9c5a88304eec8f423eb923170 .
