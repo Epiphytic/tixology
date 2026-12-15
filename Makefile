@@ -69,6 +69,7 @@ conformance-native:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_search.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_managed_brief.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_claim_refusal.py --host native
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host native
 
 conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
@@ -82,6 +83,7 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_search.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_managed_brief.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_claim_refusal.py --host workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host workerd
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview
