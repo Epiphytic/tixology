@@ -479,23 +479,25 @@ impl Operation<'_> {
 
     pub(super) fn exact_ready_task(&self, node: &StoredNode) -> Result<bool, Failure> {
         self.exact_ready_task_with_scan(
-            node,
+            &node.path,
+            i64::from(node.priority),
             &mut AdaptiveBuildScan::new(self.lifecycle_configured()?),
         )
     }
 
     pub(super) fn exact_ready_task_with_scan(
         &self,
-        node: &StoredNode,
+        path: &str,
+        priority: i64,
         scan: &mut AdaptiveBuildScan,
     ) -> Result<bool, Failure> {
-        if !self.permitted("task", &node.path, CLAIM)? {
+        if !self.permitted("task", path, CLAIM)? {
             return Ok(false);
         }
         // This exclusive bound admits only the exact task path.
-        let upper = format!("{}\u{1}", node.path);
+        let upper = format!("{path}\u{1}");
         Ok(!self
-            .ready_range(&node.path, &upper, "", i64::from(node.priority), 1, scan)?
+            .ready_range(path, &upper, "", priority, 1, scan)?
             .is_empty())
     }
 

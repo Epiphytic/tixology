@@ -7,6 +7,7 @@ use crate::{
     forest::{not_found, tree},
     graph_check::guard::guard_request,
     tasks::{accessible_queue_branches, claim_id, task_dependency_gate},
+    workflow_packages::{legacy_workflow_gate, unbudgeted_workflow_gate},
     workflow_schedule::AdaptiveBuildScan,
 };
 
@@ -138,6 +139,10 @@ impl Operation<'_> {
                              WHERE substr(n.path, 1, length(branch.value)) = branch.value)
                  AND ",
                 task_dependency_gate!(),
+                " AND ",
+                legacy_workflow_gate!(),
+                " AND ",
+                unbudgeted_workflow_gate!(),
                 " ORDER BY n.priority DESC, n.path LIMIT ?3",
             ),
             &[json!(id), json!(scope), json!(MAX_SCAN + 1)],
@@ -146,11 +151,10 @@ impl Operation<'_> {
         let mut suggestions = Vec::new();
         let mut scan = AdaptiveBuildScan::new(self.lifecycle_configured()?);
         for row in rows.into_iter().take(MAX_SCAN) {
-            let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-            let node = self.load_node(id)?;
-            if !self.check_permission("task", &node.path, READ, false)?
-                || self.ordinary_claim_gates(id)?["ordinary"] != 1
-                || !self.exact_ready_task_with_scan(&node, &mut scan)?
+            let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+            let priority = row["priority"].as_i64().ok_or_else(Failure::internal)?;
+            if !self.check_permission("task", path, READ, false)?
+                || !self.exact_ready_task_with_scan(path, priority, &mut scan)?
             {
                 continue;
             }
