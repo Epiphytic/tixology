@@ -90,7 +90,7 @@ tx:authenticatedMemoryEligibilityChange a tx:PullRequest ;
     tx:follows tx:memoryCriticalityAndSessionOriginChange ;
     rdfs:comment "Add an authenticated signed eligibility read, bounded discovery and integer score decay. Update both graphs and record the merge of PR 442." ;
     tx:affects tx:authenticatedMemoryEligibility, tx:memoryCriticalityAndSessionOrigin, tx:cli, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Signed SQLite and local workerd passed exact route, 257-row pagination, and creator and editor suppression before critical and new overrides. Eight domain and four CLI tests passed. Across 12 measurements each, representative and bound medians were 26.14 and 28.37 ms on native SQLite and 8.96 and 12.22 ms on workerd." ;
+    tx:verification "Signed SQLite and local workerd passed exact route, 257-row pagination, and creator and editor suppression before critical and new overrides. Eight domain memory tests and four CLI tests passed. The backfill fixture initially assumed schema 118 was latest. It now starts at schema 117 and applies all later migrations. Across 12 measurements each, representative and bound medians were 26.14 and 28.37 ms on native SQLite and 8.96 and 12.22 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/443/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-eligibility.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/memory_eligibility.py> .
