@@ -91,7 +91,7 @@ tx:graphSolvabilityReportChange a tx:PullRequest ;
     rdfs:label "feat(cli): check current and proposed graph solvability" ;
     tx:workItem "au-15" ;
     tx:follows tx:graphSolvabilityFixedPointChange ;
-    rdfs:comment "Add signed read-only graph diagnostics and a CLI report for current and hypothetical task and phase relationships. Update both graphs and record the merge of PR 423." ;
+    rdfs:comment "Add signed read-only graph diagnostics and a CLI report for current and hypothetical task and phase relationships. Update both graphs and record the merge of PR 424." ;
     tx:affects tx:graphSolvabilityReport, tx:graphSolvabilitySolver, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:verification "Four signed cases passed on each of native SQLite and local workerd. Two CLI tests and seven Python oracle tests passed. A read with 500 unfinished tasks and one completed task took 118.83 ms on SQLite and 39.68 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/425/files>,
