@@ -327,6 +327,88 @@ pub(crate) fn store_session(profile: &str, value: Option<&[u8]>) -> Result<(), C
     native::store_session(profile_name(profile)?, value).map_err(failure)
 }
 
+fn memory_origin_entry(capability: &str) -> Result<String, CliError> {
+    use sha2::{Digest, Sha256};
+
+    let capability = Zeroizing::new(
+        hex::decode(capability).map_err(|_| input_error("invalid memory session capability"))?,
+    );
+    if capability.len() != 32 {
+        return Err(input_error("invalid memory session capability"));
+    }
+    Ok(format!(
+        "memory-origin:{}",
+        hex::encode(Sha256::digest(capability.as_slice()))
+    ))
+}
+
+fn memory_origin_capability() -> Result<Option<Zeroizing<String>>, CliError> {
+    match std::env::var("TIXOLOGY_MEMORY_SESSION") {
+        Ok(value) => Ok(Some(Zeroizing::new(value))),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(input_error("invalid memory session capability"))
+        }
+    }
+}
+
+pub(crate) fn create_memory_origin() -> Result<Zeroizing<String>, CliError> {
+    let mut capability = Secret::default();
+    getrandom::fill(capability.as_mut())
+        .map_err(|_| failure("could not generate a memory session capability"))?;
+    let capability = Zeroizing::new(hex::encode(capability.as_ref()));
+    let entry = memory_origin_entry(&capability)?;
+    let mut secret = Secret::default();
+    loop {
+        getrandom::fill(secret.as_mut())
+            .map_err(|_| failure("could not generate a memory session key"))?;
+        if public_key(&Zeroizing::new(hex::encode(secret.as_ref()))).is_ok() {
+            #[cfg(target_os = "macos")]
+            native::create_memory_origin(&entry, &secret).map_err(input_error)?;
+            #[cfg(not(target_os = "macos"))]
+            native::create(&entry, &secret).map_err(input_error)?;
+            return Ok(capability);
+        }
+    }
+}
+
+pub(crate) fn retire_memory_origin() -> Result<(), CliError> {
+    let capability =
+        memory_origin_capability()?.ok_or_else(|| input_error("no current memory session"))?;
+    let entry = memory_origin_entry(&capability)?;
+    #[cfg(target_os = "macos")]
+    return native::delete_memory_origin(&entry).map_err(input_error);
+    #[cfg(not(target_os = "macos"))]
+    native::delete(&entry).map_err(input_error)
+}
+
+pub(crate) fn memory_origin_proof(
+    project: &str,
+    route: &str,
+    principal: &str,
+    mutation: &serde_json::Value,
+) -> Result<Option<(String, String)>, CliError> {
+    let Some(capability) = memory_origin_capability()? else {
+        return Ok(None);
+    };
+    let entry = memory_origin_entry(&capability)?;
+    #[cfg(target_os = "macos")]
+    let stored = native::load_memory_origin(&entry);
+    #[cfg(not(target_os = "macos"))]
+    let stored = native::load(&entry);
+    let secret = stored.map_err(input_error)?.ok_or_else(|| {
+        input_error("memory session key unavailable in native credential storage")
+    })?;
+    let secret = Zeroizing::new(hex::encode(secret.as_ref()));
+    let handle = public_key(&secret).map_err(input_error)?;
+    let (url, body) =
+        tixology_identity::memory_session::statement(project, route, principal, mutation);
+    let (now, nonce) = crate::auth::signing_inputs()?;
+    let proof =
+        tixology_identity::sign(&secret, &url, "POST", &body, now, &nonce).map_err(input_error)?;
+    Ok(Some((proof, handle)))
+}
+
 fn require_native() -> Result<(), CliError> {
     if crate::session::active() {
         return Err(input_error(

@@ -12,6 +12,7 @@ use crate::{
 };
 
 const DEFAULT_TTL: i64 = 30 * 86_400;
+const MAX_NEW: i64 = 86_400;
 const MAX_TTL: i64 = 365 * 86_400;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MAX_SCOPE_ITEMS: usize = 64;
@@ -25,7 +26,8 @@ pub use lifecycle::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_
 
 const ACTIVE_RECORD: &str = "
 SELECT id, scope, body, confidence, evidence, lifetime, author, created_at, expires_at,
-       disposition, reviewer, reviewed_at, lifecycle_sequence, challenged, binding_epoch
+       disposition, reviewer, reviewed_at, lifecycle_sequence, challenged, binding_epoch, criticality,
+       published_at, meaningful_revision, meaningful_at, new_for, new_until, origin_session, revision_session, last_change_session, review_session
 FROM knowledge_memory WHERE id = ?1 AND ended_at IS NULL
     AND (expires_at IS NULL OR expires_at > ?2)";
 
@@ -196,6 +198,16 @@ impl Default for MemoryLifetime {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Criticality {
+    Critical,
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
@@ -204,6 +216,9 @@ struct Draft {
     body: String,
     confidence: Confidence,
     #[serde(default)]
+    criticality: Criticality,
+    new_for: Option<i64>,
+    #[serde(default)]
     evidence: Vec<String>,
     #[serde(default)]
     lifetime: MemoryLifetime,
@@ -211,6 +226,14 @@ struct Draft {
 
 impl Draft {
     fn redact(&mut self) -> Result<(), Failure> {
+        if self
+            .new_for
+            .is_some_and(|seconds| !(1..=MAX_NEW).contains(&seconds))
+        {
+            return Err(Failure::bad_request(
+                "memory new_for must be 1 through 86400 seconds",
+            ));
+        }
         if self.body.len() > MAX_BODY_BYTES {
             return Err(Failure::new(413, "memory body too large"));
         }
@@ -267,6 +290,16 @@ struct MemoryRow {
     lifecycle_sequence: i64,
     challenged: i64,
     binding_epoch: i64,
+    criticality: Criticality,
+    published_at: Option<i64>,
+    meaningful_revision: i64,
+    meaningful_at: Option<i64>,
+    new_for: Option<i64>,
+    new_until: Option<i64>,
+    origin_session: Option<String>,
+    revision_session: Option<String>,
+    last_change_session: Option<String>,
+    review_session: Option<String>,
 }
 
 impl MemoryRow {
@@ -278,7 +311,7 @@ impl MemoryRow {
         serde_json::from_str(&self.lifetime).map_err(|_| Failure::internal())
     }
 
-    fn response(&self) -> Result<Value, Failure> {
+    fn response(&self, now: i64) -> Result<Value, Failure> {
         let scope: Value = serde_json::from_str(&self.scope).map_err(|_| Failure::internal())?;
         let evidence: Value =
             serde_json::from_str(&self.evidence).map_err(|_| Failure::internal())?;
@@ -287,9 +320,14 @@ impl MemoryRow {
             "confidence": self.confidence, "evidence": evidence, "lifetime": self.lifetime()?,
             "author": self.author, "created_at": self.created_at, "expires_at": self.expires_at,
             "disposition": self.disposition,
+            "criticality": self.criticality, "published_at": self.published_at,
+            "meaningful_revision": self.meaningful_revision, "meaningful_at": self.meaningful_at,
+            "new_for": self.new_for, "new_until": self.new_until, "new": self.new_until.is_some_and(|until| now < until),
+            "origin_session": self.origin_session, "revision_session": self.revision_session,
+            "last_change_session": self.last_change_session,
         });
         if let Some(actor) = &self.reviewer {
-            value["review"] = json!({"actor": actor, "time": self.reviewed_at});
+            value["review"] = json!({"actor": actor, "time": self.reviewed_at, "origin_session": self.review_session});
         }
         if self.lifecycle_sequence > 0 {
             value["lifecycle"] = json!({
@@ -321,21 +359,61 @@ impl Operation<'_> {
         }))
     }
 
+    pub(crate) fn parse_memory_session<T: serde::de::DeserializeOwned>(
+        &self,
+    ) -> Result<(T, Option<String>), Failure> {
+        let mut value = if self.req.body.is_empty() {
+            json!({})
+        } else {
+            self.parse()?
+        };
+        let proof = value
+            .as_object_mut()
+            .ok_or_else(|| Failure::bad_request("invalid memory mutation"))?
+            .remove("origin_proof");
+        let session = if let Some(proof) = proof {
+            let invalid = || Failure::bad_request("invalid memory session proof");
+            let proof = proof.as_str().ok_or_else(invalid)?;
+            let (url, payload) = tixology_identity::memory_session::statement(
+                self.project,
+                &self.req.route,
+                &self.req.principal,
+                &value,
+            );
+            let evidence =
+                tixology_identity::verify(proof, &url, &self.req.method, &payload, self.req.now)
+                    .map_err(|_| invalid())?;
+            if evidence.principal == self.req.principal {
+                return Err(invalid());
+            }
+            Some(evidence.principal)
+        } else {
+            None
+        };
+        let body = serde_json::from_value(value)
+            .map_err(|_| Failure::bad_request("invalid memory mutation"))?;
+        Ok((body, session))
+    }
+
     pub(super) fn store_memory(&self, id: &str, suggestion: bool) -> Result<Value, Failure> {
         validate_id(id)?;
         if !credential_free(id) {
             return Err(Failure::bad_request("invalid memory ID"));
         }
-        let mut input: Draft = self
-            .parse()
-            .map_err(|_| Failure::bad_request("invalid memory body"))?;
-        self.insert_memory(id, &mut input, suggestion)?;
+        let (mut input, session): (Draft, _) = self.parse_memory_session()?;
+        self.insert_memory(id, &mut input, suggestion, session.as_deref())?;
         self.active_memory(id)?
             .ok_or_else(Failure::internal)?
-            .response()
+            .response(self.req.now)
     }
 
-    fn insert_memory(&self, id: &str, input: &mut Draft, suggestion: bool) -> Result<(), Failure> {
+    fn insert_memory(
+        &self,
+        id: &str,
+        input: &mut Draft,
+        suggestion: bool,
+        session: Option<&str>,
+    ) -> Result<(), Failure> {
         input.scope.bind(self.project)?;
         let paths = self
             .readable_memory_paths(&input.scope)?
@@ -351,14 +429,20 @@ impl Operation<'_> {
         };
         let inserted = self.query(
             "INSERT INTO knowledge_memory
-                 (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, expires_at, disposition, binding_epoch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, expires_at, disposition, binding_epoch,
+                  criticality, published_at, meaningful_revision, meaningful_at, new_for, new_until,
+                  origin_session, revision_session, last_change_session)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, CASE WHEN ?11='published' THEN ?9 END, (?11='published'),
+                     CASE WHEN ?11='published' THEN ?9 END, ?14,
+                     CASE WHEN ?11='published' AND ?14 IS NOT NULL THEN MIN(?9+?14, COALESCE(?10, ?9+?14)) END,
+                     ?15, CASE WHEN ?11='published' THEN ?15 END, ?15)
              ON CONFLICT(id) DO NOTHING RETURNING id",
             &[
                 json!(id), json!(json!(input.scope).to_string()), json!(input.body), json!(input.confidence),
                 json!(json!(input.evidence).to_string()), json!(json!(input.lifetime).to_string()),
                 json!(self.req.principal), json!(self.req.event_id), json!(self.req.now), json!(expires_at),
-                json!(disposition), json!(binding_epoch),
+                json!(disposition), json!(binding_epoch), json!(input.criticality), json!(input.new_for), json!(session),
             ],
         )?;
         if inserted.is_empty() {
@@ -387,7 +471,7 @@ impl Operation<'_> {
         {
             return Ok(None);
         }
-        row.response().map(Some)
+        row.response(self.req.now).map(Some)
     }
 
     pub(super) fn memory_search_applicable(
@@ -418,12 +502,14 @@ impl Operation<'_> {
         if !self.can_read_memory_suggestion(&row, &paths)? {
             return Err(memory_not_found());
         }
-        row.response()
+        row.response(self.req.now)
     }
 
     pub(super) fn review_memory(&self, id: &str, approved: bool) -> Result<Value, Failure> {
-        self.parse_empty()
-            .map_err(|_| Failure::bad_request("invalid memory review body"))?;
+        let (body, session): (serde_json::Map<String, Value>, _) = self.parse_memory_session()?;
+        if !body.is_empty() {
+            return Err(Failure::bad_request("invalid memory review body"));
+        }
         let (row, paths) = self.memory_suggestion(id)?;
         self.require_memory_action(&paths, APPROVE)?;
         if row.author == self.req.principal {
@@ -438,16 +524,22 @@ impl Operation<'_> {
             Disposition::Rejected
         };
         let changed = self.query(
-            "UPDATE knowledge_memory SET disposition = ?2, reviewer = ?3, review_event = ?4, reviewed_at = ?5
+            "UPDATE knowledge_memory SET disposition = ?2, reviewer = ?3, review_event = ?4, reviewed_at = ?5,
+                 published_at = CASE WHEN ?2='published' THEN ?5 END,
+                 meaningful_at = CASE WHEN ?2='published' THEN ?5 END,
+                 meaningful_revision = (?2='published'),
+                 new_until = CASE WHEN ?2='published' AND new_for IS NOT NULL
+                                  THEN MIN(?5+new_for, COALESCE(expires_at, ?5+new_for)) END,
+                 revision_session = CASE WHEN ?2='published' THEN ?6 END, last_change_session = ?6, review_session = ?6
              WHERE id = ?1 AND disposition = 'suggested' RETURNING id",
-            &[json!(id), json!(disposition), json!(self.req.principal), json!(self.req.event_id), json!(self.req.now)],
+            &[json!(id), json!(disposition), json!(self.req.principal), json!(self.req.event_id), json!(self.req.now), json!(session)],
         )?;
         if changed.is_empty() {
             return Err(Failure::new(409, "memory suggestion already reviewed"));
         }
         self.active_memory(id)?
             .ok_or_else(Failure::internal)?
-            .response()
+            .response(self.req.now)
     }
 
     fn memory_suggestion(&self, id: &str) -> Result<(MemoryRow, BTreeSet<String>), Failure> {
@@ -566,3 +658,6 @@ fn credential_free(value: &str) -> bool {
 fn memory_not_found() -> Failure {
     Failure::new(404, "memory not found")
 }
+
+#[cfg(test)]
+mod criticality_tests;

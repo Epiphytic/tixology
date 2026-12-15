@@ -1778,6 +1778,9 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     match command {
         Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
         Command::Codex { .. } => terminal && !session::active(),
+        Command::Learn(command) if matches!(command.as_ref(), knowledge::Learn::Session(_)) => {
+            terminal && !session::active()
+        }
         Command::Key(_)
         | Command::Init(_)
         | Command::Setup(_)
@@ -1845,6 +1848,11 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Learn(command) = &options.command
+        && let knowledge::Learn::Session(args) = command.as_ref()
+    {
+        return args.run();
+    }
     if let Command::Stale(args) = &options.command
         && let Some(path) = &args.replay
     {

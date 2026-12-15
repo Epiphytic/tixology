@@ -41,6 +41,10 @@ tix learn record replay-observation --body-file observation.txt \
   --confidence verification --evidence test:replay --ticket demo-17 --suggest --json
 ```
 
+Use [memory criticality and session origin](memory-criticality.md) to label
+published evidence, declare a bounded new period, or identify the logical
+session that recorded it.
+
 After a lost response, read the record or receipt before you retry. A
 recovery report identifies the failing operation and reason. The report
 alone cannot confirm that a write took effect. Use
