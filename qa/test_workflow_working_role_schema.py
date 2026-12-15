@@ -95,7 +95,8 @@ class WorkingRoleSchema(unittest.TestCase):
                 db.executescript(migration.read_text())
             latest_catalog = db.execute(catalog).fetchall()
             db.executescript("""
-                INSERT INTO nodes (id, path, title) VALUES ('retained', '/task/retained/', 'Retained');
+                INSERT INTO nodes (id, path, title, document)
+                    VALUES ('retained', '/task/retained/', 'Retained', '{"error_signature":"retained-error"}');
                 INSERT INTO workflow_root_budgets VALUES ('retained', '{}', 1);
                 INSERT INTO workflow_budget_findings VALUES ('retained', 'finding', 'retained', NULL);
                 INSERT INTO workflow_budget_finding_evidence
@@ -119,7 +120,7 @@ class WorkingRoleSchema(unittest.TestCase):
                 SELECT type, name, sql FROM sqlite_schema
                 WHERE name GLOB 'workflow_working_*' OR name GLOB 'workflow_budget_*'
                    OR name GLOB 'workflow_dispatch_*' OR name GLOB 'registry_*'
-                   OR name GLOB 'knowledge_*'
+                   OR name GLOB 'knowledge_*' OR name GLOB 'ticket_duplicate_*'
                    OR name IN ('workflow_root_budgets', 'rdf_local_sources', 'task_progress_handoffs')
                 ORDER BY name
             """
@@ -134,6 +135,9 @@ class WorkingRoleSchema(unittest.TestCase):
             self.assertCountEqual(db.execute(catalog).fetchall(), latest_catalog)
             self.assertEqual(db.execute(select).fetchall(), before)
             self.assertEqual(db.execute("SELECT id, title FROM nodes").fetchall(), [("retained", "Retained")])
+            self.assertEqual(db.execute("""
+                SELECT ticket_id, value FROM ticket_duplicate_signals
+            """).fetchall(), [("retained", "retained-error")])
             for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations",
                           "task_progress_handoffs", "knowledge_policy_revisions", "knowledge_memory",
                           "knowledge_memory_lifecycle"):
