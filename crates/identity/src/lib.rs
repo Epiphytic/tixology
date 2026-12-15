@@ -2,13 +2,15 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use k256::schnorr::{Signature, VerifyingKey};
 #[cfg(not(target_arch = "wasm32"))]
-use k256::{elliptic_curve::zeroize::Zeroizing, schnorr::SigningKey};
+use k256::elliptic_curve::zeroize::Zeroizing;
+use k256::schnorr::SigningKey;
+use k256::schnorr::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
+pub mod client;
 pub mod evidence;
 mod jwt;
 mod spiffe;
@@ -283,9 +285,7 @@ fn signing_key(secret_hex: &str) -> Result<SigningKey, Error> {
 /// Derive the lowercase Nostr public key represented by a 32-byte hex secret.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn public_key(secret_hex: &str) -> Result<String, Error> {
-    Ok(hex::encode(
-        signing_key(secret_hex)?.verifying_key().to_bytes(),
-    ))
+    Ok(NostrSigner(signing_key(secret_hex)?).public_key())
 }
 
 fn valid_nonce(nonce: &str) -> bool {
@@ -303,26 +303,55 @@ pub fn sign(
     now: i64,
     nonce: &str,
 ) -> Result<String, Error> {
-    event_expiry(now)?;
-    if url.len() > MAX_HEADER_BYTES || method.len() > MAX_HEADER_BYTES || !valid_nonce(nonce) {
-        return Err(Error::Request);
+    let mut auxiliary = Zeroizing::new([0; 32]);
+    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
+    NostrSigner(signing_key(secret_hex)?).sign(url, method, body, now, nonce, &auxiliary)
+}
+
+/// A Nostr signing key with no key serialization or raw-signing API.
+/// The platform supplies cryptographic auxiliary randomness per request.
+pub struct NostrSigner(SigningKey);
+
+impl NostrSigner {
+    pub fn new(secret: &[u8; 32]) -> Result<Self, Error> {
+        SigningKey::from_bytes(secret)
+            .map(Self)
+            .map_err(|_| Error::SecretKey)
     }
-    let key = signing_key(secret_hex)?;
-    let mut tags = vec![
-        vec!["u".into(), url.into()],
-        vec!["method".into(), method.into()],
-        vec!["nonce".into(), nonce.into()],
-    ];
-    if !body.is_empty() {
-        tags.push(vec!["payload".into(), hex::encode(Sha256::digest(body))]);
+
+    pub fn public_key(&self) -> String {
+        hex::encode(self.0.verifying_key().to_bytes())
     }
-    let event = sign_event(&key, KIND, tags, String::new(), now)?;
-    let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
-    let header = format!("Nostr {encoded}");
-    if header.len() > MAX_HEADER_BYTES {
-        return Err(Error::Header);
+
+    pub fn sign(
+        &self,
+        url: &str,
+        method: &str,
+        body: &[u8],
+        now: i64,
+        nonce: &str,
+        auxiliary: &[u8; 32],
+    ) -> Result<String, Error> {
+        event_expiry(now)?;
+        if url.len() > MAX_HEADER_BYTES || method.len() > MAX_HEADER_BYTES || !valid_nonce(nonce) {
+            return Err(Error::Request);
+        }
+        let mut tags = vec![
+            vec!["u".into(), url.into()],
+            vec!["method".into(), method.into()],
+            vec!["nonce".into(), nonce.into()],
+        ];
+        if !body.is_empty() {
+            tags.push(vec!["payload".into(), hex::encode(Sha256::digest(body))]);
+        }
+        let event = sign_event_with_auxiliary(&self.0, KIND, tags, String::new(), now, auxiliary)?;
+        let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
+        let header = format!("Nostr {encoded}");
+        if header.len() > MAX_HEADER_BYTES {
+            return Err(Error::Header);
+        }
+        Ok(header)
     }
-    Ok(header)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -332,6 +361,19 @@ fn sign_event(
     tags: Vec<Vec<String>>,
     content: String,
     now: i64,
+) -> Result<Event, Error> {
+    let mut auxiliary = Zeroizing::new([0; 32]);
+    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
+    sign_event_with_auxiliary(key, kind, tags, content, now, &auxiliary)
+}
+
+fn sign_event_with_auxiliary(
+    key: &SigningKey,
+    kind: u32,
+    tags: Vec<Vec<String>>,
+    content: String,
+    now: i64,
+    auxiliary: &[u8; 32],
 ) -> Result<Event, Error> {
     let mut event = Event {
         id: String::new(),
@@ -344,10 +386,8 @@ fn sign_event(
     };
     let digest = event.digest()?;
     event.id = hex::encode(digest);
-    let mut auxiliary = Zeroizing::new([0; 32]);
-    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
     event.sig = hex::encode(
-        key.sign_raw(&digest, &auxiliary)
+        key.sign_raw(&digest, auxiliary)
             .map_err(|_| Error::Signature)?
             .to_bytes(),
     );

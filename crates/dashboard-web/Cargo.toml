@@ -1,0 +1,37 @@
+[package]
+name = "tixology-dashboard-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+auth = ["dep:hex", "dep:js-sys", "dep:tixology-identity", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zeroize"]
+graph = ["dep:tixology-ontology"]
+fixture = ["auth", "dep:serde_json"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = { version = "=0.4.80", optional = true }
+js-sys = { version = "=0.3.107", optional = true }
+web-sys = { version = "=0.3.107", optional = true, features = [
+    "AesGcmParams", "Crypto", "CryptoKey", "Headers",
+    "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest",
+    "IdbTransaction", "IdbTransactionMode", "RequestCache", "RequestCredentials",
+    "RequestInit", "RequestMode", "RequestRedirect", "Response", "SubtleCrypto",
+    "WorkerGlobalScope", "WorkerLocation",
+] }
+hex = { version = "0.4", optional = true }
+serde_json = { version = "1", optional = true }
+tixology-identity = { path = "../identity", optional = true }
+tixology-ontology = { path = "../ontology", default-features = false, features = ["navigation"], optional = true }
+zeroize = { version = "1", optional = true }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

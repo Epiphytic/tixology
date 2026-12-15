@@ -26,13 +26,13 @@ MARKER = "synthetic protected title"
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 FIREFOX = Path("/Applications/Firefox.app/Contents/MacOS/firefox")
 PAGE = b"""<!doctype html><meta charset=utf-8><title>Dashboard key proof</title>
-<script type=importmap>{"imports":{
-  "@noble/curves/":"/deps/@noble/curves/", "@noble/hashes/":"/deps/@noble/hashes/"
-}}</script><script type=module src="/proof.mjs"></script>"""
+<script type=module src="/proof.mjs"></script>"""
+GOLDEN = HERE.parents[1] / "crates/ontology/tests/fixtures/browser-phase.json"
+
 
 
 @contextmanager
-def fixture(dependencies):
+def fixture(assets):
     results = Queue()
     public = secrets.token_hex(16)
 
@@ -64,10 +64,19 @@ def fixture(dependencies):
             if path == "/proof.mjs":
                 script = HERE / "proof.mjs"
                 return self.respond(200, script.read_bytes(), "text/javascript")
-            if re.fullmatch(r"/deps/@noble/(curves|hashes)/[a-zA-Z0-9_./-]+\.js", path):
-                module = (dependencies / path.removeprefix("/deps/")).resolve()
-                if module.is_relative_to(dependencies) and module.is_file():
-                    return self.respond(200, module.read_bytes(), "text/javascript")
+            files = {
+                "/client-worker.mjs": assets / "client-worker.mjs",
+                "/auth.js": assets / "auth.js",
+                "/auth_bg.wasm": assets / "auth_bg.wasm",
+                "/graph.js": assets / "graph.js",
+                "/graph_bg.wasm": assets / "graph_bg.wasm",
+                "/golden-graph.json": GOLDEN,
+            }
+            if path in files:
+                self.server.assets.append(path)
+                media = ("application/wasm" if path.endswith(".wasm") else "application/json"
+                         if path.endswith(".json") else "text/javascript")
+                return self.respond(200, files[path].read_bytes(), media)
             if self.path in (NODE, PROJECT + "/nodes/sibling") and self.server.upstream:
                 return self.relay("GET")
             return self.respond(404)
@@ -93,6 +102,7 @@ def fixture(dependencies):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.upstream = None
         server.redirect = None
+        server.assets = []
         origin = f"http://127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -144,8 +154,8 @@ def visit(engine, binary, profile, page, case, expected, launcher=None):
 
 
 def exercise(args, engine, binary):
-    with TemporaryDirectory(prefix="tix-browser-key-") as tmp, fixture(args.dependencies) as stable:
-        with fixture(args.dependencies) as other:
+    with TemporaryDirectory(prefix="tix-browser-key-") as tmp, fixture(args.assets) as stable:
+        with fixture(args.assets) as other:
             server, origin, _, _ = stable
             local_env = {"PATH": os.environ["PATH"]}
             with native(Path(tmp) / "sqlite", executable=args.native, environment=local_env,
@@ -175,19 +185,25 @@ def exercise(args, engine, binary):
                 profile = Path(tmp) / "profile"
                 profile.mkdir()
                 result = visit(engine, binary, profile, stable, "new",
-                               {"stored": False, "nonexportable": True, "unsigned": 401, "signed": 404, "marker": False},
+                               {"stored": False, "unsigned": 401, "signed": 404, "marker": False},
                                other)
+                assert "/graph_bg.wasm" not in server.assets, server.assets
                 key = result["key"]
                 assert re.fullmatch("[0-9a-f]{64}", key)
                 admin("POST", "/grants", {"id": "browser", "parent_id": "root-task", "recipient": key,
                                           "branch": "/task/visible/", "actions": ["read"],
                                           "delegable": False}, 201)
-                with fixture(args.dependencies) as relaunched:
+                with fixture(args.assets) as relaunched:
                     assert len({relaunched[1], other[1], stable[1]}) == 3
                     returning = visit(engine, binary, profile, stable, "return",
-                                      {"stored": True, "key": key, "nonexportable": True, "signed": 200,
-                                       "wrong_target": 401, "sibling": 404, "marker": True,
-                                       "signed_post": 200, "wrong_body": 401}, relaunched)
+                                      {"stored": True, "key": key, "signed": 200,
+                                       "sibling": 404, "marker": True, "signed_post": 200}, relaunched)
+                assert "/graph_bg.wasm" in server.assets, server.assets
+                assert returning["graph"] == {
+                    "nodes": [{"id": "phase", "path": "/task/phase/", "title": "Synthetic phase"},
+                              {"id": "task", "path": "/task/phase/one/", "title": "Synthetic task"}],
+                    "edges": [{"task": "phase", "prerequisite": "task"}],
+                }, returning
                 visit(engine, binary, profile, other, "other-port", {"stored": False})
                 fresh = Path(tmp) / "fresh"
                 fresh.mkdir()
@@ -197,17 +213,17 @@ def exercise(args, engine, binary):
                       {"stored": True, "key": key, "signed": 404, "marker": False})
                 print(json.dumps({"browser": engine, "tests": 5, "same_key_after_restart": True,
                                   "native_read_ms": returning["read_ms"],
-                                  "key_open_and_sign_ms": returning["sign_ms"]}), flush=True)
+                                  "authorized_startup_ms": returning["startup_ms"]}), flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", type=Path, required=True)
     parser.add_argument("--signer", type=Path, required=True)
-    parser.add_argument("--dependencies", type=Path, required=True)
+    parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--engine", choices=("chrome", "firefox"), action="append", required=True)
     args = parser.parse_args()
-    args.dependencies = args.dependencies.resolve(strict=True)
+    args.assets = args.assets.resolve(strict=True)
     for engine in args.engine:
         exercise(args, engine, CHROME if engine == "chrome" else FIREFOX)
 

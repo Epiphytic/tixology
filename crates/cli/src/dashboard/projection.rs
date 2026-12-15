@@ -58,21 +58,12 @@ impl<'a> Node<'a> {
         Some(Self { id, path, title })
     }
     fn exported(raw: &'a Value) -> Option<Self> {
-        let text = |key: &str| {
-            let term = raw[key].as_array()?.first()?;
-            term.as_str().or_else(|| term["@value"].as_str())
-        };
-        let id = text("urn:tixology:vocab:id")?;
-        let path = text("urn:tixology:vocab:path")?;
-        let title = text("urn:tixology:vocab:title")?;
-        if text("urn:tixology:vocab:tree")? != "task"
-            || validate_id(id).is_err()
-            || validate_path(path).is_err()
-            || !path.starts_with("/task/")
-        {
-            return None;
-        }
-        Some(Self { id, path, title })
+        let node = tixology_ontology::navigation::TaskNode::from_json_ld(raw)?;
+        Some(Self {
+            id: node.id,
+            path: node.path,
+            title: node.title,
+        })
     }
 }
 
@@ -262,16 +253,8 @@ fn phase(
         let Some((from, _)) = row["@id"].as_str().and_then(|iri| visible.get(iri)) else {
             continue;
         };
-        for target in row["urn:tixology:relation:depends_on"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            if let Some((to, state)) = target
-                .as_str()
-                .or_else(|| target["@id"].as_str())
-                .and_then(|iri| visible.get(iri))
-            {
+        for target in tixology_ontology::navigation::dependencies(row) {
+            if let Some((to, state)) = visible.get(target) {
                 edges.push(json!({"task":from,"prerequisite":to,"unmet":state != "completed"}));
             }
         }

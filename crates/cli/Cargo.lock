@@ -2860,6 +2860,7 @@ dependencies = [
  "time",
  "tixology",
  "tixology-identity",
+ "tixology-ontology",
  "tixology-workflow",
  "tokio",
  "tree-sitter",
@@ -2886,6 +2887,15 @@ dependencies = [
  "sha2 0.10.9",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-ontology"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tixology",
 ]
 
 [[package]]
