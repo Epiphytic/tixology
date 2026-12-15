@@ -12,6 +12,14 @@ tx:PullRequest a rdfs:Class ; rdfs:subClassOf tx:Change ; rdfs:label "GitHub pul
 tx:Commit a rdfs:Class ; rdfs:subClassOf tx:Change ; rdfs:label "Git commit" .
 tx:Decision a rdfs:Class ; rdfs:label "Documented design decision" .
 
+tx:Attempt a rdfs:Class ; rdfs:label "Recorded attempt to solve a problem" .
+tx:Fix a rdfs:Class ; rdfs:label "Recorded correction to a problem" .
+
+tx:file a rdf:Property ; rdfs:range xsd:string ; rdfs:label "repository-relative file path" .
+tx:component a rdf:Property ; rdfs:range xsd:string ; rdfs:label "exact component label" .
+tx:phase a rdf:Property ; rdfs:range xsd:string ; rdfs:label "native Tix phase ID" .
+tx:errorSignature a rdf:Property ; rdfs:range xsd:string ; rdfs:label "exact error signature" .
+tx:renamedFrom a rdf:Property ; rdfs:label "previous file entity before a rename" .
 tx:partOf a rdf:Property ; rdfs:label "has broader subject" .
 tx:implementedBy a rdf:Property ; rdfs:label "implemented or configured in" .
 tx:verifiedBy a rdf:Property ; rdfs:label "verified by test or reproducible measurement" .

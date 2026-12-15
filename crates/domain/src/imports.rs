@@ -20,6 +20,7 @@ mod rdf_mirror;
 pub use rdf_mirror::delivery as mirror_delivery;
 
 mod rdf_neighborhood;
+pub(crate) use rdf_neighborhood::knowledge as knowledge_graph;
 mod schema_registry;
 pub mod schema_shapes;
 mod stage;

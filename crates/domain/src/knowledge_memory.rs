@@ -82,7 +82,8 @@ impl MemoryScope {
         }
         self.project = Some(project.to_owned());
 
-        let collections: [(&[String], fn(&str) -> bool); 9] = [
+        type ScopeCollection<'a> = (&'a [String], fn(&str) -> bool);
+        let collections: [ScopeCollection<'_>; 9] = [
             (&self.projects, canonical_id),
             (&self.tickets, canonical_id),
             (&self.phases, canonical_id),

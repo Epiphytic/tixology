@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::{Failure, Operation};
 
+pub(crate) mod previous_work;
 pub(crate) mod unified;
 use unified::UnifiedScope;
 
@@ -29,7 +30,9 @@ LIMIT ?2";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
-    query: String,
+    query: Option<String>,
+    selector: Option<previous_work::Selector>,
+    depth: Option<u8>,
     limit: Option<u16>,
     #[serde(default)]
     include_history: bool,
@@ -42,16 +45,40 @@ struct Search {
 #[serde(rename_all = "snake_case")]
 enum SearchMode {
     Unified,
+    PreviousWork,
 }
 
 impl Operation<'_> {
     pub(super) fn search(&self) -> Result<Value, Failure> {
         let input: Search = self.parse()?;
         let limit = input.limit.unwrap_or(DEFAULT_LIMIT);
+        if matches!(input.mode, Some(SearchMode::PreviousWork)) {
+            if input.query.is_some()
+                || input.scope.is_some()
+                || input.offset.is_some()
+                || input.include_history
+            {
+                return Err(Failure::bad_request("invalid previous work query fields"));
+            }
+            let selector = input
+                .selector
+                .ok_or_else(|| Failure::bad_request("previous work requires a selector"))?;
+            return self
+                .previous_work(selector, input.depth, limit)
+                .map(|result| json!(result));
+        }
+        if input.selector.is_some() || input.depth.is_some() {
+            return Err(Failure::bad_request(
+                "selector and depth require previous work search",
+            ));
+        }
+        let query = input
+            .query
+            .ok_or_else(|| Failure::bad_request("search requires a query"))?;
         if matches!(input.mode, Some(SearchMode::Unified)) {
             return self
                 .unified_search(
-                    &input.query,
+                    &query,
                     limit,
                     input.offset.unwrap_or_default(),
                     input.scope.unwrap_or_default(),
@@ -59,7 +86,7 @@ impl Operation<'_> {
                 .map(|page| json!(page));
         }
         validate_limit(limit)?;
-        let terms = prefix_terms(&input.query)?;
+        let terms = prefix_terms(&query)?;
         if input.scope.is_some() || input.offset.is_some() {
             return Err(Failure::bad_request(
                 "scope and offset require unified search",

@@ -1,3 +1,4 @@
+pub(crate) mod knowledge;
 mod retrieval;
 
 use std::{

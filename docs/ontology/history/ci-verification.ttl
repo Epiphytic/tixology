@@ -840,7 +840,9 @@ tx:reserveFullChecksForPhaseRelease a tx:Decision ;
 tx:history tx:includes tx:agentKnowledgeInvariantsChange .
 
 tx:agentKnowledgeInvariantsChange a tx:PullRequest ;
-    tx:number 401 ; tx:state "open" ;
+    tx:number 401 ; tx:state "merged" ;
+    tx:mergeCommit commit:7150e6376d64599e2c0099e53dde70325026f4ce ;
+    tx:mergedAt "2026-12-15T10:04:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/401> ;
     rdfs:label "test(knowledge): verify delivery and lifetime invariants in Lean (AK14)" ;
     tx:workItem "import-eaf72774f4bbb4731b288c3d9d4300bec6e2904e563319beba5941bc589dbab0" ;

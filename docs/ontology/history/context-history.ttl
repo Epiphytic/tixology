@@ -1316,3 +1316,30 @@ tx:rankVisibleKnowledgeByField a tx:Decision ;
     tx:affects tx:unifiedKnowledgeSearch, tx:search ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/111260a2da7bfa869bca31338180a7184ac366a3/crates/domain/src/search/unified.rs>,
         <https://github.com/Epiphytic/tixology/blob/111260a2da7bfa869bca31338180a7184ac366a3/qa/agent_knowledge_search.py> .
+
+tx:history tx:includes tx:previousWorkSearchChange .
+
+tx:previousWorkSearchChange a tx:PullRequest ;
+    tx:number 402 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/402> ;
+    rdfs:label "feat(search): find previous work by repository subject (AK11)" ;
+    tx:workItem "import-9a3a1059a681c99bb384e08c0cae3b59dd93b1ee0d0a6b74d5550e910c6c8063" ;
+    tx:follows tx:unifiedKnowledgeSearchChange ;
+    rdfs:comment "Add exact subject queries over readable RDF and native records. After review, retain the shortest applicable memory distance and group readable file aliases by symbol IRI. Name the memory scope validator collection type without changing its checks. Document the request, add signed checks to both conformance targets and define file, component, phase, error signature, rename, attempt and fix terms in the vocabulary. Update both graphs and record the merge of PR 401." ;
+    tx:affects tx:previousWorkSearch, tx:search, tx:scopedAgentMemory, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Initial signed qa/agent_knowledge_previous_work.py --profile 8 runs passed on both hosts. With 120 decisions and a limit of 100, eight requests per depth at depths one and four gave median times of 39.69 and 52.47 ms on SQLite and 18.87 and 20.94 ms on local workerd. Seven split QA tests and all-target domain Clippy with -D warnings passed.",
+        "Signed SQLite regressions failed before the fix and passed afterward. They cover file and phase depth limits, shortest memory distances, lookup by old and current filenames, and ambiguity across distinct symbol IRIs. Repeating the same eight-read profile gave SQLite medians of 39.19 and 53.14 ms at depths one and four.",
+        "At 945847ac the SQL distance calculation returned HTTP 500 on local workerd. Restore candidate lookup in SQL and compute the minimum distance in Rust after authorization. Both signed runs then passed at d4671caa. With 120 decisions, limit 100 and eight reads per depth, medians at depths one and four were 37.65 and 48.52 ms on SQLite and 11.00 and 14.55 ms on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/402/files>,
+        commit:69dcd183b74b9ab1c28287370ccc036ed4dff5fa, commit:36590b7635cc808f318c1f1f8fce4ebc389521e1,
+        commit:66f09f8baa4cb840f833874be28cc2a475ffb9b4, commit:945847acf60504b7435c1e2f38af0ee4fbf424dd,
+        commit:d4671caad69772b8449f19d74f36cbcc7b4ef4db .
+
+tx:traverseReadableWorkLinks a tx:Decision ;
+    rdfs:label "Resolve previous work through exact subjects and readable links" ;
+    rdfs:comment "Check access before expanding links so hidden branches cannot exhaust a visible traversal budget. Return ambiguous symbol candidates for refinement and omit moving branch line citations." ;
+    tx:follows tx:rankVisibleKnowledgeByField ;
+    tx:recordedIn tx:previousWorkSearchChange ;
+    tx:affects tx:previousWorkSearch, tx:search ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/945847acf60504b7435c1e2f38af0ee4fbf424dd/docs/agent-knowledge.md#find-previous-work-ak11>,
+        <https://github.com/Epiphytic/tixology/blob/945847acf60504b7435c1e2f38af0ee4fbf424dd/qa/agent_knowledge_previous_work.py> .
