@@ -92,6 +92,15 @@ def qualify(open_preview, open_default, signer):
             send("POST", ordinary + "/accept", {})
             assert [row["id"] for row in send("GET", PROJECT + "/tasks/ready")] == ["ordinary-after-restart"]
             send("POST", TASK + "/claim", {"lease_seconds": 30}, expected=409)
+            request = {"lease_seconds": 30, "execution_brief": "execution-brief-v1"}
+            send("POST", TASK + "/claim", request, expected=409)
+            send("POST", TASK + "/claim", request | {"exact": {
+                "operation_id": "e" * 64, "path": BRANCH + "archived-preview-pin/",
+                "signer": OPERATOR, "grant": "root-task", "version": 1,
+                "previous_generation": None,
+            }}, expected=409)
+            send("GET", TASK + "/execution-brief", expected=404)
+            assert send("GET", WORKFLOW) == archived
 
     print("Default restart preserved the exact pin and signed phase receipt without admitting a new pin")
 

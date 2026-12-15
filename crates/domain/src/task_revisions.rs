@@ -260,6 +260,11 @@ impl Operation<'_> {
         self.revision_content(&self.revision_row(id, revision)?)
     }
 
+    pub(super) fn visible_work_task(&self, id: &str, revision: i64) -> Result<Value, Failure> {
+        let mut revision = self.visible_revision(&self.revision_row(id, revision)?)?;
+        Ok(revision["task"].take())
+    }
+
     fn revision_content(&self, row: &Value) -> Result<Value, Failure> {
         serde_json::from_str(row["content"].as_str().ok_or_else(Failure::internal)?)
             .map_err(|_| Failure::internal())
