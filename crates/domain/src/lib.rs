@@ -42,6 +42,7 @@ pub use imports::{RDF_STAGE_EXPIRY_SCHEMA_VERSION, next_rdf_stage_deadline, reap
 mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
 mod phase_coverage_preview;
+mod phase_plan;
 #[cfg(feature = "workflow-role-preview")]
 mod task_coverage_preview;
 pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
@@ -281,6 +282,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0119_ticket_duplicate_signals.sql"),
     include_str!("../../../migrations/0120_task_lifecycle_policy.sql"),
     include_str!("../../../migrations/0121_task_deferrals.sql"),
+    include_str!("../../../migrations/0122_phase_plan_receipts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -514,6 +516,13 @@ fn dispatch_with_context(
         .unwrap_or_default()
         .split('/')
         .collect();
+    if req.method == "POST" && req.route == path {
+        match parts.as_slice() {
+            ["phases", "plan", "preview"] => return operation.run_phase_plan(true),
+            ["phases", "plan"] => return operation.run_phase_plan(false),
+            _ => {}
+        }
+    }
     if graph_check::guard::route(req, &parts) {
         return graph_check::guard::guard_request(&operation, &parts, || {
             dispatch_route(&operation, path, &parts, transport)

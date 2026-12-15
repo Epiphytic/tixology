@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS phase_plan_receipts;
+
 DROP TABLE IF EXISTS task_lifecycle_review_evidence;
 DROP TABLE IF EXISTS task_lifecycle_pins;
 DROP INDEX IF EXISTS knowledge_policy_lifecycle_effective;

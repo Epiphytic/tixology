@@ -97,6 +97,7 @@ class WorkingRoleSchema(unittest.TestCase):
             db.executescript("""
                 INSERT INTO nodes (id, path, title, document)
                     VALUES ('retained', '/task/retained/', 'Retained', '{"error_signature":"retained-error"}');
+                INSERT INTO phase_plan_receipts VALUES ('actor', 'fixture-plan', 'digest', '{}');
                 INSERT INTO task_deferral_events VALUES ('retained', 1, 'actor', 'defer', 'digest', 2, 'fixture', 1);
                 INSERT INTO task_deferrals VALUES ('retained', 1, 2);
                 INSERT INTO task_lifecycle_pins VALUES ('retained', 'policy');

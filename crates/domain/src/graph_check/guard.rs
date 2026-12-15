@@ -21,7 +21,7 @@ pub fn guard_graph_mutation<T>(
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let operation = Operation::new(db, req, project, now_micros);
-    check(&operation, false, apply)
+    check(&operation, false, apply, |result, _| Ok(result))
 }
 
 pub(crate) fn guard_request<T>(
@@ -29,34 +29,57 @@ pub(crate) fn guard_request<T>(
     parts: &[&str],
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    check(operation, verified_completion(operation.req, parts), apply)
+    check(
+        operation,
+        verified_completion(operation.req, parts),
+        apply,
+        |result, _| Ok(result),
+    )
 }
 
 pub(crate) fn guard_verified_integration<T>(
     operation: &Operation<'_>,
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    check(operation, true, apply)
+    check(operation, true, apply, |result, _| Ok(result))
 }
 
-fn check<T>(
+/// Validate policies against the same final classification used by the graph guard.
+pub(crate) fn guard_planned_graph<T, R>(
+    operation: &Operation<'_>,
+    apply: impl FnOnce() -> Result<T, Failure>,
+    admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
+) -> Result<R, Failure> {
+    check(operation, false, apply, admit)
+}
+
+fn check<T, R>(
     operation: &Operation<'_>,
     completes_successfully: bool,
     apply: impl FnOnce() -> Result<T, Failure>,
-) -> Result<T, Failure> {
+    admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
+) -> Result<R, Failure> {
     let before = infeasible(operation)?;
     let result = apply()?;
     // A successful completion only adds completion evidence. The exact
     // operation still enforces its lease, authority, revision, and proof.
     // Allow it even while the project remains over a snapshot bound.
     if before.is_none() && completes_successfully {
-        return Ok(result);
+        return admit(result, &|_| false);
     }
-    let after = infeasible(operation)?;
-    if let (Some(before), Some(after)) = (before, after)
-        && after.is_subset(&before)
-    {
-        return Ok(result);
+    if let (Some(before), Some(after)) = (before, write_projection(operation)?) {
+        let outcomes = classify(&after.graph);
+        if outcomes
+            .iter()
+            .all(|(goal, outcome)| *outcome != Outcome::Infeasible || before.contains(*goal))
+        {
+            return admit(result, &|id| {
+                matches!(
+                    outcomes.get(task_goal(id).as_str()),
+                    Some(Outcome::Feasible | Outcome::Conditional)
+                )
+            });
+        }
     }
     // A scoped writer may not be able to read every dependent. Do not
     // include hidden identifiers, paths, verdicts or work counts.

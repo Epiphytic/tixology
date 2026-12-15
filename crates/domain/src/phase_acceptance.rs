@@ -10,6 +10,24 @@ use crate::{
     validate_id,
 };
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AcceptTask {
+    pub(super) expected_policy: Option<String>,
+    pub(super) workflow_digest: Option<String>,
+    pub(super) enrollment_issuer: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::workflow_integration_target::deserialize_target"
+    )]
+    pub(super) integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
+    #[serde(
+        default,
+        deserialize_with = "crate::workflow_integration_target::deserialize_owning_phase"
+    )]
+    pub(super) owning_phase_id: Option<String>,
+}
+
 /// Additional eligibility conditions for any new lease. The caller aliases
 /// its candidate node as n.
 macro_rules! accepted_phase_gate {
@@ -175,15 +193,15 @@ fn apply_verified_phase_integration(
     Ok(result)
 }
 
-#[derive(Deserialize)]
-struct Phase {
-    path: String,
-    revision: Option<String>,
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Phase {
+    pub(super) path: String,
+    pub(super) revision: Option<String>,
     merge_commit: Option<String>,
     stage: Option<Stage>,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
     Building,
@@ -399,7 +417,7 @@ impl Operation<'_> {
         Ok(json!({"grant":grant}))
     }
 
-    fn audit_phase(&self, id: &str, action: &str, detail: Value) -> Result<(), Failure> {
+    pub(super) fn audit_phase(&self, id: &str, action: &str, detail: Value) -> Result<(), Failure> {
         self.query(
             "INSERT INTO workflow_phase_audit VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             &[
@@ -422,17 +440,21 @@ impl Operation<'_> {
             path: String,
         }
         let CreatePhase { id, path } = self.parse()?;
+        self.create_workflow_phase_at(&id, &path)
+    }
+
+    pub(super) fn create_workflow_phase_at(&self, id: &str, path: &str) -> Result<Value, Failure> {
         validated(&Node {
-            id: id.clone(),
-            path: path.clone(),
-            title: id.clone(),
+            id: id.to_owned(),
+            path: path.to_owned(),
+            title: id.to_owned(),
         })?;
-        if tree(&path) != "task" || path == "/task/" {
+        if tree(path) != "task" || path == "/task/" {
             return Err(Failure::bad_request(
                 "a phase requires a non-root task path",
             ));
         }
-        self.require_workflow_approval(&path)?;
+        self.require_workflow_approval(path)?;
         if !self.query(
             "SELECT 1 AS exists_already FROM workflow_phases WHERE id = ?1 OR path = ?2 LIMIT 1",
             &[json!(id), json!(path)],
@@ -489,7 +511,7 @@ impl Operation<'_> {
                )",
             &[json!(id), json!(self.req.now)],
         )?;
-        self.audit_phase(&id, "create", json!({"path":path}))?;
+        self.audit_phase(id, "create", json!({"path":path}))?;
         Ok(row)
     }
 
@@ -531,37 +553,35 @@ impl Operation<'_> {
     }
 
     pub(super) fn accept_workflow_task(&self, id: &str) -> Result<Value, Failure> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct AcceptTask {
-            expected_policy: Option<String>,
-            workflow_digest: Option<String>,
-            enrollment_issuer: Option<String>,
-            #[serde(
-                default,
-                deserialize_with = "crate::workflow_integration_target::deserialize_target"
-            )]
-            integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
-            #[serde(
-                default,
-                deserialize_with = "crate::workflow_integration_target::deserialize_owning_phase"
-            )]
-            owning_phase_id: Option<String>,
-        }
+        self.accept_workflow_task_with(id, self.parse()?, true)
+    }
+
+    pub(super) fn accept_workflow_task_with(
+        &self,
+        id: &str,
+        input: AcceptTask,
+        enforce_admission: bool,
+    ) -> Result<Value, Failure> {
         let AcceptTask {
             expected_policy,
             workflow_digest,
             enrollment_issuer,
             integration_target,
             owning_phase_id,
-        } = self.parse()?;
+        } = input;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
-        let previous_policy = self.lifecycle_pin(id)?;
-        let policy = self.pin_lifecycle_admission(id, expected_policy.as_deref())?;
+        let (previous_policy, policy) = if enforce_admission {
+            (
+                self.lifecycle_pin(id)?,
+                self.pin_lifecycle_admission(id, expected_policy.as_deref())?,
+            )
+        } else {
+            (None, None)
+        };
         if workflow_digest.is_none()
             && enrollment_issuer.is_none()
             && integration_target.is_none()
@@ -706,9 +726,19 @@ impl Operation<'_> {
             phase: String,
         }
         let Prerequisite { phase: producer } = self.parse()?;
+        let edge = self.add_phase_prerequisite_edge(consumer, &producer)?;
+        self.audit_phase(consumer, "prerequisite", json!({"producer":producer}))?;
+        Ok(edge)
+    }
+
+    pub(super) fn add_phase_prerequisite_edge(
+        &self,
+        consumer: &str,
+        producer: &str,
+    ) -> Result<Value, Failure> {
         let consumer_phase = self.workflow_phase(consumer)?;
         self.require_workflow_approval(&consumer_phase.path)?;
-        let producer_phase = self.require_readable_phase(&producer)?;
+        let producer_phase = self.require_readable_phase(producer)?;
         if !self
             .query(
                 "SELECT 1 AS reviewed FROM workflow_phase_members m
@@ -774,11 +804,10 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(|| conflict("phase prerequisite already exists"))?;
-        self.audit_phase(consumer, "prerequisite", json!({"producer":producer}))?;
         Ok(edge)
     }
 
-    fn require_readable_phase(&self, id: &str) -> Result<Phase, Failure> {
+    pub(super) fn require_readable_phase(&self, id: &str) -> Result<Phase, Failure> {
         let phase = self.workflow_phase(id)?;
         if !self.permitted("task", &phase.path, READ)? {
             return Err(not_found());

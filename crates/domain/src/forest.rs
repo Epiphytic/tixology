@@ -59,7 +59,7 @@ fn present_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum EdgeKind {
+pub(super) enum EdgeKind {
     DependsOn,
     References,
     Records,
@@ -119,7 +119,7 @@ pub(super) fn validated(node: &Node) -> Result<(), Failure> {
         .map_err(|error| Failure::bad_request(error.to_string()))
 }
 
-fn validate_task_priority(path: &str, priority: Option<u8>) -> Result<(), Failure> {
+pub(super) fn validate_task_priority(path: &str, priority: Option<u8>) -> Result<(), Failure> {
     if priority.is_some() && tree(path) != "task" {
         return Err(Failure::bad_request(
             "priority is only supported for task nodes",
@@ -136,6 +136,7 @@ enum NewTaskAcceptance {
     Standalone,
     #[cfg(feature = "workflow-role-preview")]
     Explicit,
+    Plan,
 }
 
 impl Operation<'_> {
@@ -216,6 +217,23 @@ impl Operation<'_> {
         )
     }
 
+    pub(super) fn insert_phase_plan_task(
+        &self,
+        document: Value,
+        node: Node,
+        priority: u8,
+    ) -> Result<(), Failure> {
+        self.insert_validated_node_with_acceptance(
+            document,
+            node,
+            priority,
+            None,
+            None,
+            NewTaskAcceptance::Plan,
+        )?;
+        Ok(())
+    }
+
     fn insert_validated_node_with_acceptance(
         &self,
         document: Value,
@@ -257,7 +275,7 @@ impl Operation<'_> {
         if let Some(report) = duplicates {
             response["duplicates"] = report;
         }
-        if tree(&stored.path) == "task" {
+        if tree(&stored.path) == "task" && !matches!(acceptance, NewTaskAcceptance::Plan) {
             let warnings = self.lifecycle_admission_findings(&stored.id)?;
             if !warnings.is_empty() {
                 response["policy_warnings"] = json!(warnings);
@@ -403,6 +421,25 @@ impl Operation<'_> {
 
     pub(super) fn create_edge(&self) -> Result<Value, Failure> {
         let input: CreateEdge = self.parse()?;
+        self.write_edge(input)
+    }
+
+    pub(super) fn create_phase_plan_edge(
+        &self,
+        from_id: String,
+        to_id: String,
+        kind: EdgeKind,
+    ) -> Result<Value, Failure> {
+        self.write_edge(CreateEdge {
+            from_id,
+            to_id,
+            kind,
+            revision: None,
+            token: None,
+        })
+    }
+
+    fn write_edge(&self, input: CreateEdge) -> Result<Value, Failure> {
         let from = self.load_node(&input.from_id)?;
         let from_tree = tree(&from.path);
         if !self.permitted(from_tree, &from.path, mutation_action(from_tree))? {

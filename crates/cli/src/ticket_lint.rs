@@ -4,6 +4,8 @@ use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use tixology::ticket_lint::Format;
+
 use crate::{CliError, failure, input_error, knowledge::Connection, read_json, validate_id};
 
 #[derive(Args)]
@@ -47,13 +49,6 @@ enum Kind {
     Decision,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Format {
-    Text,
-    TextOrItems,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
@@ -89,62 +84,22 @@ struct Report {
 }
 
 fn built_in_rules() -> BTreeMap<Kind, Vec<Rule>> {
-    use Format::{Text, TextOrItems};
-    [
-        (
-            Kind::Bug,
-            vec![
-                (
-                    "actual_behavior",
-                    Text,
-                    "Describe the behavior you observed.",
-                ),
-                (
-                    "expected_behavior",
-                    Text,
-                    "Describe the behavior you expected.",
-                ),
-                (
-                    "reproduction",
-                    TextOrItems,
-                    "Add steps that reproduce the bug.",
-                ),
-            ],
-        ),
-        (
-            Kind::Feature,
-            vec![(
-                "acceptance_criteria",
-                TextOrItems,
-                "Add observable acceptance criteria for the feature.",
-            )],
-        ),
-        (
-            Kind::Epic,
-            vec![(
-                "success_criteria",
-                TextOrItems,
-                "Add observable success criteria for the epic.",
-            )],
-        ),
-        (
-            Kind::Decision,
-            vec![("rationale", Text, "Explain why you made the decision.")],
-        ),
-    ]
-    .into_iter()
-    .map(|(kind, fields)| {
-        let rules = fields
-            .into_iter()
-            .map(|(field, format, fix)| Rule {
-                field: field.into(),
-                format,
-                fix: fix.into(),
-            })
-            .collect();
-        (kind, rules)
-    })
-    .collect()
+    tixology::ticket_lint::built_in_rules()
+        .iter()
+        .map(|(kind, rules)| {
+            let kind =
+                Kind::deserialize(Value::String((*kind).to_owned())).expect("known ticket type");
+            let rules = rules
+                .iter()
+                .map(|(field, format, fix)| Rule {
+                    field: (*field).into(),
+                    format: *format,
+                    fix: (*fix).into(),
+                })
+                .collect();
+            (kind, rules)
+        })
+        .collect()
 }
 
 fn rules(

@@ -741,13 +741,11 @@ impl Operation<'_> {
 
     fn admission_findings(
         &self,
-        id: &str,
         policy: &LifecyclePolicy,
+        solvable: impl FnOnce() -> Result<bool, Failure>,
     ) -> Result<BTreeSet<String>, Failure> {
         let mut findings = missing_admission_fields(policy);
-        if policy.rules.iter().any(|rule| rule.require_solvability)
-            && !crate::graph_check::guard::task_admissible(self, id)?
-        {
+        if policy.rules.iter().any(|rule| rule.require_solvability) && !solvable()? {
             findings.insert("task_solvability_unconfirmed".into());
         }
         Ok(findings)
@@ -758,7 +756,9 @@ impl Operation<'_> {
         id: &str,
     ) -> Result<BTreeSet<String>, Failure> {
         match self.lifecycle_policy(id) {
-            Ok(Some(policy)) => self.admission_findings(id, &policy),
+            Ok(Some(policy)) => self.admission_findings(&policy, || {
+                crate::graph_check::guard::task_admissible(self, id)
+            }),
             Ok(None) => Ok(BTreeSet::new()),
             Err(failure) if matches!(failure.status, 409 | 413) => {
                 Ok(BTreeSet::from(["policy_applicability_unconfirmed".into()]))
@@ -787,10 +787,21 @@ impl Operation<'_> {
         id: &str,
         expected: Option<&str>,
     ) -> Result<Option<String>, Failure> {
+        self.pin_lifecycle_admission_with(id, expected, || {
+            crate::graph_check::guard::task_admissible(self, id)
+        })
+    }
+
+    pub(super) fn pin_lifecycle_admission_with(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+        solvable: impl FnOnce() -> Result<bool, Failure>,
+    ) -> Result<Option<String>, Failure> {
         let policy = self.lifecycle_policy(id)?;
         let current = self.lifecycle_pin(id)?;
         if let Some(policy) = &policy {
-            let findings = self.admission_findings(id, policy)?;
+            let findings = self.admission_findings(policy, solvable)?;
             if !findings.is_empty() {
                 let mut failure = Failure::new(409, "task does not meet admission policy");
                 failure.body["policy_findings"] = json!(findings);

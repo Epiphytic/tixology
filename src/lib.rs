@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub mod rdf;
 pub mod redaction;
 pub mod stale;
+pub mod ticket_lint;
 
 /// Maximum signed request envelope size, including JSON encoding.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;

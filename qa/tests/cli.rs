@@ -58,6 +58,7 @@ fn cli_can_claim_renew_and_finish_a_task() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     run(&["bootstrap"], None, None);
+
     run(
         &["request", "POST", "/nodes", "--json", "-"],
         Some(json!({"id":"cli","path":"/task/cli/","title":"CLI work"})),
@@ -123,6 +124,29 @@ fn cli_can_claim_renew_and_finish_a_task() {
     );
     expected_exit.set(1);
     run(&["complete", "child"], None, Some(child_token));
+    let plan = json!({
+        "version":1,"operation_key":"cli-plan","phase":{"id":"planned","path":"/task/planned/"},
+        "tasks":[{"local_id":"drafting","title":"Draft the release"}]
+    });
+    let preview = run(&["phase", "preview", "-"], Some(plan.clone()), None);
+    let digest = preview["digest"].as_str().unwrap();
+    assert_eq!(
+        run(
+            &["phase", "apply", "-", "--digest", digest],
+            Some(plan),
+            None
+        ),
+        preview,
+    );
+    let planned = preview["task_ids"]["drafting"].as_str().unwrap();
+    assert_eq!(
+        run(
+            &["request", "GET", &format!("/nodes/{planned}")],
+            None,
+            None
+        )["title"],
+        "Draft the release"
+    );
 }
 
 fn rdf_cli(project: &str, args: &[&str], input: &[u8], exit: i32) -> Output {

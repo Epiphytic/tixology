@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS phase_plan_receipts;
+
 -- Rewind a disposable schema 118 fixture before the signed upgrade test.
 ALTER TABLE knowledge_memory_lifecycle DROP COLUMN meaningful_revision;
 ALTER TABLE knowledge_memory_lifecycle DROP COLUMN origin_session;
