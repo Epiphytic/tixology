@@ -40,7 +40,6 @@ struct SignedStep {
     enrollment_grant_id: Option<String>,
     artifact: Option<Artifact>,
     review: Option<Review>,
-    policy_evidence: Option<crate::knowledge_policy::ReviewEvidence>,
 }
 
 #[cfg(feature = "workflow-role-preview")]
@@ -370,9 +369,6 @@ impl Operation<'_> {
         if let Some(sequence) = step.expected_sequence {
             fingerprint_fields.push(json!(sequence));
         }
-        if let Some(policy) = &step.policy_evidence {
-            fingerprint_fields.push(json!({"policy_evidence": policy}));
-        }
         let fingerprint = digest_json(
             b"tixology-workflow-request-v1\0",
             &json!(fingerprint_fields),
@@ -603,19 +599,12 @@ impl Operation<'_> {
         ) {
             self.enforce_lifecycle_claim(id)?;
         }
-        // The shared adapter permits technical approval only. Requesting
-        // changes uses the attempt-specific review routes.
         if matches!(adapter, WorkflowAdapter::TechnicalReview)
-            && step.transition == crate::workflow_reviews::TECHNICAL_APPROVE
+            && self.lifecycle_review_required(id)?
         {
-            self.record_lifecycle_review(
-                id,
-                json!(["workflow", self.req.event_id]),
-                step.policy_evidence.as_ref(),
-            )?;
-        } else if step.policy_evidence.is_some() {
-            return Err(Failure::bad_request(
-                "policy evidence requires technical approval",
+            return Err(Failure::new(
+                409,
+                "review policy requires an attempt-specific workflow review",
             ));
         }
         self.ensure_work_revision(&node)?;

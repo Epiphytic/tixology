@@ -692,12 +692,7 @@ impl Operation<'_> {
         id: &str,
         policy: &LifecyclePolicy,
     ) -> Result<BTreeSet<String>, Failure> {
-        let mut findings = BTreeSet::new();
-        for field in policy.rules.iter().flat_map(|rule| &rule.admission_fields) {
-            if !admission_field_present(&policy.task["document"], field) {
-                findings.insert(format!("missing_{field}"));
-            }
-        }
+        let mut findings = missing_admission_fields(policy);
         if policy.rules.iter().any(|rule| rule.require_solvability)
             && !crate::graph_check::guard::task_admissible(self, id)?
         {
@@ -796,7 +791,7 @@ impl Operation<'_> {
         let Some(policy) = self.admitted_lifecycle_policy(id)? else {
             return Ok(());
         };
-        if !self.admission_findings(id, &policy)?.is_empty() {
+        if !missing_admission_fields(&policy).is_empty() {
             return Err(Failure::new(409, "task no longer meets admission policy"));
         }
         let mut prerequisites = BTreeSet::new();
@@ -856,6 +851,15 @@ impl Operation<'_> {
             ));
         }
         Ok(())
+    }
+
+    pub(super) fn lifecycle_review_required(&self, id: &str) -> Result<bool, Failure> {
+        Ok(self.admitted_lifecycle_policy(id)?.is_some_and(|policy| {
+            policy
+                .rules
+                .iter()
+                .any(|rule| !rule.review_criteria.is_empty())
+        }))
     }
 
     pub(super) fn record_lifecycle_review(
@@ -1215,6 +1219,16 @@ fn segment_matches(pattern: &str, part: &str) -> bool {
         }
     }
     pattern.all(|remaining| remaining == '*')
+}
+
+fn missing_admission_fields(policy: &LifecyclePolicy) -> BTreeSet<String> {
+    policy
+        .rules
+        .iter()
+        .flat_map(|rule| &rule.admission_fields)
+        .filter(|field| !admission_field_present(&policy.task["document"], field))
+        .map(|field| format!("missing_{field}"))
+        .collect()
 }
 
 fn admission_field_present(document: &Value, field: &str) -> bool {

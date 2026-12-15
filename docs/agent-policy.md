@@ -64,7 +64,10 @@ task with warnings stays unaccepted. Fix the named fields or graph, then
 accept the task. Phase admission checks every task in the request and
 rolls back the batch if one fails. The graph check accepts a feasible or
 conditional completion path. An unknown result or exceeded bound stops
-admission when the rule requires solvability.
+admission when the rule requires solvability. The claim queue checks the
+pinned policy, admission fields, prerequisites and qualifications for
+each candidate. The admission check and graph write guard handle graph
+solvability as the graph changes.
 
 At acceptance, the server records the applicable signed rule revisions.
 Claim and dispatch require this record, completed prerequisite tickets
@@ -80,12 +83,15 @@ change, an authorized task approver can POST to `/tasks/{id}/accept`
 with that fingerprint in `expected_policy`. Send an empty object for
 the first acceptance of a legacy task. After revocation, repeat acceptance
 with the prior fingerprint to clear it. A valid lease survives
-reacceptance. Reviews under the previous policy cannot close the task
-under the new policy.
+reacceptance. If the new policy requires criterion evidence, submit a fresh review
+under that policy before closing the task.
 
 For a successful independent review, include a `policy_evidence` object
 in the signed disposition. Managed workflows collect this evidence at
-technical approval. Supply a nonempty evidence string of up to 2,048
+technical approval on `/tasks/{id}/workflow/attempts/{attempt}/reviews`.
+The shared `/tasks/{id}/workflow/events` route rejects `policy_evidence`.
+Use an attempt-specific workflow for a ticket that requires managed
+criterion evidence. Supply a nonempty evidence string of up to 2,048
 bytes for each configured criterion. Include the `admitted_policy`
 fingerprint in `policy`.
 
@@ -104,3 +110,8 @@ artifact through review. The allowed completion outcomes are `fixed`,
 `duplicate`, `obsolete`, `rejected` and `superseded`. Every applicable
 list must allow the requested outcome. Reopening an unsuccessful
 resolution remains available for recovery.
+
+The [signed managed closeout fixture](../qa/lifecycle_policy_closeouts.py)
+checks technical approval and exact closeout for preview and working
+workflows. The [signed task fixture](../qa/tests/task_lifecycle_policy.rs)
+covers admission, lease eligibility, policy changes and the rule limit.

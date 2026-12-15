@@ -1622,3 +1622,71 @@ fn lifecycle_builder_qualification_precedes_managed_lease() {
     );
     post(&p, 3, LEASES, lease, 200);
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn historical_technical_review_rejects_unusable_lifecycle_evidence() {
+    let p = setup();
+    let (grant, revision, _) = enroll(&p, TREE, None);
+    let artifact = artifact();
+    let built = post(
+        &p,
+        3,
+        LEGACY_EVENTS,
+        legacy_submit(TREE, &grant, revision, "submit-historical"),
+        200,
+    );
+    designate(
+        &p,
+        4,
+        "history-ontology",
+        "ontology",
+        "/task/release/managed/",
+    );
+    designate(
+        &p,
+        5,
+        "history-technical",
+        "technical",
+        "/task/release/managed/",
+    );
+    let evidence = json!({"artifact_event_id":built["event_id"],"base":artifact["base"],
+        "head":artifact["head"],"sha256":artifact["sha256"],"verification":"localGitDiff",
+        "findings":"Verified artifact"});
+    let ontology = post(
+        &p,
+        4,
+        LEGACY_EVENTS,
+        json!({
+            "workflow_digest":TREE,"expected_revision":revision,"expected_state":ONTOLOGY_READY,
+            "transition":ONTOLOGY_APPROVE,"idempotency_key":"history-ontology","review":evidence
+        }),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/rules/historical/promote",
+        json!({
+            "expected_revision":0, "selector":{"ticket":"managed"},
+            "lifecycle":{"review_criteria":["proof"]}
+        }),
+        201,
+    );
+    let admission = post(&p, 1, ACCEPT, json!({}), 200);
+    let mut review = evidence;
+    review["ontology_event_id"] = ontology["event_id"].clone();
+    let mut request = json!({"workflow_digest":TREE,"expected_revision":revision,
+        "expected_state":ontology["to_state"],"transition":TECHNICAL_APPROVE,
+        "idempotency_key":"history-technical","review":review});
+    request["policy_evidence"] = json!({
+        "policy":admission["admitted_policy"],"criteria":{"proof":"Exact head reviewed"}
+    });
+    post(&p, 5, LEGACY_EVENTS, request.clone(), 400);
+    request.as_object_mut().unwrap().remove("policy_evidence");
+    let failure = post(&p, 5, LEGACY_EVENTS, request, 409);
+    assert_eq!(
+        failure["error"],
+        "workflow transition has no installed adapter"
+    );
+}
