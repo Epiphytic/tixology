@@ -40,7 +40,8 @@ impl Replay {
             | ["memory-permissions"]
             | ["search"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
-            ["imports", "rdf-stage", "version" | "read"]
+            ["graph", "check"]
+            | ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]
             | ["registry", "read" | "payload" | "discover" | "receipt"]
             | ["registry", "mirror", "read" | "export" | "receipt"]

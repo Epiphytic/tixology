@@ -419,6 +419,13 @@ multipart publication support.
 
 <a name="watch-task-status"></a>
 
+## Check task graph solvability
+
+Run `tix graph check --brief` to read the current task and phase graph
+assessment. Use `--proposed FILE` to compare a hypothetical change and
+`--json` for automation. The report includes wait assumptions and witnesses
+for milestones with no completion route. [Graph check reference](../../docs/workflow/graph-check.md).
+
 ## Watch tix status
 
 ```sh

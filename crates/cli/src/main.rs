@@ -7,6 +7,7 @@ mod claim_commands;
 mod dashboard;
 mod execution_trace;
 mod federation;
+mod graph_check;
 mod init;
 mod keystore;
 mod knowledge;
@@ -328,6 +329,9 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
+    /// Inspect task and phase graph solvability
+    #[command(subcommand)]
+    Graph(graph_check::Command),
     /// Inspect the local source code ontology
     #[command(subcommand)]
     Code(tixology_cli::code_graph::CodeCommand),
@@ -1048,6 +1052,7 @@ impl Command {
                 route,
                 json.as_deref().map(read_json).transpose()?,
             ),
+            Self::Graph(_) => unreachable!("graph checks render their assessment"),
             Self::Neighborhood {
                 root,
                 predicates,
@@ -2243,6 +2248,9 @@ fn run(
         return Ok(());
     };
     let command = match command {
+        Command::Graph(args) => {
+            return args.run(&origin, &project, &credentials);
+        }
         Command::Knowledge(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).knowledge(args);
         }
