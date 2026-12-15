@@ -604,3 +604,23 @@ tx:repositoryCodeOntologySearchPlan a tx:PullRequest ;
         commit:d78b67f12cdfeaca0e18e75a415d1de855dd7b1e ;
     tx:verification "Three checks failed with the plan absent and passed after restoration. The original proposal retains SHA-256 27a1c20e64c9841ee6a355e1e71419edf86f11e1697c3888a00539558686beae. Separate checks confirmed CLI options, first-parent merges and benchmark categories. The 40-sample baseline measured p95 warm search at 224.820166 ms and post-edit hook at 95.01775 ms with offline comments. The generated graph occupied 14,850,470 bytes with zero tracked output bytes." ;
     tx:workItem "draft-247-plan-reconciliation" .
+
+tx:history tx:includes tx:exclusiveTixTrackingChange .
+
+tx:exclusiveTixTrackingChange a tx:PullRequest ;
+    tx:number 391 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/391> ;
+    rdfs:label "docs: use Tix exclusively for epics, phases, and tasks" ;
+    tx:workItem "tix-only-epics" ;
+    rdfs:comment "Remove the old tracker instructions and the field log reference from AGENTS.md. Keep the native ID rule and the graph publication procedure. Update both graphs and record the merge of PR 390. Change the vocabulary label for tx:workItem to cover native Tix IDs and historical tracker IDs." ;
+    tx:affects tx:agentWorkflows, tx:repositoryOntologies ;
+    tx:verification "The tracked AGENTS.md contains the exclusive Tix instruction and the native ID rule. A case-insensitive search found no Beads or bd references." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/391/files>, commit:980734b354e81bb9029da513b6d99005b4738f2c .
+
+tx:trackRepositoryWorkOnlyInTix a tx:Decision ;
+    rdfs:label "Keep one tracker for all repository work" ;
+    rdfs:comment "Use the same dev project for epics, phases and tasks. Only the choice of tracker changes. The implementation, review and integration rules stay in effect." ;
+    tx:follows tx:implementationReviewWorkflow, tx:useDevProjectForRepositoryWork ;
+    tx:recordedIn tx:exclusiveTixTrackingChange ;
+    tx:affects tx:agentWorkflows, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/980734b354e81bb9029da513b6d99005b4738f2c/AGENTS.md#work-on-the-live-dev-project> .

@@ -671,7 +671,9 @@ tx:keepMissingTelemetryUnknown a tx:Decision ;
 tx:history tx:includes tx:recordAgentFindingsChange .
 
 tx:recordAgentFindingsChange a tx:PullRequest ;
-    tx:number 390 ; tx:state "open" ;
+    tx:number 390 ; tx:state "merged" ;
+    tx:mergeCommit commit:a9b01bb4e572dc92cdf92c47d3286eac239668f4 ;
+    tx:mergedAt "2026-12-14T22:44:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/390> ;
     rdfs:label "feat(agent-turn): record findings and new work in Tix" ;
     tx:workItem "agent-turn-record-findings", "tixology-a79" ;

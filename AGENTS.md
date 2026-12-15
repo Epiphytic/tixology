@@ -52,9 +52,9 @@ Apply this rule each time a workflow plugin loses a tix. A tix is lost when the 
 
 At each hourly check, compare signed receipts and actual worker activity with the previous check. Check all required roles, including review, approval, and integration. Apply the incident rule to each new loss. Dispatch eligible work within the phase limit.
 
-Tix imported from Beads are under `/task/beads/`, source `tracker`. The original Beads ID is in `document.id`. Use the native Tixology tix ID from `ready` or the claim for subsequent commands. Track new work directly on dev.
+Use only Tix to track epics, phases, and tasks for this repository. Use the native Tix ID from `ready` or the claim for subsequent commands.
 
-The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Use `history-<12-character-merge-sha>` for each changed history snapshot. Follow the [repository history publication procedure](docs/ontology/README.md#publish-and-read-repository-history). The initial Beads field-change log is available at `/history/repository/` as `beads-events-05e1621`.
+The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Use `history-<12-character-merge-sha>` for each changed history snapshot. Follow the [repository history publication procedure](docs/ontology/README.md#publish-and-read-repository-history).
 
 Use the local deployment identity to run the graph publisher after a merge that changes the Turtle files. Run it inside an existing no-prompt signing session in the configured repository. Supply the dev origin, project, and full merge SHA. The command checks the remote main revision, imports changed content, and compares each signed export with the Git graph. Keep the publication pending on any failed readback.
 
