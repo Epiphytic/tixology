@@ -166,7 +166,9 @@ tx:inspectHistoricalDependenciesByExplicitSelection a tx:Decision ;
 tx:history tx:includes tx:scopedFindingCaptureChange .
 
 tx:scopedFindingCaptureChange a tx:PullRequest ;
-    tx:number 431 ; tx:state "open" ;
+    tx:number 431 ; tx:state "merged" ;
+    tx:mergeCommit commit:4dc1f662fa72b74e7a53f433a0656feca8afde7b ;
+    tx:mergedAt "2026-12-15T20:05:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/431> ;
     rdfs:label "feat(cli): capture scoped findings with tix add" ;
     tx:workItem "au-07" ;
@@ -195,7 +197,7 @@ tx:ticketTemplatesAndLintChange a tx:PullRequest ;
     rdfs:label "feat(cli): add ticket templates and project lint rules" ;
     tx:workItem "au-09" ;
     tx:follows tx:typedTicketFieldsChange ;
-    rdfs:comment "Add offline draft templates and read-only ticket checks with configurable project rules. Update both graphs and record the merge of PR 430." ;
+    rdfs:comment "Add offline draft templates and read-only ticket checks with configurable project rules. Update both graphs and record the merge of PR 431." ;
     tx:affects tx:ticketTemplatesAndLint, tx:typedTicketFields, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:verification "The initial check failed because the CLI commands were absent. The CLI suite passed 213 tests with 20 ignored. Clippy passed. The signed fixture exposed 126 visible unfinished tix and checked 125 with a page limit of 100. Across three runs, SQLite took 2937 to 3005 ms and local workerd took 829 to 851 ms." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/433/files>,
