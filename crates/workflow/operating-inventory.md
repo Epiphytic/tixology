@@ -35,15 +35,16 @@ applicable transition. The package supplies the selection rules.
 | --- | --- | --- |
 | `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
+| `skill/record-findings` | Adapter | Record verified findings on the authorized tix or send a proposal for independent review. Read the saved record before handoff. |
 | `skill/worktree-setup` | Adapter | Use the authorized enrollment command to configure the worktree for `enrollWorktree`. |
 
 ## Hooks
 
 [Codex and Claude Code](../../integrations/agent-turn/hooks/hooks.json) use the
-same six command declarations. The `hook/claude/` inventory keys apply to both
+same eight command declarations. The `hook/claude/` inventory keys apply to both
 hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
 `hook/native/` declarations. Its event payload and context output have different
-fields. These manifests ship in agent-turn 0.16.0.
+fields. These manifests ship in agent-turn 0.24.0.
 
 | Key | Type | Procedure |
 | --- | --- | --- |
@@ -51,7 +52,9 @@ fields. These manifests ship in agent-turn 0.16.0.
 | `hook/native/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
 | `hook/native/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
 | `hook/claude/PostToolUse/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
+| `hook/claude/PreToolUse/path_policy_hook.py` | Adapter | Check signed policy before a tool reads or changes repository files. |
 | `hook/claude/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
+| `hook/claude/SessionStart/path_policy_hook.py` | Adapter | Start path policy for a managed role. Restore applicable obligations after a context reset. |
 | `hook/claude/SessionStart/trace-hook.py --assigned-hook` | Adapter | Record the start of the session when trace collection is enabled. |
 | `hook/claude/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
 | `hook/claude/SubagentStart/trace-hook.py --assigned-hook` | Adapter | Record the start of a subagent when trace collection is enabled. |
@@ -75,7 +78,7 @@ Activity, trace, detached handoff, code-index and preflight modules are called
 by a launcher or a registered hook. They have no separate host registration.
 Explicit ontology, review and observation commands have their own caller and
 authority checks. The [native pool alias patch](../../deploy/native-pool/plugin-hook-alias.patch)
-checks Codex hook trust in a cutover installation. It has the same six hooks.
+checks Codex hook trust for the six hooks in its cutover installation.
 
 ### Host versions and reset surfaces
 
@@ -85,8 +88,8 @@ delivery, model behavior and reset acknowledgment require live qualification.
 
 | Host | Local version | Current surface | Qualification gap |
 | --- | --- | --- | --- |
-| Codex | 0.177.1 | Shared manifest. Intake returns startup context and records a session receipt. The launcher verifies native hook trust for managed execution. | Verify a fresh thread and the reset acknowledgment before the next assignment. |
-| Claude Code | 2.1.332 | Shared manifest. The launcher writes an appended prompt file. The SessionStart hook records a receipt and Stop delivers the outcome. | The plugin ships no in-session compact or clear mod. Qualify a worker-only control when needed. |
+| Codex | 0.177.1 | Shared manifest. Intake returns startup context and records a session receipt. The launcher verifies native hook trust for managed execution. Path policy checks tool calls and restores obligations after a clear or compaction. | Verify native reset delivery before the next assignment. |
+| Claude Code | 2.1.332 | Shared manifest. The launcher writes an appended prompt file. SessionStart records a receipt and Stop delivers the outcome. Path policy checks tool calls and restores obligations after a clear or compaction. | Verify native reset delivery before the next assignment. |
 | Antigravity | 1.5.29 | Native manifest. Fully idle Stop reads the transcript for the current user step. PreInvocation can inject a comment notice. | Trace hooks and reset acknowledgment are absent from this manifest. Qualify stop and continuation separately. |
 | OpenCode | 2.4.6 | No adapter, hook declaration or mod in this plugin. | Add a worker adapter. Verify compaction completes before the next prompt. |
 
@@ -98,6 +101,8 @@ workspace, project, claim, generation, signer and intake revision. A signed
 context read must still report the same revision. A signed status read must
 still report the same owner and generation. New session startup establishes
 one session ID. Later hooks must use that ID or a verified resume of it.
+For a brief with path policy, a clear can record a new session ID after the
+hook checks current signed authority and restores applicable obligations.
 
 Each launch has a separate attempt ID. The first opening hook that validates
 the assignment records the session and reports the attempt ID. The trace and
@@ -120,15 +125,14 @@ ordinary and managed hook invocations in temporary fixtures. Each managed
 hook pauses at its first binding read while the ordinary hook processes the
 same event. The ordinary invocation denies project reads, writes, sockets
 and subprocesses. Managed fixtures cover stale role, revision, workspace and
-session, in-host session reset, offline Stop, and a predecessor blocked
+session, signed path policy and reset, offline Stop, and a predecessor blocked
 during signed verification while its successor sends from a separate outbox. Run
 `python3 -B qa/test_assignment_inventory.py`.
 
 Antigravity callbacks must descend from the supervised CLI process and carry
 its assigned conversation ID. A daemon callback outside that process tree
-fails activation. Process identity uses `/bin/ps` or `/usr/bin/ps`. Assigned
-sessions require a new launcher activation after `/clear`. Qualify native
-Antigravity and Claude delivery before depending on their reset behavior.
+fails activation. Process identity uses `/bin/ps` or `/usr/bin/ps`. Start a
+new launcher activation after `/clear` for a session without path policy.
 
 ## Task loop
 
