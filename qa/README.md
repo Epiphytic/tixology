@@ -2,6 +2,12 @@
 
 Run `uv run --with rdflib==7.4.0 python qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
 
+## macOS native file events
+
+Run `python3 -B qa/macos_file_events.py` for five native watcher trials
+on the checkout volume. See the [macOS timeout record](../docs/incidents/macos-file-events-timeout.md)
+for qualification, coverage gaps and host recovery.
+
 ## Repository history publication
 
 Use the reviewed 8,191-statement and 8,277-statement history files to qualify the publisher with the pinned CLI. Run these commands from the repository root.

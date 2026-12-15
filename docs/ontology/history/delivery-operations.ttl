@@ -6,7 +6,9 @@
 tx:history tx:includes tx:cliCurrentAssignmentChange .
 
 tx:cliCurrentAssignmentChange a tx:PullRequest ;
-    tx:number 423 ; tx:state "open" ;
+    tx:number 423 ; tx:state "merged" ;
+    tx:mergeCommit commit:236fcafbe464cb3020ecf42fc0467bdc0efb1ff4 ;
+    tx:mergedAt "2026-12-15T19:19:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/423> ;
     rdfs:label "feat(cli): show verified context and current assignment" ;
     tx:workItem "au-03" ;
