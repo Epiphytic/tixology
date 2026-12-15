@@ -57,7 +57,7 @@ impl Operation<'_> {
     }
 
     #[cfg(not(feature = "workflow-role-preview"))]
-    pub(super) fn adaptive_build_has_capacity(
+    pub(crate) fn adaptive_build_has_capacity(
         &self,
         task: &str,
         replacing_ordinary_lease: bool,

@@ -90,7 +90,7 @@ impl Operation<'_> {
         )
     }
 
-    pub(super) fn adaptive_build_has_capacity(
+    pub(crate) fn adaptive_build_has_capacity(
         &self,
         task: &str,
         replacing_ordinary_lease: bool,
