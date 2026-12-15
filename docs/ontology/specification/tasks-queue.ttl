@@ -332,7 +332,22 @@ tx:exactReservedClaimAcquisition a tx:Capability ;
     tx:partOf tx:queue ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/qa/slot2_exact_claim.py> .
 
+tx:typedTicketFields a tx:Capability ;
+    rdfs:label "Read and propose edits to versioned ticket fields" ;
+    rdfs:comment "The typed reader accepts schema version 1 and legacy objects without a version. It distinguishes missing fields from invalid values and preserves text and lists as distinct values. Unsupported versions and non-object documents remain available as raw JSON. The node, work revision and forest RDF JSON literal use the existing document storage.",
+        "Ticket edit and follow-up proposals accept a ticket_fields patch. The proposal validates the keys and values, rejects typed edits to unsupported versions, and uses the existing external reference validation. A ticket edit records the prior values of patched keys, including explicit null, and omits absent keys. Approval applies only the proposed fields and requested title or description edits under existing scope and base-version checks. Date and relation fields describe the work." ;
+    tx:partOf tx:tasks ;
+    rdfs:seeAlso tx:typedTicketFieldsChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/external_references.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/ticket_fields.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
+
 tx:tasks a tx:Capability ;
+    rdfs:seeAlso tx:typedTicketFields ;
     rdfs:label "Agent tix handoff and leasing" ;
     rdfs:comment "Agents can create and assign direct child tix, find dependency-ready work and use exclusive, recoverable leases to do that work. The tix lifecycle exposes open, claimed and completed status. Imported Beads tix use the same scheduler and readiness checks as native tix. Supervisors can predefine and assign work or provision independent workers to claim eligible tix from a shared queue. Approved follow-ups enter the queue unassigned. Numeric priority orders eligible new work. Claimed work tracks accepted inputs and proposals independently of the lease." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,

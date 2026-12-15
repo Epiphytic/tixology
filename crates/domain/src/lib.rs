@@ -49,6 +49,7 @@ mod task_detached_review;
 mod task_handoffs;
 mod task_progress;
 mod task_revisions;
+pub mod ticket_fields;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;

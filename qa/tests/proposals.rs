@@ -386,3 +386,73 @@ fn proposal_queue_profile() {
         read.elapsed(),
     );
 }
+
+#[test]
+fn typed_ticket_proposals_preserve_unchanged_legacy_fields() {
+    let p = project();
+    grant(&p, "suggesting", 2, "suggest");
+    grant(&p, "reviewing", 3, "approve");
+    p.check(
+        1,
+        "PATCH",
+        "/nodes/parent",
+        Some(json!({"expected_version":1,"document":{
+            "issue_type":"bug", "acceptance_criteria":"Existing prose", "files":17,
+            "extension":{"enabled":true}, "actual_behavior":null, "expected_behavior":null
+        }})),
+        200,
+    );
+
+    let typed = json!({
+        "ticket_schema_version":1, "expected_behavior":"Save", "required_skills":["sqlite"],
+        "duplicate_of":"unresolved-ticket", "due_date":"2026-12-31"
+    });
+    let path = proposal(
+        &p,
+        2,
+        json!({"kind":"ticket_edit","target_id":"parent","expected_version":2,
+                      "ticket_fields":typed}),
+    );
+    let pending = p.check(3, "GET", &path, None, 200);
+    assert_eq!(pending["change"]["ticket_fields"], typed);
+    assert_eq!(
+        pending["before"],
+        json!({"ticket_fields":{"expected_behavior":null}})
+    );
+    p.check(3, "POST", &format!("{path}/approve"), None, 200);
+    let mut expected = json!({
+        "issue_type":"bug", "acceptance_criteria":"Existing prose", "files":17,
+        "extension":{"enabled":true}, "actual_behavior":null
+    });
+    expected
+        .as_object_mut()
+        .unwrap()
+        .extend(typed.as_object().unwrap().clone());
+    assert_eq!(
+        p.check(1, "GET", "/nodes/parent", None, 200)["document"],
+        expected
+    );
+
+    let path = proposal(
+        &p,
+        2,
+        json!({"kind":"follow_up","parent_id":"parent","expected_version":3,
+                      "id":"child","title":"Child","description":"Investigate",
+                      "ticket_fields":{"issue_type":"investigation","acceptance_criteria":["Reproduce"]}}),
+    );
+    p.check(3, "POST", &format!("{path}/approve"), None, 200);
+    assert_eq!(
+        p.check(1, "GET", "/nodes/child", None, 200)["document"],
+        json!({"description":"Investigate","issue_type":"investigation","acceptance_criteria":["Reproduce"]})
+    );
+    p.check(
+        2,
+        "POST",
+        "/proposals",
+        Some(
+            json!({"kind":"ticket_edit","target_id":"parent","expected_version":3,
+                    "ticket_fields":{"due_date":"2026-02-30"}}),
+        ),
+        400,
+    );
+}
