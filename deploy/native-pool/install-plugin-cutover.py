@@ -251,6 +251,9 @@ def inspect_hooks(revision, codex):
                for hook in hooks):
             raise ValueError("Codex selected hooks outside the reviewed plugin")
         values = {hook["key"]: hook["currentHash"].split("/")[0] for hook in hooks}
+        if len(values) != len(hooks):
+            raise ValueError("Codex listed duplicate reviewed hook keys")
+        reviewed_hooks(values, read(installed / "hooks/hooks.json"))
         flags = ["-c", trusted_hooks(values)]
         verified = hook_listing(codex, home, flags)
         if ({hook["key"] for hook in verified} != values.keys()
@@ -296,6 +299,7 @@ def stage_release(slot, original, revision, trust_values):
         version = read(package / "plugin.json")["version"]
         if not VERSION.fullmatch(version) or b'"--expected-signer"' not in (package / "scripts/agent-launch.py").read_bytes():
             raise ValueError("reviewed plugin does not implement the enrolled signer gate")
+        reviewed_hooks(trust_values, read(package / "hooks/hooks.json"))
         subprocess.run(["git", "apply", str(HOOK_ALIAS_PATCH)], cwd=package, check=True)
         metadata = {
             key.replace("agent-turn@tixology:", f"agent-turn@{name}:", 1): value

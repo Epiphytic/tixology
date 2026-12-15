@@ -86,6 +86,19 @@ def verify(send, task, lease, actor, *, expiring=False):
         else:
             assert not expiring and prompt.count(wire(payload).decode()) == 1
     assert not responses
+    if not expiring:
+        route = task + "/policy/check"
+        check = {"generation": lease["generation"], "event_id": lease["event_id"],
+                 "revision": lease["work_revision"], "access": "edit", "paths": ["src/output.rs"],
+                 "unknown": False}
+        result = send("POST", route, check, actor=actor)
+        assert result["format"] == "path-policy-v1" and result["revision"] == payload["revision"]
+        assert result["ready"] and result["paths"] == check["paths"]
+        if task == TASK:
+            assert result["requirements"] == payload["policy"]["requirements"]
+        send("POST", route, check | {"generation": lease["generation"] + 1}, actor=actor, status=404)
+        send("POST", route, check | {"event_id": "0" * 64}, actor=actor, status=404)
+        send("POST", route, check | {"revision": check["revision"] + 1}, actor=actor, status=409)
     return payload, round(duration_ms, 2)
 
 

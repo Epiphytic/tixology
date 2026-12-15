@@ -44,8 +44,13 @@ class Provider(BaseHTTPRequestHandler):
             self.server.brief_copies.append(sum(item.count(self.server.expected_brief) for item in text))
         if self.server.before_response is not None:
             self.server.before_response()
+        if self.server.tool_actions is not None:
+            output = self.server.tool_actions(request)
+        else:
+            output = None
         response = {"type": "response.completed", "response": {"id": "resp_fixture", "output": []}}
-        wire = f"data: {json.dumps(response)}\n\n".encode()
+        events = ([{"type": "response.output_item.done", "item": output}] if output else []) + [response]
+        wire = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(wire)))
@@ -63,6 +68,7 @@ def fixture_provider(before_response=None):
         server.before_response = before_response
         server.expected_brief = None
         server.brief_copies = []
+        server.tool_actions = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -109,6 +115,17 @@ def fake_turn_service(root):
         f"#!{sys.executable}\n"
         "import json, sqlite3, sys\n"
         "args = sys.argv[1:]\n"
+        "if args[-5:] == ['request', 'POST', '/tasks/worker/policy/check', '--json', '-']:\n"
+        "    body = json.load(sys.stdin)\n"
+        "    assert body['generation'] == 'a' * 64 and body['revision'] == 1\n"
+        "    paths = body['paths']\n"
+        "    req = []\n"
+        "    if 'private.txt' in paths: req.append(dict(kind='permission', effect='forbid', action='read', path='/task/worker/'))\n"
+        "    if 'renamed.txt' in paths: req.append(dict(kind='test', effect='require', test='test-runtime-rename'))\n"
+        "    print(json.dumps(dict(format='path-policy-v1', project='fixture', ticket='worker', revision=1,\n"
+        "        paths=paths, ready=True, unresolved_paths=body['unknown'], requirements=req,\n"
+        "        rules=[dict(id='runtime', revision=1, requirements=req)] if req else [])))\n"
+        "    sys.exit(0)\n"
         "if args[-3:] == ['request', 'GET', '/tasks/worker/context/linked']:\n"
         "    print(json.dumps(dict(project='fixture', revision=1, pending_revision=None)))\n"
         "    sys.exit(0)\n"
@@ -167,6 +184,71 @@ def run_assigned_host(host, workspace, env, binding):
         if child.returncode:
             raise subprocess.CalledProcessError(child.returncode, host, stdout, stderr)
     return stdout, stderr
+
+
+def runtime_path_policy(server, host, workspace, env, binding, context, payload):
+    subprocess.run(["git", "init", "-q", workspace], check=True)
+    (workspace / "private.txt").write_text("SYNTHETIC_PRIVATE_POLICY_MARKER")
+    (workspace / "source.txt").write_text("renamed by a verified action")
+    subprocess.run(["git", "-C", workspace, "add", "."], check=True)
+    subprocess.run(["git", "-C", workspace, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
+                    "commit", "--no-gpg-sign", "-qm", "fixture"], check=True)
+    payload["policy"]["path_check"] = "path-policy-v1"
+    wire = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    context.unlink()
+    save_payload(context, {"task": {"id": "worker"}, "revision": 1,
+                           "execution_brief": {"payload": payload, "sha256": sha256(wire.encode()).hexdigest()}})
+    server.expected_brief = None
+    calls = []
+    catalog = subprocess.run([host[0], "debug", "models", "--bundled"], env=env, cwd=workspace,
+                             check=False, capture_output=True, timeout=10)
+    native_models = ([model["slug"] for model in json.loads(catalog.stdout)["models"]
+                      if model.get("apply_patch_tool_type") == "freeform"
+                      and model.get("shell_type") == "unified_exec"] if catalog.returncode == 0 else [])
+    if native_models:
+        model = "gpt-5.5" if "gpt-5.5" in native_models else native_models[0]
+        host = list(host)
+        host[host.index("-m") + 1] = model
+
+    def tools(request):
+        previous = json.dumps(request, ensure_ascii=False)
+        assert "SYNTHETIC_PRIVATE_POLICY_MARKER" not in previous
+        index = len(calls)
+        if index == 0:
+            command = "cat private.txt"
+        elif index == 1:
+            assert "prohibits this access" in previous, previous[-4000:]
+            command = "mv -- source.txt renamed.txt"
+        elif index == 2:
+            assert not (workspace / "renamed.txt").exists()
+            assert "test-runtime-rename" in previous, previous[-4000:]
+            token = re.search("tix-policy-ack:([a-f0-9]{32})", previous)[1]
+            command = f"printf '%s\\n' 'tix-policy-ack:{token}'"
+        elif index == 3:
+            command = calls[1]
+        elif index == 4:
+            assert (workspace / "renamed.txt").is_file(), previous[-4000:]
+            patch = "*** Begin Patch\n*** Add File: ordinary.txt\n+ordinary patch\n*** End Patch"
+            patch_tool = next((tool for tool in request["tools"] if tool.get("name") == "apply_patch"), None)
+            if patch_tool is not None:
+                assert patch_tool["type"] == "custom", patch_tool["type"]
+                calls.append(patch)
+                return {"id": f"item-{index}", "type": "custom_tool_call", "call_id": f"action-{index}",
+                        "name": "apply_patch", "input": patch}
+            command = "apply_patch <<'PATCH'\n" + patch + "\nPATCH"
+        else:
+            assert (workspace / "ordinary.txt").is_file(), request["input"][-3:]
+            return None
+        calls.append(command)
+        return {"id": f"item-{index}", "type": "function_call", "call_id": f"action-{index}",
+                "name": "exec_command", "arguments": json.dumps({"cmd": command})}
+
+    server.tool_actions = tools
+    run_assigned_host([*host[:-1], "--sandbox", "workspace-write", host[-1]], workspace, env, binding)
+    assert len(calls) == 5
+    assert (workspace / "renamed.txt").read_text() == "renamed by a verified action"
+    patch_tool = "native apply_patch" if calls[-1].startswith("*** Begin Patch") else "shell apply_patch"
+    print(f"Native Codex denied a restricted read, gated a rename, and checked {patch_tool}.")
 
 
 def main():
@@ -282,6 +364,8 @@ def main():
         assert len(server.observations) == expected_requests, "the provider saw a prompt without a usable brief"
         assert not context.with_suffix(".started").exists()
         print("Trusted startup, a full 511 KiB brief, tamper hold, and one-effect Stop replay passed.")
+        env = launch_environment(host, binding, managed=True, env=env)
+        runtime_path_policy(server, host, workspace, env, binding, context, payload)
 
 
 if __name__ == "__main__":

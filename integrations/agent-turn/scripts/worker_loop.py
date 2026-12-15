@@ -23,6 +23,7 @@ from execution_brief import FORMAT
 from intake import (CONTEXT, HOST, RESUME, DIGEST, claim_protocols, claimed_brief, current_brief, read_context,
                     read_result, save_payload, session_receipt, startup_marker)
 from lease_heartbeat import exit_receipt, lock_host, require_idle_host
+from path_policy_hook import check_bound_handoff, receipt_path as path_policy_receipt
 from tix_command import workspace_directory
 from turn_binding import read_binding, remove_status_hint
 
@@ -52,10 +53,12 @@ def clean(binding):
             if re.fullmatch(r"activation-[0-9a-f]{32}(?:\.session)?\.json", receipt.name):
                 remove_status_hint(receipt)
         resumed = state / "resumed-context.json"
+        policy_receipt = path_policy_receipt(binding)
         for file in (context, context.with_suffix(".prompt"), startup_marker(context),
                      resumed, resumed.with_suffix(".prompt"), startup_marker(resumed), session_receipt(binding),
                      binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), exit_receipt(binding),
+                     policy_receipt, policy_receipt.with_suffix(".lock"),
                      state / stop_supervisor.POLICY, state / stop_supervisor.NOTES, binding):
             file.unlink(missing_ok=True)
         host_lock.unlink()
@@ -294,6 +297,8 @@ def finish_claim(binary, directory, binding, bound, revision, turn_env, hook, ho
             if archive.exists():
                 raise ValueError("acknowledged claim archive already exists")
             earlier.append((retained.parent, archive))
+        if handoff["action"] == "submit":
+            check_bound_handoff(binding, turn_env, head=handoff["artifact_head"], revision=revision)
         arm(binding, handoff)
         settle_bound(binary, binding, bound, handoff, turn_env)
         for retained, archive in earlier:

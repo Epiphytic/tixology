@@ -22,6 +22,7 @@ from activity import FLUSH_SECONDS, flush_bound
 from detached_handoff import ENABLED, RECOVERY_ATTEMPT, prepare as prepare_handoff
 from intake import CONTEXT, HOST, require_startup
 from lease_heartbeat import exit_receipt
+from path_policy_hook import check_bound_handoff
 from process_identity import process_start
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
@@ -770,6 +771,8 @@ def run(mode, comment, evidence=None, registered=False):
             if os.environ.get(ENABLED) != "1":
                 raise ValueError("detached handoff requires a supervised worker")
             context = json.loads(Path(os.environ[CONTEXT]).read_text(encoding="utf-8"))
+            if mode == "prepare-review-handoff":
+                check_bound_handoff(path, os.environ, head=comment)
             operation = prepare_handoff(path, read_binding(path, activity=True), context, mode,
                                         comment, evidence, workspace_directory())
             print(json.dumps({"prepared": True, "operation_id": operation}))
@@ -777,6 +780,7 @@ def run(mode, comment, evidence=None, registered=False):
         if mode == "prepare-completion":
             if not comment or not comment.strip():
                 raise ValueError("prepare-completion requires a non-empty comment")
+            check_bound_handoff(path, os.environ)
             request_completion(database, comment)
             return 0
         if mode == "recovery-status":
@@ -789,6 +793,8 @@ def run(mode, comment, evidence=None, registered=False):
             print(json.dumps([dict(row) for row in rows]))
             return 0
         if mode == "stop":
+            if database.execute("SELECT 1 FROM completion_request").fetchone():
+                check_bound_handoff(path, os.environ)
             trace_env = event_environment(event)
             if (trace_env and (trace_env[PROJECT] != binding["project"]
                                or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):

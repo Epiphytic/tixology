@@ -240,6 +240,11 @@ def verify_worker_hooks(process, cwd, *, exact_plugin=False):
                 or source.read_bytes() != manifest
                 or (source.parent.parent / "plugin.json").read_bytes() != (plugin / "plugin.json").read_bytes()):
             raise ValueError
+        installed = source.parent.parent
+        for name in ("assignment.py", "intake-hook.py", "path_policy.py", "path_policy_hook.py", "turn-update.py"):
+            relative = Path("scripts") / name
+            if (installed / relative).read_bytes() != (plugin / relative).read_bytes():
+                raise ValueError
         definitions = json.loads(manifest)["hooks"]
         expected = Counter({event.lower(): sum(len(group["hooks"]) for group in groups)
                             for event, groups in definitions.items()})

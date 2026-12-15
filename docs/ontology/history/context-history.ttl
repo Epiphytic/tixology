@@ -1320,7 +1320,9 @@ tx:rankVisibleKnowledgeByField a tx:Decision ;
 tx:history tx:includes tx:previousWorkSearchChange .
 
 tx:previousWorkSearchChange a tx:PullRequest ;
-    tx:number 402 ; tx:state "open" ;
+    tx:number 402 ; tx:state "merged" ;
+    tx:mergeCommit commit:bd553be96f841e49c8489b01b1e3df8f55798ad3 ;
+    tx:mergedAt "2026-12-15T10:18:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/402> ;
     rdfs:label "feat(search): find previous work by repository subject (AK11)" ;
     tx:workItem "import-9a3a1059a681c99bb384e08c0cae3b59dd93b1ee0d0a6b74d5550e910c6c8063" ;
@@ -1343,3 +1345,32 @@ tx:traverseReadableWorkLinks a tx:Decision ;
     tx:affects tx:previousWorkSearch, tx:search ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/945847acf60504b7435c1e2f38af0ee4fbf424dd/docs/agent-knowledge.md#find-previous-work-ak11>,
         <https://github.com/Epiphytic/tixology/blob/945847acf60504b7435c1e2f38af0ee4fbf424dd/qa/agent_knowledge_previous_work.py> .
+
+tx:history tx:includes tx:signedPathPolicyChange .
+
+tx:signedPathPolicyChange a tx:PullRequest ;
+    tx:number 403 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/403> ;
+    rdfs:label "feat(agent-turn): enforce signed policy before path operations (AK07)" ;
+    tx:workItem "import-48edb74ead10cf5d73554fbfa947313b5d9517fcf99012ff26c8893f6437817a" ;
+    tx:follows tx:verifiedBriefDeliveryChange, tx:agentKnowledgeInvariantsChange ;
+    rdfs:comment "Advertise signed path checks in execution briefs and add the claim-bound endpoint. Add pre-tool, reset and handoff checks to agent-turn 0.24.0. Extend the assignment inventory and its fixtures. Match cutover trust keys to the reviewed package manifest. Document the protocol, add release checks, update both graphs and record the merge of PR 402." ;
+    tx:affects tx:signedPathPolicy, tx:effectiveTicketPolicy, tx:claimExecutionBrief, tx:verifiedBriefDelivery, tx:workflowScopedRoleStandby, tx:hostTurnHooks, tx:workflowProcedureInventory, tx:nativePoolPhasedPluginCutover, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed path policy and managed role checks passed on SQLite and local workerd, including stale generation, event and revision refusals. In qa/agent_knowledge_path_policy.py, 20 ordinary checks averaged 49.73 ms on SQLite and 7.93 ms on workerd. Checking 256 paths took 28.87 and 8.86 ms respectively. Both hosts rejected 257 paths.",
+        "Initial checks passed 11 synthetic hook tests, seven release plan tests, 14 stop supervisor tests, 14 host lifecycle tests, 28 standby tests and domain Clippy. Isolated Codex 0.177.1 with fixture policy denied a protected cat read, deferred a rename until acknowledgment and accepted a native apply_patch call.",
+        "Smoke tests exposed missing hook fixtures and a fixed count that rejected eight valid entries and accepted an incomplete six. After repair, 19 inventory tests, Rust workflow_inventory and 124 agent-turn tests passed. The assignment suite ran 33 tests with one opt-in skip. That case passed separately in 57.545 seconds with isolated Codex, historical A2, eight-hook alias launch and restoration. No live profile changed.",
+        "Review reproduced seven routine commands misclassified as edits with unknown paths. After correcting the access checks, all 15 path tests and 19 inventory tests passed. Real Git fixtures committed unrelated files and acknowledged changes and checked both names of a staged rename." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/403/files>,
+        commit:fd713a7df8ead1bee9e9dccd43f8502a2667cb25, commit:21399d40f7f75a64d05ec26720dac22c527d4b81,
+        commit:89cf0f56de21f0af705bfdc5d05e9187ecafd5e6, commit:9b15271b5d7b289c70d64043868372e74ff99e0d,
+        commit:f820879b86c1eb7bc3b78496ed6b4285ee45e769, commit:cc9ec9196eca3389a810cb2849b4f2ef915c5998,
+        commit:5597ad352a07740f9da251a3d1a35560b193f452, commit:c1767d854c1f316e0b8e0a70e908676e2dbf444e .
+
+tx:separatePolicyReceiptFromPermission a tx:Decision ;
+    rdfs:label "Record delivery per session and recheck authority on retry" ;
+    rdfs:comment "The session records each delivered revision once. Acknowledgment clears the pending receipt and grants no permission. Check permissions before tool use and paired files against the actual change. Other obligations still need workflow evidence." ;
+    tx:follows tx:requireExplicitPolicyPromotion, tx:verifyBriefBeforeFirstInput ;
+    tx:recordedIn tx:signedPathPolicyChange ;
+    tx:affects tx:signedPathPolicy, tx:effectiveTicketPolicy ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c1767d854c1f316e0b8e0a70e908676e2dbf444e/docs/agent-knowledge.md#check-new-paths-during-work-ak07>,
+        <https://github.com/Epiphytic/tixology/blob/c1767d854c1f316e0b8e0a70e908676e2dbf444e/integrations/agent-turn/scripts/path_policy.py> .

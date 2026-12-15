@@ -40,6 +40,19 @@
             "additionalContextLimit": 0,
             "statusMessage": "Tix: Load the claimed tix context"
           }
+        ],
+        "matcher": "startup|resume"
+      },
+      {
+        "matcher": "startup|compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path_policy_hook.py\"",
+            "timeout": 12,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Restore signed path policy"
+          }
         ]
       }
     ],
@@ -63,6 +76,19 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record the subagent start"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/path_policy_hook.py\"",
+            "timeout": 12,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Check signed path policy"
           }
         ]
       }

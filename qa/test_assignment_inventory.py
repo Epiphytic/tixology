@@ -1,6 +1,7 @@
 """Characterize the registered hook entry points with synthetic host events."""
 
-from contextlib import chdir, closing
+from contextlib import chdir, closing, contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,9 @@ PLUGIN = ROOT / "integrations/agent-turn"
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import assignment
 import trace_context
+from execution_brief import canonical
+from path_policy import Ledger
+from path_policy_hook import receipt_path
 from process_identity import process_start
 
 
@@ -180,6 +184,18 @@ class AssignmentInventory(unittest.TestCase):
             "    digest = os.environ.get('TEST_SIGNED_WORKFLOW', '5' * 64)\n"
             "    step = dict(role=role, lease_generation=generation, lease_event_id='4' * 64, route='work', lease_expires_at=time.time_ns() // 1000 + 60000000)\n"
             "    print(json.dumps(dict(work_revision=1, workflow=dict(digest=digest), steps=[step])))\n"
+            "elif args[-5:] == ['request', 'POST', '/tasks/fixture-ticket/policy/check', '--json', '-']:\n"
+            "    assert args[:4] == ['--origin', 'https://fixture.invalid', '--project', 'fixture-project'], args\n"
+            "    request = json.load(sys.stdin)\n"
+            "    with Path(__file__).with_name('path-policy-requests.jsonl').open('a') as log:\n"
+            "        print(json.dumps(request), file=log)\n"
+            "    if os.environ.get('TEST_POLICY_REVOKED'):\n"
+            "        sys.exit(3)\n"
+            "    requirement = dict(kind='test', effect='require', test='check fixture output')\n"
+            "    rule = dict(id='fixture-policy', revision=2, requirements=[requirement])\n"
+            "    print(json.dumps(dict(format='path-policy-v1', project='fixture-project', ticket='fixture-ticket',\n"
+            "        revision=1, paths=request['paths'], ready=True, unresolved_paths=False,\n"
+            "        rules=[rule], requirements=[requirement])))\n"
             "elif args[-4:] == ['comments', 'fixture-ticket', '--after', '0']:\n"
             "    payload = os.environ.get('TEST_SIGNED_TERMINAL_RECEIPT')\n"
             "    rows = [json.loads(payload)] if payload else []\n"
@@ -304,6 +320,55 @@ class AssignmentInventory(unittest.TestCase):
             session = self.event(host, "Stop").get("session_id" if host != "agy" else "conversationId")
             assignment.pin_session(assignment.session_pin(path), session)
         return {**env, assignment.ACTIVATION: str(path)}
+
+    @contextmanager
+    def activate_path_policy(self, host, session):
+        original = self.context.read_bytes()
+        snapshot = json.loads(original)
+        payload = {
+            "format": "execution-brief-v1", "project": "fixture-project", "generation": "a" * 64,
+            "revision": 1, "input_revisions": {"pinned": 1},
+            "task": {"id": "fixture-ticket", "document": {}}, "progress": {},
+            "policy": {"ready": True, "requirements": [], "conflicts": [], "missing_permissions": [],
+                       "path_check": "path-policy-v1"},
+            "rules": [], "references": [], "dependencies": [], "pending_changes": [],
+            "workflow": None, "state": None, "review": None, "blockers": [], "verification": [],
+        }
+        snapshot["execution_brief"] = {"payload": payload, "sha256": sha256(canonical(payload)).hexdigest()}
+        self.context.write_text(json.dumps(snapshot))
+        receipt = receipt_path(self.binding)
+        try:
+            with Ledger(receipt, session) as ledger:
+                ledger.track(["context.json"])
+            yield self.activate(host)
+        finally:
+            self.context.write_bytes(original)
+            receipt.unlink()
+            receipt.with_suffix(".lock").unlink()
+
+    def check_path_policy_pair(self, host, event_name, script, args):
+        event = self.event(host, event_name)
+        reset = event_name == "SessionStart"
+        if reset:
+            event["source"] = "compact"
+        self.calls.unlink(missing_ok=True)
+        log = self.state / "path-policy-requests.jsonl"
+        log.unlink(missing_ok=True)
+        with self.activate_path_policy(host, event["session_id"]) as env:
+            status, stdout, stderr = self.invoke_pair(script, args, event, **env)
+        self.assertEqual((status, stderr), (0, ""))
+        expected = dict(generation="a" * 64, revision=1, paths=["context.json"], access="edit", unknown=False)
+        if reset:
+            expected["include_declared_revision_paths"] = True
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [expected])
+        self.assertEqual(self.effect_calls(), [])
+        reply = json.loads(stdout)["hookSpecificOutput"]
+        self.assertEqual(reply["hookEventName"], event_name)
+        if reset:
+            self.assertIn("check fixture output", reply["additionalContext"])
+        else:
+            self.assertEqual(reply["permissionDecision"], "deny")
+            self.assertIn("check fixture output", reply["permissionDecisionReason"])
 
     def effect_calls(self):
         calls = self.calls.read_text().splitlines() if self.calls.exists() else []
@@ -530,9 +595,23 @@ class AssignmentInventory(unittest.TestCase):
         self.assertIn("Start a new assigned launch", result.stderr)
         self.assertFalse(self.context.with_suffix(".started").exists())
 
+    def test_path_policy_requires_current_signed_authority(self):
+        event = self.event("codex", "PreToolUse")
+        with self.activate_path_policy("codex", event["session_id"]) as env:
+            result = self.invoke("managed", "path_policy_hook.py", event=event, **env, TEST_POLICY_REVOKED="1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("could not verify", result.stderr)
+        [request] = (self.state / "path-policy-requests.jsonl").read_text().splitlines()
+        self.assertEqual(json.loads(request)["generation"], "a" * 64)
+        self.assertEqual(self.effect_calls(), [])
+
     def test_every_hook_with_ordinary_and_managed_environment(self):
         for host, event_name, script, args in hook_commands():
             with self.subTest(host=host, event=event_name, script=script):
+                if script == "path_policy_hook.py":
+                    self.check_path_policy_pair(host, event_name, script, args)
+                    continue
                 event = self.event(host, event_name)
                 if event_name == "SessionStart" and host != "agy":
                     event = {**event, "source": "startup"}

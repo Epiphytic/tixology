@@ -266,6 +266,7 @@ impl Operation<'_> {
             "rules":rules, "policy":{
                 "ready":policy["ready"], "requirements":policy["requirements"],
                 "conflicts":policy["conflicts"], "missing_permissions":policy["missing_permissions"],
+                "path_check":"path-policy-v1",
             },
             "workflow":workflow, "references":references, "dependencies":dependencies,
             "pending_changes":pending_changes, "blockers":blockers, "state":state,

@@ -1008,6 +1008,11 @@ fn dispatch_with_context(
                 .resolve_task_policy(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["tasks", id, "policy", "check"]) if req.route == path => {
+            return operation
+                .check_path_policy(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "context", "linked"]) => {
             return operation
                 .get_linked_claim_context(id)

@@ -27,7 +27,7 @@ SIGNER_SELECTORS = ("TIXOLOGY_PROFILE", "TIXOLOGY_IDENTITY_FILE",
                     "TIXOLOGY_TURN_WORKSPACE", "TIXOLOGY_TURN_WORKSPACE_PIN")
 
 
-def private_json(path):
+def private_json(path, *, limit=LIMIT):
     if not path.is_absolute():
         raise ValueError("assignment receipt path is not absolute")
     parent = path.parent.stat()
@@ -38,8 +38,8 @@ def private_json(path):
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("assignment receipt is not private")
-        raw = stream.read(LIMIT + 1)
-    if len(raw) > LIMIT:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("assignment receipt is too large")
     result = json.loads(raw)
     if not isinstance(result, dict):
@@ -73,9 +73,15 @@ def prepare(env, binding):
         "signer_selectors": {key: env.get(key) for key in SIGNER_SELECTORS},
         "selection": identity_selection(binding["project"], env=env),
     }
-    if "execution_brief" in snapshot and role is None:
+    if "execution_brief" in snapshot:
         execution_content(snapshot, binding)
-        receipt["brief_startup"] = True
+        if role is None:
+            receipt["brief_startup"] = True
+        policy = snapshot["execution_brief"]["payload"]["policy"]
+        if policy.get("path_check") == "path-policy-v1":
+            if env[HOST] not in {"claude", "codex"}:
+                raise ValueError("this assigned host cannot enforce signed path policy; use Codex or Claude Code")
+            receipt["path_policy"] = True
     return path.with_name(f"activation-{attempt}.json"), receipt
 
 
@@ -182,7 +188,7 @@ def pin_session(path, session):
     return False
 
 
-def validate_local(activation, event, env, *, allow_open=False):
+def validate_local(activation, event, env, *, allow_open=False, policy_reset=False):
     host = activation["host"]
     event_key = "hookEventName" if host == "agy" else "hook_event_name"
     session = event.get("conversationId" if host == "agy" else "session_id")
@@ -216,7 +222,7 @@ def validate_local(activation, event, env, *, allow_open=False):
         if not (new or resumed):
             raise ValueError("assignment startup has not established a session") from None
     else:
-        if pinned != session:
+        if pinned != session and not policy_reset:
             raise ValueError("hook session differs from the authorized assignment")
     if resumed:
         previous = private_json(session_receipt(path))

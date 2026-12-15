@@ -8,6 +8,7 @@ unit: unit-tests lint
 
 unit-tests:
 	python3 -B qa/test_execution_brief.py
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py
 	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -B qa/test_assignment_inventory.py
 	python3 -B qa/test_assignment_telemetry.py
@@ -71,6 +72,7 @@ conformance-native:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_claim_refusal.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_previous_work.py --host native
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_path_policy.py --host native
 
 conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
@@ -86,6 +88,7 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_claim_refusal.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_previous_work.py --host workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_path_policy.py --host workerd
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

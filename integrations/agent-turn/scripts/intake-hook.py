@@ -12,6 +12,7 @@ import assignment
 from intake import (CONTEXT, DIGEST, HOST, RESUME, WORKER, record_session, session_id,
                     brief_session_binding, read_snapshot, start_content, startup_marker, worker_content)
 from turn_binding import read_binding
+from path_policy_hook import initialize, receipt_path
 
 
 def startup(event, env):
@@ -65,6 +66,10 @@ if __name__ == "__main__":
         event = json.load(sys.stdin)
         if activation:
             assignment.authorize(activation, event, os.environ, brief_startup=True)
+            if activation.get("path_policy"):
+                snapshot, _ = read_snapshot(Path(activation["context"]))
+                initialize(receipt_path(Path(activation["binding_path"])), event["session_id"],
+                           Path(activation["workspace"]), snapshot["execution_brief"]["payload"])
         print(json.dumps(startup(event, os.environ), ensure_ascii=False))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
         print(f"Tixology could not load the host's intake context: {error}.", file=sys.stderr)
