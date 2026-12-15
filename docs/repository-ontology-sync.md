@@ -48,7 +48,11 @@ tix request GET /imports/rdf-stage/quota
 ```
 
 The response gives the server's evaluation time, usage, and limits.
-`retained_rows` includes expired rows that maintenance has yet to remove.
+A project can have up to 4,096 retained staging rows.
+`retained_rows` includes open transfers, commit receipts, and expired rows that
+maintenance has yet to remove. Commit receipts expire seven days after commit.
+The project can have up to 16 open transfers and up to 4 per principal.
+The project reservation limit is 256 MiB.
 `oldest_receipt_expiry` is the earliest expiry of an unexpired commit receipt.
 The value is null when no unexpired commit receipt exists. The response
 contains aggregate counts and byte totals. It does not include transfer
@@ -65,3 +69,16 @@ When the retained row limit is reached, check the signed publication.
 Let normal maintenance remove expired transfers. Check the counters again
 before retrying the exact destination, source, options, and input bytes.
 Publication history and transfer receipts have separate retention rules.
+
+To verify the limit on local hosts, build the native server, Worker, CLI,
+and test signer. Run the signed fixture with the matching host build.
+
+```sh
+python3 -B qa/rdf_staging_quota.py --native "$NATIVE" --cli "$CLI" --signer "$SIGNER"
+python3 -B qa/rdf_staging_quota.py --worker-config "$WORKER_CONFIG" --cli "$CLI" --signer "$SIGNER"
+```
+
+Use `--capacity 1024` only with a host build that uses the previous limit.
+The current build uses `--capacity 4096`. The fixture checks that the host
+admits the last row and rejects the next new row. It reports measured times
+and SQLite receipt storage separately from these checks.

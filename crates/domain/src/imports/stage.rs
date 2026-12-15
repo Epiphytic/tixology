@@ -35,7 +35,7 @@ const RECEIPT_TTL: i64 = 7 * 24 * 60 * 60;
 pub const RDF_STAGE_EXPIRY_SCHEMA_VERSION: u32 = 50;
 const MAX_OPEN_PER_OWNER: i64 = 4;
 const MAX_OPEN_PER_PROJECT: i64 = 16;
-const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
+const MAX_RECEIPTS_PER_PROJECT: i64 = 4096;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
 const ARCHIVE_GC_BATCH: usize = 1;
 const OBSOLETE_STAGE_BATCH: i64 = 16;
@@ -1239,7 +1239,7 @@ mod quota_tests {
             expired_rows: 0,
             open_transfers: 0,
             principal_open_transfers: 0,
-            reserved_bytes: (MAX_RESERVED_PROJECT_BYTES - 100) as u64,
+            reserved_bytes: 256 * 1024 * 1024 - 100,
             oldest_receipt_expiry: None,
         };
         assert_eq!(usage.admission_failure(100), None);
@@ -1247,19 +1247,27 @@ mod quota_tests {
             usage.admission_failure(101),
             Some("rdf_staging_reserved_byte_capacity")
         );
-        usage.retained_rows = MAX_RECEIPTS_PER_PROJECT - 1;
+        usage.retained_rows = 4095;
+        usage.expired_rows = 1;
+        usage.unexpired_receipts = 4094;
         assert_eq!(usage.admission_failure(100), None);
         usage.retained_rows += 1;
         assert_eq!(
             usage.admission_failure(100),
             Some("rdf_staging_receipt_capacity")
         );
-        usage.principal_open_transfers = MAX_OPEN_PER_OWNER;
+        usage.retained_rows = 0;
+        usage.expired_rows = 0;
+        usage.unexpired_receipts = 0;
+        usage.principal_open_transfers = 3;
+        usage.open_transfers = 15;
+        assert_eq!(usage.admission_failure(100), None);
+        usage.principal_open_transfers = 4;
         assert_eq!(
             usage.admission_failure(100),
             Some("rdf_staging_principal_open_capacity")
         );
-        usage.open_transfers = MAX_OPEN_PER_PROJECT;
+        usage.open_transfers = 16;
         assert_eq!(
             usage.admission_failure(100),
             Some("rdf_staging_project_open_capacity")

@@ -1954,3 +1954,25 @@ tx:shareStagingQuotaAccountingWithAdmission a tx:Decision ;
     tx:affects tx:rdfStagingQuotaDiagnostics ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs> .
+
+tx:history tx:includes tx:rdfRetainedStagingCapacityChange .
+
+tx:rdfRetainedStagingCapacityChange a tx:PullRequest ;
+    tx:number 454 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/454> ;
+    rdfs:label "fix(rdf): retain up to 4096 staged receipts per project" ;
+    tx:follows tx:rdfStagingQuotaDiagnosticsChange ;
+    rdfs:comment "Raise the retained staging row limit from 1024 to 4096 per project. Verify the existing open-transfer limits, byte reservation and expiry deadlines. Update both graphs and record the merge of PR 453." ;
+    tx:affects tx:rdfStagingQuotaDiagnostics, tx:resumableRdfPublication, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed fixtures at 1024 and 4096 rows used 64-part seeded receipts and 12 samples per measurement. Median quota GET rose from 29.26 to 38.00 ms on SQLite and from 11.30 to 16.02 ms on workerd. Median rejected begin rose from 32.46 to 43.62 ms on SQLite and from 13.67 to 19.61 ms on workerd. The 4096-row fixture measured 25882624 bytes of stage table and index storage. Both hosts expired 24 rows, including a genuine committed receipt, and verified exact replay, published graph and live claim preservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/454/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/repository-ontology-sync.md#staging-quota>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_quota.py> .
+
+tx:raiseRetainedStagingRowsWithExistingExpiry a tx:Decision ;
+    rdfs:label "Increase the retained staging row ceiling with existing expiry rules" ;
+    rdfs:comment "Use the retained row ceiling for all rows counted by staging admission. Preserve the seven-day committed receipt window and the separate limits for open transfers and reserved bytes. Verify capacity and expiry against the published source and a live claim." ;
+    tx:recordedIn tx:rdfRetainedStagingCapacityChange ;
+    tx:affects tx:rdfStagingQuotaDiagnostics, tx:resumableRdfPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_quota.py> .
