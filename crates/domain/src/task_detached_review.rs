@@ -78,6 +78,7 @@ struct Decision {
     evidence: String,
     builder_feedback: Option<String>,
     progress: Option<Progress>,
+    policy_evidence: Option<crate::knowledge_policy::ReviewEvidence>,
 }
 
 #[derive(Deserialize)]
@@ -855,6 +856,14 @@ impl Operation<'_> {
         if let Some(progress) = &input.progress {
             exact.push(json!(progress));
         }
+        if let Some(evidence) = &input.policy_evidence {
+            if state != "accepted" {
+                return Err(Failure::bad_request(
+                    "policy evidence requires an accepted review",
+                ));
+            }
+            exact.push(json!({"policy_evidence": evidence}));
+        }
         // Keep the digest input for existing clients unchanged.
         let exact = Value::Array(exact);
         if let Some(reply) = self.detached_replay(id, &input.operation_id, "decision", &exact)? {
@@ -870,6 +879,13 @@ impl Operation<'_> {
         }
         let revision = integer(&row, "revision")?;
         self.check_detached_work_revision(id, revision)?;
+        if state == "accepted" {
+            self.record_lifecycle_review(
+                id,
+                detached_policy_binding(&row),
+                input.policy_evidence.as_ref(),
+            )?;
+        }
         self.detached_watch(id)?;
         self.query(
             "UPDATE task_detached_review SET state=?2 WHERE task_id=?1",
@@ -881,6 +897,9 @@ impl Operation<'_> {
         let mut reply = self.detached_current(id)?;
         reply["decision"] = json!(input.decision);
         reply["decision_evidence"] = json!(input.evidence);
+        if let Some(evidence) = input.policy_evidence {
+            reply["policy_evidence"] = json!(evidence);
+        }
         if let Some(feedback) = input.builder_feedback {
             reply["builder_feedback"] = json!(feedback);
         }
@@ -965,6 +984,7 @@ impl Operation<'_> {
         }
         let revision = integer(&row, "revision")?;
         self.check_detached_work_revision(id, revision)?;
+        self.require_lifecycle_review(id, detached_policy_binding(&row))?;
         self.detached_watch(id)?;
         self.query(
             "INSERT INTO task_revision_completions (task_id,revision,generation,owner,completed_at)
@@ -1051,4 +1071,14 @@ pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure
     )
     .map_err(|_| Failure::internal())?;
     Ok(())
+}
+
+fn detached_policy_binding(row: &Value) -> Value {
+    json!([
+        "detached",
+        row["revision"],
+        row["generation"],
+        row["artifact_head"],
+        row["review_generation"]
+    ])
 }

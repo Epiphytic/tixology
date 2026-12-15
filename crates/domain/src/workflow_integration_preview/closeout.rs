@@ -192,6 +192,8 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        self.enforce_lifecycle_outcome(task, "fixed")?;
+        self.require_lifecycle_review(task, json!(["preview", context["technical_event"]]))?;
         let lineage = self.claim_lineage(&grant.id)?;
         check_closeout_independence(&self.req.principal, &lineage, &context)?;
         if !self.workflow_phase_ready(task)? {

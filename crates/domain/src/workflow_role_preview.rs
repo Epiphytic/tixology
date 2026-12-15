@@ -538,6 +538,7 @@ impl Operation<'_> {
             return replay(prior, &request_digest);
         }
         self.require_unused_preview_key(&key)?;
+        self.enforce_lifecycle_claim(id)?;
         let lease = self.fresh_builder_lease(
             &node,
             &binding,
@@ -649,6 +650,7 @@ impl Operation<'_> {
             return replay(prior, &request_digest);
         }
         self.require_unused_preview_key(&key)?;
+        self.enforce_lifecycle_claim(id)?;
         self.require_preview_attempt(
             &node,
             &binding,

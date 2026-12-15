@@ -5,12 +5,20 @@ const MAX_ADAPTIVE_CANDIDATES: usize = 512;
 
 #[derive(Default)]
 pub(super) struct AdaptiveBuildScan {
+    pub(super) lifecycle_configured: bool,
     examined: usize,
     #[cfg(feature = "workflow-role-preview")]
     scopes: adaptive::ActiveBuilderScopes,
 }
 
 impl AdaptiveBuildScan {
+    pub(super) fn new(lifecycle_configured: bool) -> Self {
+        Self {
+            lifecycle_configured,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn page_size(&self, requested: usize) -> usize {
         // One lookahead distinguishes exhaustion from exceeding the bound.
         requested.min(MAX_ADAPTIVE_CANDIDATES - self.examined + 1)

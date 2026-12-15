@@ -448,6 +448,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.enforce_lifecycle_claim(&node.id)?;
         if self.task_coverage_blocks_builder(&node.id)? {
             return Err(conflict("approved task coverage blocks the builder claim"));
         }
@@ -592,6 +593,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.enforce_lifecycle_claim(&node.id)?;
         self.require_current_working_builder(node, &binding, grant)?;
         let lease = self
             .working_lease(&binding.task, BUILDER)?
@@ -654,6 +656,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.enforce_lifecycle_claim(&node.id)?;
         self.require_current_working_builder(node, &binding, grant)?;
         let lease = self
             .working_lease(&binding.task, BUILDER)?

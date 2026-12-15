@@ -593,6 +593,20 @@ impl Operation<'_> {
             }
         };
 
+        if matches!(
+            adapter,
+            WorkflowAdapter::Enrollment | WorkflowAdapter::Artifact
+        ) {
+            self.enforce_lifecycle_claim(id)?;
+        }
+        if matches!(adapter, WorkflowAdapter::TechnicalReview)
+            && self.lifecycle_review_required(id)?
+        {
+            return Err(Failure::new(
+                409,
+                "review policy requires an attempt-specific workflow review",
+            ));
+        }
         self.ensure_work_revision(&node)?;
         if !receipt_applies_transition {
             let moved = self.query(

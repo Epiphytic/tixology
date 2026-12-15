@@ -209,6 +209,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.enforce_lifecycle_claim(id)?;
         self.require_preview_attempt(
             &node,
             &binding,

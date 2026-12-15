@@ -546,6 +546,10 @@ impl Operation<'_> {
         if completion.is_none() {
             self.accept_standalone_task(&candidate.id)?;
         }
+        if completion.is_some() && !candidate.has_native_completion() {
+            self.enforce_lifecycle_outcome(&candidate.id, "fixed")?;
+            self.require_lifecycle_review(&candidate.id, Value::Null)?;
+        }
         // A source closure still has its own timestamp in the document. The
         // scheduler keeps the timestamp recorded by the native completion operation.
         if !candidate.has_native_completion()

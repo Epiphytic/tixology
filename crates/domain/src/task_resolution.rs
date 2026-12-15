@@ -249,6 +249,10 @@ impl Operation<'_> {
                 }
             }
         }
+        if input.outcome != Outcome::Reopened && !completed {
+            let outcome = json!(input.outcome);
+            self.enforce_lifecycle_outcome(id, outcome.as_str().ok_or_else(Failure::internal)?)?;
+        }
         self.consume_event()?;
         self.require_mutation(&node.path)?;
         self.query(

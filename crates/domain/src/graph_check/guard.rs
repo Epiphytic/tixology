@@ -7,7 +7,7 @@ use crate::{
     graph_solvability::{Outcome, classify},
 };
 
-use super::snapshot::{WRITE_LIMITS, load};
+use super::snapshot::{WRITE_LIMITS, load, task_goal};
 
 /// Apply one complete graph edit in the caller's write transaction. On any
 /// error, roll back that transaction, including receipts and replay records.
@@ -66,12 +66,27 @@ fn check<T>(
     ))
 }
 
-fn infeasible(operation: &Operation<'_>) -> Result<Option<BTreeSet<String>>, Failure> {
+pub(crate) fn task_admissible(operation: &Operation<'_>, id: &str) -> Result<bool, Failure> {
+    let Some(projection) = write_projection(operation)? else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        classify(&projection.graph).get(task_goal(id).as_str()),
+        Some(Outcome::Feasible | Outcome::Conditional)
+    ))
+}
+
+fn write_projection(
+    operation: &Operation<'_>,
+) -> Result<Option<super::snapshot::Projection>, Failure> {
     let Some(snapshot) = load(operation, &[], WRITE_LIMITS)? else {
         return Ok(None);
     };
-    let Some(projection) = snapshot.project(&snapshot.edges, operation.req.now, WRITE_LIMITS)
-    else {
+    Ok(snapshot.project(&snapshot.edges, operation.req.now, WRITE_LIMITS))
+}
+
+fn infeasible(operation: &Operation<'_>) -> Result<Option<BTreeSet<String>>, Failure> {
+    let Some(projection) = write_projection(operation)? else {
         return Ok(None);
     };
     Ok(Some(

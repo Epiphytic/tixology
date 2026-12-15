@@ -43,6 +43,7 @@ struct Disposition {
     decision: Decision,
     merge_commit: Option<String>,
     evidence: String,
+    policy_evidence: Option<crate::knowledge_policy::ReviewEvidence>,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +205,7 @@ impl Operation<'_> {
     }
 
     fn readiness_response(&self, id: &str, ready: &Value) -> Result<Value, Failure> {
-        let disposition = if ready["decision"].is_null() {
+        let mut disposition = if ready["decision"].is_null() {
             Value::Null
         } else {
             json!({
@@ -216,6 +217,12 @@ impl Operation<'_> {
                 "recorded_at": ready["recorded_at"],
             })
         };
+        if ready["decision"] == "accepted"
+            && let Some(evidence) =
+                self.read_lifecycle_evidence(id, lifecycle_review_binding(ready))?
+        {
+            disposition["policy_evidence"] = evidence;
+        }
         Ok(json!({
             "task_id": id,
             "owner": ready["owner"],
@@ -375,12 +382,27 @@ impl Operation<'_> {
                 && ready["merge_commit"] == json!(input.merge_commit)
                 && ready["evidence"] == input.evidence
             {
-                return self.readiness_response(id, &ready);
+                let response = self.readiness_response(id, &ready)?;
+                if response["disposition"]["policy_evidence"] == json!(input.policy_evidence) {
+                    return Ok(response);
+                }
             }
             return Err(Failure::new(409, "readiness review already recorded"));
         }
         if !self.readiness_is_current(id, &ready)? {
             return Err(Failure::new(409, "review readiness is no longer current"));
+        }
+
+        if matches!(input.decision, Decision::Accepted) {
+            self.record_lifecycle_review(
+                id,
+                lifecycle_review_binding(&ready),
+                input.policy_evidence.as_ref(),
+            )?;
+        } else if input.policy_evidence.is_some() {
+            return Err(Failure::bad_request(
+                "policy evidence requires an accepted review",
+            ));
         }
 
         self.query(
@@ -476,6 +498,7 @@ impl Operation<'_> {
                 "current claim requires accepted review and merge evidence",
             ));
         }
+        self.require_lifecycle_review(id, lifecycle_review_binding(&ready))?;
         Ok(Some(ready))
     }
 
@@ -490,4 +513,14 @@ impl Operation<'_> {
         )?;
         Ok(())
     }
+}
+
+fn lifecycle_review_binding(ready: &Value) -> Value {
+    json!([
+        "claim",
+        ready["revision"],
+        ready["generation"],
+        ready["artifact_head"],
+        ready["turn_id"]
+    ])
 }

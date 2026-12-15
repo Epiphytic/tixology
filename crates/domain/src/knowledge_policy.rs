@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use oxrdf::NamedNode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Operation,
@@ -29,6 +30,7 @@ SELECT edge.id, edge.revision, edge.policy ->> '$.selector.file' AS file,
        edge.policy ->> '$.selector.path_pattern' AS pattern
 FROM knowledge_policy_revisions edge
 WHERE edge.id > ?7 AND edge.effective_at <= ?1
+  AND (NOT ?10 OR edge.policy -> '$.lifecycle' IS NOT NULL)
   AND edge.policy IS NOT NULL AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
   AND (edge.policy ->> '$.selector.ticket' IS NULL OR edge.policy ->> '$.selector.ticket' = ?2)
   AND (edge.policy ->> '$.selector.phase' IS NULL OR edge.policy ->> '$.selector.phase' IN (SELECT value FROM json_each(?3)))
@@ -176,6 +178,8 @@ struct Requirement {
 struct Policy {
     selector: Selector,
     requirements: Vec<Requirement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lifecycle: Option<Lifecycle>,
 }
 
 #[derive(Deserialize)]
@@ -185,7 +189,72 @@ struct Promote {
     effective_at: Option<i64>,
     expires_at: Option<i64>,
     selector: Selector,
+    #[serde(default)]
     requirements: Vec<Requirement>,
+    lifecycle: Option<Lifecycle>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Lifecycle {
+    admission_fields: BTreeSet<String>,
+    require_solvability: bool,
+    prerequisite_tickets: BTreeSet<String>,
+    required_skills: BTreeSet<String>,
+    qualified_principals: BTreeMap<String, BTreeSet<String>>,
+    review_criteria: BTreeSet<String>,
+    completion_outcomes: Option<BTreeSet<String>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReviewEvidence {
+    policy: String,
+    criteria: BTreeMap<String, String>,
+}
+
+struct LifecyclePolicy {
+    fingerprint: String,
+    task: Value,
+    rules: Vec<Lifecycle>,
+}
+
+impl Lifecycle {
+    fn validate(&self) -> Result<(), Failure> {
+        let labels = [
+            &self.admission_fields,
+            &self.required_skills,
+            &self.review_criteria,
+        ];
+        if labels
+            .iter()
+            .any(|set| set.len() > MAX_REQUIREMENTS || set.iter().any(|value| !valid_label(value)))
+            || self.prerequisite_tickets.len() > MAX_REQUIREMENTS
+            || self
+                .prerequisite_tickets
+                .iter()
+                .any(|id| tixology::validate_id(id).is_err())
+            || self.qualified_principals.iter().any(|(skill, principals)| {
+                !self.required_skills.contains(skill)
+                    || principals.len() > MAX_REQUIREMENTS
+                    || principals
+                        .iter()
+                        .any(|principal| crate::authority::validate_principal(principal).is_err())
+            })
+            || self.completion_outcomes.as_ref().is_some_and(|outcomes| {
+                outcomes.is_empty()
+                    || outcomes.iter().any(|value| {
+                        !matches!(
+                            value.as_str(),
+                            "fixed" | "duplicate" | "obsolete" | "rejected" | "superseded"
+                        )
+                    })
+            })
+        {
+            return Err(bad_policy("invalid lifecycle requirements"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -287,11 +356,16 @@ impl Operation<'_> {
         self.require_mutation(RULES_PATH)?;
         let input: Promote = self.parse()?;
         input.selector.validate(self.project)?;
-        if input.requirements.is_empty() || input.requirements.len() > MAX_REQUIREMENTS {
+        if input.requirements.len() > MAX_REQUIREMENTS
+            || (input.requirements.is_empty() && input.lifecycle.is_none())
+        {
             return Err(bad_policy("invalid policy requirement count"));
         }
         for requirement in &input.requirements {
             requirement.obligation.validate()?;
+        }
+        if let Some(policy) = &input.lifecycle {
+            policy.validate()?;
         }
         let effective_at = input.effective_at.unwrap_or(self.req.now);
         if !(self.req.now..=MAX_SAFE_INTEGER).contains(&effective_at)
@@ -309,6 +383,7 @@ impl Operation<'_> {
             Some(Policy {
                 selector: input.selector,
                 requirements: input.requirements,
+                lifecycle: input.lifecycle,
             }),
         )
     }
@@ -374,7 +449,11 @@ impl Operation<'_> {
             Some(revision) => self.work_revision_content(id, revision)?,
             None => node.response()?,
         };
-        self.resolve_policy(&node, revision, &task, None)
+        let mut result = self.resolve_policy(&node, revision, &task, None)?;
+        if let Some(pin) = self.lifecycle_pin(id)? {
+            result["admitted_policy"] = json!(pin);
+        }
+        Ok(result)
     }
 
     /// Recheck the caller's active lease and policy before an observed path operation.
@@ -440,14 +519,8 @@ impl Operation<'_> {
                 insert_affected(&mut affected.files, &path)?;
             }
         }
-        let phases: Vec<_> = self.query(
-            "SELECT phase.id FROM workflow_phase_members member JOIN workflow_phases phase ON phase.id = member.phase_id
-             WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
-            &[json!(id), json!(node.path)],
-        )?.into_iter().map(|row| row["id"].clone()).collect();
         let readable = self.read_branches()?;
-        let matched = self.matching_rule_revisions(id, &phases, &affected, unknown)?;
-        let rows = self.query(MATCHED_RULES, &[json!(json!(matched).to_string())])?;
+        let rows = self.applicable_policies(node, &affected, unknown, false)?;
         let grants = self.effective_grants()?;
         let permitted = |path: &str, action| {
             if action == READ {
@@ -509,12 +582,14 @@ impl Operation<'_> {
                         .push(source.clone());
                 }
             }
-            rules.push(
-                json!({"format":"policy-v1", "id":id, "revision":row["revision"],
+            let mut rule = json!({"format":"policy-v1", "id":id, "revision":row["revision"],
                 "authority":"signed-project", "actor":row["actor"], "event_id":row["event_id"],
                 "effective_at":row["effective_at"], "expires_at":row["expires_at"],
-                "selector":policy.selector, "requirements":policy.requirements}),
-            );
+                "selector":policy.selector, "requirements":policy.requirements});
+            if let Some(lifecycle) = policy.lifecycle {
+                rule["lifecycle"] = json!(lifecycle);
+            }
+            rules.push(rule);
         }
         let mut requirements = Vec::new();
         let mut conflicts = Vec::new();
@@ -558,12 +633,325 @@ impl Operation<'_> {
         Ok(result)
     }
 
+    fn applicable_policies(
+        &self,
+        node: &crate::forest::StoredNode,
+        affected: &Affected,
+        unknown: bool,
+        lifecycle_only: bool,
+    ) -> Result<Vec<Value>, Failure> {
+        let phases: Vec<_> = self.query(
+            "SELECT phase.id FROM workflow_phase_members member JOIN workflow_phases phase ON phase.id = member.phase_id
+             WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
+            &[json!(node.id), json!(node.path)],
+        )?.into_iter().map(|row| row["id"].clone()).collect();
+        let matched =
+            self.matching_rule_revisions(&node.id, &phases, affected, unknown, lifecycle_only)?;
+        self.query(MATCHED_RULES, &[json!(json!(matched).to_string())])
+    }
+
+    pub(super) fn lifecycle_configured(&self) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                "SELECT 1 FROM knowledge_policy_revisions WHERE policy -> '$.lifecycle' IS NOT NULL
+             AND effective_at <= ?1 LIMIT 1",
+                &[json!(self.req.now)],
+            )?
+            .is_empty())
+    }
+
+    fn lifecycle_policy(&self, id: &str) -> Result<Option<LifecyclePolicy>, Failure> {
+        if !self.lifecycle_configured()? {
+            return Ok(None);
+        }
+        let node = self.load_node(id)?;
+        let task = match self.effective_work_revision(id)? {
+            Some(revision) => self.work_revision_content(id, revision)?,
+            None => node.response()?,
+        };
+        let rows = self.applicable_policies(&node, &Affected::from_ticket(&task)?, false, true)?;
+        let mut sources = Vec::new();
+        let mut rules = Vec::new();
+        for row in rows {
+            let content = row["policy"].as_str().ok_or_else(Failure::internal)?;
+            let policy: Policy = serde_json::from_str(content).map_err(|_| Failure::internal())?;
+            if let Some(lifecycle) = policy.lifecycle {
+                sources.push(json!([row["id"], row["revision"]]));
+                rules.push(lifecycle);
+            }
+        }
+        Ok((!rules.is_empty()).then(|| LifecyclePolicy {
+            fingerprint: format!("{:x}", Sha256::digest(json!(sources).to_string())),
+            rules,
+            task,
+        }))
+    }
+
+    fn admission_findings(
+        &self,
+        id: &str,
+        policy: &LifecyclePolicy,
+    ) -> Result<BTreeSet<String>, Failure> {
+        let mut findings = missing_admission_fields(policy);
+        if policy.rules.iter().any(|rule| rule.require_solvability)
+            && !crate::graph_check::guard::task_admissible(self, id)?
+        {
+            findings.insert("task_solvability_unconfirmed".into());
+        }
+        Ok(findings)
+    }
+
+    pub(super) fn lifecycle_admission_findings(
+        &self,
+        id: &str,
+    ) -> Result<BTreeSet<String>, Failure> {
+        match self.lifecycle_policy(id) {
+            Ok(Some(policy)) => self.admission_findings(id, &policy),
+            Ok(None) => Ok(BTreeSet::new()),
+            Err(failure) if matches!(failure.status, 409 | 413) => {
+                Ok(BTreeSet::from(["policy_applicability_unconfirmed".into()]))
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    pub(super) fn lifecycle_pin(&self, id: &str) -> Result<Option<String>, Failure> {
+        self.query(
+            "SELECT fingerprint FROM task_lifecycle_pins WHERE task_id = ?1",
+            &[json!(id)],
+        )?
+        .pop()
+        .map(|row| {
+            row["fingerprint"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
+        .transpose()
+    }
+
+    pub(super) fn pin_lifecycle_admission(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+    ) -> Result<Option<String>, Failure> {
+        let policy = self.lifecycle_policy(id)?;
+        let current = self.lifecycle_pin(id)?;
+        if let Some(policy) = &policy {
+            let findings = self.admission_findings(id, policy)?;
+            if !findings.is_empty() {
+                let mut failure = Failure::new(409, "task does not meet admission policy");
+                failure.body["policy_findings"] = json!(findings);
+                return Err(failure);
+            }
+        }
+        let next = policy.as_ref().map(|policy| policy.fingerprint.as_str());
+        if current.as_deref() != next {
+            if current.as_deref() != expected {
+                return Err(Failure::new(
+                    409,
+                    "admitted policy changed; retry acceptance with expected_policy",
+                ));
+            }
+            if let Some(next) = next {
+                self.query(
+                    "INSERT INTO task_lifecycle_pins(task_id, fingerprint) VALUES (?1, ?2)
+                     ON CONFLICT(task_id) DO UPDATE SET fingerprint = excluded.fingerprint",
+                    &[json!(id), json!(next)],
+                )?;
+            } else {
+                self.query(
+                    "DELETE FROM task_lifecycle_pins WHERE task_id = ?1",
+                    &[json!(id)],
+                )?;
+            }
+        } else if expected.is_some() && current.as_deref() != expected {
+            return Err(Failure::new(409, "admitted policy changed"));
+        }
+        Ok(next.map(str::to_owned))
+    }
+
+    fn admitted_lifecycle_policy(&self, id: &str) -> Result<Option<LifecyclePolicy>, Failure> {
+        let policy = self.lifecycle_policy(id)?;
+        let current = self.lifecycle_pin(id)?;
+        if current.as_deref() != policy.as_ref().map(|value| value.fingerprint.as_str()) {
+            return Err(Failure::new(
+                409,
+                "current lifecycle policy requires task acceptance",
+            ));
+        }
+        Ok(policy)
+    }
+
+    pub(super) fn enforce_lifecycle_claim(&self, id: &str) -> Result<(), Failure> {
+        self.enforce_lifecycle_claim_for(id, &self.req.principal)
+    }
+
+    fn enforce_lifecycle_claim_for(&self, id: &str, principal: &str) -> Result<(), Failure> {
+        let Some(policy) = self.admitted_lifecycle_policy(id)? else {
+            return Ok(());
+        };
+        if !missing_admission_fields(&policy).is_empty() {
+            return Err(Failure::new(409, "task no longer meets admission policy"));
+        }
+        let mut prerequisites = BTreeSet::new();
+        for rule in policy.rules {
+            for skill in &rule.required_skills {
+                if !rule
+                    .qualified_principals
+                    .get(skill)
+                    .is_some_and(|principals| principals.contains(principal))
+                {
+                    return Err(Failure::new(
+                        409,
+                        "claimant lacks required policy qualifications",
+                    ));
+                }
+            }
+            prerequisites.extend(rule.prerequisite_tickets);
+        }
+        if !prerequisites.is_empty() && !self.query(
+            "SELECT 1 FROM json_each(?1) required LEFT JOIN task_state state ON state.task_id = required.value
+             WHERE state.completed_at IS NULL LIMIT 1",
+            &[json!(json!(prerequisites).to_string())],
+        )?.is_empty() {
+            return Err(Failure::new(409, "execution prerequisites are incomplete"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn lifecycle_claim_eligible(&self, id: &str) -> Result<bool, Failure> {
+        self.lifecycle_claim_eligible_for(id, &self.req.principal)
+    }
+
+    pub(super) fn lifecycle_claim_eligible_for(
+        &self,
+        id: &str,
+        principal: &str,
+    ) -> Result<bool, Failure> {
+        match self.enforce_lifecycle_claim_for(id, principal) {
+            Ok(()) => Ok(true),
+            Err(failure) if failure.status == 409 => Ok(false),
+            Err(failure) => Err(failure),
+        }
+    }
+
+    pub(super) fn enforce_lifecycle_outcome(&self, id: &str, outcome: &str) -> Result<(), Failure> {
+        let Some(policy) = self.admitted_lifecycle_policy(id)? else {
+            return Ok(());
+        };
+        if policy.rules.iter().any(|rule| {
+            rule.completion_outcomes
+                .as_ref()
+                .is_some_and(|outcomes| !outcomes.contains(outcome))
+        }) {
+            return Err(Failure::new(
+                409,
+                "outcome is disallowed by lifecycle policy",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn lifecycle_review_required(&self, id: &str) -> Result<bool, Failure> {
+        Ok(self.admitted_lifecycle_policy(id)?.is_some_and(|policy| {
+            policy
+                .rules
+                .iter()
+                .any(|rule| !rule.review_criteria.is_empty())
+        }))
+    }
+
+    pub(super) fn record_lifecycle_review(
+        &self,
+        id: &str,
+        binding: Value,
+        evidence: Option<&ReviewEvidence>,
+    ) -> Result<(), Failure> {
+        let policy = self.admitted_lifecycle_policy(id)?;
+        let criteria: BTreeSet<_> = policy
+            .iter()
+            .flat_map(|policy| &policy.rules)
+            .flat_map(|rule| &rule.review_criteria)
+            .collect();
+        if criteria.is_empty() && evidence.is_none() {
+            return Ok(());
+        }
+        let evidence = evidence.ok_or_else(|| {
+            Failure::new(409, "review requires evidence for each policy criterion")
+        })?;
+        let fingerprint = &policy
+            .as_ref()
+            .ok_or_else(|| Failure::new(409, "no review policy is active"))?
+            .fingerprint;
+        if &evidence.policy != fingerprint {
+            return Err(Failure::new(409, "review evidence names a stale policy"));
+        }
+        if evidence.criteria.keys().collect::<BTreeSet<_>>() != criteria
+            || evidence
+                .criteria
+                .values()
+                .any(|entry| entry.trim().is_empty() || entry.len() > 2048)
+        {
+            return Err(Failure::new(
+                409,
+                "review requires evidence for each policy criterion",
+            ));
+        }
+        self.query(
+            "INSERT INTO task_lifecycle_review_evidence (task_id, fingerprint, binding, criteria, reviewer, event_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            &[json!(id), json!(fingerprint), json!(binding.to_string()), json!(json!(evidence.criteria).to_string()),
+              json!(self.req.principal), json!(self.req.event_id)],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn read_lifecycle_evidence(
+        &self,
+        id: &str,
+        binding: Value,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(receipt) = self
+            .query(
+                "SELECT fingerprint, criteria FROM task_lifecycle_review_evidence
+             WHERE task_id = ?1 AND binding = ?2",
+                &[json!(id), json!(binding.to_string())],
+            )?
+            .pop()
+        else {
+            return Ok(None);
+        };
+        let criteria: Value =
+            serde_json::from_str(receipt["criteria"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal())?;
+        Ok(Some(
+            json!({"policy":receipt["fingerprint"],"criteria":criteria}),
+        ))
+    }
+
+    pub(super) fn require_lifecycle_review(&self, id: &str, binding: Value) -> Result<(), Failure> {
+        let Some(policy) = self.admitted_lifecycle_policy(id)? else {
+            return Ok(());
+        };
+        if policy.rules.iter().any(|rule| !rule.review_criteria.is_empty())
+            && self.query(
+                "SELECT 1 FROM task_lifecycle_review_evidence WHERE task_id = ?1 AND fingerprint = ?2 AND binding = ?3",
+                &[json!(id), json!(policy.fingerprint), json!(binding.to_string())],
+            )?.is_empty()
+        {
+            return Err(Failure::new(409, "current policy requires independently accepted review evidence"));
+        }
+        Ok(())
+    }
+
     fn matching_rule_revisions(
         &self,
         ticket: &str,
         phases: &[Value],
         affected: &Affected,
         unknown: bool,
+        lifecycle_only: bool,
     ) -> Result<Vec<Value>, Failure> {
         let mut args = [
             json!(self.req.now),
@@ -575,6 +963,7 @@ impl Operation<'_> {
             json!(""),
             json!(CANDIDATE_PAGE),
             json!(unknown),
+            json!(lifecycle_only),
         ];
         let mut matched = Vec::new();
         let mut scanned = 0;
@@ -830,4 +1219,33 @@ fn segment_matches(pattern: &str, part: &str) -> bool {
         }
     }
     pattern.all(|remaining| remaining == '*')
+}
+
+fn missing_admission_fields(policy: &LifecyclePolicy) -> BTreeSet<String> {
+    policy
+        .rules
+        .iter()
+        .flat_map(|rule| &rule.admission_fields)
+        .filter(|field| !admission_field_present(&policy.task["document"], field))
+        .map(|field| format!("missing_{field}"))
+        .collect()
+}
+
+fn admission_field_present(document: &Value, field: &str) -> bool {
+    match ticket_fields::read(document, field) {
+        Some(Field::Text(text)) => !text.trim().is_empty(),
+        Some(Field::Items(items)) => {
+            !items.is_empty() && items.iter().all(|item| !item.trim().is_empty())
+        }
+        Some(Field::ExternalReferences(items)) => !items.is_empty(),
+        Some(Field::Missing | Field::Malformed(_)) => false,
+        Some(_) => true,
+        None => match document.get(field) {
+            Some(Value::String(text)) => !text.trim().is_empty(),
+            Some(Value::Array(items)) => !items.is_empty(),
+            Some(Value::Object(fields)) => !fields.is_empty(),
+            Some(Value::Bool(_) | Value::Number(_)) => true,
+            _ => false,
+        },
+    }
 }

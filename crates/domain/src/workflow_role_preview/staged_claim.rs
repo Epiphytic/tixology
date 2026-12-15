@@ -194,6 +194,7 @@ impl Operation<'_> {
                 .remove("request_digest");
             return Ok(prior);
         }
+        self.enforce_lifecycle_claim(&node.id)?;
         let grant_deadline = grant.expires_at;
         let enrollment = self.enrollment_evidence(&binding, node, grant)?;
         if pin["state"] != input.expected_state

@@ -110,6 +110,11 @@ def rewind_criticality(host, state, signer):
     with host(state) as origin:
         call("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
         seeded = call("POST", "/memory/legacy", DRAFT | {"lifetime": {"kind": "permanent"}}, expect=201)
+        call("POST", "/rules/rewind/promote", {"expected_revision": 0, "selector": {"ticket": "rewind-task"},
+            "lifecycle": {"admission_fields": ["description"]}}, expect=201)
+        call("POST", "/nodes", {"id": "rewind-task", "title": "Rewind", "path": "/task/rewind-task/",
+            "document": {"description": "Validate retained policy."}}, expect=201)
+        assert call("GET", "/tasks/rewind-task/policy")["admitted_policy"]
     database = project_db(state)
     with closing(sqlite3.connect(database)) as db, db:
         assert schema_version(db) == latest_schema_version()
@@ -127,6 +132,10 @@ def rewind_criticality(host, state, signer):
         assert upgraded["meaningful_revision"] == 1 and upgraded["criticality"] == "medium"
         assert upgraded["origin_session"] is None and upgraded["expires_at"] is None
         assert not upgraded["new"]
+        policy = call("GET", "/tasks/rewind-task/policy")
+        assert "admitted_policy" not in policy
+        assert policy["rules"][0]["lifecycle"]["admission_fields"] == ["description"]
+        assert call("POST", "/tasks/rewind-task/accept", {})["admitted_policy"]
     with closing(sqlite3.connect(database)) as db:
         assert schema_version(db) == latest_schema_version()
 

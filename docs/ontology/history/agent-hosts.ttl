@@ -803,7 +803,9 @@ tx:suppressReplayAfterUncertainNotificationOffer a tx:Decision ;
 tx:history tx:includes tx:localCommitNotificationsChange .
 
 tx:localCommitNotificationsChange a tx:PullRequest ;
-    tx:number 444 ; tx:state "open" ;
+    tx:number 444 ; tx:state "merged" ;
+    tx:mergeCommit commit:2eb30b9e087f1ca245988c9a567c21d6d44cbaf0 ;
+    tx:mergedAt "2026-12-15T21:19:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/444> ;
     rdfs:label "feat(agent-turn): notify collaborating sessions of relevant commits" ;
     tx:workItem "au-35" ;

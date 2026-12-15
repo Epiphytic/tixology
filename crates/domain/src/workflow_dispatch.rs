@@ -218,7 +218,10 @@ impl Operation<'_> {
                 .as_str()
                 .ok_or_else(Failure::internal)?;
             let node = self.load_node(task)?;
-            if !self.dispatch_role_grant_live(stage, &node.path, grant)? {
+            if !self.dispatch_role_grant_live(stage, &node.path, grant)?
+                || (matches!(stage, DispatchStage::Build)
+                    && !self.lifecycle_claim_eligible(task)?)
+            {
                 continue;
             }
             if !self.dispatch_budget_available(
@@ -464,8 +467,11 @@ impl Operation<'_> {
         for mut row in rows {
             let path = row["path"].as_str().ok_or_else(Failure::internal)?;
             let grant_id = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
+            let task = row["task_id"].as_str().ok_or_else(Failure::internal)?;
             if !self.permitted("task", path, crate::authority::READ)?
                 || !self.dispatch_role_grant_live(scope.stage, path, grant_id)?
+                || (matches!(scope.stage, DispatchStage::Build)
+                    && !self.lifecycle_claim_eligible(task)?)
             {
                 continue;
             }
