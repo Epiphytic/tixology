@@ -325,3 +325,18 @@ Run `python3 -B qa/agent_knowledge_memory_lifecycle.py --host native` for
 SQLite. Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
 `crates/native/scripts`. Supply `--previous-native` or
 `--previous-worker-config` for an upgrade from schema 110.
+
+## Search across project records (AK10)
+
+Send a signed `POST /projects/{project}/search` with `"mode":"unified"` and
+a `query`. Use `scope.path` for a branch and the memory scope arrays for
+applicability. The response contains authorized hits with source IDs and
+evidence, a count, and the offset for the next page. The default request
+still uses the specification search. See [search](search.md) for the
+request, result fields, and index rebuild procedure.
+
+Run `python3 -B qa/agent_knowledge_search.py --host native` for SQLite.
+Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
+`crates/native/scripts`. Use `--previous-native` or
+`--previous-worker-config` to test an upgrade from schema 111.
+Use `--profile 60` to measure the signed search time for 120 matches.

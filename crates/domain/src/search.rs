@@ -3,6 +3,9 @@ use serde_json::{Value, json};
 
 use crate::{Failure, Operation};
 
+pub(crate) mod unified;
+use unified::UnifiedScope;
+
 const DEFAULT_LIMIT: u16 = 20;
 const MAX_LIMIT: u16 = 100;
 const MAX_QUERY_BYTES: usize = 512;
@@ -30,18 +33,38 @@ struct Search {
     limit: Option<u16>,
     #[serde(default)]
     include_history: bool,
+    mode: Option<SearchMode>,
+    offset: Option<u32>,
+    scope: Option<UnifiedScope>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchMode {
+    Unified,
 }
 
 impl Operation<'_> {
     pub(super) fn search(&self) -> Result<Value, Failure> {
         let input: Search = self.parse()?;
         let limit = input.limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=MAX_LIMIT).contains(&limit) {
-            return Err(Failure::bad_request(format!(
-                "search limit must be between 1 and {MAX_LIMIT}"
-            )));
+        if matches!(input.mode, Some(SearchMode::Unified)) {
+            return self
+                .unified_search(
+                    &input.query,
+                    limit,
+                    input.offset.unwrap_or_default(),
+                    input.scope.unwrap_or_default(),
+                )
+                .map(|page| json!(page));
         }
+        validate_limit(limit)?;
         let terms = prefix_terms(&input.query)?;
+        if input.scope.is_some() || input.offset.is_some() {
+            return Err(Failure::bad_request(
+                "scope and offset require unified search",
+            ));
+        }
 
         let mut branches = self.read_branches()?;
         branches.retain(|branch| {
@@ -80,8 +103,18 @@ impl Operation<'_> {
              SELECT rowid, title, summary, aliases, scope, path FROM node_search_source",
             &[],
         )?;
+        self.rebuild_unified_search()?;
         Ok(json!({"rebuilt": true}))
     }
+}
+
+fn validate_limit(limit: u16) -> Result<(), Failure> {
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(Failure::bad_request(format!(
+            "search limit must be between 1 and {MAX_LIMIT}"
+        )));
+    }
+    Ok(())
 }
 
 fn prefix_terms(query: &str) -> Result<String, Failure> {

@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "Both host conformance targets exercise signed unified search, including scope, paging, revocation, expiry and rebuild." ;
+    rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Each host conformance target checks memory lifecycle changes, concurrent renewal and automatic cleanup after a missed maintenance run." ;
     rdfs:seeAlso tx:agentMemoryLifecycle ;
     rdfs:seeAlso tx:claimExecutionBrief ;
@@ -415,7 +417,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
