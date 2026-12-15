@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -455,6 +456,131 @@ def run_role(plan, entry, args):
         wait_for_change(stage, plan["phase"], cursor)
 
 
+def scoped_digest(workspace, scope):
+    """Hash bounded regular files beneath the enrolled workspace without following links."""
+    if not isinstance(scope, dict):
+        return None
+    for field in ("files", "regions"):
+        values = scope.get(field, [])
+        if not isinstance(values, list) or any(not isinstance(v, str) or "\0" in v for v in values):
+            return None
+    paths = set(scope.get("files", []))
+    paths.update(region.split("#", 1)[0] for region in scope.get("regions", []))
+    if not paths or len(paths) > 64:
+        return None
+    digest = hashlib.sha256()
+    directories = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    remaining = 16 * 1024 * 1024
+    for name in sorted(paths):
+        parts = name.split("/")
+        if any(part in {"", ".", "..", ".git"} for part in parts):
+            return None
+        try:
+            directory = os.open(workspace, directories)
+        except OSError:
+            return None
+        try:
+            digest.update(json.dumps(name).encode())
+            for part in parts[:-1]:
+                child = os.open(part, directories, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
+                    return None
+                data = stream.read(info.st_size + 1)
+                if len(data) != info.st_size:
+                    return None
+                remaining -= len(data)
+                digest.update(hashlib.sha256(data).digest())
+        except FileNotFoundError:
+            digest.update(b"absent")
+        except OSError:
+            return None
+        finally:
+            os.close(directory)
+    return digest.hexdigest()
+
+
+def milestone(path, item):
+    """Read a bounded operator-owned progress receipt for this assignment only."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            task, start, kind, digest = stream.read(513).decode("ascii").split()
+    except (ValueError, OSError):
+        return None
+    if (task == item["id"] and start == str(item.get("start")) and start.isdecimal()
+            and kind in {"test", "log", "resolved"} and re.fullmatch("[0-9a-f]{64}", digest)):
+        return dict(id=task, kind=kind, digest=digest)
+    return None
+
+
+class ScalingMonitor:
+    """The operator makes signed decisions. Listeners retain their own scoped identities."""
+
+    def __init__(self, plan, directory):
+        self.route = "/phases/" + plan["phase"] + "/schedule"
+        self.config = plan.get("scaling", {})
+        if not isinstance(self.config, dict) or set(self.config) - {"window", "ttl", "budget"}:
+            raise ValueError("unexpected phase scaling settings")
+        self.workers = {r["signer"]: r["workspace"] for r in plan["roles"] if r["stage"] == "build"}
+        self.claims = [directory / (r["signer"] + ".claim") for r in plan["roles"]]
+        self.milestones = {actor: directory / (actor + ".milestone") for actor in self.workers}
+        self.baselines = {}
+        self.deadline = self.retry = self.failures = 0
+        self.last = None
+
+    def tick(self, now):
+        if now < self.retry:
+            return
+        try:
+            markers = []
+            for path in [*self.claims, *self.milestones.values()]:
+                try:
+                    markers.append(path.stat().st_mtime_ns)
+                except FileNotFoundError:
+                    markers.append(None)
+            if markers == self.last and now < self.deadline:
+                return
+            snapshot = read("request", "GET", self.route, timeout=10)["scaling"]
+            events = []
+            baselines = {}
+            for item in snapshot["active_scopes"]:
+                workspace = self.workers.get(item["actor"])
+                if not workspace:
+                    continue
+                key = (item["id"], item["actor"], item.get("start"))
+                receipt = milestone(self.milestones[item["actor"]], item)
+                if receipt:
+                    baselines[key, "milestone"] = receipt
+                    if receipt != self.baselines.get((key, "milestone")):
+                        events.append(receipt)
+                digest = scoped_digest(workspace, item.get("scope"))
+                if (digest and self.baselines.get(key, digest) != digest
+                        and (not receipt or receipt == self.baselines.get((key, "milestone")))):
+                    events.append(dict(id=item["id"], kind="diff", digest=digest))
+                if digest:
+                    baselines[key] = digest
+            decision = read("request", "POST", self.route + "/scaling", "--json", "-",
+                            body=dict(self.config, events=events), timeout=10)
+            delay = (decision.get("next") or decision["at"] + 30) - decision["at"]
+            self.deadline = now + max(1, min(30, delay))
+            self.retry = now + 1
+            self.last, self.baselines, self.failures = markers, baselines, 0
+            emit("build", "scaling", **{k: decision[k] for k in
+                                      ("limit", "reason", "active", "productive", "next")})
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            self.failures += 1
+            delay = min(60, 2 ** min(6, self.failures))
+            self.retry = now + delay
+            emit("build", "scaling_unavailable", retry_seconds=delay)
+
+
 def watch_session(command):
     # Only the supervisor owns the write end of stdin. EOF survives SIGKILL.
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as session:
@@ -524,12 +650,25 @@ def main():
     with path.open() as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            monitor = None
+            if not args.recover_only and sum(r["stage"] == "build" for r in plan["roles"]) > 1:
+                monitor = ScalingMonitor(plan, path.parent)
+                monitor.tick(time.monotonic())
+                while monitor.failures:
+                    if args.once:
+                        return 1
+                    if stopping:
+                        return 0
+                    time.sleep(.2)
+                    monitor.tick(time.monotonic())
             failures = {}
             retry = {}
             failed = False
             for index in range(len(plan["roles"])):
                 processes[index] = launch(index)
             while not stopping and (processes or retry):
+                if monitor and not args.once:
+                    monitor.tick(time.monotonic())
                 for index, process in list(processes.items()):
                     rc = process.poll()
                     if rc is None:

@@ -24,7 +24,7 @@ def query_steps(db, statement, phase, size):
 
     db.set_progress_handler(tick, 1)
     try:
-        rows = db.execute(statement, (phase, 513, None)).fetchall()
+        rows = db.execute(statement, (phase, 513, None, False)).fetchall()
     finally:
         db.set_progress_handler(None, 0)
     if len(rows) != size:
@@ -35,7 +35,7 @@ def query_steps(db, statement, phase, size):
 def candidate_steps(state, phase, size):
     from rdf_revision_index import project_db
     source = Path(__file__).resolve().parents[1] / "crates/domain/src/workflow_schedule/preview.rs"
-    function = source.read_text().split("fn scoped_phase_candidates(", 1)[1]
+    function = source.read_text().split("fn schedule_candidate_rows(", 1)[1]
     statement = function.split('let rows = self.query(', 1)[1].split('"', 2)[1]
     with closing(sqlite3.connect(project_db(state).resolve().as_uri() + "?mode=ro", uri=True)) as db:
         return query_steps(db, statement, phase, size)

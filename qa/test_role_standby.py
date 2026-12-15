@@ -123,6 +123,24 @@ Path('done').write_text(sys.argv[-1])
                      TIXOLOGY_PROFILE='operator', TIXOLOGY_LEASE_TOKEN='not-for-workers'),
         )
 
+    def test_multiple_builders_wait_for_signed_scaling_before_dispatch(self):
+        second = self.root / "second" / "build"
+        second.mkdir(parents=True)
+        self.roles.append(dict(stage="build", workspace=str(second), signer=f"{5:064x}"))
+        self.executable(self.tix, """
+import os, sys
+from pathlib import Path
+if sys.argv[1:3] == ['session', 'run']:
+    Path("launched").touch()
+    sys.exit(0)
+assert os.getenv("TIXOLOGY_PROFILE") == "operator"
+sys.exit(1)
+""")
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scaling_unavailable", result.stdout)
+        self.assertFalse(any((Path(role["workspace"]) / "launched").exists() for role in self.roles))
+
     def test_roles_start_separately_and_never_reclaim_finished_work(self):
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)

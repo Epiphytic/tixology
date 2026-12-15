@@ -45,7 +45,7 @@ applicable transition. The package supplies the selection rules.
 same eight command declarations. The `hook/claude/` inventory keys apply to both
 hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
 `hook/native/` declarations. Its event payload and context output have different
-fields. These manifests ship in agent-turn 0.25.0.
+fields. These manifests ship in agent-turn 0.26.0.
 
 | Key | Type | Procedure |
 | --- | --- | --- |

@@ -1,3 +1,11 @@
+-- Retire adaptive admission before the phase schedule and lease tables.
+DROP TRIGGER IF EXISTS workflow_schedule_scaling_role_capacity;
+DROP TRIGGER IF EXISTS workflow_schedule_scaling_ordinary_insert;
+DROP TRIGGER IF EXISTS workflow_schedule_scaling_ordinary_update;
+DROP VIEW IF EXISTS workflow_schedule_scaling_limits;
+DROP TABLE IF EXISTS workflow_schedule_scaling_events;
+DROP TABLE IF EXISTS workflow_schedule_scaling_decisions;
+
 -- Remove the search index, views and triggers before their source tables.
 DROP TRIGGER IF EXISTS knowledge_search_document_insert;
 DROP TRIGGER IF EXISTS knowledge_search_document_delete;

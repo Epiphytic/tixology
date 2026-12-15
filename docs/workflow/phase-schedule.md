@@ -28,6 +28,82 @@ Among non-aged candidates, integration ranks before review and review before bui
 
 A signed `POST /phases/PHASE/schedule/listeners` records an actor's listener heartbeat with `stage` and `seconds`. Stages are `build`, `review` and `integration`, and heartbeat lifetimes are 1–300 seconds. Idle reports count current registrations separately from lease holders. The server checks the separate workflow grants when a listener claims work. The retry threshold stops a new staged claim for the affected role after consecutive unsuccessful expiries. An operator can review the alert and raise the applicable retry policy within its bounds before retrying.
 
+## Productive build capacity
+
+Schema 113 treats the configured build limit as a ceiling. The
+[multi-builder supervisor](../../integrations/agent-turn/README.md#run-a-pool-with-multiple-builders)
+records a decision before starting listeners and continues after launch.
+A phase containing scoped work starts with one build slot even before
+the first decision. Older phases without scopes or decisions retain their
+static policy until the supervisor starts. Keep separate owning phases
+for independent builders when a pinned profile permits one builder per
+owner. Review and integration retain their own limits and share overall
+capacity with builds.
+
+Declare ownership in the task document. Use canonical repository paths,
+named regions, shared interfaces and intended changes. For example,
+
+```json
+{
+  "scaling_scope": {
+    "files": ["qa/test_widget.py"],
+    "regions": ["src/widget.rs#render"],
+    "interfaces": ["widget-view"],
+    "changes": ["widget-layout"]
+  }
+}
+```
+
+Disjoint named regions can share a file. A whole-file entry covers all
+regions. Shared interfaces or changes conflict even across files.
+Unknown scopes run alone. Readiness, dependency checks, active claims,
+the owning profile and enclosing limits still apply. The ranked admission
+list is advisory. Each claim checks current capacity and competing scopes
+inside the transaction. A lower limit lets active work drain.
+
+Project administrators can inspect `scaling` on the signed schedule and
+record a decision with `POST /phases/PHASE/schedule/scaling`. Send an
+empty JSON object to reassess. Optional settings persist across calls.
+
+| Setting | Default | Range |
+| --- | ---: | --- |
+| `window` in seconds | 300 | 1–3600 |
+| `ttl` in seconds | 300 | 1–3600 |
+| `budget` in builders | 5 | 0–64, with zero pausing new builds |
+
+Supply up to 64 observations in `events`. Each has a task `id`, a `kind`
+and a lowercase SHA-256 `digest`. Use `diff`, `test`, `log` or `resolved`
+for fresh progress. Only use `overlap`, `invalidated`, `repair`,
+`review_retry` or `test_retry` when another assignment caused the work.
+Identify that assignment in `other`. The server checks overlapping leases.
+Ordinary test-driven development and unrelated failures have no such
+attribution. The host timestamps observations, rejects completion events
+from callers and reads accepted outcomes from the closeout ledger.
+
+A productive observation window can add one slot. After completion
+samples exist, the scheduler compares accepted counts with the earlier
+window. Two weak windows reduce capacity. Attributed interference backs
+off immediately. Empty queues report zero and can restart on demand.
+The decision includes active and productive counts, the selected limit,
+reason, next check and rolling metrics. Idle time measures assigned
+seconds without fresh evidence. Consecutive windows may overlap.
+The server stores the inputs and decision with the signed request ID.
+
+### Controlled comparison
+
+Run the scaling tests with `--nocapture` to print the simulation results.
+Thirty ranked tasks each require three simulated seconds. Consecutive
+pairs compete for the same file across five files. A conflicting worker
+waits while the other makes progress. The fixed policies take queue order.
+All four runs completed all 30 tasks. These rates describe the fixture.
+
+| Policy | Elapsed seconds | Accepted/hour | Idle worker-minutes | Conflict pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed 1 | 90 | 1200 | 0 | 0 |
+| Fixed 2 | 48 | 2250 | 0.05 | 1 |
+| Fixed 5 | 27 | 4000 | 0.50 | 10 |
+| Adaptive | 27 | 4000 | 0 | 0 |
+
 ## Local verification
 
 Build both hosts with `workflow-role-preview`, the working roles flag, and the exact phased coordinator and reviewed merge recovery qualifications described in the [package guide](phased-coordinator.md) and [merge recovery guide](w2d-merge-proofs.md). Use a disposable signer and local workerd configuration with a prebuilt shim. Run the fake-clock and storage checks from the repository root.
@@ -36,6 +112,10 @@ Build both hosts with `workflow-role-preview`, the working roles flag, and the e
 cargo test --locked --manifest-path crates/domain/Cargo.toml --features workflow-role-preview \
   --lib sustained_build_arrivals_keep_downstream_and_older_unstarted_work_serviceable
 cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_schedule_storage
+cargo test --locked --manifest-path crates/domain/Cargo.toml --features workflow-role-preview \
+  --lib workflow_schedule::scaling::tests -- --nocapture
+PYTHONPATH=crates/native/scripts python3 qa/workflow_scaling.py \
+  --native-bin "$NATIVE" --worker-config "$WORKER" --signer "$SIGNER"
 PYTHONPATH=crates/native/scripts python3 qa/workflow_schedule.py \
   --native-bin "$NATIVE" --worker-config "$WORKER" --signer "$SIGNER"
 ```
