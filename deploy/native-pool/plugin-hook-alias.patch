@@ -26,7 +26,7 @@
 +                 if hook["source"] == "plugin" and hook.get("pluginId") == plugin_id]
 +        if reviewed is not None:
 +            actual = {hook["key"]: hook["currentHash"].split("/")[0] for hook in hooks}
-+            if len(hooks) != 6 or len(actual) != 6 or actual != reviewed:
++            if len(hooks) != len(actual) or actual != reviewed:
 +                raise ValueError
          if any(hook["enabled"] is not True or hook["trustStatus"] != "trusted" for hook in hooks):
 @@ -130,2 +151,4 @@

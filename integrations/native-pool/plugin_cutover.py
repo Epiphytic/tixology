@@ -130,10 +130,22 @@ def verify_broker(slot, binary):
     return expected
 
 
-def reviewed_hooks(values):
-    if len(values) != 6 or any(not HOOK_KEY.fullmatch(key) or not HOOK_HASH.fullmatch(value)
-                              for key, value in values.items()):
-        raise ValueError("expected the six reviewed agent-turn hook trust entries")
+def reviewed_hooks(values, manifest=None):
+    if not isinstance(values, dict) or not values or any(
+        not isinstance(key, str) or not HOOK_KEY.fullmatch(key)
+        or not isinstance(value, str) or not HOOK_HASH.fullmatch(value)
+        for key, value in values.items()
+    ):
+        raise ValueError("expected reviewed agent-turn hook trust entries")
+    if manifest is not None:
+        keys = set()
+        for event, groups in manifest["hooks"].items():
+            name = re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()
+            for group, entry in enumerate(groups):
+                for index, _ in enumerate(entry["hooks"]):
+                    keys.add(f"agent-turn@tixology:hooks/hooks.json:{name}:{group}:{index}")
+        if values.keys() != keys:
+            raise ValueError("trust entries differ from the reviewed hook manifest")
     return values
 
 

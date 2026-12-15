@@ -31,9 +31,11 @@ import detached_handoff
 bind_outbox = runpy.run_path(str(SCRIPTS / "turn-update.py"))["bind_outbox"]
 
 
-def fixture_trust(path):
-    commands = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]
-    events = ("session_start", "user_prompt_submit", "subagent_start", "post_tool_use", "stop")
+def fixture_trust(path, manifest=None):
+    if manifest is None:
+        manifest = json.loads((PLUGIN / "hooks/hooks.json").read_text())
+    commands = manifest["hooks"]
+    events = ("session_start", "user_prompt_submit", "subagent_start", "pre_tool_use", "post_tool_use", "stop")
     by_name = {event.replace("_", ""): event for event in events}
     trust = {
         f"agent-turn@tixology:hooks/hooks.json:{by_name[event.lower()]}:{group}:{index}": "sha256:" + "a" * 64
@@ -101,6 +103,21 @@ class AssignmentUpgrade(unittest.TestCase):
         self.assertEqual(self.guardian.signed_command.call_count, 0)
         self.assertEqual(self.guardian.selected.call_count, 0)
 
+    def test_stage_rejects_a_trust_map_that_differs_from_the_reviewed_hook_manifest(self):
+        values = json.loads(self.trust.read_text())
+        [first, second, *_] = sorted(values)
+        unexpected = first.rsplit(":", 2)[0] + ":37:0"
+        for keys in (
+            {key: value for key, value in values.items() if key not in {first, second}},
+            {**values, unexpected: values[first]},
+            {key if key != first else unexpected: value for key, value in values.items()},
+        ):
+            with self.subTest(keys=len(keys)):
+                self.trust.write_text(json.dumps(keys))
+                with self.assertRaisesRegex(ValueError, "reviewed hook manifest"):
+                    self.command("stage", "4", REVISION, str(self.trust))
+                self.assertFalse((self.pool / "plugin-cutover-releases").exists())
+
     def test_recovery_signer_fence_preserves_old_and_new_status_call(self):
         legacy = (
             "from detached_release import armed, signed_release\n"
@@ -134,6 +151,10 @@ class AssignmentUpgrade(unittest.TestCase):
                     if shallow == "true":
                         self.skipTest(f"full Git history needed to read reviewed release {revision}")
                     self.fail(f"missing reviewed release {revision}")
+                manifest = subprocess.check_output(
+                    ["git", "show", f"{revision}:integrations/agent-turn/hooks/hooks.json"], cwd=ROOT,
+                )
+                fixture_trust(self.trust, json.loads(manifest))
                 trust = operator.reviewed_hooks(json.loads(self.trust.read_text()))
                 version, files = operator.stage_release(self.slot, self.home, revision, trust)
                 release, link, installed = operator.release_paths(self.slot, self.home, revision, version)

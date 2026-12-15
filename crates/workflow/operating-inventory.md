@@ -78,7 +78,8 @@ Activity, trace, detached handoff, code-index and preflight modules are called
 by a launcher or a registered hook. They have no separate host registration.
 Explicit ontology, review and observation commands have their own caller and
 authority checks. The [native pool alias patch](../../deploy/native-pool/plugin-hook-alias.patch)
-checks Codex hook trust for the six hooks in its cutover installation.
+checks Codex trust for the exact hooks in the reviewed package. It accepts an
+older package when its six reviewed hook entries match.
 
 ### Host versions and reset surfaces
 
