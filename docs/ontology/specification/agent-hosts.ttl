@@ -217,7 +217,21 @@ tx:localCommitNotifications a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/commit_origin.rs> .
 
+tx:liveAgentMemoryDelivery a tx:Capability ;
+    rdfs:label "Deliver relevant memory to assigned agent sessions" ;
+    rdfs:comment "Assigned Codex and Claude Code hooks bind the verified logical memory session to the native host session. At startup check the ticket, verified phase and signed path policy declarations. Before known file reads or edits use their footprint. Prompt and tool completion events can check for newly published memory. Tool completion checks occur at most once every five seconds.",
+        "The launcher can set threshold, decay and automatic new-window policy through TIXOLOGY_MEMORY_DELIVERY_POLICY. Current scope, access, lifetime and creator and editor attribution precede overrides. Recheck the exact meaningful revision and eligibility after the body read. The private ledger permits one offer per session and meaningful revision. Each hook emits at most one memory with up to four evidence references and scans at most three 16-record pages, reads at most one body and performs at most one exact-ID recheck. The hook reserves an offer attempt only if at least 250 ms remains for the combined body read and exact recheck. Deadline exhaustion retains the cursor and unused offer attempts for a later hook. Signed path policy governs tool access." ;
+    tx:partOf tx:agentNotificationDeliveryLedger ;
+    rdfs:seeAlso tx:authenticatedMemoryEligibility, tx:signedPathPolicy, tx:liveAgentMemoryDeliveryChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/live-memory-delivery.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/memory_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/memory_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_memory_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
+
 tx:agentNotificationDeliveryLedger a tx:Capability ;
+    rdfs:seeAlso tx:liveAgentMemoryDelivery ;
     rdfs:seeAlso tx:localCommitNotifications ;
     rdfs:label "Deduplicate verified notification offers by session" ;
     rdfs:comment "A shared local ledger takes authenticated attribution from adapters. Screen commit origins and meaningful memory creator and editor sessions before ranking or rendering. Suppress missing or conflicting attribution and changes originating from the destination session. Use a stable session handle across claimed work and reconnects.",

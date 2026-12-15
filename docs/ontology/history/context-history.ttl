@@ -108,7 +108,9 @@ tx:checkMemoryVisibilityAndOriginBeforeRanking a tx:Decision ;
 tx:history tx:includes tx:signedTaskLifecyclePolicyChange .
 
 tx:signedTaskLifecyclePolicyChange a tx:PullRequest ;
-    tx:number 446 ; tx:state "open" ;
+    tx:number 446 ; tx:state "merged" ;
+    tx:mergeCommit commit:97e637b3c9c7f86313d6fc2d27d039f4d7f4cdd9 ;
+    tx:mergedAt "2026-12-15T21:31:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/446> ;
     rdfs:label "feat(policy): enforce signed rules throughout ticket execution" ;
     tx:workItem "au-10" ;
