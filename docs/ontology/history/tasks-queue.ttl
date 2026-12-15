@@ -370,7 +370,9 @@ tx:recheckDuplicateSubmissionPolicyAtApproval a tx:Decision ;
 tx:history tx:includes tx:atomicPhasePlansChange .
 
 tx:atomicPhasePlansChange a tx:PullRequest ;
-    tx:number 456 ; tx:state "open" ;
+    tx:number 456 ; tx:state "merged" ;
+    tx:mergeCommit commit:99895698df236267a81e75233d6fa407c5c14f34 ;
+    tx:mergedAt "2026-12-15T22:50:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/456> ;
     rdfs:label "feat(phases): create a task graph atomically from a versioned plan" ;
     tx:workItem "au-17" ;
