@@ -56,6 +56,31 @@ tx:restrictOpaqueRulesToUnknownSearch a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_solvability.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs> .
 
+tx:history tx:includes tx:typedTicketFieldsChange .
+
+tx:typedTicketFieldsChange a tx:PullRequest ;
+    tx:number 422 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/422> ;
+    rdfs:label "feat(domain): support versioned ticket fields and proposals" ;
+    tx:workItem "au-05" ;
+    rdfs:comment "Add a versioned typed reader and selective proposal patches for task documents. Verify proposal, import, work revision and RDF export behavior. Update both graphs." ;
+    tx:affects tx:typedTicketFields, tx:tasks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Three domain reader tests passed with preview enabled. Both signed fixtures passed on native SQLite in 2.98 seconds and local workerd in 9.73 seconds. After a parallel startup timeout, the serial native proposal suite passed seven tests with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/422/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/ticket_fields.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
+
+tx:keepTypedFieldsInTaskDocuments a tx:Decision ;
+    rdfs:label "Keep versioned ticket fields in the existing task document" ;
+    rdfs:comment "Use the existing JSON document for reads, revisions and forest export. Preserve uninterpreted values for legacy and unsupported data. Validate proposed changes by field and show the prior value of each changed key that exists." ;
+    tx:recordedIn tx:typedTicketFieldsChange ;
+    tx:affects tx:typedTicketFields ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
