@@ -1084,3 +1084,28 @@ tx:localAssertionPatchesChange a tx:PullRequest ;
     tx:verification "Signed SQLite tests covered competing sources, stale edits, revocation, schema checks, refresh isolation and CLI replay. Upgrade from schema 101 passed and the prior host refused schema 102." ;
     tx:affects tx:localAssertionPatches, tx:rdfImports, tx:reviewedProposals, tx:migrations, tx:repositoryOntologies ;
     tx:workItem "p9l-local" .
+
+tx:history tx:includes tx:executionBriefBaselineChange .
+
+tx:executionBriefBaselineChange a tx:PullRequest ;
+    tx:number 392 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/392> ;
+    rdfs:label "test: define execution brief contracts and baseline (AK01)" ;
+    tx:workItem "import-44d013fab3d6ad0f7607fe5a4c0ee4dfea4ab6554864ac9537792f6fa9154118" ;
+    rdfs:comment "Define the agent knowledge plan, example inputs and acceptance limits before changing a host. AK03 will use existing comments and AK02 records. AK07 will use local session state. Neither needs a separate SQL migration. Update both graphs and record the merge of PR 391." ;
+    tx:affects tx:claimContext, tx:executionBriefBaseline, tx:repositoryOntologies ;
+    tx:verification "Four tests passed at c2ecaa33. The fourth test rejects a simulated 727-token fresh brief even with a larger worker prompt. The supervised prompt with one local read, inline snapshot and proposed brief used 214, 156 and 261 tokens for the new assignment. They used 442, 320 and 378 tokens on resume. AGENTS.md used 4558 tokens separately. Both examples contained the expected first action and file obligation in the inline snapshot and brief." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/392/files>, commit:741f5c77f481e3fae75f385bca8209e3493f0c94, commit:c2ecaa334bc395587add6b21a7f3852e2cedbabd,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/brief_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/execution-brief-v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_execution_brief.py> .
+
+tx:separateRequiredBriefFromOptionalKnowledge a tx:Decision ;
+    rdfs:label "Plan to supply required inputs before the agent starts work" ;
+    rdfs:comment "Include the full task, progress and applicable rules in the proposed brief. Let agents request optional knowledge. Count the required read when comparing input sizes. Freeze the supervised totals at 741f5c77 so future prompt growth cannot raise the limit. Keep mandatory content intact if a measurement exceeds the limit." ;
+    tx:follows tx:groundAgentsAtEachClaim ;
+    tx:recordedIn tx:executionBriefBaselineChange ;
+    tx:affects tx:executionBriefBaseline, tx:claimContext ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c2ecaa334bc395587add6b21a7f3852e2cedbabd/docs/agent-knowledge.md>,
+        <https://github.com/Epiphytic/tixology/blob/741f5c77f481e3fae75f385bca8209e3493f0c94/qa/fixtures/execution-brief-v1.json> .

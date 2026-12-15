@@ -1,0 +1,199 @@
+{
+  "memory": {
+    "format": "memory-v1",
+    "id": "m1",
+    "scope": {
+      "project": "demo",
+      "files": [
+        "src/out.rs"
+      ]
+    },
+    "body": "Earlier failure on macOS",
+    "author": "builder",
+    "confidence": "observation",
+    "evidence": [
+      "run-8"
+    ],
+    "lifetime": {
+      "kind": "ttl",
+      "seconds": 2592000
+    },
+    "created_at": 1700000000
+  },
+  "query": {
+    "argv": [
+      "tix",
+      "knowledge",
+      "--file",
+      "src/out.rs"
+    ],
+    "results": [
+      "m1"
+    ]
+  },
+  "fresh": {
+    "payload": {
+      "format": "execution-brief-v1",
+      "project": "demo",
+      "generation": "current",
+      "revision": 2,
+      "task": {
+        "id": "out",
+        "title": "Fix output",
+        "status": "claimed",
+        "document": {
+          "description": "End each record in src/out.rs with LF.",
+          "criteria": [
+            "one LF per record"
+          ],
+          "first_action": "add a failing newline test"
+        }
+      },
+      "progress": {
+        "handoff": null,
+        "latest_comment": null,
+        "next_action": "add a failing newline test",
+        "source": "task:2",
+        "confidence": "assigned",
+        "conflicts": []
+      },
+      "rules": [
+        {
+          "format": "policy-v1",
+          "id": "pair",
+          "revision": 4,
+          "selector": {
+            "file": "src/out.rs"
+          },
+          "requirements": [
+            "update docs/out.md"
+          ],
+          "authority": "signed-project"
+        }
+      ],
+      "workflow": {
+        "role": "builder",
+        "steps": [
+          "test",
+          "fix",
+          "review"
+        ]
+      },
+      "references": [],
+      "dependencies": [],
+      "pending_changes": [],
+      "blockers": [],
+      "state": {
+        "branch": "fix/out",
+        "worktree": "demo",
+        "commit": null,
+        "pr": null,
+        "dirty": false
+      },
+      "verification": [],
+      "review": "pending",
+      "input_revisions": {
+        "pinned": 2,
+        "live": 2,
+        "policy": 4
+      }
+    },
+    "sha256": "f61750a4ee5cad05b89a475a337b033326816ec6faab06f8a034044403872754"
+  },
+  "resume": {
+    "payload": {
+      "format": "execution-brief-v1",
+      "project": "demo",
+      "generation": "current",
+      "revision": 2,
+      "task": {
+        "id": "out",
+        "title": "Fix output",
+        "status": "claimed",
+        "document": {
+          "description": "End each record in src/out.rs with LF.",
+          "criteria": [
+            "one LF per record"
+          ],
+          "first_action": "add a failing newline test"
+        }
+      },
+      "progress": {
+        "handoff": {
+          "format": "handoff-v1",
+          "ticket": "out",
+          "revision": 2,
+          "generation": "previous",
+          "operation_id": "pause-9",
+          "agent": "builder",
+          "sequence": 9,
+          "time": 1700000001,
+          "completed": [
+            "added newline test"
+          ],
+          "remaining": [
+            "run test",
+            "fix output"
+          ],
+          "next_action": "run the newline test on the saved commit",
+          "failed_attempts": [],
+          "blockers": [],
+          "verification": [],
+          "state": {
+            "branch": "fix/out",
+            "worktree": "demo",
+            "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pr": null,
+            "dirty": false
+          }
+        },
+        "latest_comment": null,
+        "next_action": "run the newline test on the saved commit",
+        "source": "handoff:9",
+        "confidence": "reported",
+        "conflicts": []
+      },
+      "rules": [
+        {
+          "format": "policy-v1",
+          "id": "pair",
+          "revision": 4,
+          "selector": {
+            "file": "src/out.rs"
+          },
+          "requirements": [
+            "update docs/out.md"
+          ],
+          "authority": "signed-project"
+        }
+      ],
+      "workflow": {
+        "role": "builder",
+        "steps": [
+          "test",
+          "fix",
+          "review"
+        ]
+      },
+      "references": [],
+      "dependencies": [],
+      "pending_changes": [],
+      "blockers": [],
+      "state": {
+        "branch": "fix/out",
+        "worktree": "demo",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "pr": null,
+        "dirty": false
+      },
+      "verification": [],
+      "review": "pending",
+      "input_revisions": {
+        "pinned": 2,
+        "live": 2,
+        "policy": 4
+      }
+    },
+    "sha256": "5362843e35b6e4172bc77f7376dd90990d754b337363bd695fded129dc162cbf"
+  }
+}
