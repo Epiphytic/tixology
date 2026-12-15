@@ -367,6 +367,29 @@ tx:recheckDuplicateSubmissionPolicyAtApproval a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs> .
 
+tx:history tx:includes tx:atomicPhasePlansChange .
+
+tx:atomicPhasePlansChange a tx:PullRequest ;
+    tx:number 456 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/456> ;
+    rdfs:label "feat(phases): create a task graph atomically from a versioned plan" ;
+    tx:workItem "au-17" ;
+    tx:follows tx:transactionalGraphSolvabilityGuardChange ;
+    rdfs:comment "Add signed phase plan preview and atomic application, final-graph validation, deterministic references and schema 122 receipts. Update both graphs and record the merge of PR 449." ;
+    tx:affects tx:atomicPhasePlans, tx:phaseAcceptanceGates, tx:transactionalGraphSolvabilityGuard, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "After the expected initial failures, seven signed plan tests and CLI smoke passed on SQLite and local workerd. Seventeen related cases passed per host and fourteen schema rewind tests passed. At the limit of 64 tasks, 256 relationships and 32 milestones, preview and apply took 190 and 188 ms on SQLite and 140 and 126 ms on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/456/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/phase-plans.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_plan.rs> .
+
+tx:previewPhasePlanWithApplyValidation a tx:Decision ;
+    rdfs:label "Use the same transactional validation for phase preview and apply" ;
+    rdfs:comment "Preview the final graph using the same writes as apply and roll them back. A matching digest still requires current reference versions and grants. Commit the plan and receipt together, and check current read access on replay." ;
+    tx:recordedIn tx:atomicPhasePlansChange ;
+    tx:affects tx:atomicPhasePlans ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_plan.rs> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
