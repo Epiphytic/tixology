@@ -82,13 +82,56 @@ completion and phase integration. Its proposed graph is a solvability
 projection. The existing signed mutation guards also check authority,
 current workflow state, and structural rules when a change is applied.
 
+## Inspect dependencies
+
+Use `tix graph dependencies` to inspect a tix or phase. The CLI sends one
+signed read to `POST /graph/dependencies` and prints versioned JSON.
+
+```sh
+tix graph dependencies --task task-a
+tix graph dependencies --phase delivery --direction downstream --depth 3
+tix graph dependencies --task task-a --direction both --include-completed
+```
+
+The default direction is upstream, the default depth is two hops, and each
+page contains up to 25 rows. Select a depth from 1 to 8 and a page size
+from 1 to 100. Copy `next_cursor` to `--cursor` with the same project,
+signer, target, direction, depth and history filter. The cursor is null at
+the end of the view. The service orders rows by shortest hop, relationship
+kind and endpoint IDs. If evidence changes between pages, the cursor stops
+the read with a conflict. Start again at the first page. A view is limited
+to 512 relationships. The `truncated` field marks an incomplete result at
+this limit.
+
+Each row identifies the consumer and producer. A `depends_on` row is
+blocking while the producer tix is unfinished. A phase prerequisite or
+inherited phase gate reports the required integration milestone and its
+recorded review or merge evidence when available. A valid revision-specific
+review override can satisfy that gate. Traversal stops beyond satisfied
+phase gates by default. A `phase_member` row describes phase structure.
+A `shared_prerequisite` row identifies two tix with the same unfinished
+prerequisite. It is an advisory shared-work risk and traversal does not
+follow it.
+
+The operational view omits completed tix. The server resolves their
+prerequisites from completion state. Verified assignment briefs also omit
+satisfied dependency rows and their links, without reading the completed
+tix body. Use `--include-completed` to inspect historical links, including
+satisfied phase gates. History contains graph metadata only. Use a
+separate authorized tix read for the document.
+
+A scoped reader gets only visible endpoints and visible sources of
+inherited or shared relationships. An empty or truncated dependency
+view cannot establish readiness. Use the ready queue to select work.
+Use `tix graph check` for a project-wide solvability assessment.
+
 ## Verification
 
 Run the signed API fixtures against disposable native SQLite and local workerd.
 
 ```sh
-cargo test --locked --manifest-path qa/Cargo.toml --test graph_check -- --test-threads=1
-cargo test --locked --manifest-path crates/cli/Cargo.toml --test http graph_check
+cargo test --locked --manifest-path qa/Cargo.toml --test graph_check --test graph_dependencies -- --test-threads=1
+cargo test --locked --manifest-path crates/cli/Cargo.toml --test http graph_
 ```
 
 Set `TIXOLOGY_TEST_URL` to the disposable host origin for the API fixture.

@@ -174,7 +174,22 @@ tx:graphSolvabilityOracle a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
 
+tx:scopedGraphDependencies a tx:Capability ;
+    rdfs:label "Inspect scoped task and phase dependencies" ;
+    rdfs:comment "One signed read to POST /graph/dependencies returns a versioned view for a tix or phase. The shared classifier treats the exact POST route as read-only. Select upstream, downstream or both, one to eight hops and one to 100 rows per page. Defaults are upstream, two hops and 25 rows. Rows sort by shortest hop, relationship kind and endpoint IDs. The evidence-bound cursor rejects a change between pages. The view marks truncation at the 512-relationship limit.",
+        "A scoped reader sees visible endpoints and visible sources of inherited or shared relationships. The operational view omits completed tix and stops beyond satisfied phase gates. Include completed to see historical graph metadata. Rows distinguish hard task prerequisites, phase prerequisites, inherited gates, phase membership and advisory shared prerequisites. The view supplies dependency evidence for inspection." ;
+    tx:partOf tx:graphSolvabilityReport ;
+    rdfs:seeAlso tx:claimExecutionBrief, tx:scopedGraphDependenciesChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md#inspect-dependencies> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/dependencies.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/dependencies/query.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/graph_check/dependencies.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_dependencies.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
+
 tx:graphSolvabilityReport a tx:Capability ;
+    rdfs:seeAlso tx:scopedGraphDependencies ;
     rdfs:label "Assess current and proposed task graph solvability" ;
     rdfs:comment "The signed POST /graph/check route evaluates one read-only snapshot. It can apply up to 100 hypothetical dependency or phase prerequisite changes in order. It reports current and proposed outcomes from the same snapshot.\n\nFull visibility requires project-wide task read authority. Narrower task reads get a fixed incomplete response with no milestone IDs or counts before graph or endpoint lookup. Callers without task read authority receive HTTP 403. A snapshot beyond 500 unfinished tasks, 100 phases or the applicable 4000-entry relationship bounds is unknown.\n\nThe version 1 report gives severity-ordered findings with bounded witnesses and truncation indicators. Supported waits can be conditional. Unmodeled workflow, budget or coverage routes can be unknown. The CLI prints the selected view and returns 0 for feasible or conditional, 4 for unknown and 5 for infeasible. It uses the proposed outcome when one is available." ;
     tx:partOf tx:graphSolvabilitySolver ;

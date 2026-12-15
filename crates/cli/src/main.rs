@@ -332,7 +332,7 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
-    /// Inspect task and phase graph solvability
+    /// Inspect task and phase dependencies and graph solvability
     #[command(subcommand)]
     Graph(graph_check::Command),
     /// Inspect the local source code ontology

@@ -260,7 +260,7 @@ impl Operation<'_> {
             .unwrap_or_else(|| brief_workflow(&task["document"], revision));
 
         let references = self.brief_references(id, revision, &task, &branches, &mut budget)?;
-        let dependencies = self.brief_dependencies(&task, &mut budget)?;
+        let dependencies = self.brief_dependencies(&mut task, &mut budget)?;
         let requirements = requirements::project(&task, revision, references.len(), &policy);
 
         envelope(json!({
@@ -400,9 +400,39 @@ impl Operation<'_> {
 
     fn brief_dependencies(
         &self,
-        task: &Value,
+        task: &mut Value,
         budget: &mut BriefBudget,
     ) -> Result<Vec<Value>, Failure> {
+        let ids = task_edges(task, "depends_on")?
+            .into_iter()
+            .map(target)
+            .collect::<Result<Vec<_>, _>>()?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let completed = self
+            .query(
+                "SELECT task_id FROM task_state WHERE completed_at IS NOT NULL
+                 AND task_id IN (SELECT value FROM json_each(?1))",
+                &[json!(json!(ids).to_string())],
+            )?
+            .into_iter()
+            .map(|row| {
+                row["task_id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(Failure::internal)
+            })
+            .collect::<Result<BTreeSet<_>, Failure>>()?;
+        task["edges"]
+            .as_array_mut()
+            .ok_or_else(Failure::internal)?
+            .retain(|edge| {
+                edge["kind"] != "depends_on"
+                    || edge["to_id"]
+                        .as_str()
+                        .is_none_or(|id| !completed.contains(id))
+            });
         let edges = task_edges(task, "depends_on")?;
         check_count(edges.len())?;
         let mut dependencies = Vec::new();
@@ -415,17 +445,10 @@ impl Operation<'_> {
             };
             let node = self.load_node(id)?;
             let response = self.visible_task_node(&node)?;
-            let completed_at = self
-                .query(
-                    "SELECT completed_at FROM task_state WHERE task_id = ?1",
-                    &[json!(id)],
-                )?
-                .pop()
-                .map(|row| row["completed_at"].clone());
             let dependency = json!({
                 "id":id, "path":node.path, "title":node.title, "version":node.version,
                 "status":status["status"], "outcome":response["document"]["outcome"],
-                "completed_at":completed_at, "source":"live",
+                "completed_at":null, "source":"live",
             });
             budget.add(&dependency)?;
             dependencies.push(dependency);

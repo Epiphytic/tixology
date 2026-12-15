@@ -6,7 +6,9 @@
 tx:history tx:includes tx:cliCompatibilityDoctorChange .
 
 tx:cliCompatibilityDoctorChange a tx:PullRequest ;
-    tx:number 429 ; tx:state "open" ;
+    tx:number 429 ; tx:state "merged" ;
+    tx:mergeCommit commit:33e9bc4cefb90345592902d814babe1eadf8de73 ;
+    tx:mergedAt "2026-12-15T19:56:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/429> ;
     rdfs:label "feat(cli): diagnose agent and service compatibility" ;
     tx:workItem "au-04" ;

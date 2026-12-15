@@ -428,6 +428,9 @@ tx:assignmentRequirementIndex a tx:Capability ;
 
 tx:claimExecutionBrief a tx:Capability ;
     rdfs:seeAlso tx:assignmentRequirementIndex ;
+    rdfs:seeAlso tx:scopedGraphDependencies ;
+    rdfs:comment "The brief resolves satisfied task dependencies from completion state. It omits their rows and links without reading the completed tix document." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py> ;
     rdfs:seeAlso tx:signedPathPolicy ;
     rdfs:comment "The policy.path_check value path-policy-v1 advertises runtime path checks for ordinary and managed assignments." ;
     rdfs:comment "On qualified workflow preview hosts, a signed brief read without an ordinary claim requires a unique live managed role lease matching the current grant, workflow pin, state and effective revision. It returns steps for that role and available artifact routing, digest and metadata. Receipts stay outside the brief." ;

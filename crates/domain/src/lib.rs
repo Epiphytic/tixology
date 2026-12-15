@@ -1079,6 +1079,11 @@ fn dispatch_with_context(
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
         }
+        ("POST", ["graph", "dependencies"]) if req.route == path => {
+            return operation
+                .dependency_view()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["graph", "check"]) if req.route == path => {
             return operation
                 .check_graph()
