@@ -370,6 +370,33 @@ fn reap_validation_storage(db: &dyn Db, now: i64) -> Result<(), Failure> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct StageQuota {
+    retained_rows: i64,
+    unexpired_receipts: i64,
+    expired_rows: i64,
+    open_transfers: i64,
+    principal_open_transfers: i64,
+    reserved_bytes: u64,
+    oldest_receipt_expiry: Option<i64>,
+}
+
+impl StageQuota {
+    fn admission_failure(&self, requested_bytes: usize) -> Option<&'static str> {
+        if self.open_transfers >= MAX_OPEN_PER_PROJECT {
+            Some("rdf_staging_project_open_capacity")
+        } else if self.principal_open_transfers >= MAX_OPEN_PER_OWNER {
+            Some("rdf_staging_principal_open_capacity")
+        } else if self.retained_rows >= MAX_RECEIPTS_PER_PROJECT {
+            Some("rdf_staging_receipt_capacity")
+        } else if self.reserved_bytes > (MAX_RESERVED_PROJECT_BYTES - requested_bytes) as u64 {
+            Some("rdf_staging_reserved_byte_capacity")
+        } else {
+            None
+        }
+    }
+}
+
 impl Operation<'_> {
     pub(crate) fn rdf_stage_capabilities() -> Value {
         // The shortest legal begin body has a specification root binding,
@@ -557,6 +584,57 @@ impl Operation<'_> {
         )
     }
 
+    fn stage_quota(&self) -> Result<StageQuota, Failure> {
+        let obsolete = obsolete_automatic_stage(has_mirror_schema(self.db)?);
+        let row = self
+            .query(
+                &format!(
+                    "SELECT count(*) AS retained_rows,
+                     count(*) FILTER (WHERE version IS NOT NULL AND expires_at>?2) AS unexpired_receipts,
+                     count(*) FILTER (WHERE expires_at<=?2) AS expired_rows,
+                     count(*) FILTER (WHERE live) AS open_transfers,
+                     count(*) FILTER (WHERE live AND owner=?1) AS principal_open_transfers,
+                     coalesce(sum(bytes) FILTER (WHERE reserved),0) AS reserved_bytes,
+                     min(expires_at) FILTER (WHERE version IS NOT NULL AND expires_at>?2) AS oldest_receipt_expiry
+                     FROM (
+                        SELECT owner,version,expires_at,bytes,(
+                            version IS NULL AND expires_at>?2 AND NOT ({obsolete})
+                        ) AS live,
+                        (version IS NULL OR {LEGACY_PAYLOAD} OR ({UNPUBLISHED_PAYLOAD})) AS reserved
+                        FROM rdf_stages stage
+                     )"
+                ),
+                &[json!(self.req.principal), json!(self.req.now)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        serde_json::from_value(row).map_err(|_| Failure::internal())
+    }
+
+    pub(crate) fn rdf_stage_quota(&self) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        let quota = self.stage_quota()?;
+        Ok(json!({
+            "protocol": "rdf-stage-quota-v1",
+            "evaluated_at": self.req.now,
+            "usage": {
+                "retained_rows": quota.retained_rows,
+                "unexpired_receipts": quota.unexpired_receipts,
+                "expired_rows": quota.expired_rows,
+                "open_transfers": quota.open_transfers,
+                "principal_open_transfers": quota.principal_open_transfers,
+                "reserved_bytes": quota.reserved_bytes,
+                "oldest_receipt_expiry": quota.oldest_receipt_expiry,
+            },
+            "limits": {
+                "retained_rows": MAX_RECEIPTS_PER_PROJECT,
+                "open_transfers": MAX_OPEN_PER_PROJECT,
+                "principal_open_transfers": MAX_OPEN_PER_OWNER,
+                "reserved_bytes": MAX_RESERVED_PROJECT_BYTES,
+            },
+        }))
+    }
+
     pub(crate) fn rdf_stage_status(&self, id: &str) -> Result<Value, Failure> {
         self.stage_response(&self.owned_stage(id, true)?)
     }
@@ -737,35 +815,12 @@ impl Operation<'_> {
         // Obsolete transfers release slots even when the marking batch is
         // full. Keep their reservation until the stage and fallback parts
         // are deleted. The index budget separately charges retired rows.
-        let obsolete = obsolete_automatic_stage(has_mirror_schema(self.db)?);
-        let quotas = self
-            .query(
-                &format!(
-                    "SELECT count(*) AS receipts,
-                   count(*) FILTER (WHERE live) AS open,
-                   count(*) FILTER (WHERE live AND owner=?1) AS owned,
-                   coalesce(sum(bytes) FILTER (WHERE reserved),0) AS reserved
-                 FROM (
-                    SELECT owner,bytes,(
-                        version IS NULL AND expires_at>?2 AND NOT ({obsolete})
-                    ) AS live, (version IS NULL OR {LEGACY_PAYLOAD} OR ({UNPUBLISHED_PAYLOAD})) AS reserved
-                    FROM rdf_stages stage
-                 )"
-                ),
-                &[json!(self.req.principal), json!(self.req.now)],
-            )?
-            .pop()
-            .ok_or_else(Failure::internal)?;
-        if quotas["open"].as_i64().unwrap_or(MAX_OPEN_PER_PROJECT) >= MAX_OPEN_PER_PROJECT
-            || quotas["owned"].as_i64().unwrap_or(MAX_OPEN_PER_OWNER) >= MAX_OPEN_PER_OWNER
-            || quotas["receipts"]
-                .as_i64()
-                .unwrap_or(MAX_RECEIPTS_PER_PROJECT)
-                >= MAX_RECEIPTS_PER_PROJECT
-            || quotas["reserved"].as_u64().ok_or_else(Failure::internal)?
-                > (MAX_RESERVED_PROJECT_BYTES - reserved) as u64
-        {
-            return Err(Failure::new(429, "RDF staging quota exhausted"));
+        if let Some(code) = self.stage_quota()?.admission_failure(reserved) {
+            let mut failure = Failure::new(429, "RDF staging quota exhausted");
+            if self.require_project_administrator().is_ok() {
+                failure.body["code"] = json!(code);
+            }
+            return Err(failure);
         }
         let expires = self
             .req
@@ -1169,5 +1224,45 @@ impl Operation<'_> {
                 links,
             })
         }).transpose()
+    }
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+
+    #[test]
+    fn staging_admission_distinguishes_existing_limits_without_changing_boundaries() {
+        let mut usage = StageQuota {
+            retained_rows: 0,
+            unexpired_receipts: 0,
+            expired_rows: 0,
+            open_transfers: 0,
+            principal_open_transfers: 0,
+            reserved_bytes: (MAX_RESERVED_PROJECT_BYTES - 100) as u64,
+            oldest_receipt_expiry: None,
+        };
+        assert_eq!(usage.admission_failure(100), None);
+        assert_eq!(
+            usage.admission_failure(101),
+            Some("rdf_staging_reserved_byte_capacity")
+        );
+        usage.retained_rows = MAX_RECEIPTS_PER_PROJECT - 1;
+        assert_eq!(usage.admission_failure(100), None);
+        usage.retained_rows += 1;
+        assert_eq!(
+            usage.admission_failure(100),
+            Some("rdf_staging_receipt_capacity")
+        );
+        usage.principal_open_transfers = MAX_OPEN_PER_OWNER;
+        assert_eq!(
+            usage.admission_failure(100),
+            Some("rdf_staging_principal_open_capacity")
+        );
+        usage.open_transfers = MAX_OPEN_PER_PROJECT;
+        assert_eq!(
+            usage.admission_failure(100),
+            Some("rdf_staging_project_open_capacity")
+        );
     }
 }

@@ -1226,6 +1226,11 @@ fn dispatch_route(
                 body: Operation::rdf_stage_capabilities(),
             });
         }
+        ("GET", ["imports", "rdf-stage", "quota"]) if req.route == path => {
+            return operation
+                .rdf_stage_quota()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["imports", "rdf-stage", id]) if req.route == path => {
             return operation
                 .rdf_stage_status(id)

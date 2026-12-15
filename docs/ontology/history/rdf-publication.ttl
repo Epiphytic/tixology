@@ -1931,3 +1931,24 @@ tx:rdfPublicationE2Change a tx:PullRequest ;
     tx:follows tx:linkedOntologyIntakeChange, tx:rdfMirrorStatusReadOnlyChange, tx:rdfPublicationE1Change ;
     tx:affects tx:rdfPublicationProfile, tx:verification, tx:repositoryOntologies ;
     tx:workItem "draft-213-repository-closures" .
+
+tx:history tx:includes tx:rdfStagingQuotaDiagnosticsChange .
+
+tx:rdfStagingQuotaDiagnosticsChange a tx:PullRequest ;
+    tx:number 452 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/452> ;
+    rdfs:label "fix(rdf): distinguish staging limits and report retained receipt usage" ;
+    rdfs:comment "Add signed administrator quota totals and bounded CLI failure categories based on existing staging admission limits. Update both graphs and record the merge of PR 448." ;
+    tx:affects tx:rdfStagingQuotaDiagnostics, tx:resumableRdfPublication, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed native SQLite and local workerd passed quota saturation, legacy nonadministrator HTTP 429, quota inspection HTTP 403 and administrator diagnostics. Controlled expiry and exact retry preserved the published graph and live claim. Across 12 quota reads at 1024 rows, median was 26.79 ms on native and 10.81 ms on workerd. Twenty-six CLI retry tests and the domain admission boundary test passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/452/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_quota.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/repository-ontology-sync.md#staging-quota> .
+
+tx:shareStagingQuotaAccountingWithAdmission a tx:Decision ;
+    rdfs:label "Use the admission counters for administrator quota readback" ;
+    rdfs:comment "Report aggregate counters from the same staging accounting used during admission. Gate detailed failure causes on administrator authority. Keep the existing limits and receipt lifetimes. Surface only a fixed recognized diagnostic during bounded CLI retry." ;
+    tx:recordedIn tx:rdfStagingQuotaDiagnosticsChange ;
+    tx:affects tx:rdfStagingQuotaDiagnostics ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs> .
