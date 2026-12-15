@@ -99,7 +99,8 @@ deduplication. Fetch content separately through the authorized memory
 read. Check that the read still has the selected revision and attributed
 sessions before displaying it. If it changed, recheck eligibility.
 Existing search and direct memory reads remain available for low-scoring
-and unattributed records.
+and unattributed records. For automatic delivery and supported host events,
+see [live memory in assigned agents](live-memory-delivery.md).
 
 ## Verification
 

@@ -251,11 +251,12 @@ def delivery_proof(activation):
     return {key: activation[key] for key in ("attempt", "binding", "revision", "workflow")}
 
 
-def signed_read(proof, env, deadline, *args):
+def signed_read(proof, env, deadline, *args, body=None):
     binding = proof["binding"]
+    source = {"stdin": subprocess.DEVNULL} if body is None else {"input": json.dumps(body).encode()}
     response = subprocess.run(
         [tix_binary(env), "--origin", binding["origin"], "--project", binding["project"], *args],
-        check=True, stdin=subprocess.DEVNULL, capture_output=True, **recovery_options(deadline, env=env),
+        check=True, capture_output=True, **source, **recovery_options(deadline, env=env),
     )
     return json.loads(response.stdout)
 

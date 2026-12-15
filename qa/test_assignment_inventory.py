@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import select
 import shlex
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -25,6 +26,7 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 import assignment
 import trace_context
 from execution_brief import canonical
+from intake import record_session
 from path_policy import Ledger
 from path_policy_hook import receipt_path
 from process_identity import process_start
@@ -53,6 +55,7 @@ def hook_commands():
 def protect_fixture(root, managed):
     """Deny project access for ordinary hooks and external effects for all hooks."""
     rendezvous = os.environ.pop("TEST_ASSIGNMENT_RENDEZVOUS", "")
+    memory_git = os.environ.pop("TEST_ASSIGNMENT_MEMORY_GIT", "")
 
     def deny(kind):
         print(f"denied {kind}", file=sys.stderr)
@@ -76,6 +79,10 @@ def protect_fixture(root, managed):
         if event.startswith("socket."):
             deny("network")
         if event in ("subprocess.Popen", "os.exec", "os.posix_spawn", "os.system"):
+            if (managed and memory_git and event == "subprocess.Popen" and args[0] == "git"
+                    and list(map(str, args[1][1:])) == ["-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"]
+                   ):
+                return
             if not managed or args[0] not in (str(root / "tix"), "/bin/ps", "/usr/bin/ps"):
                 deny("process or signer")
         if managed:
@@ -108,7 +115,8 @@ def protect_fixture(root, managed):
 
 
 def fixture_child(mode, root, target, *args):
-    path = Path(target) if mode == "probe" else PLUGIN / "scripts" / target
+    installed = Path(os.environ.pop("TEST_ASSIGNMENT_PLUGIN", str(PLUGIN)))
+    path = Path(target) if mode == "probe" else installed / "scripts" / target
     protect_fixture(Path(root), mode == "managed")
     if mode == "probe":
         probes = {
@@ -196,8 +204,26 @@ class AssignmentInventory(unittest.TestCase):
             "    requirement = dict(kind='test', effect='require', test='check fixture output')\n"
             "    rule = dict(id='fixture-policy', revision=2, requirements=[requirement])\n"
             "    print(json.dumps(dict(format='path-policy-v1', project='fixture-project', ticket='fixture-ticket',\n"
-            "        revision=1, paths=request['paths'], ready=True, unresolved_paths=False,\n"
+            "        revision=1, paths=request['paths'] + (['context.json'] if os.environ.get('TEST_MEMORY_CANDIDATE') and request.get('include_declared_revision_paths') else []), ready=True, unresolved_paths=False,\n"
             "        rules=[rule], requirements=[requirement])))\n"
+            "elif args[4:6] == ['learn', 'eligible']:\n"
+            "    request = json.load(sys.stdin)\n"
+            "    if os.environ.get('TEST_MEMORY_FAIL_DISCOVERY'): sys.exit(3)\n"
+            "    candidate = json.loads(os.environ.get('TEST_MEMORY_CANDIDATE', '{}'))\n"
+            "    relevant = os.environ.get('TEST_MEMORY_FILE') in request['scope'].get('files', [])\n"
+            "    selected = [candidate] if candidate and relevant else []\n"
+            "    if relevant and os.environ.get('TEST_MEMORY_SPARSE_PAGES') and 'ids' not in request:\n"
+            "        position = int(request.get('after', 'sparse-0').split('-')[-1])\n"
+            "        cursor = f'sparse-{position + 1}' if position < 2 + int(os.environ.get('TEST_MEMORY_EXTRA_PAGES', '0')) else None\n"
+            "    else:\n"
+            "        cursor = None\n"
+            "    if cursor: selected = []\n"
+            "    print(json.dumps(dict(format='memory-delivery-eligibility-v1', session='1' * 64,\n"
+            "        candidates=selected, next_cursor=cursor)))\n"
+            "elif args[4:6] == ['learn', 'read']:\n"
+            "    candidate = json.loads(os.environ['TEST_MEMORY_CANDIDATE'])\n"
+            "    print(json.dumps(dict(candidate, format='memory-v1', body='Run fixture check before editing.',\n"
+            "        published_at=90, evidence=['fixture check output'])))\n"
             "elif args[-4:] == ['comments', 'fixture-ticket', '--after', '0']:\n"
             "    payload = os.environ.get('TEST_SIGNED_TERMINAL_RECEIPT')\n"
             "    rows = [json.loads(payload)] if payload else []\n"
@@ -313,8 +339,8 @@ class AssignmentInventory(unittest.TestCase):
             TIXOLOGY_TRACE_TICKET_ID="fixture-ticket", TIXOLOGY_PROFILE="fixture",
         )
 
-    def activate(self, host, *, opening=False):
-        env = {**self.env, **self.selectors(host)}
+    def activate(self, host, *, opening=False, **extra):
+        env = {**self.env, **self.selectors(host), **extra}
         with chdir(self.state):
             path, receipt = assignment.prepare(env, json.loads(self.binding.read_text()))
         assignment.publish(path, receipt, os.getpid(), process_start(os.getpid()))
@@ -324,7 +350,7 @@ class AssignmentInventory(unittest.TestCase):
         return {**env, assignment.ACTIVATION: str(path)}
 
     @contextmanager
-    def activate_path_policy(self, host, session):
+    def activate_path_policy(self, host, session, **extra):
         original = self.context.read_bytes()
         snapshot = json.loads(original)
         payload = {
@@ -342,7 +368,7 @@ class AssignmentInventory(unittest.TestCase):
         try:
             with Ledger(receipt, session) as ledger:
                 ledger.track(["context.json"])
-            yield self.activate(host)
+            yield self.activate(host, **extra)
         finally:
             self.context.write_bytes(original)
             receipt.unlink()
@@ -608,9 +634,99 @@ class AssignmentInventory(unittest.TestCase):
         self.assertEqual(json.loads(request)["generation"], "a" * 64)
         self.assertEqual(self.effect_calls(), [])
 
+    def test_installed_codex_memory_hook(self):
+        self.check_installed_memory("codex")
+
+    def test_installed_claude_memory_hook(self):
+        self.check_installed_memory("claude")
+
+    def check_installed_memory(self, host):
+        installed = self.state / "installed-agent-turn"
+        shutil.copytree(PLUGIN, installed)
+        options = dict(TIXOLOGY_MEMORY_SESSION="d" * 64, TEST_ASSIGNMENT_PLUGIN=str(installed),
+                       TEST_MEMORY_FILE="context.json", TEST_ASSIGNMENT_MEMORY_GIT="1",
+                       TEST_MEMORY_SPARSE_PAGES="1", TIXOLOGY_MEMORY_DELIVERY_POLICY='{"threshold":52}')
+        candidate = dict(id="fixture-memory", reason="critical", criticality="critical",
+                         meaningful_revision=1, meaningful_at=100, origin_session="2" * 64,
+                         revision_session="3" * 64)
+        event = self.event(host, "SessionStart")
+        event["source"] = "startup"
+        with self.activate_path_policy(host, event["session_id"], **options) as env:
+            def invoke(name, *, environment=env, **tool):
+                result = self.invoke("managed", "memory_hook.py", event={**event, "hook_event_name": name, **tool},
+                                     **environment, TEST_MEMORY_CANDIDATE=json.dumps(candidate))
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                return json.loads(result.stdout)
+
+            opened = invoke("SessionStart")
+            self.assertIn("Run fixture check", opened["hookSpecificOutput"]["additionalContext"])
+            self.assertEqual(invoke("UserPromptSubmit"), {})
+            read = {"tool_name": "Read", "tool_input": {"file_path": str(self.context)}}
+            self.assertEqual(invoke("PreToolUse", **read), {})
+            candidate.update(meaningful_revision=2, reason="explicit_new", criticality="high")
+            latest = invoke("PreToolUse", **read)
+            self.assertIn("fixture check output", latest["hookSpecificOutput"]["additionalContext"])
+            edit = dict(read, tool_name="Edit")
+            candidate.update(meaningful_revision=3, reason="score_threshold")
+            self.assertIn("fixture check output", invoke("PreToolUse", **edit)["hookSpecificOutput"]["additionalContext"])
+            record_session(self.binding, host, json.loads(self.binding.read_text()), event["session_id"],
+                           env["TIXOLOGY_INTAKE_SNAPSHOT"])
+            resumed = self.activate(host, opening=True, TIXOLOGY_INTAKE_RESUME=event["session_id"], **options)
+            self.assertEqual(invoke("SessionStart", environment=resumed, source="resume"), {})
+            candidate.update(meaningful_revision=4, origin_session="1" * 64)
+            self.assertEqual(invoke("PreToolUse", **read), {})
+            candidate.update(meaningful_revision=5, origin_session="2" * 64, revision_session="1" * 64)
+            self.assertEqual(invoke("PreToolUse", **edit), {})
+            candidate.update(meaningful_revision=6, revision_session="3" * 64)
+            revoked = dict(env, TEST_POLICY_REVOKED="1")
+            self.assertEqual(invoke("PreToolUse", environment=revoked, **read), {})
+            stale = dict(env, TEST_SIGNED_GENERATION="e" * 64)
+            self.assertEqual(invoke("UserPromptSubmit", environment=stale), {})
+
+    def test_memory_startup_caps_pages_and_backs_off_failed_scope(self):
+        installed = self.state / "installed-agent-turn"
+        shutil.copytree(PLUGIN, installed)
+        options = dict(TIXOLOGY_MEMORY_SESSION="d" * 64, TEST_ASSIGNMENT_PLUGIN=str(installed),
+                       TEST_MEMORY_FILE="context.json", TEST_ASSIGNMENT_MEMORY_GIT="1",
+                       TEST_MEMORY_SPARSE_PAGES="1", TEST_MEMORY_EXTRA_PAGES="1")
+        candidate = dict(id="fixture-memory", reason="critical", criticality="critical",
+                         meaningful_revision=1, meaningful_at=100, origin_session="2" * 64,
+                         revision_session="3" * 64)
+        event = dict(self.event("codex", "SessionStart"), source="startup")
+
+        def discoveries():
+            return sum(json.loads(line)[4:6] == ["learn", "eligible"]
+                       for line in self.calls.read_text().splitlines())
+
+        with self.activate_path_policy("codex", event["session_id"], **options) as env:
+            def output(**override):
+                result = self.invoke("managed", "memory_hook.py", event=event, **(env | override),
+                                     TEST_MEMORY_CANDIDATE=json.dumps(candidate))
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                return json.loads(result.stdout)
+
+            self.assertEqual(output(TIXOLOGY_MEMORY_DELIVERY_POLICY='{"threshold":0}'), {})
+            self.assertFalse(self.calls.exists())
+            self.assertEqual(output(), {})
+            self.assertEqual(discoveries(), 3)
+            self.assertIn("Run fixture check", output()["hookSpecificOutput"]["additionalContext"])
+            self.assertEqual(discoveries(), 5)
+            policy = '{"threshold":51}'
+            self.assertEqual(output(TIXOLOGY_MEMORY_DELIVERY_POLICY=policy, TEST_MEMORY_FAIL_DISCOVERY="1"), {})
+            self.assertEqual(discoveries(), 6)
+            self.assertEqual(output(TIXOLOGY_MEMORY_DELIVERY_POLICY=policy), {})
+            self.assertEqual(discoveries(), 6)
+
     def test_every_hook_with_ordinary_and_managed_environment(self):
         for host, event_name, script, args in hook_commands():
             with self.subTest(host=host, event=event_name, script=script):
+                if script == "memory_hook.py":
+                    event = self.event(host, event_name)
+                    for mode, env in (("ordinary", {}), ("managed", self.activate(host))):
+                        result = self.invoke(mode, script, *args, event=event, **env)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(json.loads(result.stdout), {})
+                    continue
                 if script == "path_policy_hook.py":
                     self.check_path_policy_pair(host, event_name, script, args)
                     continue

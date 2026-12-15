@@ -20,6 +20,13 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" comments --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Check for new tix comments"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/memory_hook.py\"",
+            "timeout": 5,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Check for new project memory"
           }
         ]
       },
@@ -49,6 +56,13 @@
             "timeout": 8,
             "additionalContextLimit": 0,
             "statusMessage": "Tix: Load the claimed tix context"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/memory_hook.py\"",
+            "timeout": 5,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Load relevant project memory"
           }
         ],
         "matcher": "startup|resume"
@@ -85,6 +99,13 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record prompt activity"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/memory_hook.py\"",
+            "timeout": 5,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Check for new project memory"
           }
         ]
       },
@@ -120,6 +141,13 @@
             "timeout": 12,
             "additionalContextLimit": 0,
             "statusMessage": "Tix: Check signed path policy"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/memory_hook.py\"",
+            "timeout": 5,
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Check memory for affected files"
           }
         ]
       }
