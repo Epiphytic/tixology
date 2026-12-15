@@ -97,6 +97,7 @@ class WorkingRoleSchema(unittest.TestCase):
             db.executescript("""
                 INSERT INTO nodes (id, path, title, document)
                     VALUES ('retained', '/task/retained/', 'Retained', '{"error_signature":"retained-error"}');
+                INSERT INTO task_completion_suggestions VALUES ('retained', 'actor', 'claim', 1, 'scope', '{}');
                 INSERT INTO phase_plan_receipts VALUES ('actor', 'fixture-plan', 'digest', '{}');
                 INSERT INTO task_deferral_events VALUES ('retained', 1, 'actor', 'defer', 'digest', 2, 'fixture', 1);
                 INSERT INTO task_deferrals VALUES ('retained', 1, 2);
@@ -126,12 +127,14 @@ class WorkingRoleSchema(unittest.TestCase):
                 WHERE name GLOB 'workflow_working_*' OR name GLOB 'workflow_budget_*'
                    OR name GLOB 'workflow_dispatch_*' OR name GLOB 'registry_*'
                    OR name GLOB 'knowledge_*' OR name GLOB 'ticket_duplicate_*' OR name GLOB 'task_lifecycle_*'
-                   OR name GLOB 'task_deferral*'
+                   OR name GLOB 'task_deferral*' OR name = 'task_completion_suggestions'
                    OR name IN ('workflow_root_budgets', 'rdf_local_sources', 'task_progress_handoffs')
                 ORDER BY name
             """
             before = db.execute(select).fetchall()
             self.assertTrue(before)
+            self.assertIn("task_completion_suggestions", [row[1] for row in before])
+            self.assertEqual(db.execute("SELECT count(*) FROM task_completion_suggestions").fetchone(), (1,))
             db.executescript(fixture.read_text())
             self.assertCountEqual(db.execute(catalog).fetchall(), original_catalog)
             self.assertEqual(db.execute(select).fetchall(), [])
@@ -147,7 +150,7 @@ class WorkingRoleSchema(unittest.TestCase):
             for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations",
                           "task_progress_handoffs", "knowledge_policy_revisions", "knowledge_memory",
                           "knowledge_memory_lifecycle", "task_lifecycle_pins", "task_lifecycle_review_evidence",
-                          "task_deferral_events", "task_deferrals"):
+                          "task_deferral_events", "task_deferrals", "task_completion_suggestions"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
             self.assertEqual(db.execute("""
                 SELECT title FROM knowledge_search_fts WHERE knowledge_search_fts MATCH 'Retained OR Discarded'
