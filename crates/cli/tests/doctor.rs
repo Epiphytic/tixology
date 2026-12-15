@@ -406,3 +406,24 @@ fn accept_service(listener: &std::net::TcpListener) -> std::net::TcpStream {
         }
     }
 }
+
+#[test]
+fn explicit_cache_version_takes_precedence_over_host_root() {
+    let home = tempfile::tempdir().unwrap();
+    let selected = home.path().join("plugins/cache/tixology/agent-turn/0.1.0");
+    fs::create_dir_all(&selected).unwrap();
+    fs::write(
+        selected.join("plugin.json"),
+        r#"{"name":"agent-turn","version":"0.1.0"}"#,
+    )
+    .unwrap();
+    let result = doctor()
+        .args(["--offline", "--plugin-version", "0.1.0"])
+        .env("CODEX_HOME", home.path())
+        .env("CLAUDE_PLUGIN_ROOT", home.path())
+        .output()
+        .unwrap();
+    let data = report(&result);
+    assert!(code(&data, "plugin_version_drift"));
+    assert!(!code(&data, "plugin_metadata_invalid"));
+}

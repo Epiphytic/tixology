@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{Check, json_file};
 
-const MAX_VERSIONS: usize = 32;
+const MAX_CACHE_ENTRIES: usize = 32;
 const ROOT: &str = "plugins/cache/tixology/agent-turn";
 
 pub(super) const PACKAGED: &str = include_str!("../../../../integrations/agent-turn/plugin.json");
@@ -32,7 +32,13 @@ enum Selection {
 }
 
 fn select(directory: Option<PathBuf>, pin: Option<&str>) -> Selection {
-    if let Some(path) = directory.or_else(|| env::var_os("CLAUDE_PLUGIN_ROOT").map(PathBuf::from)) {
+    if let Some(path) = directory.or_else(|| {
+        if pin.is_some() {
+            None
+        } else {
+            env::var_os("CLAUDE_PLUGIN_ROOT").map(PathBuf::from)
+        }
+    }) {
         return if path.is_absolute() && safe_directory(&path) {
             Selection::Selected(path)
         } else {
@@ -60,16 +66,17 @@ fn select(directory: Option<PathBuf>, pin: Option<&str>) -> Selection {
     };
     let mut candidate = None;
     for (index, entry) in entries.enumerate() {
-        if index >= MAX_VERSIONS {
+        if index >= MAX_CACHE_ENTRIES {
             return Selection::Ambiguous;
         }
         let Ok(entry) = entry else {
             return Selection::Invalid;
         };
-        if entry.file_name().to_str().is_some_and(version) && safe_directory(&entry.path()) {
-            if candidate.replace(entry.path()).is_some() {
-                return Selection::Ambiguous;
-            }
+        if entry.file_name().to_str().is_some_and(version)
+            && safe_directory(&entry.path())
+            && candidate.replace(entry.path()).is_some()
+        {
+            return Selection::Ambiguous;
         }
     }
     candidate.map_or(Selection::Missing, Selection::Selected)

@@ -15,8 +15,10 @@ uses local protocol identifiers from the running CLI.
 Use `--plugin-dir DIRECTORY` to inspect a selected installed package.
 Use `--plugin-version VERSION` to inspect an exact version in the Codex cache.
 If the current host supplies `CLAUDE_PLUGIN_ROOT`, doctor uses that directory
-unless you specify another one. A cache with several installed versions
-requires an explicit selection. Retained versions can be examined in place.
+unless you specify a directory or version. An explicit directory takes
+precedence when both options are present. Automatic selection inspects up
+to 32 cache entries. A larger cache or multiple installed versions require
+an explicit selection. Retained versions can be examined in place.
 
 Check the version drift finding against your reviewed pin. Drift compares
 the selected version with the version shipped in the CLI source.
