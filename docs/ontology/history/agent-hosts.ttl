@@ -3,6 +3,29 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:macosNativeFileEventQualificationChange .
+
+tx:macosNativeFileEventQualificationChange a tx:PullRequest ;
+    tx:number 424 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/424> ;
+    rdfs:label "test(cli): qualify native file events on an independent Mac" ;
+    tx:workItem "macos-file-events-timeout" ;
+    rdfs:comment "Add a manual main-only Apple Silicon qualification and document the local timeout. Update both graphs and record the merge of PR 422." ;
+    tx:affects tx:macosNativeFileEventQualification, tx:boundFileActivity, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Twenty-five workflow tests passed. The file-activity suite passed 23 tests and ignored one opt-in test. On the local host, zero of five native qualification trials passed and the final standalone CoreServices matrix yielded zero matching callbacks in 12 trials. Independent Mac qualification is pending." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/424/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/macos_file_events.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/macos-file-events.yml> .
+
+tx:verifyMacosFileDeliveryOnWatchedVolume a tx:Decision ;
+    rdfs:label "Require five same-volume native file-event trials" ;
+    rdfs:comment "Use a synthetic fixture on the watched filesystem. Record whether each trial reaches readiness and receives the expected event before flush. Preserve evidence of gaps and qualify an independent Mac with the same fixture." ;
+    tx:recordedIn tx:macosNativeFileEventQualificationChange ;
+    tx:affects tx:macosNativeFileEventQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/macos_file_events.py> .
+
 tx:aggregateObservedAgentExecution a tx:Decision ;
     rdfs:label "Summarize retained observations and report gaps" ;
     rdfs:comment "Retained events cannot reconstruct total activity." ;
