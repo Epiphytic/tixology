@@ -608,7 +608,9 @@ tx:repositoryCodeOntologySearchPlan a tx:PullRequest ;
 tx:history tx:includes tx:exclusiveTixTrackingChange .
 
 tx:exclusiveTixTrackingChange a tx:PullRequest ;
-    tx:number 391 ; tx:state "open" ;
+    tx:number 391 ; tx:state "merged" ;
+    tx:mergeCommit commit:36f6454d94c70d8af23e968bf702a3956b63064d ;
+    tx:mergedAt "2026-12-15T06:40:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/391> ;
     rdfs:label "docs: use Tix exclusively for epics, phases, and tasks" ;
     tx:workItem "tix-only-epics" ;
