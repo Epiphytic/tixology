@@ -6,7 +6,9 @@
 tx:history tx:includes tx:macosNativeFileEventQualificationChange .
 
 tx:macosNativeFileEventQualificationChange a tx:PullRequest ;
-    tx:number 424 ; tx:state "open" ;
+    tx:number 424 ; tx:state "merged" ;
+    tx:mergeCommit commit:de21d037bcc52fa38a6463683d4c8865249990d5 ;
+    tx:mergedAt "2026-12-15T19:24:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/424> ;
     rdfs:label "test(cli): qualify native file events on an independent Mac" ;
     tx:workItem "macos-file-events-timeout" ;

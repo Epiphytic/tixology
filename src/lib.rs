@@ -133,6 +133,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
         || (method == "POST"
             && (route == "/imports/rdf-mirror/status"
                 || route == "/imports/validate"
+                || route == "/graph/check"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
                 || route == "/schemas/history"

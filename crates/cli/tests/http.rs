@@ -2873,3 +2873,53 @@ fn context_pages_reject_single_page_null_group() {
     assert_eq!(result.status.code(), Some(1), "{result:?}");
     assert!(result.stdout.is_empty());
 }
+
+#[test]
+fn graph_check_uses_one_signed_request_and_reports_distinct_ci_outcomes() {
+    for (outcome, expected_exit) in [("conditional", 0), ("unknown", 4), ("infeasible", 5)] {
+        let report = serde_json::json!({
+            "version":1, "current":{"outcome":"feasible","visibility":"complete","findings":[]},
+            "proposed":{"outcome":outcome,"visibility":"complete","findings":[]}
+        });
+        let input = br#"{"changes":[]}"#;
+        let body = report.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let output = exchange(
+            &["graph", "check", "--json", "--proposed", "-"],
+            input,
+            "POST /projects/sample/graph/check HTTP/1.1",
+            input,
+            &response,
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(expected_exit),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            report
+        );
+    }
+}
+
+#[test]
+fn graph_check_help_and_output_options_follow_cli_contract() {
+    let output = cli().args(["graph", "check", "--help"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--proposed"));
+    let output = cli()
+        .args(["graph", "check", "--brief", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}

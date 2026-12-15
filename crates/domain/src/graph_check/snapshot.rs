@@ -1,0 +1,375 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, NaiveDate};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Operation,
+    graph_solvability::{Graph, Rule},
+};
+
+use super::{Change, Edges, Kind};
+
+const MAX_TASKS: usize = 500;
+const MAX_PHASES: usize = 100;
+const MAX_RELATIONSHIPS: usize = 4_000;
+
+#[derive(Deserialize)]
+struct Task {
+    id: String,
+    open: i64,
+    accepted_at: Option<i64>,
+    opaque: i64,
+    defer_until: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Phase {
+    id: String,
+    stage: Option<String>,
+    revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Membership {
+    phase_id: String,
+    task_id: String,
+}
+
+#[derive(Deserialize)]
+struct Edge {
+    consumer: String,
+    producer: String,
+    revision: Option<String>,
+}
+
+pub(super) struct Snapshot {
+    tasks: BTreeMap<String, Task>,
+    completed_endpoints: BTreeSet<String>,
+    phases: BTreeMap<String, Phase>,
+    members: Vec<Membership>,
+    pub(super) edges: Edges,
+}
+
+pub(super) struct Projection {
+    pub(super) graph: Graph,
+    pub(super) assumptions: BTreeMap<String, &'static str>,
+}
+
+impl Projection {
+    fn assumption(&mut self, fact: String, kind: &'static str, known: bool) -> String {
+        self.assumptions.insert(fact.clone(), kind);
+        if known {
+            self.graph.external.push(fact.clone());
+        } else {
+            self.graph.unknown.push(fact.clone());
+        }
+        fact
+    }
+
+    fn rule(&mut self, produces: String, requires: Vec<String>) {
+        self.graph.rules.push(Rule {
+            produces,
+            requires,
+            opaque: false,
+        });
+    }
+}
+
+fn read<T: DeserializeOwned>(
+    operation: &Operation<'_>,
+    sql: &str,
+    limit: usize,
+    selection: Option<&Value>,
+) -> Result<Option<Vec<T>>, Failure> {
+    let mut parameters = vec![Value::from(limit + 1)];
+    parameters.extend(selection.cloned());
+    let rows = operation.query(sql, &parameters)?;
+    if rows.len() > limit {
+        return Ok(None);
+    }
+    rows.into_iter()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+pub(super) fn load(
+    operation: &Operation<'_>,
+    changes: &[Change],
+) -> Result<Option<Snapshot>, Failure> {
+    let Some(tasks) = read::<Task>(
+        operation,
+        concat!(
+            "SELECT n.id, n.task_open AS open, n.accepted_at,
+                (NOT (",
+            crate::workflow_packages::legacy_workflow_gate!(),
+            " AND ",
+            crate::workflow_packages::unbudgeted_workflow_gate!(),
+            ") OR EXISTS (SELECT 1 FROM workflow_task_coverage_latest
+                             WHERE covered_task_id = n.id AND decision = 'approve')) AS opaque,
+                CASE WHEN json_type(n.document, '$.defer_until') IS NULL THEN NULL
+                     WHEN json_type(n.document, '$.defer_until') = 'text'
+                        AND length(json_extract(n.document, '$.defer_until')) <= 80
+                     THEN json_extract(n.document, '$.defer_until') ELSE '' END AS defer_until
+         FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
+         WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL LIMIT ?1"
+        ),
+        MAX_TASKS,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(phases) = read::<Phase>(
+        operation,
+        "SELECT id, stage, revision FROM workflow_phases
+         WHERE path >= '/task/' AND path < '/task0' LIMIT ?1",
+        MAX_PHASES,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
+    let unfinished = json!(
+        tasks
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect::<Vec<_>>()
+    )
+    .to_string()
+    .into();
+    let Some(members) = read::<Membership>(
+        operation,
+        "SELECT phase_id, task_id FROM workflow_phase_members
+         WHERE task_id IN (SELECT value FROM json_each(?2)) LIMIT ?1",
+        MAX_RELATIONSHIPS,
+        Some(&unfinished),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(tasks_edges) = read::<Edge>(
+        operation,
+        "SELECT from_id AS consumer, to_id AS producer, NULL AS revision
+         FROM edges
+         WHERE kind = 'depends_on' AND from_id IN (SELECT value FROM json_each(?2))
+           AND NOT EXISTS (
+                SELECT 1 FROM task_state WHERE task_id = to_id AND completed_at IS NOT NULL
+           ) LIMIT ?1",
+        MAX_RELATIONSHIPS,
+        Some(&unfinished),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(phase_edges) = read::<Edge>(
+        operation,
+        "SELECT consumer_id AS consumer, producer_id AS producer, override_revision AS revision
+         FROM workflow_phase_prerequisites LIMIT ?1",
+        MAX_RELATIONSHIPS,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
+    let edges = [
+        (Kind::DependsOn, tasks_edges),
+        (Kind::PhasePrerequisite, phase_edges),
+    ]
+    .into_iter()
+    .flat_map(|(kind, edges)| {
+        edges
+            .into_iter()
+            .map(move |edge| ((kind, edge.consumer, edge.producer), edge.revision))
+    })
+    .collect();
+    let named_tasks: BTreeSet<_> = changes
+        .iter()
+        .filter(|change| change.kind == Kind::DependsOn)
+        .flat_map(|change| [change.from.as_str(), change.to.as_str()])
+        .collect();
+    let completed_endpoints = if named_tasks.is_empty() {
+        BTreeSet::new()
+    } else {
+        operation
+            .query(
+                "SELECT n.id FROM nodes n JOIN task_state state ON state.task_id = n.id
+             WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NOT NULL
+               AND n.id IN (SELECT value FROM json_each(?1))",
+                &[Value::from(json!(named_tasks).to_string())],
+            )?
+            .into_iter()
+            .map(|mut row| {
+                serde_json::from_value(row["id"].take()).map_err(|_| Failure::internal())
+            })
+            .collect::<Result<_, _>>()?
+    };
+    Ok(Some(Snapshot {
+        completed_endpoints,
+        tasks: tasks
+            .into_iter()
+            .map(|task| (task.id.clone(), task))
+            .collect(),
+        phases: phases
+            .into_iter()
+            .map(|phase| (phase.id.clone(), phase))
+            .collect(),
+        members,
+        edges,
+    }))
+}
+
+fn task_goal(id: &str) -> String {
+    format!("task/{id}/completed")
+}
+
+fn phase_goal(id: &str) -> String {
+    format!("phase/{id}/verified")
+}
+
+fn defer_time(raw: &str) -> Option<i64> {
+    if raw.len() == 10 {
+        let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+        if date.format("%Y-%m-%d").to_string() != raw {
+            return None;
+        }
+        return Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp());
+    }
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|date| date.timestamp())
+}
+
+impl Snapshot {
+    pub(super) fn has_endpoint(&self, kind: Kind, id: &str) -> bool {
+        match kind {
+            Kind::DependsOn => self.tasks.contains_key(id) || self.completed_endpoints.contains(id),
+            Kind::PhasePrerequisite => self.phases.contains_key(id),
+        }
+    }
+
+    pub(super) fn project(&self, edges: &Edges, now: i64) -> Option<Projection> {
+        let mut projection = Projection {
+            graph: Graph::default(),
+            assumptions: BTreeMap::new(),
+        };
+        let mut task_requires: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut phase_members: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for member in &self.members {
+            phase_members
+                .entry(&member.phase_id)
+                .or_default()
+                .push(&member.task_id);
+        }
+        let mut inherited_edges = 0;
+        for ((kind, from, to), revision) in edges {
+            match kind {
+                Kind::DependsOn => {
+                    if !self.completed_endpoints.contains(to) {
+                        task_requires.entry(from).or_default().push(task_goal(to));
+                    }
+                }
+                Kind::PhasePrerequisite => {
+                    let released = self.phases.get(to).is_some_and(|phase| {
+                        phase.stage.as_deref() == Some("review_approved")
+                            && revision.is_some()
+                            && &phase.revision == revision
+                    });
+                    if released {
+                        continue;
+                    }
+                    for member in phase_members.get(from.as_str()).into_iter().flatten() {
+                        inherited_edges += 1;
+                        if inherited_edges > MAX_RELATIONSHIPS {
+                            return None;
+                        }
+                        task_requires
+                            .entry(member)
+                            .or_default()
+                            .push(phase_goal(to));
+                    }
+                }
+            }
+        }
+        for task in self.tasks.values() {
+            let goal = task_goal(&task.id);
+            if task.open == 0 {
+                continue;
+            }
+            projection.graph.goals.push(goal.clone());
+            let mut requires = task_requires.remove(task.id.as_str()).unwrap_or_default();
+            if task.opaque != 0 {
+                // The snapshot does not prove what gates an arbitrary managed or covered route needs.
+                let unknown = projection.assumption(
+                    format!("workflow/{}", task.id),
+                    "workflow_evidence",
+                    false,
+                );
+                projection.rule(goal, vec![unknown]);
+                continue;
+            }
+            if task.accepted_at.is_none() {
+                requires.push(projection.assumption(
+                    format!("review/task/{}", task.id),
+                    "review",
+                    true,
+                ));
+            }
+            if let Some(raw) = &task.defer_until {
+                let wait = match defer_time(raw) {
+                    Some(timestamp) if timestamp <= now => None,
+                    Some(_) => Some(("deferred", true)),
+                    None => Some(("deferral_evidence", false)),
+                };
+                if let Some((kind, known)) = wait {
+                    requires.push(projection.assumption(
+                        format!("date/task/{}", task.id),
+                        kind,
+                        known,
+                    ));
+                }
+            }
+            requires.sort_unstable();
+            requires.dedup();
+            projection.rule(goal, requires);
+        }
+        for phase in self.phases.values() {
+            let goal = phase_goal(&phase.id);
+            if phase.stage.as_deref() == Some("verified_integration") {
+                projection.graph.initial.push(goal);
+                continue;
+            }
+            projection.graph.goals.push(goal.clone());
+            let mut requires: Vec<_> = phase_members
+                .get(phase.id.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|id| {
+                    self.tasks
+                        .get(**id)
+                        .is_some_and(|task| task.accepted_at.is_some() && task.open != 0)
+                })
+                .map(|id| task_goal(id))
+                .collect();
+            if phase.stage.as_deref() != Some("review_approved") {
+                let known = phase.stage.as_deref() != Some("suspended");
+                let kind = if known { "review" } else { "phase_evidence" };
+                requires.push(projection.assumption(
+                    format!("review/phase/{}", phase.id),
+                    kind,
+                    known,
+                ));
+            }
+            requires.push(projection.assumption(
+                format!("integration/phase/{}", phase.id),
+                "external",
+                true,
+            ));
+            requires.sort_unstable();
+            projection.rule(goal, requires);
+        }
+        Some(projection)
+    }
+}

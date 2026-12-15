@@ -83,6 +83,30 @@ tx:keepTypedFieldsInTaskDocuments a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs> .
 
+tx:history tx:includes tx:graphSolvabilityReportChange .
+
+tx:graphSolvabilityReportChange a tx:PullRequest ;
+    tx:number 425 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/425> ;
+    rdfs:label "feat(cli): check current and proposed graph solvability" ;
+    tx:workItem "au-15" ;
+    tx:follows tx:graphSolvabilityFixedPointChange ;
+    rdfs:comment "Add signed read-only graph diagnostics and a CLI report for current and hypothetical task and phase relationships. Update both graphs and record the merge of PR 424." ;
+    tx:affects tx:graphSolvabilityReport, tx:graphSolvabilitySolver, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Four signed cases passed on each of native SQLite and local workerd. Two CLI tests and seven Python oracle tests passed. A read with 500 unfinished tasks and one completed task took 118.83 ms on SQLite and 39.68 ms on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/425/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_check.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
+
+tx:checkTaskReadBeforeGraphAssessment a tx:Decision ;
+    rdfs:label "Check project-wide task read authority before graph assessment" ;
+    rdfs:comment "Return the same incomplete assessment for any narrower task scope before looking up relationships or proposed endpoints. Use an unknown outcome for unsupported routes and preserve bounded findings for the authorized full assessment." ;
+    tx:recordedIn tx:graphSolvabilityReportChange ;
+    tx:affects tx:graphSolvabilityReport ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_check.rs> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;

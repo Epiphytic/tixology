@@ -20,6 +20,7 @@ mod execution_brief;
 mod export;
 mod external_references;
 mod forest;
+mod graph_check;
 pub mod graph_solvability;
 mod history;
 mod imports;
@@ -1075,6 +1076,11 @@ fn dispatch_with_context(
         }
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["graph", "check"]) if req.route == path => {
+            return operation
+                .check_graph()
+                .map(|body| Reply { status: 200, body });
         }
         ("POST", ["search"]) => {
             return operation.search().map(|body| Reply { status: 200, body });

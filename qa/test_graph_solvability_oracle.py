@@ -50,6 +50,26 @@ class GraphSolvabilityTests(unittest.TestCase):
             expected,
         )
 
+    def test_review_integration_and_deferral_waits_with_a_hypothetical_mixed_cycle(self):
+        goals = ("phase/producer/verified", "task/deferred/completed")
+        rules = (
+            action("task/consumer-task/completed"),
+            action("task/producer-task/completed", "task/consumer-task/completed"),
+            action("phase/producer/verified", "task/producer-task/completed",
+                   "review/phase/producer", "integration/phase/producer"),
+            action("task/deferred/completed", "date/task/deferred"),
+        )
+        waits = {"review/phase/producer", "integration/phase/producer", "date/task/deferred"}
+        self.assertEqual(
+            classify(goals, rules, external=waits),
+            dict.fromkeys(goals, Outcome.CONDITIONAL),
+        )
+        proposed = (action("task/consumer-task/completed", "phase/producer/verified"), *rules[1:])
+        self.assertEqual(
+            classify(goals, proposed, external=waits),
+            {goals[0]: Outcome.INFEASIBLE, goals[1]: Outcome.CONDITIONAL},
+        )
+
     def test_alternative_proof_escapes_a_cycle(self):
         actions = (
             action("close", "review"),
