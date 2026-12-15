@@ -2923,3 +2923,48 @@ fn graph_check_help_and_output_options_follow_cli_contract() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn graph_dependencies_dispatches_one_signed_bounded_read() {
+    let report = r#"{"version":1,"target":{"kind":"task","id":"job","completed":false},"rows":[],"next_cursor":null}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{report}",
+        report.len()
+    );
+    let input = br#"{"cursor":null,"depth":3,"direction":"downstream","include_completed":true,"limit":5,"phase":null,"task":"job"}"#;
+    let output = exchange(
+        &[
+            "graph",
+            "dependencies",
+            "--task",
+            "job",
+            "--direction",
+            "downstream",
+            "--depth",
+            "3",
+            "--limit",
+            "5",
+            "--include-completed",
+        ],
+        b"",
+        "POST /projects/sample/graph/dependencies HTTP/1.1",
+        input,
+        &response,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), report);
+}
+
+#[test]
+fn graph_dependencies_requires_one_target_and_bounded_options() {
+    for args in [
+        &["graph", "dependencies"][..],
+        &["graph", "dependencies", "--task", "job", "--phase", "phase"],
+        &["graph", "dependencies", "--task", "job", "--depth", "9"],
+        &["graph", "dependencies", "--task", "job", "--limit", "101"],
+    ] {
+        let result = cli().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+}

@@ -11,8 +11,12 @@ use crate::{
     read_json, recover_http,
 };
 
+mod dependencies;
+
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Print bounded upstream or downstream dependencies as JSON
+    Dependencies(dependencies::Dependencies),
     /// Check completion of the current graph and an optional hypothetical edit
     Check {
         /// JSON request body with hypothetical changes, or - for standard input
@@ -168,11 +172,14 @@ impl Command {
         project: &str,
         credentials: &Credentials,
     ) -> std::result::Result<(), CliError> {
-        let Self::Check {
-            proposed,
-            json,
-            brief: _,
-        } = self;
+        let (proposed, json) = match self {
+            Self::Check {
+                proposed,
+                json,
+                brief: _,
+            } => (proposed, json),
+            Self::Dependencies(args) => return args.run(origin, project, credentials),
+        };
         let body = match proposed {
             Some(path) => {
                 let body = read_json(&path).map_err(input_error)?;
@@ -189,17 +196,7 @@ impl Command {
             None => b"{}".to_vec(),
         };
         let request = Request::new(Method::POST, "/graph/check", Some(body));
-        let url = request.url(origin, project).map_err(input_error)?;
-        let result = recover_http(
-            &request,
-            &url,
-            credentials,
-            http_bytes,
-            &mut |request, url, deadline, retrying| {
-                http_exchange(request, url, credentials, deadline, retrying)
-            },
-        )
-        .map_err(|(code, error)| (if code == 3 { 1 } else { code }, error))?;
+        let result = read_graph(request, origin, project, credentials)?;
         let report: Report = serde_json::from_slice(&result).map_err(failure)?;
         if report.version != 1 {
             return Err(failure("unsupported graph report version"));
@@ -219,4 +216,23 @@ impl Command {
         output.flush().map_err(failure)?;
         report.proposed.unwrap_or(report.current).outcome.result()
     }
+}
+
+fn read_graph(
+    request: Request,
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> Result<Vec<u8>, CliError> {
+    let url = request.url(origin, project).map_err(input_error)?;
+    recover_http(
+        &request,
+        &url,
+        credentials,
+        http_bytes,
+        &mut |request, url, deadline, retrying| {
+            http_exchange(request, url, credentials, deadline, retrying)
+        },
+    )
+    .map_err(|(code, error)| (if code == 3 { 1 } else { code }, error))
 }

@@ -145,8 +145,9 @@ def exercise(origin, signer):
     assert [rule["id"] for rule in payload["rules"]] == ["legacy-rule", "make", "pair"]
     assert payload["rules"][0]["authority"] == "pinned-context"
     assert payload["rules"][2]["requirements"][0]["file"] == "docs/out.md"
-    assert payload["dependencies"][0]["status"] == "completed"
-    assert payload["dependencies"][0]["outcome"] == "Predecessor outcome"
+    assert payload["dependencies"] == []
+    assert not any(edge["kind"] == "depends_on" for edge in payload["task"]["edges"])
+    assert b"Predecessor outcome" not in wire(payload)
     assert all(text in wire(payload).decode() for text in ("Pinned requirement with full body.", "Required signed evidence"))
     assert all(text not in wire(payload).decode() for text in ("PRIVATE-", "OPTIONAL-MEMORY-MARKER", fresh["token"]))
     assert read("output") == envelope

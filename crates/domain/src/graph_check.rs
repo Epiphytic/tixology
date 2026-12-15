@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{Failure, Operation, authority::READ, validate_id};
 
+pub(super) mod dependencies;
 mod diagnosis;
 mod snapshot;
 
