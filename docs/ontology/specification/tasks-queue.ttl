@@ -306,7 +306,7 @@ tx:operationalTaskDeferral a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py> .
 
 tx:queue a tx:Capability ;
-    rdfs:seeAlso tx:operationalTaskDeferral ;
+    rdfs:seeAlso tx:operationalTaskDeferral, tx:dispatchEligibilityExplanation ;
     rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit or a conflicting scope. An eligible task farther down the queue can still receive a claim. Each ordinary scan examines up to 512 candidates across all priorities and granted path ranges. If another candidate needs examination, the request returns HTTP 413." ;
     rdfs:seeAlso tx:productivePhaseScaling ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule.rs> ;
@@ -493,7 +493,7 @@ tx:boundedPhaseScheduling a tx:Capability ;
     rdfs:label "Reserve build, review and integration leases inside phase limits" ;
     rdfs:comment "A project administrator sets an accepted phase's signed schedule policy. Overall capacity is 1 to 64 live leases. Each stage limit is bounded by that overall limit. The policy applies through every enclosing phase and counts ordinary build leases with supported staged builder, reviewer and integrator leases. Configurations that conflict with current occupancy or contain open pins without scheduled leases are refused. A successful claim and its capacity reservation share the write transaction. Current lease fences include renewals and retirements. Handoff, retirement, expiry or completion releases the applicable slot.\n\nA signed phase schedule read requires phase read access and returns policy, occupancy, idle listeners, scoped staged readiness and expiry alerts. Readiness examines at most 512 open, accepted staged pins and uses the signed workflow step for the current revision, digest, role and expected state. Listener heartbeats last 1 to 300 seconds. The idle count excludes actors holding a live slot in the phase. Registration does not reserve capacity. A bound of 1 to 16 successive unsuccessful expiries for a staged role raises an alert and blocks a new claim.\n\nBefore a candidate ages, the ordered snapshot prefers recovery after natural expiry of the matching task, role, generation and work revision. Within each group it ranks integration, review, then build, followed within a stage by an already-started owning phase, earlier acceptance and canonical path. After the configured 1 to 3,600 second threshold, aged candidates rank first by queue time, acceptance and path. The ordinary unpinned queue keeps its priority ordering after removing capacity-blocked tasks. A named lease claim checks role scope, capacity and expiry but can take a slot ahead of the staged snapshot order." ;
     rdfs:comment "An opted-in root shares its budget across descendant phases. A stall retires the exact lease and releases phase capacity while preserving unsettled charges." ;
-    rdfs:seeAlso tx:workflowRootBudget,
+    rdfs:seeAlso tx:workflowRootBudget, tx:dispatchEligibilityExplanation,
         tx:agentWorkflows,
         tx:boundedPhaseSchedulingChange,
         tx:phaseAcceptanceGates,
@@ -599,3 +599,20 @@ tx:productivePhaseScaling a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_productive_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .
+
+tx:dispatchEligibilityExplanation a tx:Capability ;
+    rdfs:label "Explain current task and workflow dispatch eligibility" ;
+    rdfs:comment "Use tix ready --explain to annotate the ready queue, tix blocked to read blockers for visible unfinished tix, and tix why ID to inspect one tix. The stage and phase selectors apply the managed workflow dispatch scope. A task outside the requested task tree or phase, or unreadable to the caller, returns 404. Blocking dependencies expose only readable task IDs. Explanations report the observed time, role, node version, effective work revision, next action, and a visible active lease deadline when available. They distinguish fresh eligibility from resumption. Managed ready includes the caller's resumable leases in live. Lease details disclose whether the caller holds the lease and omit secret tokens.\n\nThe host reuses dispatch eligibility, lifecycle policy, and timed deferral checks. A deferral and a policy failure can coexist. Expiry removes the deferral blocker while the policy blocker still applies. Acquisition rechecks the current authority, revision and queue constraints. Managed integration can require fresh provider evidence. Ordinary blocked can return an empty page with a continuation cursor. Managed blocked indicates a truncated scan and accepts an exact task selector." ;
+    rdfs:seeAlso tx:scopedWorkflowDispatch, tx:operationalTaskDeferral, tx:dispatchEligibilityExplanationChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#explain-dispatch-eligibility> ;
+    tx:partOf tx:queue ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dispatch_explanation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .

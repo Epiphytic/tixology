@@ -967,3 +967,28 @@ tx:scaleFromProductiveWork a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/crates/domain/src/workflow_schedule/scaling.rs>,
         <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/crates/domain/src/workflow_schedule/adaptive.rs>,
         <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/integrations/agent-turn/scripts/role_standby.py> .
+
+tx:history tx:includes tx:dispatchEligibilityExplanationChange .
+
+tx:dispatchEligibilityExplanationChange a tx:PullRequest ;
+    tx:number 451 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/451> ;
+    rdfs:label "feat(tasks): explain task and workflow dispatch eligibility" ;
+    tx:workItem "au-19" ;
+    rdfs:comment "Add scoped explanation reads for ordinary and staged dispatch. Report current blockers and actions, including the caller's ability to resume an active lease, and keep the existing default ready response. Reuse role, lifecycle, deferral and capacity checks. Preserve indexed exclusion of budgeted subtrees from ordinary scans. Check the lifecycle gate for managed build dispatch after checking the role grant and retain policy-blocked tasks in the schedule preview. Update both graphs and reconcile the merge of PR 449." ;
+    tx:affects tx:queue, tx:scopedWorkflowDispatch, tx:dispatchEligibilityExplanation, tx:repositoryOntologies ;
+    tx:verification "Signed SQLite and local workerd fixtures checked ordinary queue and claim-next parity, exact expiry with a remaining policy blocker, hidden dependencies and task scope, managed role and lease parity, and budgeted range exclusion. The claimed-revision fixture checked that explanations follow the committed revision across concurrent edits. The ordinary workload seeded 64 additional candidates and reported the median and maximum of five signed reads for each of ready, ready with explanations, and blocked." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/451/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#explain-dispatch-eligibility>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dispatch_explanation.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_dispatch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py> .
+
+tx:explainCurrentDispatchEvidence a tx:Decision ;
+    rdfs:label "Separate fresh dispatch eligibility from live-lease resumption" ;
+    rdfs:comment "Report current eligibility using the acquisition rules. Preserve authoritative rechecks when acquiring a lease. Include only scoped blocker and lease evidence, and keep schedule previews distinct from eligibility after role authorization." ;
+    tx:recordedIn tx:dispatchEligibilityExplanationChange ;
+    tx:affects tx:queue, tx:scopedWorkflowDispatch, tx:dispatchEligibilityExplanation ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/451/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs> .
