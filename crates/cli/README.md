@@ -81,6 +81,12 @@ Use `tix template TYPE` to print a draft document. Use `tix lint` to
 check unfinished tix or add a ticket ID or `--phase` to limit the
 check. See [ticket lint and project rules](../../docs/ticket-fields.md#create-a-draft-and-check-tickets).
 
+## Resolve a ticket
+
+Use `tix resolve` to record an outcome with reason and evidence. Use
+`tix resolution ID` to inspect visible history and replacement links.
+[Ticket resolution reference](../../docs/workflow/task-resolution.md).
+
 ## Install from source
 
 Run these commands in a Tixology checkout.

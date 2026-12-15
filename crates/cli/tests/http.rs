@@ -2968,3 +2968,49 @@ fn graph_dependencies_requires_one_target_and_bounded_options() {
         assert!(result.stdout.is_empty());
     }
 }
+
+#[test]
+fn task_resolution_submits_evidence_and_reads_scoped_history() {
+    let body = r#"{"evidence":["urn:fixture:test"],"expected_resolution":null,"expected_version":3,"outcome":"duplicate","reason":"Same defect","revision":null,"target":"canonical","token":null}"#;
+    let receipt = r#"{"version":1,"task_id":"child","history":[{"outcome":"duplicate"}]}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let stored = exchange(
+        &[
+            "resolve",
+            "child",
+            "duplicate",
+            "--target",
+            "canonical",
+            "--expected-version",
+            "3",
+            "--reason",
+            "Same defect",
+            "--evidence",
+            "urn:fixture:test",
+        ],
+        b"",
+        "POST /projects/sample/tasks/child/resolve HTTP/1.1",
+        body.as_bytes(),
+        &response,
+    );
+    assert!(
+        stored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stored.stderr)
+    );
+    let read = exchange(
+        &["resolution", "child"],
+        b"",
+        "GET /projects/sample/tasks/child/resolution HTTP/1.1",
+        b"",
+        &response,
+    );
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+}

@@ -287,7 +287,8 @@ impl Operation<'_> {
             .query(
                 "SELECT count(*) AS total, count(s.completed_at) AS completed
                  FROM nodes n LEFT JOIN task_state s ON s.task_id = n.id
-                 WHERE n.path >= ?1 AND n.path < '/task0'",
+                 WHERE n.path >= ?1 AND n.path < '/task0'
+                   AND (n.task_open = 1 OR s.completed_at IS NOT NULL)",
                 &[json!(SCOPE)],
             )?
             .pop()
@@ -789,6 +790,7 @@ impl Operation<'_> {
             }
         }
         if state.completed_at.is_some()
+            || self.has_unsuccessful_resolution(id)?
             || state
                 .assignee
                 .as_ref()
@@ -1010,7 +1012,7 @@ impl Operation<'_> {
         self.finish_task(id, &node, input.revision)
     }
 
-    fn finish_task(
+    pub(super) fn finish_task(
         &self,
         id: &str,
         node: &StoredNode,
@@ -1295,8 +1297,8 @@ impl Operation<'_> {
         if self.key_revoked(&input.assignee)? {
             return Err(Failure::forbidden());
         }
-        if state.completed_at.is_some() {
-            return Err(Failure::new(409, "completed tasks cannot be reassigned"));
+        if state.completed_at.is_some() || self.has_unsuccessful_resolution(id)? {
+            return Err(Failure::new(409, "terminal tasks cannot be reassigned"));
         }
         if self.active_work_lease(id)?.is_some() {
             if !self.permitted("task", &node.path, WRITE)? {

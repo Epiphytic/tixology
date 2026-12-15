@@ -318,6 +318,10 @@ enum Command {
     Doctor(doctor::OptionsDoctor),
     /// Capture a finding under an authorized parent
     Add(agent::add::CaptureArgs),
+    /// Record or reopen a ticket resolution
+    Resolve(agent::resolution::ResolveArgs),
+    /// Read scoped resolution history and replacement links
+    Resolution { id: String },
     #[command(hide = true)]
     ActivityWatchFiles {
         root: std::path::PathBuf,
@@ -866,6 +870,8 @@ impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
             Self::Add(_)
+            | Self::Resolve(_)
+            | Self::Resolution { .. }
             | Self::Context(_)
             | Self::Current(_)
             | Self::Knowledge(_)
@@ -1698,6 +1704,12 @@ fn main() -> ExitCode {
     }
     if let Command::Add(args) = &options.command
         && let Err((code, error)) = args.validate_input_mode()
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(code);
+    }
+    if let Command::Resolve(args) = &options.command
+        && let Err((code, error)) = args.validate()
     {
         eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
         return ExitCode::from(code);

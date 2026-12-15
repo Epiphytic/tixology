@@ -19,6 +19,7 @@ const MAX_RELATIONSHIPS: usize = 4_000;
 struct Task {
     id: String,
     open: i64,
+    unsuccessful_resolution: i64,
     accepted_at: Option<i64>,
     opaque: i64,
     defer_until: Option<String>,
@@ -46,7 +47,7 @@ struct Edge {
 
 pub(super) struct Snapshot {
     tasks: BTreeMap<String, Task>,
-    completed_endpoints: BTreeSet<String>,
+    named_endpoints: BTreeMap<String, bool>,
     phases: BTreeMap<String, Phase>,
     members: Vec<Membership>,
     pub(super) edges: Edges,
@@ -103,6 +104,9 @@ pub(super) fn load(
         operation,
         concat!(
             "SELECT n.id, n.task_open AS open, n.accepted_at,
+                EXISTS (SELECT 1 FROM task_resolution_current resolution
+                        WHERE resolution.task_id = n.id AND resolution.outcome <> 'fixed')
+                    AS unsuccessful_resolution,
                 (NOT (",
             crate::workflow_packages::legacy_workflow_gate!(),
             " AND ",
@@ -114,7 +118,12 @@ pub(super) fn load(
                         AND length(json_extract(n.document, '$.defer_until')) <= 80
                      THEN json_extract(n.document, '$.defer_until') ELSE '' END AS defer_until
          FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
-         WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL LIMIT ?1"
+         WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL
+           AND (n.task_open = 1 OR (n.accepted_at IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM workflow_phase_members member
+                    JOIN task_resolution_current resolution ON resolution.task_id = member.task_id
+                    WHERE member.task_id = n.id AND resolution.outcome <> 'fixed'
+                ))) LIMIT ?1"
         ),
         MAX_TASKS,
         None,
@@ -190,24 +199,26 @@ pub(super) fn load(
         .filter(|change| change.kind == Kind::DependsOn)
         .flat_map(|change| [change.from.as_str(), change.to.as_str()])
         .collect();
-    let completed_endpoints = if named_tasks.is_empty() {
-        BTreeSet::new()
+    let named_endpoints = if named_tasks.is_empty() {
+        BTreeMap::new()
     } else {
         operation
             .query(
-                "SELECT n.id FROM nodes n JOIN task_state state ON state.task_id = n.id
-             WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NOT NULL
+                "SELECT n.id, state.completed_at IS NOT NULL AS completed
+             FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
+             WHERE n.path >= '/task/' AND n.path < '/task0'
                AND n.id IN (SELECT value FROM json_each(?1))",
                 &[Value::from(json!(named_tasks).to_string())],
             )?
             .into_iter()
-            .map(|mut row| {
-                serde_json::from_value(row["id"].take()).map_err(|_| Failure::internal())
+            .map(|row| {
+                let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+                Ok((id.to_owned(), row["completed"].as_i64() == Some(1)))
             })
-            .collect::<Result<_, _>>()?
+            .collect::<Result<_, Failure>>()?
     };
     Ok(Some(Snapshot {
-        completed_endpoints,
+        named_endpoints,
         tasks: tasks
             .into_iter()
             .map(|task| (task.id.clone(), task))
@@ -245,7 +256,7 @@ fn defer_time(raw: &str) -> Option<i64> {
 impl Snapshot {
     pub(super) fn has_endpoint(&self, kind: Kind, id: &str) -> bool {
         match kind {
-            Kind::DependsOn => self.tasks.contains_key(id) || self.completed_endpoints.contains(id),
+            Kind::DependsOn => self.tasks.contains_key(id) || self.named_endpoints.contains_key(id),
             Kind::PhasePrerequisite => self.phases.contains_key(id),
         }
     }
@@ -267,7 +278,7 @@ impl Snapshot {
         for ((kind, from, to), revision) in edges {
             match kind {
                 Kind::DependsOn => {
-                    if !self.completed_endpoints.contains(to) {
+                    if self.named_endpoints.get(to) != Some(&true) {
                         task_requires.entry(from).or_default().push(task_goal(to));
                     }
                 }
@@ -347,9 +358,10 @@ impl Snapshot {
                 .into_iter()
                 .flatten()
                 .filter(|id| {
-                    self.tasks
-                        .get(**id)
-                        .is_some_and(|task| task.accepted_at.is_some() && task.open != 0)
+                    self.tasks.get(**id).is_some_and(|task| {
+                        task.accepted_at.is_some()
+                            && (task.open != 0 || task.unsuccessful_resolution != 0)
+                    })
                 })
                 .map(|id| task_goal(id))
                 .collect();
