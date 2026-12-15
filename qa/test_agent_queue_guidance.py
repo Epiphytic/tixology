@@ -18,6 +18,7 @@ def section(path):
 
 class QueueGuidance(unittest.TestCase):
     def test_scoped_defaults(self):
+        self.assertEqual(*map(section, QUEUE_FILES))
         for path in QUEUE_FILES:
             with self.subTest(path=path.name):
                 guide = " ".join(section(path).split())
@@ -27,8 +28,16 @@ class QueueGuidance(unittest.TestCase):
                     self.assertIn(phrase, guide)
                 self.assertLess(guide.index("tix list"), guide.index("tix ready"))
 
+    def test_graph_exit_table(self):
+        self.assertIn("| `5` | The graph check found an infeasible milestone. |",
+                      (ROOT / "crates/cli/README.md").read_text())
+
     def test_memory_rules(self):
         guide = " ".join(MEMORY.read_text().split())
+        self.assertIn("The originating session gets no notice for its own commit or a memory "
+                      "it created or meaningfully edited.", guide)
+        self.assertIn("Another session with the same signer can still receive it.", guide)
+        self.assertIn("Optional memory never grants permission.", guide)
         for phrase in ("originating session", "critical", "fresh", "threshold",
                        "decay", "mandatory", "once per session", "on demand",
                        "another session", "commit", "file"):

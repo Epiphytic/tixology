@@ -316,6 +316,7 @@ With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It
 | `2` | Input or configuration was invalid. |
 | `3` | The CLI could not confirm the outcome or deliver the complete success response. |
 | `4` | Lint reported findings or the graph check returned an unknown result. |
+| `5` | The graph check found an infeasible milestone. |
 
 The CLI recovers transient interruptions quietly for up to 15 seconds. Reads can be repeated. For a mutation, recovery depends on whether the request was sent, whether the endpoint guarantees idempotency, and whether a signed read can confirm the outcome. Authorization, invalid input and conflicting independent edits surface immediately. A supervisor that owns a shorter deadline can pass the remaining milliseconds in `TIXOLOGY_RECOVERY_BUDGET_MS`. Zero permits the initial operation and disables retries.
 

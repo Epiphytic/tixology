@@ -40,7 +40,8 @@ when the question needs all pages. Report any limits on read access.
 For new tix in a named batch, keep the request inside that batch. For example,
 use `tix list --phase delivery --json` for the delivery phase. For a named branch,
 use `tix list --path /task/delivery/ --json`. If the batch specifies exact IDs,
-use only those IDs. Do not replace a batch with all open tix.
+use only those IDs. For an explicit status request, run `tix status ID` once
+for each named ID. It returns JSON. Do not replace a batch with all open tix.
 
 Use `tix ready` only for dispatch. An empty result can omit unfinished work.
 A queue question gives no permission to claim work. Avoid a forest export or
