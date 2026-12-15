@@ -5,6 +5,7 @@ from functools import partial
 from hashlib import sha256
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep, time_ns
@@ -21,6 +22,9 @@ from workflow_rework_profile import BUILDER
 from workflow_schedule import policy, seed, subphase
 from workflow_staged_integration import approve_and_claim, prepare
 
+
+sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
+import role_standby
 
 FORMAT = "execution-brief-v1"
 TASK = PROJECT + "/tasks/assignment"
@@ -42,7 +46,7 @@ def grant(send, id, recipient, branch, actions):
     }, status=201)
 
 
-def verify(send, task, lease, actor):
+def verify(send, task, lease, actor, *, expiring=False):
     workflow = send("GET", task + "/workflow", actor=actor)
     started = perf_counter()
     envelope = send("GET", task + "/execution-brief", actor=actor)
@@ -64,6 +68,24 @@ def verify(send, task, lease, actor):
     assert pin["steps"] == expected_steps
     assert any(step.get("route") and step.get("lease_event_id") == lease["event_id"] for step in pin["steps"])
     assert "token" not in envelope and "token" not in payload and "token" not in pin
+    # Pass the exact signed response through the real launcher. Keep the
+    # original request count and test the launcher's lease and role checks.
+    capabilities = send("GET", PROJECT + "/tasks/intake-capabilities", actor=actor)
+    responses = {"/tasks/intake-capabilities": capabilities, task.removeprefix(PROJECT) + "/execution-brief": envelope}
+
+    def read(command, method, route, **kwargs):
+        assert (command, method) == ("request", "GET")
+        return responses.pop(route)
+
+    item = dict(lease, task_id=task.split("/")[-1], workflow_digest=PACKAGE.digest)
+    with patch.object(role_standby, "read", side_effect=read):
+        try:
+            prompt = role_standby.managed_brief(item)
+        except ValueError as error:
+            assert expiring and "lease is expiring" in str(error), error
+        else:
+            assert not expiring and prompt.count(wire(payload).decode()) == 1
+    assert not responses
     return payload, round(duration_ms, 2)
 
 
@@ -123,7 +145,7 @@ def assignment(send, _state):
         "work_revision": body["expected_revision"], "role": body["role"],
     }
     expiring = PROJECT + "/tasks/expiring"
-    verify(send, expiring, short, 3)
+    verify(send, expiring, short, 3, expiring=True)
     sleep(max(0, (short["expires_at"] - time_ns() // 1_000) / 1_000_000) + 0.05)
     send("GET", expiring + "/execution-brief", actor=3, status=404)
 

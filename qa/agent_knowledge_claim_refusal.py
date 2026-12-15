@@ -63,6 +63,14 @@ def exercise(cli, origin, state, status):
         assert send("GET", "/tasks/target/status")["status"] == expected
         print(f"{command[0]} HTTP {status}, one POST, task {expected}")
 
+    if status == 200:
+        send("POST", "/nodes", {"id": "title-only", "title": "Title only", "path": "/task/title-only/"})
+        direct = invoke("--debug", "claim", "title-only", "--execution-brief")
+        assert direct.returncode == 0, direct.stderr
+        assert post_statuses(direct.stderr) == [200]
+        task = json.loads(direct.stdout)["execution_brief"]["payload"]["task"]
+        assert task["id"] == "title-only" and task["document"] is None
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
