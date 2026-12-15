@@ -345,10 +345,10 @@ impl Entity {
     }
 }
 
-#[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
+#[derive(Serialize)]
 pub(crate) struct SymbolCandidate {
-    pub(crate) file: String,
     pub(crate) iri: String,
+    pub(crate) files: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -415,7 +415,6 @@ fn symbols(
     for path in paths {
         if let Term::Literal(value) = parse_term(&path.object)?
             && valid_repo_path(value.value(), false)
-            && file.is_none_or(|file| file == value.value())
         {
             by_owner
                 .entry(path.subject)
@@ -423,23 +422,22 @@ fn symbols(
                 .insert(value.value().to_owned());
         }
     }
-    let mut candidates = BTreeSet::new();
+    let mut candidates = Vec::new();
     for symbol in typed {
-        for path in owners
+        let files: BTreeSet<_> = owners
             .get(&symbol)
             .into_iter()
             .flatten()
             .filter_map(|owner| by_owner.get(owner))
             .flatten()
-        {
+            .cloned()
+            .collect();
+        if !files.is_empty() && file.is_none_or(|path| files.contains(path)) {
             let iri = named(&symbol).ok_or_else(Failure::internal)?.to_owned();
-            candidates.insert(SymbolCandidate {
-                file: path.clone(),
-                iri,
-            });
+            candidates.push(SymbolCandidate { iri, files });
         }
     }
-    Ok(candidates.into_iter().collect())
+    Ok(candidates)
 }
 
 fn walk(
@@ -486,15 +484,9 @@ fn walk(
             }
         }
         for (id, entity) in layer_entities {
-            scope.files.extend(entity.files.iter().cloned());
-            scope.components.extend(entity.components.iter().cloned());
-            if entity
-                .types
-                .iter()
-                .any(|kind| kind.strip_prefix(REPO) == Some("Capability"))
-                && let Some(iri) = named(&id)
-            {
-                scope.capabilities.insert(iri.to_owned());
+            let distance = layer.max(1);
+            if distance <= depth {
+                scope.add_entity(&id, &entity, distance);
             }
             items.extend(entity.item(&id, layer));
         }
@@ -578,7 +570,7 @@ impl Operation<'_> {
                 });
             }
             for candidate in &candidates {
-                scope.set_symbol_file(candidate.file.clone());
+                scope.set_symbol_files(&candidate.files);
             }
             roots = candidates
                 .iter()

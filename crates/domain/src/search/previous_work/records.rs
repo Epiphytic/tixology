@@ -43,19 +43,27 @@ WHERE EXISTS (
 ORDER BY t.task_id,t.rowid LIMIT ?3";
 
 const MEMORY_CANDIDATES: &str = "
-SELECT m.id
+WITH matches AS (
+SELECT m.id, (
+    SELECT min(distance) FROM (
+        SELECT q.value AS distance
+        FROM json_each(m.scope,'$.files') s JOIN json_each(?4,'$.files') q ON s.value=q.key
+        UNION ALL
+        SELECT q.value FROM json_each(m.scope,'$.components') s JOIN json_each(?4,'$.components') q ON s.value=q.key
+        UNION ALL
+        SELECT q.value FROM json_each(m.scope,'$.capabilities') s JOIN json_each(?4,'$.capabilities') q ON s.value=q.key
+        UNION ALL
+        SELECT q.value FROM json_each(m.scope,'$.tickets') s JOIN json_each(?4,'$.tickets') q ON s.value=q.key
+        UNION ALL
+        SELECT q.value FROM json_each(m.scope,'$.phases') s JOIN json_each(?4,'$.phases') q ON s.value=q.key
+        UNION ALL
+        SELECT q.value FROM json_each(m.scope,'$.symbols') s JOIN json_each(?4,'$.symbol_files') q
+            ON s.value ->> '$.file'=q.key WHERE s.value ->> '$.name'=?5
+    )
+) AS distance
 FROM knowledge_memory m
 WHERE m.disposition='published' AND m.ended_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?1)
   AND m.scope ->> '$.project'=?2
-  AND (
-      EXISTS (SELECT 1 FROM json_each(m.scope,'$.files') s JOIN json_each(?4,'$.files') q ON s.value=q.value)
-      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.components') s JOIN json_each(?4,'$.components') q ON s.value=q.value)
-      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.capabilities') s JOIN json_each(?4,'$.capabilities') q ON s.value=q.value)
-      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.tickets') s JOIN json_each(?4,'$.tickets') q ON s.value=q.value)
-      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.phases') s JOIN json_each(?4,'$.phases') q ON s.value=q.value)
-      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.symbols') s JOIN json_each(?4,'$.symbol_files') q
-                 ON s.value ->> '$.file'=q.value WHERE s.value ->> '$.name'=?5)
-  )
   AND (coalesce(json_array_length(m.scope,'$.tickets'),0)+coalesce(json_array_length(m.scope,'$.phases'),0)>0
        OR EXISTS (SELECT 1 FROM json_each(?3) b WHERE b.value='/task/'))
   AND NOT EXISTS (
@@ -68,34 +76,55 @@ WHERE m.disposition='published' AND m.ended_at IS NULL AND (m.expires_at IS NULL
       LEFT JOIN workflow_phases p ON p.id=phase.value
       WHERE NOT EXISTS (SELECT 1 FROM json_each(?3) b WHERE substr(p.path,1,length(b.value))=b.value)
   )
-ORDER BY m.id LIMIT ?6";
+)
+SELECT id,distance FROM matches WHERE distance IS NOT NULL ORDER BY id LIMIT ?6";
 
 #[derive(Default, Serialize)]
 pub(super) struct RecordScope {
-    pub(super) files: BTreeSet<String>,
-    pub(super) components: BTreeSet<String>,
-    pub(super) capabilities: BTreeSet<String>,
-    tickets: BTreeSet<String>,
-    phases: BTreeSet<String>,
-    symbol_files: BTreeSet<String>,
+    files: BTreeMap<String, u8>,
+    components: BTreeMap<String, u8>,
+    capabilities: BTreeMap<String, u8>,
+    tickets: BTreeMap<String, u8>,
+    phases: BTreeMap<String, u8>,
+    symbol_files: BTreeMap<String, u8>,
 }
 
 impl RecordScope {
     pub(super) fn new(selector: &Selector) -> Self {
         let mut scope = Self::default();
-        match selector.kind {
-            SelectorKind::File => scope.files.insert(selector.value.clone()),
-            SelectorKind::Component => scope.components.insert(selector.value.clone()),
-            SelectorKind::Capability => scope.capabilities.insert(selector.value.clone()),
-            SelectorKind::Ticket => scope.tickets.insert(selector.value.clone()),
-            SelectorKind::Phase => scope.phases.insert(selector.value.clone()),
-            SelectorKind::Symbol | SelectorKind::ErrorSignature => false,
+        let direct = match selector.kind {
+            SelectorKind::File => &mut scope.files,
+            SelectorKind::Component => &mut scope.components,
+            SelectorKind::Capability => &mut scope.capabilities,
+            SelectorKind::Ticket => &mut scope.tickets,
+            SelectorKind::Phase => &mut scope.phases,
+            SelectorKind::Symbol | SelectorKind::ErrorSignature => return scope,
         };
+        direct.insert(selector.value.clone(), 0);
         scope
     }
 
-    pub(super) fn set_symbol_file(&mut self, file: String) {
-        self.symbol_files.insert(file);
+    pub(super) fn set_symbol_files(&mut self, files: &BTreeSet<String>) {
+        self.symbol_files
+            .extend(files.iter().map(|file| (file.clone(), 0)));
+    }
+
+    pub(super) fn add_entity(&mut self, id: &str, entity: &Entity, distance: u8) {
+        // Breadth-first traversal encounters the minimum distance first.
+        for file in &entity.files {
+            self.files.entry(file.clone()).or_insert(distance);
+        }
+        for component in &entity.components {
+            self.components.entry(component.clone()).or_insert(distance);
+        }
+        if entity
+            .types
+            .iter()
+            .any(|kind| kind.strip_prefix(REPO) == Some("Capability"))
+            && let Some(iri) = named(id)
+        {
+            self.capabilities.entry(iri.to_owned()).or_insert(distance);
+        }
     }
 }
 
@@ -187,7 +216,7 @@ impl Operation<'_> {
             )?)?;
             for member in members {
                 let item = native_item(&member, "ticket", 1)?;
-                scope.tickets.insert(item.id.clone());
+                scope.tickets.insert(item.id.clone(), item.distance);
                 items.push(item);
             }
         }
@@ -197,7 +226,7 @@ impl Operation<'_> {
         }
 
         let args = &[
-            json!(json!(scope.tickets).to_string()),
+            json!(json!(scope.tickets.keys().collect::<Vec<_>>()).to_string()),
             read_branches,
             json!(MAX_ENTITIES + 1),
         ];
@@ -264,7 +293,10 @@ impl Operation<'_> {
             items.push(WorkItem {
                 id,
                 kind: "memory",
-                distance: 0,
+                distance: candidate["distance"]
+                    .as_u64()
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or_else(Failure::internal)?,
                 title: None,
                 summary: memory["body"].as_str().map(bounded_text),
                 applicability: memory["scope"].clone(),

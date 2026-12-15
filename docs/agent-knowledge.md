@@ -451,13 +451,16 @@ local node IRI for a Tix endpoint that requires its own read grant. Use
 `code:label` or `code:qualifiedName` on a `code:Symbol` with a
 `code:physicalMemberOf` edge to a file entity. If more than one readable
 symbol matches, the response gives `resolution: "ambiguous"` and a list of
-candidates. Use the exact file and qualified name to refine the request.
+candidates. Each candidate gives one `iri` and its readable `files`.
+Use the exact file and qualified name to refine the request.
 
 Each item gives its kind, distance, applicability and evidence. RDF
 items give the readable source bindings and versions. A code citation can
 give a file, commit and line range. A GitHub line citation requires a
 40- or 64-digit commit in the source URL. A moving branch line citation is
-omitted. Memory applicability gives the record's stored scope. Check its
+omitted. Memory applicability gives the record's stored scope. A direct
+scope match has distance zero. For a match through a related subject, the
+service uses the shortest discovered distance of at least one. Check the
 verification and challenge status before you use the record. A comment is
 a report. Its applicability gives the reported task revision when available.
 

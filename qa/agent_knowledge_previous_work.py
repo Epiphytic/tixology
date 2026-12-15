@@ -21,6 +21,7 @@ OLD = "b" * 40
 GITHUB = "https://github.com/example/project"
 FILE = "crates/domain/src/output.rs"
 OLD_FILE = "src/render.rs"
+ALIAS = "legacy/output.rs"
 SYMBOL = "output::render"
 
 
@@ -62,13 +63,15 @@ def exercise(origin, signer, profile):
         code:implementedBySymbol code:fixture-render ;
         rdfs:label "Render output" .
       tx:output a tx:Capability ; tx:component "output" .
-      tx:current-file code:physicalPath "{FILE}" ; tx:renamedFrom tx:old-file .
+      tx:current-file code:physicalPath "{FILE}" ; tx:renamedFrom tx:old-file, tx:alias-file .
       tx:old-file code:physicalPath "{OLD_FILE}" .
+      tx:alias-file code:physicalPath "{ALIAS}" .
       code:fixture-render a code:Symbol ; code:label "{SYMBOL}" ;
-        code:physicalMemberOf tx:current-file .
+        code:physicalMemberOf tx:current-file, tx:old-file .
     """)
     publish("history", f"""
       tx:decision a tx:Decision ; tx:affects tx:output ; tx:recordedIn tx:pr ;
+        tx:component "delivery-emitter" ;
         tx:evidence <{GITHUB}/commit/{REV}> ;
         rdfs:label "Record decision" .
       tx:attempt a tx:Attempt ; tx:affects tx:renderer ; tx:recordedIn tx:pr ;
@@ -81,6 +84,14 @@ def exercise(origin, signer, profile):
     call("POST", "/memory/finding", {"body": "Observed the earlier output bug.",
          "confidence": "verification", "evidence": ["fixture:check"],
          "scope": {"files": [OLD_FILE], "tickets": ["public"], "versions": ["1.0"]}}, expect=201)
+    for id, scope in (
+        ("direct-file", {"files": [FILE, ALIAS]}),
+        ("related-file", {"files": [ALIAS]}),
+        ("related-component", {"components": ["delivery-emitter"]}),
+        ("direct-phase", {"phases": ["delivery"]}),
+    ):
+        call("POST", f"/memory/{id}", {"body": "Earlier output knowledge.",
+             "confidence": "observation", "scope": {"tickets": ["public"], **scope}}, expect=201)
     call("POST", "/memory/restricted", {"body": "Private attempt.",
          "confidence": "observation", "scope": {"files": [FILE], "tickets": ["public", "private"]}},
          expect=201)
@@ -88,6 +99,10 @@ def exercise(origin, signer, profile):
                               "kind": "adr", "title": "Ticket decision", "commit": REV,
                               "affected": ["public"]}, expect=201)
     call("POST", "/tasks/public/comment", {"comment": "Attempted a previous repair."})
+
+    for file in (None, FILE, OLD_FILE):
+        symbol = find("symbol", SYMBOL, file=file)
+        assert symbol["resolution"] == "matched" and "urn:tixology:repo:renderer" in ids(symbol), symbol
 
     result = find("file", FILE)
     assert "urn:tixology:repo:renderer" in ids(result), result
@@ -107,12 +122,24 @@ def exercise(origin, signer, profile):
     assert any(link.get("start_line") == 11 and link.get("end_line") == 14 for link in links.values())
     finding = next(item for item in result["items"] if item["id"] == "finding")
     assert finding["applicability"]["versions"] == ["1.0"], finding
+    distances = {item["id"]: item["distance"] for item in result["items"] if item["kind"] == "memory"}
+    assert distances == {"direct-file": 0, "finding": 1, "related-file": 1, "related-component": 2}, distances
+    assert "related-component" not in ids(find("file", FILE, depth=1))
+    assert "related-file" not in ids(find("file", FILE, depth=0))
+    assert "finding" not in ids(find("file", FILE, depth=0))
     assert {"public", "ticket-decision"} <= set(ids(find("ticket", "public")))
     assert any(item["kind"] == "comment" for item in find("ticket", "public")["items"])
     assert not ids(find("ticket", "private"))
     assert not ids(find("phase", "absent"))
     phase = find("phase", "delivery")
     assert {"delivery", "public", "ticket-decision", "urn:tixology:repo:attempt"} <= set(ids(phase))
+    phase_distances = {item["id"]: item["distance"] for item in phase["items"] if item["kind"] == "memory"}
+    assert phase_distances == {
+        "direct-phase": 0, "direct-file": 1, "finding": 1, "related-file": 1, "related-component": 1,
+    }, phase_distances
+    assert {item["id"] for item in find("phase", "delivery", depth=0)["items"]} == {
+        "delivery", "direct-phase", "urn:tixology:repo:attempt",
+    }
     assert not ids(find("phase", "delivery", actor=3))
     assert "urn:tixology:repo:attempt" in ids(find("error_signature", "bad output: E023"))
     assert not ids(find("error_signature", "bad output"))
@@ -141,6 +168,14 @@ def exercise(origin, signer, profile):
     grant("public-history-again", "history", "/history/public/")
     assert find("file", FILE) == result
 
+    call("POST", "/memory/alias-symbol", {
+        "body": "A memory attached to the old symbol file.", "confidence": "observation",
+        "scope": {"tickets": ["public"], "symbols": [{"file": OLD_FILE, "name": SYMBOL}]},
+    }, expect=201)
+    alias_memory = next(item for item in find("symbol", SYMBOL, file=FILE)["items"]
+                        if item["id"] == "alias-symbol")
+    assert alias_memory["distance"] == 0, alias_memory
+
     publish("ambiguous", f"""
       code:fixture-other a code:Symbol ; code:label "{SYMBOL}" ;
         code:physicalMemberOf tx:other-file .
@@ -148,7 +183,12 @@ def exercise(origin, signer, profile):
     """)
     ambiguous = find("symbol", SYMBOL)
     assert ambiguous["resolution"] == "ambiguous" and not ids(ambiguous), ambiguous
-    assert "urn:tixology:repo:renderer" in ids(find("symbol", SYMBOL, file=FILE))
+    assert ambiguous["candidates"] == [
+        {"iri": "https://tixology.dev/ontology/code/fixture-other", "files": ["src/other.rs"]},
+        {"iri": "https://tixology.dev/ontology/code/fixture-render", "files": [FILE, OLD_FILE]},
+    ], ambiguous
+    for file in (FILE, OLD_FILE):
+        assert "urn:tixology:repo:renderer" in ids(find("symbol", SYMBOL, file=file))
 
     def fanout(name, size, destination="/history/public/"):
         publish(name, "\n".join(
