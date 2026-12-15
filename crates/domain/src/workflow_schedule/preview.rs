@@ -360,8 +360,9 @@ impl Operation<'_> {
              JOIN workflow_working_profiles profile ON profile.digest = pin.digest
              WHERE member.phase_id = ?1 AND node.task_open = 1 AND node.accepted_at IS NOT NULL
                AND (?3 IS NULL OR node.id = ?3)
+               AND NOT EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = node.id AND d.deferred_until > ?5)
              ORDER BY node.path LIMIT ?2",
-            &[json!(phase), json!(MAX_CANDIDATES + 1), json!(task_filter), json!(u8::from(include_scope))],
+            &[json!(phase), json!(MAX_CANDIDATES + 1), json!(task_filter), json!(u8::from(include_scope)), json!(self.req.now)],
         )?;
         if rows.len() > MAX_CANDIDATES {
             return Err(Failure::new(
@@ -480,6 +481,7 @@ impl Operation<'_> {
         role: &str,
         stage: ScheduleStage,
     ) -> Result<(), Failure> {
+        self.require_task_not_deferred(task)?;
         if self.schedule_expiry_alert(task, role)?.is_some() {
             return Err(Failure::new(
                 409,

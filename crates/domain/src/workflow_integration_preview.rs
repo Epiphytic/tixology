@@ -1123,6 +1123,7 @@ impl Operation<'_> {
             }
             return Ok(lease_receipt(row));
         }
+        self.require_task_not_deferred(task)?;
         let context =
             self.fresh_forward_integration_context(task, attempt, &input.workflow_digest)?;
         if context["work_revision"] != input.expected_revision {

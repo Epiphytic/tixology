@@ -597,6 +597,7 @@ impl Operation<'_> {
         if let Some(row) = self.review_replay(&key, true, &request_digest)? {
             return Ok(row);
         }
+        self.require_task_not_deferred(id)?;
 
         if input.expected_state != stage.state() {
             return Err(stale());

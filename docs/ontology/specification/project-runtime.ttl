@@ -18,6 +18,9 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:seeAlso tx:operationalTaskDeferral ;
+    rdfs:comment "Schema 121 adds operational deferral state and replay receipts. The schema 25 rewind removes these objects before replay. The deferral fixture also rewinds to schema 120." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0121_task_deferrals.sql> ;
     rdfs:seeAlso tx:signedTaskLifecyclePolicy ;
     rdfs:comment "Schema 120 stores signed task lifecycle policy pins and review evidence. The schema rewind removes these objects before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0120_task_lifecycle_policy.sql> ;
@@ -38,7 +41,7 @@ tx:migrations a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
-    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 120 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
+    rdfs:comment "The shared test fixture removes scaling and search objects before their dependencies when restoring schema 25. Replaying migrations 26 through 121 restores the catalog and indexes the retained node without restoring discarded memory. Both checkpoints require a clean foreign key check." ;
     rdfs:comment "Version 112 builds a separate FTS5 index from existing nodes, comments and published memory. Triggers maintain its source documents and postings in the write transaction." ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Version 111 preserves memory IDs and evidence. It adds lifecycle receipts, retention settings, version tracks, ticket and phase epochs, and indexes for bounded maintenance." ;

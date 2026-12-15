@@ -81,6 +81,38 @@ When editing a specification or appending history on behalf of a tix, include `t
 
 An authorized parent can reassign a tix with `tixology reassign csv "$NEW_ASSIGNEE_PUBKEY"`. Reassignment cancels its lease and revokes every grant issued by that tix’s handoff, including spec and history grants and their descendants. Independent grants stay valid. Give the new assignee claim access before they claim the tix. Completion ends the lease and preserves the handoff grants.
 
+## Defer a tix
+
+Use `tix defer` to pause new claims for an open tix until a specified time.
+Use `tix undefer` to end the pause early. Both commands require permission
+to read and write the tix and a reason of up to 1,024 bytes.
+
+```sh
+tix defer csv --until 2027-01-15T10:00:00-08:00 --reason "Wait for the test data"
+tix undefer csv --reason "The test data is available"
+```
+
+Supply an RFC 3339 timestamp with seconds and an explicit UTC offset. The
+server uses its clock and restores claim eligibility at that second.
+Dependencies, phase prerequisites, assignment, priority and permissions
+still apply. A task with a live lease cannot be deferred. An active
+deferral blocks direct claims, forced claims and managed dispatch.
+It keeps the task open and preserves its `due_date`, ticket version,
+work revision, and priority.
+
+Use `tix status csv` to read an active deferral and its reason. Use
+`tix list --status deferred` to find deferred tix. A task watch reports
+the change to `deferred` and the status after the deferral ends. Read
+the queue again after a wake to check all eligibility gates. A graph
+check reports the active deferral as a temporary wait.
+
+When scripts must recover a request, give the command the recorded
+`--expected-sequence` and a stable `--operation-key`. Read the current
+sequence with `tix request GET /tasks/csv/deferral`. Retry the same
+command with the same key and values to read the original receipt.
+Use a different key for a new change. If another edit changed the
+sequence, read the current state before you submit a new change.
+
 ## Predetermined workflow
 
 Use a predetermined workflow when the lead already knows the deliverables and their dependencies. Create the tix and add `depends_on` edges before starting the workers. A dependent tix becomes eligible after its prerequisites finish. A worker can read a project without being allowed to claim every tix in it.

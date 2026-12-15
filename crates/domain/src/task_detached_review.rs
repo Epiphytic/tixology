@@ -796,6 +796,7 @@ impl Operation<'_> {
         if let Some(reply) = self.detached_replay(id, &input.operation_id, "acquire", &exact)? {
             return Ok(reply);
         }
+        self.require_task_not_deferred(id)?;
         let row = self.detached_target(id, &input.handoff_operation_id)?;
         if row["owner"] == self.req.principal {
             return Err(Failure::forbidden());

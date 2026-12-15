@@ -51,6 +51,9 @@ LEFT JOIN task_state s ON s.task_id = n.id
 WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
   AND n.priority = ?7 AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
   AND (s.assignee IS NULL OR s.assignee = ?2)
+  AND NOT EXISTS (
+      SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id AND d.deferred_until > ?1
+  )
   AND ",
     accepted_phase_gate!(),
     " AND ",
@@ -258,6 +261,7 @@ pub fn reap_expired(db: &dyn Db, now: i64) -> Result<(), Failure> {
     )
     .map_err(|_| Failure::internal())?;
     crate::task_detached_review::reap_detached_reviews(db, now)?;
+    crate::task_deferrals::expire(db, now)?;
     Ok(())
 }
 
@@ -271,7 +275,11 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
         .pop();
     let builder = row.and_then(|row| row["expires_at"].as_i64());
     let reviewer = crate::task_detached_review::detached_review_deadline(db)?;
-    Ok(builder.into_iter().chain(reviewer).min())
+    Ok(builder
+        .into_iter()
+        .chain(reviewer)
+        .chain(crate::task_deferrals::next_expiry(db)?)
+        .min())
 }
 
 impl Operation<'_> {
@@ -765,6 +773,7 @@ impl Operation<'_> {
         if exact.is_some() && !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
+        self.require_task_not_deferred(id)?;
         if self.detached_review_blocks_claim(id)? {
             return Err(not_ready());
         }

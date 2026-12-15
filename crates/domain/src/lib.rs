@@ -60,6 +60,9 @@ mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
 pub use secrets::{SecretBinding, SecretTransport};
+#[cfg(test)]
+mod task_deferral_tests;
+mod task_deferrals;
 mod tasks;
 mod watch;
 mod workflow_activations;
@@ -273,6 +276,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0118_knowledge_memory_criticality.sql"),
     include_str!("../../../migrations/0119_ticket_duplicate_signals.sql"),
     include_str!("../../../migrations/0120_task_lifecycle_policy.sql"),
+    include_str!("../../../migrations/0121_task_deferrals.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1039,6 +1043,16 @@ fn dispatch_route(
                 | "recovery-approval" | "checkpoint",
             ],
         ) if req.route == path => false,
+        ("GET", ["tasks", id, "deferral"]) if req.route == path => {
+            return operation
+                .read_task_deferral(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", id, action @ ("defer" | "undefer")]) if req.route == path => {
+            return operation
+                .change_task_deferral(id, *action == "defer")
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "resolution"]) if req.route == path => {
             return operation
                 .read_task_resolution(id)

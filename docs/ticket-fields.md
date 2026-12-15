@@ -23,7 +23,7 @@ The original JSON remains available in both cases.
 | `externalReferences` | The existing list of [external reference objects](task-loop.md#what-workers-receive). |
 | `external_ref` | A source tracker reference in a legacy record. It is text. |
 | `discovery` | Text or a list of findings. |
-| `defer_until`, `due_date` | A calendar date in `YYYY-MM-DD` or an RFC 3339 timestamp with an explicit offset. |
+| `defer_until`, `due_date` | A calendar date in `YYYY-MM-DD` or an RFC 3339 timestamp with an explicit offset. Use [task deferral](task-loop.md#defer-a-tix) to pause claims. |
 | `duplicate_of`, `supersedes`, `superseded_by` | Text that identifies another ticket. |
 | `resolution` | Text that records the outcome. |
 

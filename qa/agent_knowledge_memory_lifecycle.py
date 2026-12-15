@@ -118,6 +118,7 @@ def rewind_criticality(host, state, signer):
     database = project_db(state)
     with closing(sqlite3.connect(database)) as db, db:
         assert schema_version(db) == latest_schema_version()
+        db.executescript((ROOT / "qa/fixtures/restore_task_deferral_schema_120.sql").read_text())
         db.executescript((ROOT / "qa/fixtures/restore_ticket_duplicate_schema_118.sql").read_text())
         db.executescript((ROOT / "qa/fixtures/restore_knowledge_memory_schema_117.sql").read_text())
         if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tixology_schema'").fetchone():

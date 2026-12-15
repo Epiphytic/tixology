@@ -62,7 +62,7 @@ pub(crate) struct List {
     #[arg(long = "type", value_parser = ["bug", "feature", "task", "epic", "chore", "investigation", "decision"])]
     kind: Option<String>,
     /// Current ticket status
-    #[arg(long, value_parser = ["open", "blocked", "claimed", "awaiting-review", "reviewing", "held", "accepted", "completed", "resolved"])]
+    #[arg(long, value_parser = ["open", "blocked", "claimed", "deferred", "awaiting-review", "reviewing", "held", "accepted", "completed", "resolved"])]
     status: Option<String>,
     /// Native phase ID
     #[arg(long)]

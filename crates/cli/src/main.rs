@@ -310,6 +310,10 @@ enum Command {
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
     Resolve(agent::resolution::ResolveArgs),
+    /// Defer acquisition of a ticket until an absolute time
+    Defer(agent::deferral::Defer),
+    /// End a ticket deferral early
+    Undefer(agent::deferral::Update),
     /// Read scoped resolution history and replacement links
     Resolution { id: String },
     #[command(hide = true)]
@@ -537,7 +541,7 @@ enum Command {
         #[arg(long, required_unless_present_any = ["task", "stage"], conflicts_with = "stage")]
         branch: Option<String>,
         /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed", "awaiting_review", "reviewing", "held", "accepted"])]
+        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
         /// Subscribe to a working workflow queue
         #[arg(long, requires = "phase", conflicts_with = "status")]
@@ -843,6 +847,8 @@ impl Command {
         Ok(match self {
             Self::Add(_)
             | Self::Resolve(_)
+            | Self::Defer(_)
+            | Self::Undefer(_)
             | Self::Resolution { .. }
             | Self::Context(_)
             | Self::Current(_)

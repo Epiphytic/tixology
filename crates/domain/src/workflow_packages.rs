@@ -352,8 +352,11 @@ impl Operation<'_> {
             let staged_prerequisite_blocked =
                 staged_claim_package && !self.workflow_phase_ready(id)?;
             #[cfg(feature = "workflow-role-preview")]
+            let staged_deferred = staged_claim_package && self.task_is_deferred(id)?;
+            #[cfg(feature = "workflow-role-preview")]
             let builder_claim = if staged_claim_package
                 && !staged_prerequisite_blocked
+                && !staged_deferred
                 && self.permitted("task", &node.path, crate::authority::CLAIM)?
             {
                 self.staged_builder_claim_readback(&node, digest, revision, state)?
@@ -391,13 +394,13 @@ impl Operation<'_> {
                             && transition.id()
                                 == crate::workflow_role_preview::STAGED_CLAIM_TRANSITION =>
                         {
-                            builder_claim
-                                .is_none()
-                                .then_some(if staged_prerequisite_blocked {
-                                    "prerequisite_blocked"
-                                } else {
-                                    "builder_enrollment_required"
-                                })
+                            builder_claim.is_none().then_some(if staged_deferred {
+                                "deferred"
+                            } else if staged_prerequisite_blocked {
+                                "prerequisite_blocked"
+                            } else {
+                                "builder_enrollment_required"
+                            })
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if staged_claim_package

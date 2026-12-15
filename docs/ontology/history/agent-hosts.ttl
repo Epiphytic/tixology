@@ -828,7 +828,9 @@ tx:bindCommitNoticesToVerifiedLocalOrigins a tx:Decision ;
 tx:history tx:includes tx:liveAgentMemoryDeliveryChange .
 
 tx:liveAgentMemoryDeliveryChange a tx:PullRequest ;
-    tx:number 445 ; tx:state "open" ;
+    tx:number 445 ; tx:state "merged" ;
+    tx:mergeCommit commit:94aae122ccc6165e9f5d9fb4fbb9619a727c6da8 ;
+    tx:mergedAt "2026-12-15T21:36:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/445> ;
     rdfs:label "feat(agent-turn): deliver relevant memories before file work" ;
     tx:workItem "au-36" ;

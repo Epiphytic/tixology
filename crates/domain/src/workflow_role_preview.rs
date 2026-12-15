@@ -418,6 +418,7 @@ impl Operation<'_> {
         scope: &BuilderScope,
         claim: FreshBuilderClaim<'_>,
     ) -> Result<FreshBuilderLease, Failure> {
+        self.require_task_not_deferred(&node.id)?;
         self.require_preview_attempt(
             node,
             binding,
