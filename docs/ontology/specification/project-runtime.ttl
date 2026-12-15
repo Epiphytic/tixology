@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Version 109 adds a comment anchor to each new handoff. An empty array means no prior turn. Existing handoffs retain a null anchor." ;
+    rdfs:seeAlso tx:reconciledTaskProgress ;
     rdfs:comment "Version 108 adds immutable rule revisions with the actor, event ID, effective time and optional expiry. A revocation adds a revision without a policy." ;
     rdfs:seeAlso tx:effectiveTicketPolicy ;
     rdfs:comment "Version 107 adds task_progress_handoffs. Each task has a sequence of progress reports. A generation and operation ID identify at most one report for that task. The upgrade preserves earlier detached review receipts." ;
@@ -108,7 +110,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0109_task_progress_order.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0107_task_handoffs.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql>,

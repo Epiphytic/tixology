@@ -2,7 +2,7 @@
 @prefix tx: <urn:tixology:repo:> .
 
 tx:currentOntologyIntake a tx:Capability ;
-    rdfs:comment "The first intake page can also carry the latest progress report. Check its revision before using it." ;
+    rdfs:comment "The first intake page can carry the original handoff and a separate progress summary for the effective revision." ;
     rdfs:label "Read current authorized ontology for a live claim" ;
     rdfs:comment "Legacy claim responses with claim context carry the current first page in intake and its base route in intake_route. This also applies when claim-next resumes or reacquires a claim. Follow intake.next_cursor on the signed route. If the live traversal exceeds its bounds, the route returns HTTP 422. The claim response includes intake.error and keeps the lease and pinned context available.",
         "The signed GET /tasks/{id}/intake route requires the current lease owner with read and claim access. It pages current authorized project ontology bindings and versions, specifications, rules and relevant decisions, and returns the project, tix, claim ID and effective work revision. The existing context route supplies revision-pinned execution rules subject to current read access. Both views return a digest of the readable branches so a reader can verify that all pages use the same read scope. Intake continuation binds the live claim, current grant scope, graph state and effective revision. A stale cursor returns 409 and the reader starts a fresh traversal. A caller without the qualifying claim receives 404." ;
@@ -12,6 +12,7 @@ tx:currentOntologyIntake a tx:Capability ;
         tx:claimedTicketRevisions,
         tx:detachedReviewFeedbackIntake,
         tx:taskProgressHandoffs,
+        tx:reconciledTaskProgress,
         tx:linkedOntologyIntake,
         tx:planDepthLimitedRdfRetrieval,
         tx:projectPurpose,
@@ -160,10 +161,11 @@ tx:claimContext a tx:Capability ;
     rdfs:label "Paginated authorized tix context" ;
     rdfs:comment "Claim context includes readable project specification nodes, rules, relevant records and notes. The legacy format also includes readable project ontology bindings. Project roots include /spec/project/, /spec/repository/ and /spec/rules/. Traversal follows typed service-local references to spec nodes, including supported links in readable RDF bindings, checks read authority at every hop and deduplicates cycles. Responses contain the authorized view. A page carries the current tix actions, separate authority to issue grants or provision a default assigned child, and paginated effective scopes with expiry and onward delegation. Continuation binds the project, signer, claim, current permissions and pinned tix revision. Snapshot reads recheck node and RDF reference access. An expired or stale cursor requires a fresh authorized traversal. The response pages contain up to 20 items, target a 64 KiB budget, and enforce explicit processing limits of 2,048 reachable specification nodes and 16 project RDF bindings.",
         "Claim responses with claim context give the revision-pinned context and a separate bounded first page of current intake. The intake format controls the routes and the project RDF fields. The pinned context and lease remain available when the live traversal exceeds its bounds." ;
-    rdfs:comment "The first context page includes the latest handoff when available. Count it and detached review feedback against the page budget. A separate test compares synthetic inputs with a proposed execution brief." ;
+    rdfs:comment "The first context page includes the latest handoff when available. The first page also gives reconciled progress to a caller with task read access. Count progress, the handoff and detached review feedback against the page budget. A separate test compares synthetic inputs with a proposed execution brief." ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
         tx:executionBriefBaseline,
         tx:taskProgressHandoffs,
+        tx:reconciledTaskProgress,
         tx:delegateScopedSecretManagement,
         tx:linkedOntologyIntake,
         tx:proposeExternalRecordReferences ;
@@ -352,7 +354,8 @@ tx:executionBriefBaseline a tx:Capability ;
 tx:taskProgressHandoffs a tx:Capability ;
     rdfs:label "Save and recover progress across role changes" ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
-    rdfs:seeAlso tx:claimContext, tx:currentOntologyIntake, tx:migrations ;
+    rdfs:seeAlso tx:claimContext, tx:currentOntologyIntake, tx:migrations, tx:reconciledTaskProgress ;
+    rdfs:comment "New handoffs store the identity of the last turn separately from the report. This preserves the original checkpoint response on replay." ;
     rdfs:comment "A signed POST to /tasks/{id}/detached-review/checkpoint saves progress without releasing the work lease. New checkpoints require the current lease, claim ID, generation, work revision and expected task sequence. A submit, hold or review decision can include progress. A failed receipt write rolls back both progress and the transition.",
         "The service records the actor, time, ticket, revision, generation, operation ID and sequence in handoff-v1. The report gives completed and remaining work, the next action, failed attempts, blockers, verification evidence and checkout state. Results are claims by the actor. A record above 16384 UTF-8 bytes returns HTTP 413.",
         "An authorized actor can replay the same checkpoint after a lost response without the token. A changed request for that operation or a stale sequence returns HTTP 409. The first context and intake pages, review acquisition and detached resume can return the latest report. It can describe an earlier revision. Exact claim replay excludes checkpoints from its own generation to preserve the acquired report." ;
@@ -381,3 +384,22 @@ tx:effectiveTicketPolicy a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py> .
+
+tx:reconciledTaskProgress a tx:Capability ;
+    rdfs:label "Reconcile task progress on claim and resume" ;
+    tx:partOf tx:claimContext ;
+    rdfs:seeAlso tx:currentOntologyIntake, tx:taskProgressHandoffs, tx:migrations ;
+    rdfs:comment "Ordinary claims and resumes include context.progress for a worker with task read access. The first context and intake pages give the same view. It identifies the source of each work item and next action. A pending revision takes priority over reviewer corrections, reported progress and the assigned first action.",
+        "A turn keeps its supplied revision. Other new comments use the active assignment revision at receipt. A delayed turn for an earlier revision stays in the turn history and cannot supply remaining work. A handoff for a different revision stays visible as raw evidence. The progress summary excludes stale reports and flags conflicts. It compares the reviewed commit with the reported handoff commit when available. The worker must check the actual checkout. The service distinguishes verified review decisions from reported test results.",
+        "The service uses the last turn identity to find comments after a handoff. An older handoff can have the same timestamp as a comment. If the service cannot determine the order, it retains the text as evidence and excludes those lines from reported work. It skips empty comments and simple heartbeat notices.",
+        "The summary uses up to 20 comments with a target of 16 KiB. It preserves the latest included comment in full. The history_truncated flag indicates a limited view. Completed and Remaining lines can supply reported work. Next lines supply suggestions. Without an applicable handoff or a remaining item, the latest plain comment can supply a report of remaining work. This fallback excludes comments that list only completed work or suggestions. The response identifies unknown values and contradictory reports." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_progress.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_handoffs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0109_task_progress_order.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#read-current-progress-ak03> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .

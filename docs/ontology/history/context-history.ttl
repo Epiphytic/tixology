@@ -1144,7 +1144,9 @@ tx:commitProgressWithRoleTransition a tx:Decision ;
 tx:history tx:includes tx:effectiveTicketPolicyChange .
 
 tx:effectiveTicketPolicyChange a tx:PullRequest ;
-    tx:number 393 ; tx:state "open" ;
+    tx:number 393 ; tx:state "merged" ;
+    tx:mergeCommit commit:ff6030331a627073814c70257bcf6936b3156bd6 ;
+    tx:mergedAt "2026-12-15T08:22:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/393> ;
     rdfs:label "feat(domain): resolve signed policy for ticket planning (AK04)" ;
     tx:workItem "import-ab39d6850b98273b19bf08aacf0596f80c3ee74c87a64091ce8015c66ff4bef7" ;
@@ -1166,3 +1168,30 @@ tx:requireExplicitPolicyPromotion a tx:Decision ;
     tx:affects tx:effectiveTicketPolicy, tx:context ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a9576ec6e8a235ada6db741a5a133ecdb8550816/docs/agent-policy.md>,
         <https://github.com/Epiphytic/tixology/blob/a9576ec6e8a235ada6db741a5a133ecdb8550816/crates/domain/src/knowledge_policy.rs> .
+
+tx:history tx:includes tx:reconcileTaskProgressChange .
+
+tx:reconcileTaskProgressChange a tx:PullRequest ;
+    tx:number 396 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/396> ;
+    rdfs:label "feat(domain): reconcile progress on claim and resume (AK03)" ;
+    tx:workItem "import-ccbad703aee4a0a3a358d5a19d46ce58ca8ac4d8d64e7daed699edf04196c36f" ;
+    tx:follows tx:taskProgressHandoffsChange, tx:effectiveTicketPolicyChange ;
+    rdfs:comment "Reconcile handoffs, comments, reviewer corrections and pending revisions in ordinary claim context and intake. Revise the AK01 migration plan. Use 0109 for AK03 and reserve 0110 for AK08 memory and 0111 for AK10 search. Update both graphs and record the merge of PR 393." ;
+    tx:affects tx:reconciledTaskProgress, tx:claimContext, tx:currentOntologyIntake, tx:taskProgressHandoffs, tx:migrations, tx:repositoryOntologies ;
+    tx:verification "The signed native tests in qa/agent_knowledge_handoff.py covered seven handoffs, a 3118-character comment, reviewer corrections, changed commits and stale reports. The upgrade from schema 108 to 109 preserved the checkpoint receipt and marked the old timestamp tie as unknown. The test checked the 20-comment window and a complete 16384-byte comment. Eleven context tests and eleven detached review tests passed on SQLite.",
+        "Local workerd passed at 3e2c57db and 712dd4ed. The structured comment tests distinguish plain text from completed work and suggestions. The signed SQLite tests at 712dd4ed also confirmed the order of comments in the same second as a new handoff. A delayed turn with an earlier revision stayed in the turn history and produced a stale revision conflict without adding remaining work." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/396/files>, commit:c842f881e771c9a26f7c2a1f7218501b9d49de21,
+        commit:3e2c57dbdf4f6f6d8456115a62c199da2cca6f87, commit:712dd4ed4af542fe7ca63d196620f5a9791b6363,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
+
+tx:anchorHandoffsToLastTurn a tx:Decision ;
+    rdfs:label "Preserve turn order when timestamps coincide" ;
+    rdfs:comment "The original AK01 plan allocated no migration for AK03. Two events can occur in one second. Save the last turn owner, claim ID and turn ID with a new handoff so the order survives row renumbering. Preserve uncertain order for legacy records." ;
+    tx:follows tx:commitProgressWithRoleTransition ;
+    tx:recordedIn tx:reconcileTaskProgressChange ;
+    tx:affects tx:reconciledTaskProgress, tx:taskProgressHandoffs, tx:migrations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c842f881e771c9a26f7c2a1f7218501b9d49de21/crates/domain/src/task_handoffs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c842f881e771c9a26f7c2a1f7218501b9d49de21/docs/agent-knowledge.md> .
