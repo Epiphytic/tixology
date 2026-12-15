@@ -58,8 +58,8 @@ canonical cache.
 | Deferred | A launch has an exact resume, a retained handoff, an unsupported host, or unclear ownership. The relevant receipts record why the launcher keeps the old release. |
 | Rollback | Future launches return to the previous selection. The previous package is verified and its hooks complete. A live session keeps its original package until it exits. |
 
-The installer defers a shared cache update while a process uses that home.
-It does not hand off a deferred update to fresh-launch logic. This fixture
+The explicit checkout installer defers a shared cache update while a process uses that home.
+The discovery fixture
 copies a verified candidate into each test location. Those copies exercise
 discovery and runtime behavior without an installer or a native marketplace
 upgrade replacing the cache. The alias selection and review evidence are
@@ -102,3 +102,51 @@ for trial in 1 2 3; do
   PYTHONPATH=qa python3 -B qa/codex_staged_discovery.py
 done
 ```
+
+## Stage the published candidate with setup
+
+The release workflow builds `tix-agent-turn.zip` from tracked files at the
+release commit and publishes it with the four CLI binaries. The bundle
+records the stable tag, commit, plugin version, supported Codex versions,
+file digests and executable modes. The release workflow attests the archive.
+Publication uses the same immutable release intent and digest checks for
+the bundle and binaries.
+
+Standard `bash setup.sh` recognizes an enabled `agent-turn@tixology` in
+the selected Codex home's configuration. To opt in before enabling that
+plugin, run `bash setup.sh --enroll-codex-updates` with an existing Codex
+home and Python 3.11 or newer. A CLI-only install without either enrollment
+leaves plugin release state absent. Setup reports a hold if the canonical
+marketplace has a ref pin or a customized source, the release has no bundle,
+the bundle fails attestation or inventory checks, or the installed Codex
+version is outside the bundle's qualified versions. A plugin hold preserves
+the verified CLI installation and any prior candidate. Setup never stages
+from an unreleased branch.
+
+Setup verifies the bundle against the attested stable CLI release commit
+before running its staging helper. The helper publishes under
+`$CODEX_HOME/tixology-releases/`, outside Codex's native cache. It preserves
+the canonical marketplace, plugin caches, hook trust and existing sessions.
+Running setup again with the same verified candidate keeps the existing
+selection. A private staging lock serializes writers and a retry can recover
+a complete candidate published before its pending receipt. The candidate
+and receipt are local files that can be read after restart without a
+network request.
+
+### Launcher handoff
+
+The owner-only `pending.json` uses format `1` and status `pending`. It
+records `tag`, `commit`, `plugin_version`, `bundle_sha256`, the relative
+`candidate` directory and the release-specific `marketplace` name. Resolve
+the candidate relative to the same Codex home's private release directory.
+Its manifest describes the exact plugin inventory and compatibility. Keep
+the durable pending identity for retry and downgrade checks. Determine
+whether it was activated from a separate verified launch receipt.
+
+A supported launcher rechecks ownership, compatibility, operator pins,
+candidate integrity and the current launch boundary before using the
+marketplace alias. The staging receipt confers no hook trust or activation.
+Use the normal review and eligible-launch rules above. An existing session
+or exact resume keeps its recorded release. This staging step does not
+qualify an existing daemon, Desktop process or arbitrary Codex invocation
+for activation.

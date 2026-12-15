@@ -102,6 +102,7 @@ class PublishTests(unittest.TestCase):
         (self.path / "dist").mkdir()
         for target in TARGETS:
             (self.path / "dist" / f"tix-{target}").write_text(target)
+        (self.path / "dist/tix-agent-turn.zip").write_bytes(b"bundled plugin")
         gh = self.path / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
@@ -197,10 +198,11 @@ class PublishTests(unittest.TestCase):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), ["create tag", "create draft",
-                         *(f"upload tix-{target}" for target in TARGETS), "publish"])
+                         *(f"upload tix-{target}" for target in TARGETS), "upload tix-agent-turn.zip", "publish"])
         self.assertFalse(self.release()["draft"])
         self.assertEqual([asset["digest"] for asset in self.release()["assets"]],
-                         ["sha256:" + hashlib.sha256(target.encode()).hexdigest() for target in TARGETS])
+                         ["sha256:" + hashlib.sha256(target.encode()).hexdigest() for target in TARGETS]
+                         + ["sha256:" + hashlib.sha256(b"bundled plugin").hexdigest()])
 
     def test_changed_missing_asset_is_held_against_prior_intent(self):
         self.interrupt("upload")

@@ -228,7 +228,7 @@ TEST_RELEASE_COMMIT=$(git -C "$TEST_CODEX_CHECKOUT" rev-parse HEAD)
 cp -R "$TEST_CODEX_CHECKOUT/integrations/agent-turn" "$TEST_CODEX_PLUGIN"
 export TEST_CODEX_HOME_CONTENT="$sandbox/original-config"
 mkdir -p "$CODEX_HOME"
-printf 'trust belongs to Codex\n' > "$TEST_CODEX_HOME_CONTENT"
+printf '# trust belongs to Codex\n' > "$TEST_CODEX_HOME_CONTENT"
 cp "$TEST_CODEX_HOME_CONTENT" "$CODEX_HOME/config.toml"
 cat > "$sandbox/tools/codex" <<'CODEX'
 #!/usr/bin/env python3
@@ -387,8 +387,9 @@ fi
 grep -q -- '--check-codex-hooks' "$sandbox/output" || fail 'Installer omitted the status retry command'
 grep -q 'postToolUse (untrusted)' "$sandbox/output" || fail 'Plugin installation omitted the new hook'
 grep -qF 'preToolUse (untrusted)' "$sandbox/output" || fail 'Plugin installation omitted the path policy hook'
-[[ $(grep -cF 'sessionStart (untrusted)' "$sandbox/output") == 3 ]] ||
-    fail 'Plugin installation did not report all three session start hooks'
+expected_session_starts=$(jq '[.hooks.SessionStart[].hooks[]] | length'     "$TEST_CODEX_PLUGIN/hooks/hooks.json")
+[[ $(grep -cF 'sessionStart (untrusted)' "$sandbox/output") == "$expected_session_starts" ]] ||
+    fail 'Plugin installation did not report all manifest session start hooks'
 grep -q 'plugin.*marketplace.*add' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted marketplace registration'
 grep -q 'plugin.*add.*agent-turn@tixology' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted the Tixology plugin'
 if install_script --check-codex-hooks; then

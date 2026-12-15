@@ -18,6 +18,7 @@ assets=(
   dist/tix-aarch64-unknown-linux-gnu
   dist/tix-x86_64-apple-darwin
   dist/tix-x86_64-unknown-linux-gnu
+  dist/tix-agent-turn.zip
 )
 expected=$(
   for asset in "${assets[@]}"; do
