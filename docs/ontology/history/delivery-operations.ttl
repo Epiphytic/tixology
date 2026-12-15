@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:cliRoleHelpChange .
+
+tx:cliRoleHelpChange a tx:PullRequest ;
+    tx:number 421 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/421> ;
+    rdfs:label "feat(cli): group help by role and explain unfinished work" ;
+    tx:workItem "au-02" ;
+    tx:follows tx:agentCliBaselineChange ;
+    rdfs:comment "Add help pages for five roles and purposes. Explain ready queue eligibility, update both graphs, and record the merge of PR 420." ;
+    tx:affects tx:cliRoleHelp, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Three default role-help tests and two turn capability tests passed. Command examples parsed in default and preview builds. The preview help snapshot passed. Across 100 help invocations, median elapsed time was 4.00 ms and p95 was 4.45 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/421/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#find-commands-by-role>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/role_help.rs> .
+
+tx:limitRoleGuidesToExactHelpArguments a tx:Decision ;
+    rdfs:label "Render offline role guides for exact help topics" ;
+    rdfs:comment "Dispatch the five known help topics before setup. Leave other argument forms to the parser. Parse each guide's command examples during tests." ;
+    tx:recordedIn tx:cliRoleHelpChange ;
+    tx:affects tx:cliRoleHelp ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/role_help.rs> .
+
 tx:addAuthoredWorkflowPackagesLocally a tx:Decision ;
     rdfs:label "Add authored workflow packages by explicit offline input" ;
     rdfs:comment "Parse bounded Turtle input and check the workflow IRI before catalog writes. Use local provenance. Reserve the official workflow and engine namespace prefixes for all versions. Use the catalog write lock and atomic replacement to add a new IRI and version. Preserve the installed entry when its canonical digest matches. Deny a different digest at the same IRI and version. Keep project activation and pin changes under server authority." ;

@@ -2,6 +2,33 @@
 
 Use the command-line interface (CLI) to claim a tix and read the project information for that claim. The command names `tix` and `tixology` are equivalent.
 
+## Find commands by role
+
+Use `tix help` or `tix --help` for command groups. For a role page, run
+`tix help ROLE` with only the role name after `help`. Omit global flags
+such as `--project`. Role help is available offline and requires no signer.
+
+| Purpose | Command |
+| --- | --- |
+| Find work and keep a lease | `tix help agent` |
+| Inspect queues and assignments | `tix help coordinator` |
+| Review the assigned artifact | `tix help reviewer` |
+| Find or record knowledge | `tix help knowledge` |
+| Diagnose failures and verify writes | `tix help recovery` |
+
+Here are two ways to read the ready queue.
+
+```sh
+tix ready
+tix ready --stage build --phase demo-phase
+```
+
+The default ready queue contains eligible unfinished tix. The stage
+queue also limits the result to the selected phase and role. Ready
+is narrower than all unfinished tix. A tix with a blocker, a hold or
+a live claim can be absent from the ready queue. Use `tix status demo-17`
+to check a known tix.
+
 ## Install from source
 
 Run these commands in a Tixology checkout.

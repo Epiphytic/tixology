@@ -32,7 +32,9 @@ tx:classifyCompletionByAvailableFacts a tx:Decision ;
 tx:history tx:includes tx:graphSolvabilityFixedPointChange .
 
 tx:graphSolvabilityFixedPointChange a tx:PullRequest ;
-    tx:number 420 ; tx:state "open" ;
+    tx:number 420 ; tx:state "merged" ;
+    tx:mergeCommit commit:6858cffeb400120bf3fe5d5f4c57aa42b4f4affd ;
+    tx:mergedAt "2026-12-15T18:53:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/420> ;
     rdfs:label "feat(workflow): compute graph solvability to a fixed point" ;
     tx:workItem "au-13" ;

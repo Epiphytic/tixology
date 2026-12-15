@@ -1,0 +1,33 @@
+Tix help for reviewer
+
+Find the assigned review
+  tix ready --stage review --phase demo-phase
+  tix workflow status demo-17
+  tix comments demo-17 --after 12
+
+  Use the scoped reviewer identity. The queue shows eligible unfinished
+  reviews for the phase. A tix can still be unfinished when this queue
+  is empty. Check the assigned tix and its pin before you read the
+  artifact. These commands return JSON. Use the last comment sequence
+  to read the next page.
+
+Record a review decision
+  tix workflow review demo-17 ontology \
+    --artifact 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+    --operation-key demo-17-ontology-1 --findings ontology-reviewed --repo .
+  tix workflow review demo-17 technical \
+    --artifact 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+    --ontology-event abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 \
+    --operation-key demo-17-technical-1 --findings checks-passed --repo .
+
+  The event and artifact IDs above are examples. Use the artifact digest
+  from the actual review. When the pinned workflow calls for technical
+  review, give its ontology approval event with --ontology-event. The
+  repository defaults to the current directory. The command verifies the
+  local Git evidence and returns a JSON response for the signed transition. If the artifact
+  changed, read the current pin and review the new artifact. For the same
+  decision after a lost reply, preserve the operation key and input.
+
+See also
+  tix help coordinator
+  tix help recovery

@@ -17,6 +17,7 @@ mod rdf_preflight;
 mod recovery_budget;
 mod registry_sync;
 mod retry;
+mod role_help;
 mod scope_config;
 mod secrets_runtime;
 mod session;
@@ -134,7 +135,8 @@ const CLI_VERSION: &str = match option_env!("TIX_RELEASE_VERSION") {
 #[command(
     name = env!("CARGO_BIN_NAME"),
     version = CLI_VERSION,
-    about = "Send authenticated requests to a Tixology project"
+    about = "Send authenticated requests to a Tixology project",
+    after_help = role_help::ROOT_GUIDE
 )]
 struct Options {
     /// Public HTTP(S) origin of the local server or Worker
@@ -492,7 +494,12 @@ enum Command {
         /// JSON file or standard input (-)
         file: std::path::PathBuf,
     },
-    /// List available tasks in priority order
+    /// List eligible unfinished tasks in priority order
+    ///
+    /// The default queue shows available work. Use --stage and --phase for a
+    /// workflow queue. Ready is narrower than all unfinished work. A tix can be
+    /// unfinished while it is blocked, held, or has an active claim. Use status
+    /// to check a known tix when it is absent from the queue.
     Ready {
         /// Resume the legacy queue after this task path
         #[arg(long, conflicts_with = "stage")]
@@ -1601,9 +1608,10 @@ fn spool_export(response: &mut HttpResponse) -> std::result::Result<File, Attemp
     Ok(export)
 }
 
-fn cli_matches() -> std::result::Result<clap::ArgMatches, clap::Error> {
+fn cli_matches(
+    mut arguments: Vec<std::ffi::OsString>,
+) -> std::result::Result<clap::ArgMatches, clap::Error> {
     let parser = Options::command();
-    let mut arguments: Vec<_> = env::args_os().collect();
     // Everything after the selected Codex subcommand belongs to Codex, including
     // flags that Tix otherwise understands and any literal argument separator.
     if let Some(index) = (1..arguments.len()).find(|&index| {
@@ -1619,9 +1627,16 @@ fn cli_matches() -> std::result::Result<clap::ArgMatches, clap::Error> {
 }
 
 fn main() -> ExitCode {
+    let arguments: Vec<_> = env::args_os().collect();
+    if let Some(page) = role_help::page(&arguments) {
+        return match io::stdout().lock().write_all(page.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     recovery_budget::initialize();
     let clock = Clock::start();
-    let mut matches = cli_matches().unwrap_or_else(|error| {
+    let mut matches = cli_matches(arguments).unwrap_or_else(|error| {
         let code = u8::try_from(error.exit_code()).unwrap_or(2);
         if code != 0 {
             execution_trace::begin_recovery(vec!["parse".into()], false);
