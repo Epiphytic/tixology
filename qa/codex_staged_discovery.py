@@ -341,7 +341,7 @@ def staged_discovery(directory, *, frontends=False):
     return observed
 
 
-def qualified(report):
+def qualified(report, *, frontends=False):
     old = report["original_version"]
     new = report["staged_version"]
     if old == new:
@@ -351,6 +351,19 @@ def qualified(report):
         return [("postToolUse", version, status), ("stop", version, status)]
 
     alias = report["alias_fresh"]
+    if frontends or any(name in alias for name in ("exec", "interactive", "managed_preflight")):
+        managed = alias.get("managed_preflight")
+        discovery = alias["discovery"]
+        source = discovery.get("source")
+        if (
+            not isinstance(managed, dict)
+            or not source
+            or discovery.get("version") != new
+            or managed.get("source") != source
+            or managed.get("version") != new
+            or managed.get("trust") != ["trusted"]
+        ):
+            return False
     return (
         alias["receipts"] == expected(new, "completed")
         and alias["waiting_for_review"]["trust"] == ["untrusted"]
@@ -373,7 +386,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="tix-codex-discovery-", dir="/tmp") as temporary:
         report = staged_discovery(Path(temporary), frontends=args.frontends)
-    result = qualified(report)
+    result = qualified(report, frontends=args.frontends)
     print(json.dumps({**report, "qualified": result}, sort_keys=True))
     if args.require_canonical_adoption:
         expected = [(event, report["staged_version"], "completed") for event in ("postToolUse", "stop")]

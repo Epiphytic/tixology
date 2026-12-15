@@ -39,3 +39,27 @@ class StagedDiscovery(unittest.TestCase):
         self.assertFalse(qualified({**report, "alias_fresh": {**alias, "receipts": []}}))
         self.assertFalse(qualified({**report, "retained_resume_receipts": new}))
         self.assertFalse(qualified({**report, "ordinary_resume_receipts": failed[:1]}))
+
+    def test_frontend_qualification_requires_exact_trusted_managed_discovery(self):
+        old = [("postToolUse", "old", "completed"), ("stop", "old", "completed")]
+        new = [("postToolUse", "new", "completed"), ("stop", "new", "completed")]
+        failed = [("postToolUse", "new", "failed"), ("stop", "new", "failed")]
+        discovery = {"version": "new", "source": "plugins/cache/tixology-release/agent-turn/new/hooks/hooks.json",
+                     "trust": ["trusted"]}
+        alias = {"receipts": new, "waiting_for_review": {"trust": ["untrusted"]}, "discovery": discovery}
+        report = {"original_version": "old", "staged_version": "new", "alias_fresh": alias,
+                  "retained_resume_receipts": old, "original_receipts": old,
+                  "fresh_app_server": {"version": "new", "trust": ["modified"]},
+                  "fresh_receipts": failed, "fresh_approval_failures": 2, "ordinary_resume_receipts": failed}
+        self.assertFalse(qualified(report, frontends=True))
+        observed = {"provider_request": True, "hooks": ["comments 0", "stop 0"]}
+        alias.update(exec=observed, interactive=observed)
+        self.assertFalse(qualified(report))
+        alias["managed_preflight"] = discovery.copy()
+        self.assertTrue(qualified(report))
+        for field, wrong in (("trust", ["untrusted"]), ("version", "old"), ("source", "canonical/hooks.json")):
+            with self.subTest(field=field):
+                alias["managed_preflight"] = {**discovery, field: wrong}
+                self.assertFalse(qualified(report))
+                del alias["managed_preflight"][field]
+                self.assertFalse(qualified(report))
