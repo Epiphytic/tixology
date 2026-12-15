@@ -2875,7 +2875,9 @@ tx:history tx:includes tx:phaseRelease1380AfterInstaller .
 
 tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.38.0" ;
-    tx:number 414 ; tx:state "open" ;
+    tx:number 414 ; tx:state "merged" ;
+    tx:mergeCommit commit:14d395a2a02cf292c60337071bf94c9d01997f98 ;
+    tx:mergedAt "2026-12-15T13:46:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/414> ;
     tx:workItem "agent-knowledge" ;
     tx:follows tx:installerHookInventoryChange ;
@@ -2887,3 +2889,17 @@ tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49553626098>,
         <https://github.com/Epiphytic/tixology/blob/835cae1727fe4fc9c5a88304eec8f423eb923170/releases/v1.38.0.md>,
         commit:835cae1727fe4fc9c5a88304eec8f423eb923170 .
+
+tx:history tx:includes tx:installReleasedCliLocally .
+
+tx:installReleasedCliLocally a tx:PullRequest ;
+    tx:number 416 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/416> ;
+    rdfs:label "Install the latest stable CLI locally after every release" ;
+    tx:follows tx:phaseRelease1380AfterInstaller ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:repositoryOntologies ;
+    rdfs:comment "Require the operator to install the verified release and check both command names before closing the release. Record the PR 414 merge and update both graphs." ;
+    tx:verification "The v1.38.0 installer verified the macOS ARM64 attestation. The installed SHA-256 matched the release asset and both command names reported 1.38.0 outside the checkout." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/416/files>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.38.0>,
+        <https://github.com/Epiphytic/tixology/blob/14d395a2a02cf292c60337071bf94c9d01997f98/setup.sh> .
