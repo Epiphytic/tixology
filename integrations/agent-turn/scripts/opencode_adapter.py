@@ -253,7 +253,7 @@ def run_managed(args, cancellation):
 
     import assignment
     from detached_handoff import load as load_handoff
-    from intake import CONTEXT, require_startup, start_content
+    from intake import CONTEXT, read_snapshot, require_startup, start_content
     from tix_command import recovery_deadline
 
     cwd = Path.cwd().resolve()
@@ -262,11 +262,14 @@ def run_managed(args, cancellation):
     if activation["host"] != "opencode":
         raise RecoveryHold("OpenCode adapter received a different host assignment")
     binding = Path(activation["binding_path"])
-    assignment.verify_current(assignment.delivery_proof(activation), binding, os.environ, recovery_deadline(3000))
     intake = Path(os.environ[CONTEXT])
-    if sha256(intake.read_bytes()).hexdigest() != activation["context_sha256"]:
+    snapshot, raw = read_snapshot(intake)
+    brief = "execution_brief" in snapshot
+    if not brief:
+        assignment.verify_current(assignment.delivery_proof(activation), binding, os.environ, recovery_deadline(3000))
+    if sha256(raw).hexdigest() != activation["context_sha256"]:
         raise RecoveryHold("OpenCode intake differs from the authorized assignment")
-    intake_prompt = start_content(intake)
+    intake_prompt = start_content(intake, activation["binding"])
 
     native = None
     started = False
@@ -293,7 +296,8 @@ def run_managed(args, cancellation):
         turn_hook = scripts / "turn-update.py"
         prompts = [args.prompt] if args.follow_up is None else [args.prompt, args.follow_up]
         for index, text in enumerate(prompts):
-            hook(Path(__file__), {"hook_event_name": "Verify"}, "--verify")
+            if index > 0 or not brief:
+                hook(Path(__file__), {"hook_event_name": "Verify"}, "--verify")
             prompt = f"{intake_prompt}\n\n{text}" if index == 0 else text
             started = True
             stop = native.prompt(prompt)

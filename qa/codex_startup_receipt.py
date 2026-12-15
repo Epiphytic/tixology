@@ -1,6 +1,7 @@
 """Test trusted Codex worker hooks with an isolated local Responses provider."""
 
 from contextlib import chdir, closing, contextmanager
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -24,6 +25,7 @@ from intake import CONTEXT, launch_environment, prepare_command, require_startup
 
 PROMPT = "Reply to the synthetic worker prompt."
 TASK = "Synthetic worker startup receipt."
+LARGE_TEXT = "begin required source " + "λ" * (255 * 1024) + " end required source"
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -38,6 +40,8 @@ class Provider(BaseHTTPRequestHandler):
             for content in message.get("content", [])
         ]
         self.server.observations.append((any(TASK in item for item in text), text.count(PROMPT)))
+        if self.server.expected_brief is not None:
+            self.server.brief_copies.append(sum(item.count(self.server.expected_brief) for item in text))
         if self.server.before_response is not None:
             self.server.before_response()
         response = {"type": "response.completed", "response": {"id": "resp_fixture", "output": []}}
@@ -57,6 +61,8 @@ def fixture_provider(before_response=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         server.observations = []
         server.before_response = before_response
+        server.expected_brief = None
+        server.brief_copies = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -123,7 +129,7 @@ def fake_turn_service(root):
 
 
 @contextmanager
-def assigned_host(host, workspace, env, binding):
+def assigned_host(host, workspace, env, binding, *, before_release=None):
     command = prepare_command(host, env)
     with chdir(workspace):
         receipt_path, receipt = assignment.prepare(env, json.loads(binding.read_text()))
@@ -141,6 +147,8 @@ def assigned_host(host, workspace, env, binding):
                 identity = process_start(child.pid)
                 assert identity
                 assignment.publish(receipt_path, receipt, child.pid, identity)
+                if before_release is not None:
+                    before_release()
                 os.write(write_fd, b"1")
                 yield child
             finally:
@@ -246,7 +254,34 @@ def main():
             assert db.execute("SELECT attempts FROM receipts").fetchall() == [(2,)]
         with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as db:
             assert db.execute("SELECT delivery FROM updates").fetchall() == [("accepted",)]
-        print("Trusted preflight, disabled hooks, restored startup, and one-effect Stop replay passed.")
+        context.unlink()
+        payload = {
+            "format": "execution-brief-v1", "project": "fixture", "generation": "a" * 64, "revision": 1,
+            "task": {"id": "worker", "title": TASK, "status": "claimed", "document": {"description": LARGE_TEXT}},
+            "progress": {}, "rules": [], "policy": {"ready": True, "requirements": [],
+                                                   "conflicts": [], "missing_permissions": []},
+            "workflow": None, "references": [], "dependencies": [], "pending_changes": [], "blockers": [],
+            "state": None, "verification": [], "review": "pending",
+            "input_revisions": {"pinned": 1, "live": 1, "pending": None, "policy": []},
+        }
+        wire = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        brief = {"payload": payload, "sha256": sha256(wire.encode()).hexdigest()}
+        save_payload(context, {"task": {"id": "worker"}, "revision": 1, "context": {}, "intake": {},
+                               "execution_brief": brief})
+        server.expected_brief = wire
+        env = launch_environment(host, binding, managed=True, env=env)
+        run_assigned_host(host, workspace, env, binding)
+        require_startup(env)
+        assert server.brief_copies == [1], server.brief_copies
+        expected_requests = len(server.observations)
+        context.with_suffix(".started").unlink()
+        env = launch_environment(host, binding, managed=True, env=env)
+        with assigned_host(host, workspace, env, binding,
+                           before_release=lambda: context.write_text('{"changed":true}')) as child:
+            child.communicate(timeout=30)
+        assert len(server.observations) == expected_requests, "the provider saw a prompt without a usable brief"
+        assert not context.with_suffix(".started").exists()
+        print("Trusted startup, a full 511 KiB brief, tamper hold, and one-effect Stop replay passed.")
 
 
 if __name__ == "__main__":

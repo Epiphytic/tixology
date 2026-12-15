@@ -20,6 +20,8 @@ struct Operation {
 struct ClaimRequest {
     lease_seconds: u64,
     exact: Exact,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_brief: Option<execution_brief::Format>,
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]
@@ -103,14 +105,20 @@ where
     directory.sync_all().map_err(failure)
 }
 
-pub(super) fn bind(client: &Client<'_>, source: &Path, state_dir: &Path) -> Output<Value> {
+pub(super) fn bind(
+    client: &Client<'_>,
+    source: &Path,
+    state_dir: &Path,
+    request_brief: bool,
+) -> Output<Value> {
     if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
         return Err(input_error(
             "start exact claim recovery in an unbound signing session",
         ));
     }
-    let operation: Operation = serde_json::from_slice(&read_input(source).map_err(input_error)?)
-        .map_err(|_| input_error("invalid exact claim operation"))?;
+    let mut operation: Operation =
+        serde_json::from_slice(&read_input(source).map_err(input_error)?)
+            .map_err(|_| input_error("invalid exact claim operation"))?;
     let exact = &operation.request.exact;
     validate_id(&operation.ticket).map_err(input_error)?;
     validate_id(&exact.grant).map_err(input_error)?;
@@ -157,10 +165,35 @@ pub(super) fn bind(client: &Client<'_>, source: &Path, state_dir: &Path) -> Outp
     }
     let journal = state_dir.join("operation.json");
     let path = state_dir.join("binding.json");
-    if read_private::<Operation>(&journal)?.is_none() && fs::symlink_metadata(&path).is_ok() {
-        return Err(input_error("existing binding has no exact claim operation"));
+    if let Some(previous) = read_private::<Operation>(&journal)? {
+        if operation.request.execution_brief.is_some()
+            && operation.request.execution_brief != previous.request.execution_brief
+        {
+            return Err(input_error(
+                "retained exact claim uses a different execution brief format",
+            ));
+        }
+        // Reuse the exact wire request chosen before the initial acquisition.
+        operation.request.execution_brief = previous.request.execution_brief;
+    } else {
+        if fs::symlink_metadata(&path).is_ok() {
+            return Err(input_error("existing binding has no exact claim operation"));
+        }
+        let supported = client
+            .intake_protocols(request_brief || operation.request.execution_brief.is_some())?
+            .brief;
+        if operation.request.execution_brief.is_some() && !supported {
+            return Err(input_error(
+                "the service does not support the exact operation's execution brief",
+            ));
+        }
+        if supported {
+            operation.request.execution_brief = Some(execution_brief::Format::V1);
+        }
     }
     persist(&directory, &journal, &operation, "operation")?;
+    let exact = &operation.request.exact;
+    let brief = operation.request.execution_brief.is_some();
 
     let route = format!("/tasks/{}", operation.ticket);
     let existing: Option<Binding> = read_private(&path)?;
@@ -197,10 +230,13 @@ pub(super) fn bind(client: &Client<'_>, source: &Path, state_dir: &Path) -> Outp
     }
 
     let mut receipt = client
-        .query(Request::post(
-            format!("{route}/claim"),
-            serde_json::to_value(&operation.request).map_err(input_error)?,
-        ))
+        .query_with(
+            Request::post(
+                format!("{route}/claim"),
+                serde_json::to_value(&operation.request).map_err(input_error)?,
+            ),
+            claim_decoder(brief),
+        )
         .map_err(|(code, _)| {
             if code == 3 {
                 unknown_outcome("retry claim-exact with the retained operation")
@@ -259,9 +295,20 @@ pub(super) fn bind(client: &Client<'_>, source: &Path, state_dir: &Path) -> Outp
         )
     })?;
     execution_trace::task_context(&bound.ticket, Some(claim), Some(revision));
-    Ok(json!({
+    let mut result = json!({
         "task": {"id":bound.ticket,"path":exact.path},
         "claim_id":claim,"generation":generation,"claim_grant_id":exact.grant,
         "expires_at":expires,"revision":revision,
-    }))
+    });
+    if brief {
+        execution_brief::check(
+            &receipt["execution_brief"],
+            &bound.project,
+            &bound.ticket,
+            &receipt["generation"],
+            &receipt["revision"],
+        )?;
+        result["execution_brief"] = receipt["execution_brief"].take();
+    }
+    Ok(result)
 }

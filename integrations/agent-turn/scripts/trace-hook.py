@@ -27,7 +27,9 @@ def new_turn(env, path):
 
 
 def observe(activation=None):
-    if PROJECT not in os.environ or os.environ.get(HOST) not in SUPPORTED_HOSTS:
+    tracing = PROJECT in os.environ and os.environ.get(HOST) in SUPPORTED_HOSTS
+    brief = activation is not None and activation.get("brief_startup") is True
+    if not tracing and not brief:
         return
     raw = sys.stdin.buffer.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
@@ -37,8 +39,13 @@ def observe(activation=None):
         return
     event = json.loads(raw)
     name = event.get("hook_event_name")
+    if brief and name == "SessionStart":
+        # The intake hook authorizes and records this opening after validation.
+        return
     if activation:
-        assignment.authorize(activation, event, os.environ)
+        assignment.authorize(activation, event, os.environ, brief_prompt=name == "UserPromptSubmit")
+    if not tracing:
+        return
     path = Path(os.environ["TIXOLOGY_TURN_BINDING"])
     binding = read_binding(path)
     if (binding["project"] != os.environ[PROJECT]
@@ -68,6 +75,7 @@ def observe(activation=None):
 
 if __name__ == "__main__":
     registered = sys.argv[1:] == [assignment.FLAG]
+    activation = None
     try:
         activation = assignment.load(os.environ) if registered else None
         if activation is not None or not registered:
@@ -75,6 +83,7 @@ if __name__ == "__main__":
     except (OSError, ValueError, AttributeError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
         if registered:
             print(f"Tixology rejected the assigned trace hook: {error}.", file=sys.stderr)
-            sys.exit(1)
+            # A failed brief startup must block a model request without the assignment.
+            sys.exit(2 if activation and activation.get("brief_startup") else 1)
         dropped()
     print("{}")

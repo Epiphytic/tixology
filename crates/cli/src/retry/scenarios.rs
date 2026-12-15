@@ -103,6 +103,8 @@ fn failed_mutation_http_statuses_never_guarantee_noncommit() {
             id: "doc".into(),
             lease_seconds: 60,
             force: false,
+            execution_brief: false,
+            turn_binding: None,
         }
         .request(&credentials)
         .unwrap();

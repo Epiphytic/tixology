@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,7 @@ def exercise(origin, directory, cli, upgrade=None):
     call(1, ["trace", "enable"])
     before_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     assert json.loads(call(1, ["claim-next", "--capabilities"])) == {
-        "protocols": ["bound-claim-next-v1"],
+        "protocols": ["bound-claim-next-v1", "execution-brief-v1"],
     }
     after_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     for actor, scope in ((2, "alpha"), (3, "beta")):
@@ -196,6 +197,33 @@ def exercise(origin, directory, cli, upgrade=None):
         assert linked["context"]["detached_review_feedback"] == feedback
     send(predecessor, "GET", f"{route}/intake", ok=False)
     send(builder, "GET", f"{review}/receipts/decision-safe", ok=False)
+
+    def checked_brief(claim, generation):
+        envelope = claim["execution_brief"]
+        payload = envelope["payload"]
+        wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+        assert sha256(wire).hexdigest() == envelope["sha256"]
+        assert payload["generation"] == generation and payload["project"] == PROJECT
+        assert payload["task"]["document"]["description"] == "Direct assignment."
+        return payload
+
+    direct_ticket = "direct-brief"
+    send(1, "POST", "/nodes", {"id": direct_ticket, "path": f"/task/alpha/{direct_ticket}/",
+                              "title": "Direct brief", "document": {"description": "Direct assignment."}})
+    direct = json.loads(call(2, ["claim", direct_ticket, "--execution-brief"]))
+    direct_payload = checked_brief(direct, direct["generation"])
+    direct_path = directory / "direct-binding.json"
+    save_payload(direct_path, {"project": PROJECT, "ticket": direct_ticket, "origin": origin,
+                              "signer": call(2, ["pubkey"]).strip(), "claim": direct["claim_id"],
+                              "generation": direct["generation"]})
+    readback = json.loads(call(2, ["claim-next", "--execution-brief"], binding=direct_path))
+    assert checked_brief(readback, direct["generation"]) == direct_payload
+    assert readback["view"] == "bound" and "token" not in readback and "context" not in readback
+    changed = json.loads(call(1, ["claim", direct_ticket, "--force", "--execution-brief"]))
+    assert direct["generation"] != changed["generation"]
+    checked_brief(changed, changed["generation"])
+    call(2, ["claim-next", "--execution-brief"], binding=direct_path, ok=False)
+
 
 
 
