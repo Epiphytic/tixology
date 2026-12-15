@@ -451,7 +451,22 @@ tx:claimExecutionBrief a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
 
+tx:memoryCriticalityAndSessionOrigin a tx:Capability ;
+    rdfs:label "Record memory criticality and verified session origin" ;
+    rdfs:comment "A memory has critical, high, medium or low criticality and defaults to medium. A requested new window lasts 1 through 86400 seconds from publication, capped by expiry. Reads, unchanged confirmations, renewals and retries leave that deadline in place. Meaningful changes such as criticality, dispute or new evidence update the meaningful revision and time.",
+        "An independent logical session key can sign an inner proof bound to the account principal, exact project route and mutation body. The proof records session origin without granting authority. The first origin is immutable. Meaningful revision, last change and review can record distinct sessions. A resumed session can reuse its key. Legacy callers can omit origin proof and retain unknown attribution." ;
+    tx:partOf tx:agentMemoryLifecycle ;
+    rdfs:seeAlso tx:memoryCriticalityAndSessionOriginChange, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-criticality.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/memory_session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/learning.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/criticality_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py> .
+
 tx:agentMemoryLifecycle a tx:Capability ;
+    rdfs:seeAlso tx:memoryCriticalityAndSessionOrigin ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:comment "GET /memory/{id}/receipt/{sequence} requires the original actor and current read and write access to the retained scope. Project administrators can read the active version with GET /memory-versions/{track}." ;
     rdfs:label "Expire agent memory and collect its disposable content" ;

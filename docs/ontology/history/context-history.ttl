@@ -55,6 +55,29 @@ tx:indexVerifiedRequirementsInPlace a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#structured-requirements-in-the-execution-brief>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief/requirements.rs> .
 
+tx:history tx:includes tx:memoryCriticalityAndSessionOriginChange .
+
+tx:memoryCriticalityAndSessionOriginChange a tx:PullRequest ;
+    tx:number 441 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/441> ;
+    rdfs:label "feat(memory): track criticality and verified session origin" ;
+    tx:workItem "au-32" ;
+    rdfs:comment "Add memory criticality, bounded new status and authenticated logical session attribution with schema 118. Update both graphs and record the merge of PR 438." ;
+    tx:affects tx:memoryCriticalityAndSessionOrigin, tx:agentMemoryLifecycle, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed SQLite and local workerd passed deterministic expiry, same-account session separation, authenticated origin, demotion, upgrade and legacy checks. Tests used synthetic keys and made no actual Keychain writes. Twelve typical inputs averaged 26.99 ms per write and 56.45 ms per read on native. Twelve maximum inputs averaged 29.40 ms per write and 55.94 ms per read." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/441/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-criticality.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0118_knowledge_memory_criticality.sql> .
+
+tx:separateMemorySessionFromAccountAuthority a tx:Decision ;
+    rdfs:label "Bind memory attribution to a separate logical session signature" ;
+    rdfs:comment "Use a separate key for each logical session, even when several sessions share an account. Bind the inner proof to the authorized account and exact mutation. Keep original and meaningful revision attribution distinct. Accept legacy mutations with unknown session origin." ;
+    tx:recordedIn tx:memoryCriticalityAndSessionOriginChange ;
+    tx:affects tx:memoryCriticalityAndSessionOrigin ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/memory_session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-criticality.md> .
+
 tx:agentTurnUpdates a tx:Decision ;
     rdfs:label "Propose one authenticated turn update for agent integrations" ;
     rdfs:comment "Bind updates to the originating claim, deduplicate turn delivery, retry pending updates on transient failures, and require explicit state transitions. Suggest a project display name from the hostname and directory and persist the selection." ;
