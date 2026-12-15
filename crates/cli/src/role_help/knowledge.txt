@@ -1,0 +1,31 @@
+Tix help for knowledge
+
+Find or reread readable sources
+  tix knowledge --ticket demo-17 --evidence
+  tix search replay --path /task/demo-phase/ --limit 10 --json
+  tix knowledge read replay-observation --kind memory --json
+
+  Use the current scoped identity. With no explicit knowledge selector,
+  a bound session uses the current tix. The default limit is 20. Search
+  starts at offset 0. Use the returned next_offset with the same query
+  and filters to continue. Use --json for the complete response.
+  If there is no matching source, check the scope before you broaden
+  the query. If a known source cannot be read, check the scope grant.
+
+Check permissions and capture evidence
+  tix learn help --ticket demo-17 --json
+  tix learn record replay-observation --body-file observation.txt \
+    --ticket demo-17 --evidence test:replay --confidence verification --suggest --json
+  tix learn read replay-observation --suggestion --json
+
+  Scoped help returns the permissions and permitted commands. Use
+  --suggest if the scope permits suggestions. Direct publication
+  requires the write grant. If you omit --suggest and --publish, the
+  CLI selects publication if it has the write grant. Otherwise it
+  selects suggestion if it has the suggestion grant. The result gives
+  the disposition. For a lost reply, read the same ID and check the
+  disposition before retrying. Keep private data out of evidence.
+
+See also
+  tix help agent
+  tix help recovery

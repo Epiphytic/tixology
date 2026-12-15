@@ -1,0 +1,37 @@
+Tix help for agent
+
+Find eligible work
+  tix ready
+  tix ready --stage build --phase demo-phase
+  tix ready --stage build --phase demo-phase --task demo-17
+
+  The ready queue shows only eligible unfinished tix. Use the default
+  queue to find available work. Use a stage and phase for a workflow queue.
+  Ready is narrower than the set of all unfinished tix. A blocked tix or
+  live claim can be absent from the queue. Read the status of a known tix
+  when you need its state. An empty queue is a successful result.
+
+Check an assignment
+  tix status demo-17
+  tix revision demo-17 7
+  tix comments demo-17 --after 12
+
+  Use the scoped worker identity. Read the signed execution brief for an
+  active assignment. Use status or revision when you need to confirm its
+  state or revision. These reads return JSON. Comments start after
+  sequence 0 by default. Use the last sequence read to continue.
+
+Claim or keep a lease
+  tix claim-next --capabilities
+  tix claim-next --execution-brief --lease-seconds 900
+  tix heartbeat demo-17 --lease-seconds 900
+
+  Capabilities reports local protocol support in JSON without a signer.
+  Claiming requires permission to take the work. Heartbeat requires the
+  current lease. The default lease duration is 60 seconds for both
+  commands. Keep lease data private. If the lease expired, read status
+  and check whether you still own the assignment before you write.
+
+See also
+  tix help knowledge
+  tix help recovery

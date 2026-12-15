@@ -1,0 +1,29 @@
+Tix help for recovery
+
+Read recovery evidence
+  tix trace recovery-report
+  tix trace recovery-report --run-id 1234567890abcdef1234567890abcdef
+  tix trace recovery-report --local --since-ms 1700000000000
+
+  The default report covers the selected project and checkout. Use
+  --local for failures with no resolved project. The report returns JSON
+  with events, issues and coverage. Check for dropped or evicted events
+  before you infer that a recovery attempt did not occur. Omit
+  --since-ms to read the matching retained events without a time filter.
+
+Check the lease or read back a write
+  tix session check
+  tix status demo-17
+  tix learn receipt replay-observation 3 --json
+
+  Check the inherited signing session and its bound lease before resuming.
+  Use the authorized identity for state and receipt reads. Exit status 3
+  means the command could not determine the outcome of a write. Compare
+  the receipt with the attempted operation before you retry. If the
+  required receipt is missing or conflicts, report the uncertainty.
+  Preserve the original operation key and preconditions for an exact
+  retry where the command supports it. Keep lease and signing data private.
+
+See also
+  tix help agent
+  tix help knowledge

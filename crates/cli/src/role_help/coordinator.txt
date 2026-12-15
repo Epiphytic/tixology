@@ -1,0 +1,36 @@
+Tix help for coordinator
+
+Inspect workflow queues
+  tix ready --stage build --phase demo-phase
+  tix ready --stage review --phase demo-phase
+  tix ready --stage integration --phase demo-phase
+
+  Each command returns the eligible unfinished work visible to the
+  current identity for that stage and phase. The default ready command
+  uses the available-work queue. Blocked, active and held tix can still
+  be unfinished when a queue is empty. Check the known tix and its pinned
+  workflow before you conclude that the phase is complete.
+
+Check the task and its workflow
+  tix status demo-17
+  tix workflow status demo-17
+  tix workflow activations
+
+  Use the coordinator identity and the project that owns the phase.
+  These reads return JSON. Use the task's pin for decisions on work in
+  progress. Activations reports the active packages for new pins.
+  If you cannot read a required record, check the project, exact ID and
+  scope grant before dispatch.
+
+Read pending proposals
+  tix approvals
+  tix approvals show demo-proposal
+
+  Use the identity that can read the proposal scope. The queue reports
+  pending proposals. The second command reads one proposal by ID.
+  Check the proposal and its revision before sending it for a decision.
+  Use the default read when you need the current queue without waiting.
+
+See also
+  tix help reviewer
+  tix help recovery
