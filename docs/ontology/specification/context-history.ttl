@@ -497,6 +497,8 @@ tx:unifiedKnowledgeSearch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py> .
 
 tx:previousWorkSearch a tx:Capability ;
+    rdfs:seeAlso tx:compactKnowledgePagesChange ;
+    rdfs:comment "Previous-work search applies the offset after filtering and deterministic sorting. The offset is at most 256. The response gives next_offset when further matches remain. A page beyond the final match is empty and preserves the matched resolution. On a host without previous-work pagination the CLI directs the caller to remove the offset and increase the limit." ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:comment "Supply either a selector or current binding details. The service checks the current claimant and generation and can resolve the nearest phase if readable. The history view keeps decisions, attempts, fixes, changes, pull requests and comments. The decisions view keeps only decisions. Both filter before applying the result limit. A symbol matches a supplied label or qualified name. Generated code supplies labels." ;
     rdfs:label "Find authorized previous work by repository subject" ;
