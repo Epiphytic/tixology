@@ -17,6 +17,7 @@ impl Db for Sql<'_> {
         let args = args.iter().map(|arg| match arg {
             Value::String(text) => rusqlite::types::Value::Text(text.clone()),
             Value::Number(number) => rusqlite::types::Value::Integer(number.as_i64().unwrap()),
+            Value::Bool(value) => rusqlite::types::Value::Integer(i64::from(*value)),
             Value::Null => rusqlite::types::Value::Null,
             _ => panic!("unsupported SQL argument {arg}"),
         });
