@@ -25,11 +25,11 @@ def wire(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def verify(envelope):
+def verify(envelope, *, project=PROJECT):
     payload = envelope["payload"]
     assert envelope == {"payload": payload, "sha256": sha256(wire(payload)).hexdigest()}
     assert payload["format"] == REQUEST["execution_brief"]
-    assert payload["project"] == PROJECT.split("/")[-1]
+    assert payload["project"] == project.split("/")[-1]
     assert set(FIXTURE["fresh"]["payload"]) <= payload.keys()
     return payload
 

@@ -1,3 +1,4 @@
+mod agent_knowledge_cases;
 mod budget;
 mod model;
 mod qualification;
@@ -20,6 +21,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         && option == "--lean"
     {
         match mode.to_str() {
+            Some("verify-agent-knowledge") => {
+                return Ok(qualification::verify_agent_knowledge(Path::new(lean))?);
+            }
             Some("verify-quality") => return Ok(qualification::verify_quality(Path::new(lean))?),
             Some("verify-budget") => return Ok(qualification::verify_budget(Path::new(lean))?),
             Some("verify-ratchet") => return Ok(qualification::verify_ratchet(Path::new(lean))?),
@@ -37,7 +41,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other(
                 "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
                  workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
-                 workflow-lean {verify-quality,verify-budget,verify-ratchet} --lean ABSOLUTE_LEAN",
+                 workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge} --lean ABSOLUTE_LEAN",
             )
             .into());
         }

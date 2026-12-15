@@ -175,6 +175,58 @@ pub fn verify_ratchet(lean: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn verify_agent_knowledge(lean: &Path) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+    let (cases, count) = crate::agent_knowledge_cases::render()?;
+    let proof = include_str!("../lean/AgentKnowledgeProof.lean");
+    let theorems: Vec<_> = proof
+        .lines()
+        .filter_map(|line| line.strip_prefix("theorem "))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    if theorems.is_empty() {
+        return Err(io::Error::other("missing agent knowledge theorems"));
+    }
+    for (module, source) in [
+        (
+            "AgentKnowledge",
+            include_bytes!("../lean/AgentKnowledge.lean").as_slice(),
+        ),
+        ("AgentKnowledgeProof", proof.as_bytes()),
+        ("AgentKnowledgeCases", cases.as_bytes()),
+    ] {
+        check_frozen_source(source)?;
+        let stdout = toolchain.compile(cwd, module, source)?;
+        if module == "AgentKnowledgeProof" {
+            check_axiom_reports(&stdout, "Tixology.AgentKnowledge", &theorems)?;
+        }
+        if module == "AgentKnowledgeCases" {
+            let names: Vec<_> = (1..=count)
+                .map(|number| format!("vector{number}"))
+                .collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            check_axiom_reports(&stdout, "Tixology.AgentKnowledge.Cases", &names)?;
+        }
+    }
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "AgentKnowledgeCases"],
+        "agent knowledge kernel replay",
+    )?;
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during agent knowledge qualification",
+        ));
+    }
+    println!("Agent knowledge proofs and {count} shared vectors verified.");
+    Ok(())
+}
+
 fn receipt(bundle: &Bundle, identity: &ToolchainIdentity) -> String {
     let hashes = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let manifest = hashes(bundle.manifest.as_bytes());
