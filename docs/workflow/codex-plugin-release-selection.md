@@ -67,7 +67,8 @@ supplied explicitly for each eligible launch.
 
 ## Reproduce
 
-Run from this checkout with Codex CLI 0.177.1 and Python 3. The fixture uses
+Run from this checkout with Python 3. The frontend tests passed on Codex CLI
+0.177.1 and 0.177.4. The fixture uses
 archives `82d07ad89dd72470edb2e7747e799fc243e345a2` and
 `3e9041e2c0cb5aacbc15941ac00ba99dced5a0af`. It uses a disposable home, a
 local Git marketplace, and a loopback model that invokes only the

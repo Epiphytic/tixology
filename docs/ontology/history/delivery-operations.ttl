@@ -60,7 +60,7 @@ tx:codexPluginReleaseSelectionQualificationChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/455> ;
     rdfs:label "test(codex): qualify staged plugin selection at fresh launch and resume" ;
     tx:workItem "codex-upgrade-01" ;
-    rdfs:comment "Qualify canonical staging and explicit reviewed release aliases with disposable Codex homes. Update both graphs and record the merge of PR 449." ;
+    rdfs:comment "Qualify canonical staging and explicit reviewed release aliases with disposable Codex homes. Update both graphs and record the merge of PR 456." ;
     tx:affects tx:codexPluginReleaseSelectionQualification, tx:codexPluginActiveSessionDeferral, tx:codexHookUpgradeReview, tx:verification, tx:repositoryOntologies ;
     tx:verification "Eight tests and the Codex 0.177.1 frontend matrix passed initially. The missing managed preflight evidence regression failed before the fix. Nine tests and the full frontend matrix passed on Codex 0.177.4, including exact version 0.12.0 and matching trusted alias source in managed preflight. One PostToolUse and Stop completed for each reviewed alias frontend. Canonical staging reproduced the fresh and cold-resume hook failures while the live original session completed. Across three isolated homes, median canonical discovery was 31.39 ms and median reviewed-alias tool turn was 2392.80 ms. Primary configuration, trust and installation were outside the fixture." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/455/files>,
