@@ -17,24 +17,34 @@ const MAX_PATH_BYTES: usize = 1024;
 const MAX_AFFECTED_ITEMS: usize = 256;
 const MAX_REQUIREMENTS: usize = 32;
 const MAX_RULES: usize = 256;
+const MAX_CANDIDATES: usize = 2048;
+const CANDIDATE_PAGE: usize = 64;
 const MAX_RESULT_BYTES: usize = 256 * 1024;
 
-// Rank before filtering for expiry, revocation, or applicability. An expired
-// or revoked revision must not revive an older rule.
-const APPLICABLE_RULES: &str = "
-WITH latest(id, revision) AS (
-    SELECT id, max(revision) FROM knowledge_policy_revisions
-    WHERE effective_at <= ?1 GROUP BY id
-)
-SELECT edge.id, edge.revision, edge.effective_at, edge.expires_at, edge.policy, edge.actor, edge.event_id
-FROM latest JOIN knowledge_policy_revisions edge USING (id, revision)
-WHERE edge.policy IS NOT NULL AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
+// Select the highest effective revision before filtering expiry, revocation,
+// and applicability so that newer revisions cannot revive an older rule.
+const RULE_CANDIDATES: &str = "
+SELECT edge.id, edge.revision, edge.policy ->> '$.selector.file' AS file,
+       edge.policy ->> '$.selector.path_pattern' AS pattern
+FROM knowledge_policy_revisions edge
+WHERE edge.id > ?7 AND edge.effective_at <= ?1
+  AND edge.policy IS NOT NULL AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
   AND (edge.policy ->> '$.selector.ticket' IS NULL OR edge.policy ->> '$.selector.ticket' = ?2)
   AND (edge.policy ->> '$.selector.phase' IS NULL OR edge.policy ->> '$.selector.phase' IN (SELECT value FROM json_each(?3)))
   AND (edge.policy ->> '$.selector.capability' IS NULL OR edge.policy ->> '$.selector.capability' IN (SELECT value FROM json_each(?4)))
   AND (edge.policy ->> '$.selector.component' IS NULL OR edge.policy ->> '$.selector.component' IN (SELECT value FROM json_each(?5)))
   AND (edge.policy ->> '$.selector.file' IS NULL OR edge.policy ->> '$.selector.file' IN (SELECT value FROM json_each(?6)))
-ORDER BY edge.id LIMIT ?7";
+  AND NOT EXISTS (
+      SELECT 1 FROM knowledge_policy_revisions newer
+      WHERE newer.id = edge.id AND newer.revision > edge.revision AND newer.effective_at <= ?1
+  )
+ORDER BY edge.id LIMIT ?8";
+
+const MATCHED_RULES: &str = "
+SELECT edge.id, edge.revision, edge.effective_at, edge.expires_at, edge.policy, edge.actor, edge.event_id
+FROM json_each(?1) selected JOIN knowledge_policy_revisions edge
+  ON edge.id = selected.value ->> '$[0]' AND edge.revision = selected.value ->> '$[1]'
+ORDER BY edge.id";
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -113,17 +123,6 @@ impl Selector {
             return Err(bad_policy("invalid policy path pattern"));
         }
         Ok(())
-    }
-
-    fn matches_path_pattern(&self, files: &BTreeSet<String>) -> bool {
-        let Some(pattern) = &self.path_pattern else {
-            return true;
-        };
-        let pattern: Vec<_> = pattern.split('/').collect();
-        match &self.file {
-            Some(file) => path_matches(&pattern, file),
-            None => files.iter().any(|file| path_matches(&pattern, file)),
-        }
     }
 }
 
@@ -338,23 +337,10 @@ impl Operation<'_> {
              WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
             &[json!(id), json!(node.path)],
         )?.into_iter().map(|row| row["id"].clone()).collect();
-        let rows = self.query(
-            APPLICABLE_RULES,
-            &[
-                json!(self.req.now),
-                json!(id),
-                json!(json!(phases).to_string()),
-                json!(json!(affected.capabilities).to_string()),
-                json!(json!(affected.components).to_string()),
-                json!(json!(affected.files).to_string()),
-                json!(MAX_RULES + 1),
-            ],
-        )?;
-        if rows.len() > MAX_RULES {
-            return Err(policy_limit());
-        }
-        let grants = self.effective_grants()?;
         let readable = self.read_branches()?;
+        let matched = self.matching_rule_revisions(id, &phases, &affected, &readable)?;
+        let rows = self.query(MATCHED_RULES, &[json!(json!(matched).to_string())])?;
+        let grants = self.effective_grants()?;
         let permitted = |path: &str, action| {
             if action == READ {
                 return readable.iter().any(|branch| path.starts_with(branch));
@@ -369,13 +355,7 @@ impl Operation<'_> {
         for row in rows {
             let content = row["policy"].as_str().ok_or_else(Failure::internal)?;
             let policy: Policy = serde_json::from_str(content).map_err(|_| Failure::internal())?;
-            if !policy.selector.matches_path_pattern(&affected.files) {
-                continue;
-            }
             let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-            if !permitted(&format!("{RULES_PATH}{id}/"), READ) {
-                return Err(Failure::new(403, "applicable policy is not readable"));
-            }
             let source = json!({"id":id,"revision":row["revision"]});
             bytes += content.len();
             if bytes > MAX_RESULT_BYTES {
@@ -435,6 +415,58 @@ impl Operation<'_> {
             return Err(policy_limit());
         }
         Ok(result)
+    }
+
+    fn matching_rule_revisions(
+        &self,
+        ticket: &str,
+        phases: &[Value],
+        affected: &Affected,
+        readable: &[String],
+    ) -> Result<Vec<Value>, Failure> {
+        let mut args = [
+            json!(self.req.now),
+            json!(ticket),
+            json!(json!(phases).to_string()),
+            json!(json!(affected.capabilities).to_string()),
+            json!(json!(affected.components).to_string()),
+            json!(json!(affected.files).to_string()),
+            json!(""),
+            json!(CANDIDATE_PAGE),
+        ];
+        let mut matched = Vec::new();
+        let mut scanned = 0;
+        loop {
+            let limit = CANDIDATE_PAGE.min(MAX_CANDIDATES - scanned + 1);
+            args[7] = json!(limit);
+            let rows = self.query(RULE_CANDIDATES, &args)?;
+            scanned += rows.len();
+            if scanned > MAX_CANDIDATES {
+                return Err(Failure::new(409, "policy candidate scan exceeds limits"));
+            }
+            for row in &rows {
+                let rule = row["id"].as_str().ok_or_else(Failure::internal)?;
+                if !matches_path_pattern(
+                    row["pattern"].as_str(),
+                    row["file"].as_str(),
+                    &affected.files,
+                ) {
+                    continue;
+                }
+                let rule_path = format!("{RULES_PATH}{rule}/");
+                if !readable.iter().any(|branch| rule_path.starts_with(branch)) {
+                    return Err(Failure::new(403, "applicable policy is not readable"));
+                }
+                if matched.len() == MAX_RULES {
+                    return Err(policy_limit());
+                }
+                matched.push(json!([rule, row["revision"]]));
+            }
+            if rows.len() < limit {
+                return Ok(matched);
+            }
+            args[6] = rows.last().ok_or_else(Failure::internal)?["id"].clone();
+        }
     }
 }
 
@@ -526,14 +558,16 @@ fn collect_named_paths(value: &Value, files: &mut BTreeSet<String>) -> Result<()
         }
         Value::String(text) => {
             for (index, text) in text.split('`').enumerate() {
-                if let Some(path) = (index % 2 == 1).then(|| named_path(text)).flatten() {
+                if index % 2 == 1
+                    && let Some(path) = named_path(text, true)
+                {
                     insert_affected(files, path)?;
                     continue;
                 }
                 for word in
                     text.split(|ch: char| ch.is_whitespace() || "\"'()[]{}<>,;".contains(ch))
                 {
-                    if let Some(path) = named_path(word) {
+                    if let Some(path) = named_path(word, false) {
                         insert_affected(files, path)?;
                     }
                 }
@@ -544,8 +578,12 @@ fn collect_named_paths(value: &Value, files: &mut BTreeSet<String>) -> Result<()
     Ok(())
 }
 
-fn named_path(word: &str) -> Option<&str> {
-    let word = word.trim_end_matches(['.', ':', '!', '?']);
+fn named_path(word: &str, quoted: bool) -> Option<&str> {
+    let word = if quoted {
+        word
+    } else {
+        word.trim_end_matches(['.', ':', '!', '?'])
+    };
     let mut path = word;
     if let Some((name, location)) = word.split_once(':')
         && location
@@ -554,8 +592,10 @@ fn named_path(word: &str) -> Option<&str> {
     {
         path = name;
     }
+    let explicit = path.starts_with("./") || path != word || quoted;
     let path = normalize_relative(path);
     let looks_like_path = path.contains(['/', '.'])
+        || (explicit && !path.chars().any(char::is_whitespace))
         || matches!(
             path,
             "Makefile"
@@ -566,7 +606,38 @@ fn named_path(word: &str) -> Option<&str> {
                 | "NOTICE"
                 | "CHANGELOG"
         );
-    (looks_like_path && valid_repo_path(path, false)).then_some(path)
+    if !looks_like_path || !valid_repo_path(path, false) {
+        return None;
+    }
+    // An ambiguous name can still identify a file when it is explicit, such
+    // as `v1.2`, ./e.g, or a value in the ticket's affected file metadata.
+    if !explicit && (matches!(path, "e.g" | "i.e") || looks_like_version(path)) {
+        return None;
+    }
+    Some(path)
+}
+
+fn looks_like_version(word: &str) -> bool {
+    let version = word.strip_prefix(['v', 'V']).unwrap_or(word);
+    version.contains('.')
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn matches_path_pattern(
+    pattern: Option<&str>,
+    file: Option<&str>,
+    paths: &BTreeSet<String>,
+) -> bool {
+    let Some(pattern) = pattern else {
+        return true;
+    };
+    let pattern: Vec<_> = pattern.split('/').collect();
+    match file {
+        Some(file) => path_matches(&pattern, file),
+        None => paths.iter().any(|path| path_matches(&pattern, path)),
+    }
 }
 
 fn path_matches(pattern: &[&str], path: &str) -> bool {
@@ -587,6 +658,9 @@ fn path_matches(pattern: &[&str], path: &str) -> bool {
                 previous && segment_matches(segment, part)
             };
             previous = std::mem::replace(&mut reachable[index + 1], next);
+        }
+        if !reachable.iter().any(|matched| *matched) {
+            return false;
         }
     }
     reachable[pattern.len()]

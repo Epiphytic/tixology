@@ -332,3 +332,194 @@ fn knowledge_policy_resolves_file_locations_and_declared_affected_paths() {
     );
     host.invoke(ROOT, "GET", TASK, Value::Null, 409);
 }
+
+#[test]
+fn knowledge_policy_skips_unmatched_globs_before_counting_applicable_rules() {
+    let mut host = setup();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("output-read", "root-task", CHILD, "/task/build/", &["read"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "winner-read",
+            "root-spec",
+            CHILD,
+            "/spec/rules/z-winner/",
+            &["read"],
+        ),
+        201,
+    );
+    for index in 0..257 {
+        promote(
+            &mut host,
+            &format!("irrelevant-{index:03}"),
+            json!({"path_pattern":format!("unrelated-{index}/**")}),
+            json!([{"kind":"test","test":"irrelevant"}]),
+        );
+    }
+    promote(
+        &mut host,
+        "z-winner",
+        json!({"path_pattern":"src/*.rs"}),
+        json!([{"kind":"test","test":"winner"}]),
+    );
+    let response = read(&mut host, CHILD);
+    assert_eq!(response["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(response["rules"][0]["id"], "z-winner");
+}
+
+#[test]
+fn knowledge_policy_excludes_prose_versions_and_abbreviations_from_path_limits() {
+    let mut host = setup();
+    let versions = (0..257)
+        .map(|index| format!("v1.{index}.2"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    host.invoke(ROOT, "PATCH", "/nodes/output", json!({"expected_version":1,"document":{
+        "description": format!("Earlier versions, e.g. {versions}. Update patch.rs, `v1.2`, `renderer`, ./e.g, 1.2-config/entry.rs, config-1.2.ini, v1.2-config.rs and `trailing.`."),
+        "affected":{"files":["settings"]}
+    }}), 200);
+    for (rule, file) in [
+        ("path", "patch.rs"),
+        ("version-file", "v1.2"),
+        ("extensionless", "renderer"),
+        ("abbr-file", "e.g"),
+        ("declared", "settings"),
+    ] {
+        promote(
+            &mut host,
+            rule,
+            json!({"file":file}),
+            json!([{"kind":"test","test":rule}]),
+        );
+    }
+    let response = read(&mut host, ROOT);
+    assert_eq!(
+        response["paths"],
+        json!([
+            "1.2-config/entry.rs",
+            "config-1.2.ini",
+            "e.g",
+            "patch.rs",
+            "renderer",
+            "settings",
+            "trailing.",
+            "v1.2",
+            "v1.2-config.rs"
+        ])
+    );
+    assert_eq!(response["requirements"].as_array().unwrap().len(), 5);
+    let named_paths = (0..257)
+        .map(|index| format!("src/{index}.rs"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/output",
+        json!({"expected_version":2,"document":{
+            "description": format!("Review {named_paths}.")
+        }}),
+        200,
+    );
+    host.invoke(ROOT, "GET", TASK, Value::Null, 409);
+}
+
+#[test]
+fn knowledge_policy_keeps_forbid_only_requirements_without_a_conflict() {
+    let mut host = setup();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("output-read", "root-task", CHILD, "/task/build/", &["read"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("policy-read", "root-spec", CHILD, "/spec/rules/", &["read"]),
+        201,
+    );
+    promote(
+        &mut host,
+        "restriction",
+        json!({"ticket":"output"}),
+        json!([
+            {"kind":"permission","action":"write","path":"/spec/repository/","effect":"forbid"},
+            {"kind":"permission","action":"write","path":"/spec/repository/","effect":"forbid"}
+        ]),
+    );
+    let response = read(&mut host, CHILD);
+    assert_eq!(response["ready"], true);
+    assert_eq!(response["conflicts"], json!([]));
+    assert_eq!(response["missing_permissions"], json!([]));
+    assert_eq!(
+        response["requirements"],
+        json!([
+            {"kind":"permission","action":"write","path":"/spec/repository/","effect":"forbid",
+             "sources":[{"id":"restriction","revision":1}]}
+        ])
+    );
+}
+
+#[test]
+fn knowledge_policy_revokes_a_scheduled_revision_and_does_not_restore_its_predecessor() {
+    let mut host = setup();
+    promote(
+        &mut host,
+        "scheduled",
+        json!({"ticket":"output"}),
+        json!([{"kind":"test","test":"original"}]),
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/rules/scheduled/promote",
+        json!({
+            "expected_revision":1,"effective_at":15,"selector":{"ticket":"output"},
+            "requirements":[{"kind":"test","test":"future"}]
+        }),
+        201,
+    );
+    assert_eq!(read(&mut host, ROOT)["requirements"][0]["test"], "original");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/rules/scheduled/revoke",
+        json!({"expected_revision":2}),
+        201,
+    );
+    assert_eq!(read(&mut host, ROOT)["rules"], json!([]));
+    host.now = 15;
+    assert_eq!(read(&mut host, ROOT)["rules"], json!([]));
+}
+
+#[test]
+fn knowledge_policy_fails_closed_when_the_candidate_scan_exceeds_its_limit() {
+    let mut host = setup();
+    host.conn.execute_batch(
+        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<2048)
+         INSERT INTO knowledge_policy_revisions (id, revision, effective_at, policy, actor, event_id, recorded_at)
+         SELECT printf('candidate-%04d', n), 1, 10,
+                '{\"selector\":{\"path_pattern\":\"unrelated/**\"},\"requirements\":[{\"kind\":\"test\",\"test\":\"irrelevant\"}]}',
+                'fixture', printf('fixture-%04d', n), 10 FROM seq;",
+    ).unwrap();
+    assert_eq!(read(&mut host, ROOT)["rules"], json!([]));
+    promote(
+        &mut host,
+        "last-candidate",
+        json!({"path_pattern":"unrelated/**"}),
+        json!([{"kind":"test","test":"irrelevant"}]),
+    );
+    let error = host.invoke(ROOT, "GET", TASK, Value::Null, 409);
+    assert_eq!(error["error"], "policy candidate scan exceeds limits");
+}
