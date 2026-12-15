@@ -391,6 +391,8 @@ tx:taskProgressHandoffs a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:effectiveTicketPolicy a tx:Capability ;
+    rdfs:seeAlso tx:signedPathPolicy ;
+    rdfs:comment "Signed POST /tasks/{id}/policy/check resolves current obligations for paths observed during an active assignment. The caller can include paths from the effective revision." ;
     rdfs:label "Resolve signed rules for an effective ticket revision" ;
     tx:partOf tx:context ;
     rdfs:seeAlso tx:authority, tx:migrations, tx:executionBriefBaseline ;
@@ -402,7 +404,8 @@ tx:effectiveTicketPolicy a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-policy.md> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py> .
 
@@ -447,6 +450,8 @@ tx:scopedAgentMemory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .
 
 tx:claimExecutionBrief a tx:Capability ;
+    rdfs:seeAlso tx:signedPathPolicy ;
+    rdfs:comment "The policy.path_check value path-policy-v1 advertises runtime path checks for ordinary and managed assignments." ;
     rdfs:comment "On qualified workflow preview hosts, a signed brief read without an ordinary claim requires a unique live managed role lease matching the current grant, workflow pin, state and effective revision. It returns steps for that role and available artifact routing, digest and metadata. Receipts stay outside the brief." ;
     rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Assemble an authorized execution brief for a task claim" ;
@@ -521,3 +526,22 @@ tx:previousWorkSearch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood/knowledge.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:signedPathPolicy a tx:Capability ;
+    rdfs:label "Check current signed obligations before a repository operation" ;
+    tx:partOf tx:effectiveTicketPolicy ;
+    rdfs:seeAlso tx:claimExecutionBrief, tx:verifiedBriefDelivery, tx:workflowScopedRoleStandby, tx:agentKnowledgeInvariants ;
+    rdfs:comment "POST /tasks/{id}/policy/check accepts up to 256 repository-relative paths, access, unknown, revision and generation. A managed role supplies event_id. A mismatched lease or event returns HTTP 404. A stale or pending assignment revision returns HTTP 409. An unreadable applicable rule returns HTTP 403.",
+        "Reads check read permissions, tests check read and write permissions and edits consider all obligations. An incomplete path list can produce unresolved_paths. The PreToolUse hook blocks unresolved operations, forbidden access, conflicts, missing permissions and failed checks. It checks supported file tools, patches and shell forms, including both ends of a rename and a symbolic link and its target. Coverage depends on the host sending the tool event.",
+        "Ordinary activity stays silent and never searches memory. A new edit obligation defers the edit and supplies its rule revision once per session. Acknowledgment records receipt. A retry checks current authority and revisions again. After clear or compaction the hook resolves policy again for declared and tracked paths and restores applicable rules.",
+        "Before review submission or completion, recheck actual Git changes against policy. Block changes with unseen or pending applicable rules or a violation of a required or forbidden paired edit. Tests, approvals, migrations and follow-up work require separate workflow evidence." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py> .

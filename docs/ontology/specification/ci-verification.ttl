@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:signedPathPolicy ;
+    rdfs:comment "Unit tests exercise path hooks with synthetic events and shared delivery vectors. Both host conformance targets check signed path policy for ordinary and managed leases." ;
     rdfs:seeAlso tx:previousWorkSearch ;
     rdfs:comment "Both host conformance targets run signed previous work queries, including revocation, ambiguous symbols, hidden branches and traversal limits." ;
     rdfs:seeAlso tx:agentKnowledgeInvariants ;
@@ -423,7 +425,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_invariants.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/agent_knowledge.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,

@@ -379,6 +379,8 @@ tx:agentWorkflows a tx:Capability ;
 
 
 tx:workflowScopedRoleStandby a tx:Capability ;
+    rdfs:seeAlso tx:signedPathPolicy ;
+    rdfs:comment "For a managed brief with path checks the launcher creates a private activation for the role process and workspace. Each signed check includes the active generation, work revision and lease event ID." ;
     rdfs:comment "When the preview host advertises managed_execution_brief, standby checks the project, task, revision, role, lease digest, generation, event and usable step before launch. It requires at least five seconds left on the lease. A failed check retains the claim as brief_held for recovery." ;
     rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Scoped workflow and proposal standby listeners" ;
@@ -394,11 +396,13 @@ tx:workflowScopedRoleStandby a tx:Capability ;
         tx:workflowPluginQualification,
         tx:workflowRuntimePinning,
         tx:workflowScopedRoleStandbyChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/integrations/agent-turn/README.md#standby-roles>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/integrations/agent-turn/scripts/role_standby.py> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/test_role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/f56066dcb12d4016563c41e888018d7477437bfa/qa/workflow_standby_proposals.py> .
